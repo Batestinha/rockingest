@@ -16,15 +16,16 @@ from lettered_boulder_pdf import parse, rows, secondary_pages, verify_panel
 from rockingest_engine import auto_publish, blobs, climb_assembly, db, locations, source_appearances
 
 
-def small_pdf(sheets):
-    objects = [b'<< /Type /Catalog /Pages 2 0 R >>', b'',
+def small_pdf(sheets, *, drawings=None, catalog=''):
+    objects = [f'<< /Type /Catalog /Pages 2 0 R {catalog} >>'.encode(), b'',
                b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
     pages = []
-    for words in sheets:
+    for index,words in enumerate(sheets):
         page = len(objects)+1
         pages.append(f'{page} 0 R')
         # DrawOrder deliberately follows the producer's list, independent of visual column order.
-        commands = '\n'.join(f'BT /F1 14 Tf {x} {y} Td ({text}) Tj ET' for x,y,text in words).encode()
+        commands = '\n'.join([*(drawings or {}).get(index,[]),
+                              *(f'BT /F1 14 Tf {x} {y} Td ({text}) Tj ET' for x,y,text in words)]).encode()
         objects.extend([f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {page+1} 0 R >>'.encode(),
                         f'<< /Length {len(commands)} >>\nstream\n'.encode()+commands+b'\nendstream'])
     objects[1] = f'<< /Type /Pages /Count {len(pages)} /Kids [{" ".join(pages)}] >>'.encode()
@@ -81,11 +82,13 @@ class TablePDFTests(unittest.TestCase):
             self.assertEqual(verify_panel(panel,secondary.replace('Boulder 61','Boulder 62')),set())
         self.assertEqual([(r['number'],r['name'],r['grade']) for r in result['problems']],
                          [('D','Ivory Ladder','V6'),('E','Quiet Arete',None)])
-        self.assertEqual([issue['code'] for issue in result['issues']],[
+        holds=[issue for issue in result['issues'] if issue['code'].startswith('lettered_table_')]
+        self.assertEqual([issue['code'] for issue in holds],[
             'lettered_table_grade_unverified','lettered_table_name_unverified','lettered_table_row_alignment_unverified',
             'lettered_table_duplicate_label','lettered_table_duplicate_label'])
-        self.assertEqual({issue['pageId'] for issue in result['issues']},{pages[2]['id']})
-        self.assertTrue(all('region' in issue and issue['textSha256']==pages[2]['blob'] for issue in result['issues']))
+        self.assertEqual({issue['pageId'] for issue in holds},{pages[2]['id']})
+        self.assertTrue(all('region' in issue and issue['textSha256']==pages[2]['blob'] for issue in holds))
+        self.assertEqual(result['letteredTextEvidence']['code'],'lettered_text_scope_contains_unexamined_source_evidence')
         facts=result['observations'][0]['facts']
         exact={(fact['field'],fact['value'],fact['citation']['sourceText']) for fact in facts
                if fact['subject_kind']=='problem' and fact['field'] in ('name','grade','description','source_label')}
@@ -151,8 +154,7 @@ class TablePDFTests(unittest.TestCase):
                 self.assertEqual(len({entry['subjectId'] for entry in report['entries']}),5)
                 self.assertEqual(len({entry['rock']['sourceSubjectId'] for entry in report['entries']}),2)
                 self.assertEqual({entry['rock']['citation']['printedLabel'] for entry in report['entries']},{'12','13'})
-                self.assertTrue(all(entry['subjectId'] and entry['appearances'][0]['trace']=='blocked'
-                                    and entry['appearances'][0]['traceRequirementId'] for entry in report['entries']))
+                self.assertTrue(all(entry['subjectId'] and not entry['appearances'] for entry in report['entries']))
                 self.assertEqual({tuple(entry['missing']) for entry in report['entries']},{('line','location','photograph')})
                 observed.append((report,eligible,revisions))
             self.assertEqual(observed[0],observed[1])

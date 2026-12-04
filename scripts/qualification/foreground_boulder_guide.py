@@ -27,6 +27,7 @@ from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout, MAP_CONTEXT_PHASE
 from rockingest_engine.source_topos import _image_bytes
 from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entity, lines, read_panels, shared_sections, structure
 import lettered_boulder_pdf as lettered
+import lettered_pdf_absence as text_only
 from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
 from foreground_verified_text import approve, assess_name, table_cells, verify
@@ -212,7 +213,9 @@ def read_source(args):
             if not panels:
                 if not panel_hold and not table_panels and len(content)==1 and not lettered.ROCK.fullmatch(content[0]):
                     sector = entity("map:"+str(n), "sector", "", content[0], area["ref"] if area else None, n, content[0])
-                    maps.append(dict(page=n,title=content[0]))
+                    geometry=page.get("geometry") or {}
+                    if "imageRegions" not in geometry or geometry["imageRegions"]:
+                        maps.append(dict(page=n,title=content[0]))
                 continue
             if not panel_hold and table_panels:
                 panel_hold = reported({"code":UNPANELLED_ROUTE,"missingReaderCapability":"mixed_legacy_and_lettered_photo_order"})
@@ -238,6 +241,19 @@ def read_source(args):
     source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
     if table_contexts:
         source["letteredSectors"]=sorted(table_contexts)
+        classic_sectors={e["name"] for g in compiled if g.get("layout")!=lettered.LAYOUT
+                         for e in g["entities"] if e["kind"]=="sector"}
+        source["maps"]=[item for item in maps if item["title"] in classic_sectors]
+        coverage=(text_only.examine(args.pdf,args.sha256,pages,problems,secondary)
+            if not issues and not photos and all(entry.get("sourceTable") for entry in problems)
+            else {"policy":text_only.POLICY,"code":"lettered_text_scope_contains_unexamined_source_evidence"})
+        source["letteredTextEvidence"]=coverage
+        if coverage.get("code"):
+            diagnostic={**coverage,"originalSha256":args.sha256}
+            if number:=coverage.get("page"):
+                page=pages[number-1]
+                diagnostic.update(pageId=str(page["id"]),textSha256=page["blob"])
+            issues.append(diagnostic)
     source["sharedRouteChecks"]={"policy":POLICY,**extend(args.pdf,source)}
     return source
 
@@ -289,9 +305,11 @@ def assemble(source, version, owner, readings, observations, verified_appearance
         item["_foreground"]=True
         item["evidenceRevisionIds"]=sorted(str(r["revision_id"]) for r in reviewed if r["payload"]["sourceSubjectId"] in item["dependencies"])
         item["mediaSha256"]=climb_assembly.wire_digest([m for m in media if m["subjectId"] in item["dependencies"]])
-        # Each numbered entry in this layout is in a photographic panel. Missing
-        # preparation is owed work. It cannot be inferred as an absence of source imagery.
-        if item["subjectId"] in subject_entries:
+        scope=verified_context.get("letteredTextOnly")
+        if scope and item["subjectId"] in scope["subjects"]:
+            item["_letteredTextOnly"]={k:scope[k] for k in ("id","sha256")}
+        elif item["subjectId"] in subject_entries:
+            # The established photographic layout still requires affirmative trace and location work.
             rock,number=subject_entries[item["subjectId"]]
             rock,number=rock.translate(PRIMES),number.translate(PRIMES)
             if needed[rock,number]-checked[rock,number]:
@@ -325,6 +343,8 @@ def assemble(source, version, owner, readings, observations, verified_appearance
                       "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
                       "parentRecordId":own["fields"].get("parentId") if own else None,
                       "errors":item["errors"], "missing":item["missing"],
+                      **({"sourceOmissions":own["fields"]["climb"]["omissions"]}
+                         if item.get("_letteredTextOnly") and own and own["fields"]["climb"]["omissions"] else {}),
                       **({"pendingWork":item["pendingWork"]} if item.get("pendingWork") else {})})
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
@@ -365,24 +385,30 @@ def verified_assemblies(args, owner, checked, observations, media_checks, report
         stats,holds=assemble(args.source_id,args.version_id,owner,checked,observations,media_checks,
                              report["context"],only_climbs=only_climbs,reader_basis=getattr(args,"reader_basis",None))
         with connect() as db:
+            text_scope=report["context"].get("letteredTextOnly",{}).get("sha256")
             asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
-                OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb)))
-                AND receipt IS NULL ORDER BY ordinal""",(args.version_id,)).fetchall()
+                OR (kind IN ('climb_assess','climb_verify_absence')
+                    AND (input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb) OR input->>'sourceScopeSha256'=%s)))
+                AND receipt IS NULL ORDER BY ordinal""",(args.version_id,text_scope)).fetchall()
         asks=[u for u in asks if u["id"] not in attempted]
         if not asks:
             return stats,holds
         for unit in asks:
             attempted.add(unit["id"])
             if unit["kind"]!="climb_approach_route":
-                if unit["input"]["elements"]==["name"]:
+                if text_scope and unit["input"].get("sourceScopeSha256")==text_scope:
+                    answer=text_only.assess(unit,observations["letteredTextEvidence"],args.sha256)
+                    section="sourceOmissionAssessments"
+                elif unit["input"]["elements"]==["name"]:
                     answer=assess_name(unit,observations,cells,args.sha256)
+                    section="nameAssessments"
                 else:
                     answer=assess_variant_line(args.pdf,unit,observations,media_checks,cells,args.sha256)
+                    section="lineAssessments"
                 if answer:
                     with connect() as db:
                         climb_assessment.commit(db,unit,answer,dispatch=False)
-                section="nameAssessments" if unit["input"]["elements"]==["name"] else "lineAssessments"
-                report[section].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
+                report.setdefault(section,[]).append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
                 continue
             try:
                 result=routing.perform(unit)
@@ -552,6 +578,9 @@ def run(args):
                 report["context"]={"maps":[],"locationStatus":"lettered_table_rock_location_unverified"}
                 with connect() as db:
                     db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
+                    evidence=observations["letteredTextEvidence"]
+                    if scope:=text_only.persist(db,version,evidence,checked):
+                        report["context"].update(letteredTextOnly=scope,locationStatus="assessing_source_whereabouts_and_position")
         else:
             report["context"]=prepare_context(args.pdf,version,observations)
         phase = "prepare original and cleaned assets at RockDB"
@@ -572,6 +601,11 @@ def run(args):
             report["delivery"]["pending"] += resumed["pending"]
             report["delivery"]["receipts"] = resumed["receipts"] + report["delivery"]["receipts"]
         register_inventory(version,observations,checked,media_checks,holds,stage=3)
+        if scope:=report["context"].get("letteredTextOnly"):
+            locations={hold["subjectId"] for hold in holds if any(
+                item["element"]=="location" for item in hold.get("sourceOmissions",()))}
+            if set(scope["subjects"])<=locations:
+                report["context"]["locationStatus"]="source_position_absence_verified"
         save(args.output/"assembly-holds.json",holds)
         report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))
         report["assembly"]["missingElements"]=dict(Counter(field for h in holds for field in h["missing"]))

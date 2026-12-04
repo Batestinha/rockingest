@@ -196,7 +196,8 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
                            for r in candidate['records'][1:] if r['fields']['kind'] in (
                                ('BOULDER','CLIFF') if element=='name' else ('BOULDER','CLIFF','SECTOR','AREA','REGION'))]}
     basis = {'policy': original.POLICY, 'element': element, 'climb': identity,
-             'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages'])}
+             'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages']),
+             **({'sourceScopeSha256':question['sourceScopeSha256']} if 'sourceScopeSha256' in question else {})}
     slices = [(index, *original.evidence(pages)) for index, pages in enumerate(original.batches(question['pages']))]
     container = element == 'guidebook_map' and not shared and fields['kind'] in ('SECTOR', 'AREA', 'REGION')
     dependency = question_dependency(db, version, candidate['id'], element, basis, container, [s[0] for s in slices])
@@ -227,6 +228,7 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
             'climb': identity, 'elements': [element], 'evidence': evidence, 'images': images,
             'scopeManifest': basis['originals'], 'sourceCaptureClosed': True,
+            **({'sourceScopeSha256':basis['sourceScopeSha256']} if 'sourceScopeSha256' in basis else {}),
             'assessmentScope': original.SHARED_SCOPES.get(element, original.SHARED_LOCATION_SCOPE) if shared else
                 'Assess this question against this complete original evidence slice. '
                 'Other slices in scopeManifest are assessed separately. Identify any additional original '
@@ -288,6 +290,9 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
             and len(receipt.get('assessments', [])) == 1
             and receipt['assessments'][0].get('element') == element
             and receipt['assessments'][0].get('status') == 'ABSENT'
+            and ('sourceScopeSha256' not in basis or
+                 receipt.get('wholeSourceEvidenceSha256')==basis['sourceScopeSha256'] and
+                 receipt.get('originalSha256')==version['sha256'])
             and not refused)
         if refused and plan:
             candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
