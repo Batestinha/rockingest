@@ -76,7 +76,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
                "entries":digest(entries)}
         cached=stored_reading(version,'verified_gallery_reading',basis)
-        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels',
+        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels','website_composite_strokes',
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
@@ -275,6 +275,37 @@ def register_photo(db, version, archive, plate):
     if not result or (result["sha256"], result["image_blob"], result["number"]) != (item["original"], item["image"], number):
         raise ValueError("Staged gallery page conflicts with the citation")
     return result, unit
+
+
+def composite_fields(photo, view, name):
+    """Stage the source line and the exact panel crop while it awaits clean preparation."""
+    from website_composite_strokes import RECIPE
+
+    panel=view["panel"]
+    proof=panel.get("solidStroke")
+    if not proof or (proof["recipe"],proof["number"],proof["panelId"],proof["originalSha256"]) != (
+            RECIPE,view["number"],panel["panelId"],photo["sha256"]):
+        return None
+    width,height=panel["pixels"]
+    left,top,right,bottom=panel["panelBox"]
+    if (proof["panelBox"]!=panel["panelBox"] or proof["numeralBox"]!=panel["numeral"]["box"]
+            or not all(left < x < right and top < y < bottom for x,y in proof["points"])
+            or len(proof["points"])<2 or proof["points"][0]!=proof["stationStart"]["centre"]
+            or proof["points"][-1]!=proof["stationFinish"]["centre"]):
+        return None
+
+    def normalized_points(points):
+        return [{"x":x/width,"y":y/height} for x,y in points]
+
+    x,y,X,Y=panel["numeral"]["box"]
+    cite=semantics.citation(photo,view["number"],{"x":x/width,"y":y/height,"width":(X-x)/width,"height":(Y-y)/height})
+    cite["locator"].update(gallerySlot=view["slot"],sourceBlock=view["source"],printedLabel=view["number"],
+                           sourceOriginalSha256=photo["sha256"],sourcePanel=panel)
+    values={"imageSha256":photo["image_blob"],"meaning":name,"label":view["number"]}
+    return cite, {
+        "rock_photo":{**values,"geometry":{"type":"box","points":normalized_points(((left,top),(right,bottom)))}},
+        "topo_line":{**values,"geometry":{"type":"polyline","points":normalized_points(proof["points"])}},
+    }
 
 
 def ink_coverage(rgb, points, colour, pigment=None):

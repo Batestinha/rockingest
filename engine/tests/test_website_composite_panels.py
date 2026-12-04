@@ -1,3 +1,4 @@
+from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
@@ -13,12 +14,15 @@ from zipfile import ZipFile
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
+from foreground_website_rows import stage_composite_views
 from read_sector_website import captured
 from read_website_photos import body, inspect_original
 from rockingest_engine import source_appearances
 from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import caption_rows, cited, normalized, read_sector
+from solid_web_lines import dense_path
 from website_composite_panels import layout, legend_text, read_sheet
 from website_entry_inventory import inventory_composite_panels, inventory_rows, record_preparations, record_traces
 
@@ -388,7 +392,8 @@ class FrozenOriginalTests(unittest.TestCase):
         with (ZipFile(fixtures/"../../composite-audit/ravina-section.zip") as archive,
               patch("read_sector_website.blobs.put",side_effect=put),
               patch("read_sector_website.blobs.read",side_effect=store.__getitem__)):
-            docs = [captured(archive,row) for row in json.loads(archive.read("manifest.json"))["documents"]]
+            manifest = json.loads(archive.read("manifest.json"))
+            docs = [captured(archive,row) for row in manifest["documents"]]
             doc = next(page for page in docs if page["language"]=="pt")
             primary = doc["url"]
             catalogue = read_sector(docs,[])
@@ -422,7 +427,8 @@ class FrozenOriginalTests(unittest.TestCase):
                         self.assertEqual(len(witnesses),1,(slot,number,witnesses))
                         left,top,right,bottom = witnesses[0]["box"]
                         self.assertTrue(left-2 <= x <= right+2 and top-2 <= y <= bottom+2,(slot,number))
-                sheets[slot] = {"gallery":gallery,"block":block,"reading":entered}
+                item, = [item for item in manifest["originals"] if item["original"]==ref["sha256"]]
+                sheets[slot] = {"gallery":gallery,"block":block,"reading":entered,"original":item,"pageNumber":slot+100}
         holds = inventory_composite_panels(inventory, entries, sheets, docs, primary)
         line = next(r for r in inventory if r["number"] == "1")
         self.assertEqual([v["slot"] for v in line["appearances"]], [1, 2, 3, 3])
@@ -443,11 +449,57 @@ class FrozenOriginalTests(unittest.TestCase):
                     self.assertEqual(len(view["panel"]["sourceNameCitations"]),2)
             recovered.append({**row,"appearances":[view]})
         subjects = {(r["place"],r["number"],r["name"]):r["number"] for r in recovered}
-        with patch.object(source_appearances,"trace",side_effect=[r["number"] for r in recovered]) as trace:
-            record_traces(None,"edition",recovered,{}, {},subjects)
+        native = json.loads((REPO/"scripts/qualification/gold/cabo-ravina-historical-colour-key-v1.json").read_bytes())["sultaoPanel"]
+        counts,bindings,pages = Counter(),{},{}
+        source = sheets[2]["original"]
+        photo = {"id":"photo","version_id":"edition","number":102,"sha256":source["original"],
+                 "image_blob":source["image"],"url":source["url"]}
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = photo
+        with (ZipFile(fixtures/"../../composite-audit/ravina-section.zip") as archive,
+              patch("website_photo_sources.blobs.put",side_effect=put),
+              patch("foreground_website_rows.persist") as persist):
+            for row in recovered:
+                entity = {"key":row["number"],"name":row["name"],"kind":"route"}
+                stage_composite_views(db,{"id":"edition"},entity,row["number"],row["appearances"],sheets,
+                                      lambda plate: archive,pages,bindings,counts)
+        self.assertEqual(len(pages),1)
+        self.assertEqual(counts,{"topo_line":2,"rock_photo":2})
+        self.assertEqual(persist.call_count,4)
+        self.assertEqual({call.args[3]["citation"]["sourceText"] for call in persist.call_args_list},{"14","15"})
+        self.assertEqual({call.args[3]["value"]["imageSha256"] for call in persist.call_args_list},{source["image"]})
+        for row in recovered:
+            label=row["number"]
+            proof=row["appearances"][0]["panel"].get("solidStroke")
+            if label=="13":
+                self.assertIsNone(proof)
+                continue
+            expected=native["rows"][label]["measuredSolidSpanFromCommonStation"]
+            a,b=dense_path(np.asarray(proof["points"])),dense_path(np.asarray(expected))
+            tolerance=native["geometryToleranceNativePixels"]
+            self.assertLessEqual(cKDTree(a).query(b)[0].max(),tolerance)
+            self.assertLessEqual(cKDTree(b).query(a)[0].max(),tolerance)
+            self.assertLessEqual(np.linalg.norm(a[0]-expected[0]),tolerance)
+            self.assertLessEqual(np.linalg.norm(a[-1]-expected[-1]),tolerance)
+            self.assertGreater(cKDTree(a).query(native["otherInk"]["separateLeftRedAnchorNative"])[0],75)
+            self.assertGreater(cKDTree(a).query([625,339])[0],60)
+        cyan,yellow=(row["appearances"][0]["panel"]["solidStroke"] for row in recovered if row["number"]!="13")
+        self.assertEqual(cyan["stationStart"],yellow["stationStart"])
+        self.assertNotEqual(cyan["stationFinish"],yellow["stationFinish"])
+        self.assertEqual(yellow["sharedLower"]["peerNumber"],cyan["number"])
+        requirement_ids = [{"id":row["number"],"state":"new"} for row in recovered]
+        with (patch.object(source_appearances.requirements,"require",side_effect=requirement_ids) as trace,
+              patch.object(source_appearances.requirements,"finish") as finish):
+            record_traces(None,"edition",recovered,{},bindings,subjects)
         self.assertEqual(trace.call_count,3)
-        self.assertTrue(all(call.args[4] is None for call in trace.call_args_list))
-        self.assertTrue(all(row["appearances"][0]["trace"]=="blocked" for row in recovered))
+        red,cyan,yellow=(row["appearances"][0] for row in recovered)
+        self.assertEqual([view["trace"] for view in (red,cyan,yellow)],["blocked","verified","verified"])
+        self.assertEqual(red["issues"][0]["reason"],"complete_historical_itinerary_unverified")
+        self.assertEqual(sum(call.args[4]["geometrySha256"] is not None for call in trace.call_args_list),2)
+        self.assertEqual([call.args[2] for call in finish.call_args_list],["blocked","verified","verified"])
+        for view in (cyan,yellow):
+            self.assertEqual(view["photoHold"]["reason"],"historical_panel_clean_background_unverified")
+            self.assertNotIn("cleanPhoto",view)
         modern = (fixtures/"ravina-gallery-1.jpg").read_bytes()
         gallery = {"title":references["section"],"caption":""}
         self.assertEqual(inspect_original(modern, sha256(modern).hexdigest(), gallery)["reading"],

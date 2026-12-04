@@ -25,7 +25,7 @@ from foreground_delivery import deliver, reconcile_deliveries
 from foreground_verified_text import approve, persist, register_entities
 from read_sector_website import captured
 from read_website_photos import body
-from website_photo_sources import checked_plates, matched_views, register_photo, visual_fields
+from website_photo_sources import checked_plates, composite_fields, matched_views, register_photo, visual_fields
 from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
@@ -120,6 +120,22 @@ def fields_for(db, version, unit, entity, subject, cite, values, counts, *, plac
                 "fact_sha256": digest([entity["key"], field, value, cite])}
         persist(db, version, unit, fact, subject, recipe=RECIPE, slot=field+":"+placement if placement else None)
         counts[field] += 1
+
+
+def stage_composite_views(db,version,entity,subject,views,plates,photo_archive,pages,geometry,counts):
+    for view in views:
+        if not (panel:=view.get("panel")) or not panel.get("solidStroke"):
+            continue
+        slot = view["slot"]
+        if slot not in pages:
+            plate=plates[slot]
+            pages[slot]=register_photo(db,version,photo_archive(plate),plate)
+        photo,image_unit=pages[slot]
+        if evidence:=composite_fields(photo,view,entity["name"]):
+            cite,values=evidence
+            placement=digest([photo["sha256"],slot,panel["panelId"]])
+            fields_for(db,version,image_unit,entity,subject,cite,values,counts,placement=placement)
+            geometry[(subject,slot,view["number"],panel["panelId"])]=values["topo_line"]["geometry"]
 
 
 def parent_relation(parent):
@@ -620,6 +636,7 @@ def run(args):
                     plates[r["slot"]]["renumbered"] = True
         languages = {doc["language"] for _, doc in docs}
         evidence_by_slot = {}
+        composite_pages = {}
         inventory_by_key = {(row["place"],row["number"],row["name"]):row for row in inventory
                             if not row.get("sourceRowKey")}
         for entry in checked:
@@ -631,6 +648,8 @@ def run(args):
                                    counts, parent, sector_id)
             subjects.append(subject)
             key = (entry["place"],entry["label"],entry["name"])
+            stage_composite_views(db,version,e,subject,inventory_by_key[key]["appearances"],composite_plates,
+                                  photo_archive,composite_pages,geometry,counts)
             for photo in documentary_by_row.get(key,()):
                 slot = photo["slot"]
                 plate = gallery_plates.get(slot)
@@ -831,7 +850,7 @@ def run(args):
                               "maps":[{"page":m["pageNumber"],"crop":None,"markers":[]} for m in printed_maps]}},
                               only={sector["key"]})
     asset_receipts, preparations = [], {}
-    if plates:
+    if plates or composite_pages:
         with connect() as db:
             assets = climb_assets.attachments(db, args.version_id, plan=True)
         preparations = prepare_photos(args.version_id, assets, complete_plates)

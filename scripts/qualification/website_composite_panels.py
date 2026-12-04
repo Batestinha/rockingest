@@ -14,7 +14,7 @@ from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import normalized
 
 
-RECIPE = "bordered-composite-photo-panels-v2"
+RECIPE = "bordered-composite-photo-panels-v3"
 MAX_FRAME = 1100
 MAX_NATIVE_PIXELS = 24_000_000
 OCR_SECONDS = 40
@@ -489,7 +489,14 @@ def read_sheet(raw, original_sha, gallery_title):
                 scale_boxes(entry)
 
     scale_boxes(frame)
+    native_pixels,analysis_pixels = [width,height],[working_width,working_height]
     for panel in frame.get("panels", ()):
         panel["id"] = digest([original_sha, panel["box"]])
-    return {**frame, "recipe": RECIPE, "originalSha256": original_sha, "pixels": [width, height],
-            "analysisPixels": [working_width, working_height]}
+        if panel.get("colourKeyRows"):
+            from website_composite_strokes import native_frame_holds, trace_panel
+
+            if native_pixels==analysis_pixels:
+                panel["solidStrokes"],panel["solidStrokeHolds"] = trace_panel(rgb,panel,original_sha)
+            else:
+                panel["solidStrokeHolds"] = native_frame_holds(panel,native_pixels,analysis_pixels,MAX_FRAME)
+    return {**frame,"recipe":RECIPE,"originalSha256":original_sha,"pixels":native_pixels,"analysisPixels":analysis_pixels}
