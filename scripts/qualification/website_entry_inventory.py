@@ -632,6 +632,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["commonExitProof"]=line["commonExitProof"]
                     if line["label"]==number and line.get("repeatedBoulderProof"):
                         view["repeatedBoulderProof"]=line["repeatedBoulderProof"]
+                    if line["label"]==number and line.get("projectExitProof"):
+                        view["projectExitProof"]=line["projectExitProof"]
                     if line["label"]==number and line.get("namedExitProof"):
                         view["namedExitProof"]=line["namedExitProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
@@ -696,6 +698,13 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             if partial and not geometry:
                 basis["decimalBoulderObservation"]=partial
                 view["extent"]="partial"
+            project_intervals=[p for issue in issues if (p:=issue.get("projectInterval"))
+                               and (p["originalSha256"],p["number"])==(basis["originalSha256"],number)
+                               and view["source"] in p["captionCitations"]]
+            if not geometry and len(project_intervals)==1:
+                view["projectInterval"]=basis["projectInterval"]=project_intervals[0]
+                if project_intervals[0].get("intervals"):
+                    view["extent"]="partial"
             sections = [obs for issue in issues if (obs:=issue.get("linkedPitchSectionObservation"))
                         and (obs["originalSha256"],obs["number"])==(basis["originalSha256"],number)
                         and view["source"] in obs["captionCitations"]]
@@ -719,6 +728,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 basis["commonExitProof"]=common
             if repeated:=view.get("repeatedBoulderProof"):
                 basis["repeatedBoulderProof"]=repeated
+            if project:=view.get("projectExitProof"):
+                basis["projectExitProof"]=project
             if named:=view.get("namedExitProof"):
                 basis["namedExitProof"]=named
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)

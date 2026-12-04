@@ -409,6 +409,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
         intervals = line.get("gradeIntervalProof")
         common = line.get("commonExitProof")
         repeated_boulder = line.get("repeatedBoulderProof")
+        project = line.get("projectExitProof")
         named = line.get("namedExitProof")
         if named:
             from rockingest_engine.web_sector_reading import normalized
@@ -456,6 +457,10 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      peers[0]["peerNumber"]==ref["label"] and peers[0]["originalSha256"]==photo["sha256"] and
                      peers[0]["sharedPoints"]==shared and grade_key(ref["grade"]).casefold()==
                      grade_key(common["photographedGrade"]["grade"]).casefold())
+        if project:
+            from website_project_exits import staged
+            bound=(bound and project["originalSha256"]==photo["sha256"] and
+                   staged(project,line,reading,ref,marks))
         if intervals:
             from website_grade_intervals import RECIPE, catalogue_grades, grade_alignment, stitch
             parts = intervals["intervals"]
@@ -556,6 +561,8 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["commonExitProof"] = common
                 if repeated_boulder:
                     cite["locator"]["repeatedBoulderProof"] = repeated_boulder
+                if project:
+                    cite["locator"]["projectExitProof"] = project
                 if named:
                     cite["locator"]["namedExitProof"] = named
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}

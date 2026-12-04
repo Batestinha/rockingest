@@ -47,6 +47,7 @@ from website_graded_joins import recover_graded_joins
 from website_boulder_exits import recover_common_exits
 from website_decimal_boulders import recover_decimal_branches
 from website_repeated_boulders import recover_repeated_boulders
+from website_project_exits import recover_project_exits
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_aid_stations import register_aid_paths
 from website_station_spans import register_station_spans
@@ -663,6 +664,7 @@ def run(args):
         recovered_slots.update(register_aid_paths(checked,plates))
         recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
         recovered_slots.update(recover_repeated_boulders(checked,plates,original_rgb))
+        recovered_slots.update(recover_project_exits(checked,plates,original_rgb))
         from website_linked_pitch_traces import recover_linked_pitch_sections
         recovered_slots.update(recover_linked_pitch_sections(checked,plates,original_rgb))
         if args.photo_audit_dir:
@@ -880,6 +882,7 @@ def run(args):
                 span_grade = cite["locator"].get("stationSpanProof",{}).get("photographedGrade")
                 common_grade = cite["locator"].get("commonExitProof",{}).get("photographedGrade")
                 boulder_grade = cite["locator"].get("repeatedBoulderProof",{}).get("photographedGrade")
+                boulder_grade = boulder_grade or cite["locator"].get("projectExitProof",{}).get("photographedGrade")
                 grade = boulder_grade or common_grade or span_grade or grades.get(ref["label"])
                 if grade:
                     left, top, right, bottom = grade["box"]

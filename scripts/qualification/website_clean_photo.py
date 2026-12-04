@@ -310,6 +310,11 @@ def clean(original, group, plate, grades):
             if (proof["number"]!=label or proof["originalSha256"]!=reading["originalSha256"] or
                     len(actual)!=len(measured["points"]) or not np.allclose(actual,measured["points"],rtol=0,atol=.00001)):
                 raise ValueError("Drawing differs from the checked repeated boulder path")
+        if proof := measured.get("projectExitProof"):
+            actual=[[p["x"],p["y"]] for p in drawing["points"]]
+            if (proof["number"]!=label or proof["originalSha256"]!=reading["originalSha256"] or
+                    len(actual)!=len(measured["points"]) or not np.allclose(actual,measured["points"],rtol=0,atol=.00001)):
+                raise ValueError("Drawing differs from the checked project exit")
         if label not in reading.get("singlePitchCheck",{}).get("labels",[]):
             continue
         proof=measured.get("stationProof",{})
