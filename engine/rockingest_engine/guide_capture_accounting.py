@@ -10,7 +10,7 @@ from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
 from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
-ACCOUNTING_VERSION = 'guide-capture-source-scopes-v3'
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v4'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 FIELDS = {
@@ -96,6 +96,9 @@ def review_row(item,index):
     witness = {'status':'bound','sourceSubjectId':subject,'publisherRecord':publisher,
                'ordinaryLocator':{key:locator[key] for key in
                    ('sourceUrl','sourceSha256','block','domPath','stateSha256','stateRow')}}
+    pending = {check.get('element') for check in row.get('pendingWork',[]) if isinstance(check,dict)}
+    if parked:=[field for field,elements in sorted(HOLD_FIELDS.items()) if pending & elements]:
+        witness['parkedFields'] = parked
     if exact:
         selected = min(exact,key=lambda f:f['id'])
         witness.update(factRevisionId=selected['id'],datasetSha256=selected['publisher']['datasetSha256'])

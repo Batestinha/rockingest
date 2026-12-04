@@ -191,6 +191,13 @@ class ReviewState(unittest.TestCase):
         resolved = self.reconcile(130)['style']
         self.assertEqual((resolved['key'],resolved['state'],resolved['first_seen']),(style['key'],'resolved',100))
 
+        row['reviewRow'] = {**witness,'parkedFields':['style']}
+        self.capture([row,english],snapshot='4'*64)
+        self.output([receipt],snapshot='5'*64,now=140)
+        self.assertEqual(self.reconcile(140)['style']['state'],'resolved')
+        summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
+        self.assertIn({'field':'style','reason':'reported_current_field_hold','count':1},summary['unverified'])
+
     def test_same_printed_row_cannot_substitute_for_ambiguous_or_different_native_identity(self):
         row = published_row('2')
         row.update(located_publisher_row(row))
@@ -255,8 +262,12 @@ class ReviewState(unittest.TestCase):
                        'checks':[{'itemKey':row['key'],'role':'catalogue','value':'Far Ridge'},
                                  {'itemKey':'3'*64,'role':'caption','phrases':['climbing Far Ridge']}]}}
         self.capture([row,matching])
-        self.output([published_output(row,documentaryOriginals=[])])
-        hold = self.reconcile()['documentaryPlacement']
+        unbound = published_output(row,documentaryOriginals=[])
+        unbound['source'] = {**row['locator'],'block':'unrelated'}
+        self.output([unbound])
+        self.assertNotIn('documentaryPlacement',self.reconcile())
+        self.output([published_output(row,documentaryOriginals=[])],snapshot='3'*64,now=110)
+        hold = self.reconcile(110)['documentaryPlacement']
         seen = json.loads(hold['observation'])
         self.assertEqual(seen['appearance']['originalSha256'],original)
         self.assertEqual({cite['kind'] for cite in seen['evidence']},{'capture-block','source-preview'})

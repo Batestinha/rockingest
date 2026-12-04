@@ -216,6 +216,9 @@ class Accounting(unittest.TestCase):
         no_field = accounting.account(row,scoped([row],{'entries':[ordinary]}),False)['reviewRow']
         self.assertEqual(no_field['sourceSubjectId'],'known-subject')
         self.assertNotIn('factRevisionId',no_field)
+        parked = {**ordinary,'pendingWork':[{'element':'style'}]}
+        scoped_hold = accounting.account(row,scoped([row],{'entries':[parked]}),False)['reviewRow']
+        self.assertEqual(scoped_hold['parkedFields'],['style'])
         other = {**fact_proof,'id':'other-id','subject':'different-subject'}
         duplicate = accounting.account(row,scoped([row],{'entries':[ordinary]},[fact_proof,other]),False)
         self.assertEqual(duplicate['reviewRow']['status'],'ambiguous_native_subject')
