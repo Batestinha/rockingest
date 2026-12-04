@@ -341,6 +341,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["gradeIntervalProof"]=line["gradeIntervalProof"]
                     if line["label"]==number and line.get("commonExitProof"):
                         view["commonExitProof"]=line["commonExitProof"]
+                    if line["label"]==number and line.get("repeatedBoulderProof"):
+                        view["repeatedBoulderProof"]=line["repeatedBoulderProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
                     (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
@@ -381,6 +383,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 basis["gradeIntervalProof"]=intervals
             if common:=view.get("commonExitProof"):
                 basis["commonExitProof"]=common
+            if repeated:=view.get("repeatedBoulderProof"):
+                basis["repeatedBoulderProof"]=repeated
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
             view.update(originalSha256=basis["originalSha256"],trace="verified" if geometry else "blocked",
                         visibility="visible" if geometry or visible else "unresolved",

@@ -327,6 +327,22 @@ def visual_fields(photo, plate, ref, marks, rgb):
         span = line.get("stationSpanProof")
         intervals = line.get("gradeIntervalProof")
         common = line.get("commonExitProof")
+        repeated_boulder = line.get("repeatedBoulderProof")
+        if repeated_boulder:
+            from website_repeated_boulders import RECIPE
+            from website_printed_grades import grade_key
+            ordered = sorted(marks,key=lambda mark:-mark["y"])
+            witness = repeated_boulder["otherOriginal"]
+            bound = (bound and line["recipe"]==repeated_boulder["recipe"]==RECIPE and repeated_boulder["number"]==ref["label"] and
+                     repeated_boulder["originalSha256"]==photo["sha256"] and ref["citation"] in repeated_boulder["captionCitations"] and
+                     len(ordered)==2 and ordered==repeated_boulder["numerals"] and
+                     witness["slot"]!=ref["slot"] and witness["sha256"]!=photo["sha256"] and
+                     not (witness["crossings"] and repeated_boulder["crossings"]) and
+                     line["points"]==repeated_boulder["points"] and line["points"][0]==repeated_boulder["foot"] and
+                     line["points"][-1]==repeated_boulder["finish"] and
+                     all(verified_number(m) and m["colour"]==line["colour"] and
+                         passes_number(line,m,np.array([width,height])) for m in ordered) and
+                     grade_key(ref["grade"]).casefold()==grade_key(repeated_boulder["photographedGrade"]["grade"]).casefold())
         if common:
             from website_boulder_exits import RECIPE
             from website_printed_grades import grade_key
@@ -419,5 +435,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["gradeIntervalProof"] = intervals
                 if common:
                     cite["locator"]["commonExitProof"] = common
+                if repeated_boulder:
+                    cite["locator"]["repeatedBoulderProof"] = repeated_boulder
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields

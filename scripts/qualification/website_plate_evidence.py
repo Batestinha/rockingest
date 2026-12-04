@@ -186,6 +186,31 @@ def separated_grades(rgb, word, radius, legend):
     return result
 
 
+def project_annotation(rgb, word, radius, legend):
+    """Re-read a partial project token without supplying missing letters from the caption."""
+    from rockingest_engine.project_grades import is_project_marker
+
+    caption = {grade_key(row["grade"]).casefold() for row in legend if is_project_marker(row["grade"])}
+    partial = grade_key(word["text"]).casefold()
+    possible = {text for text in caption if any(partial==text[:i]+text[i+1:] for i in range(len(text)))}
+    if not possible:
+        return None
+    h,w = rgb.shape[:2]
+    x,y,X,Y = np.rint(np.asarray(word["box"])*[w,h,w,h]).astype(int)
+    if not (radius<X-x<=5*radius and .5*radius<Y-y<=2.4*radius):
+        return None
+    pad = max(2,round(.13*radius))
+    a,b,c,d = max(0,x-pad),max(0,y-pad),min(w,X+pad),min(h,Y+pad)
+    results = [type_read(rgb[b:d,a:c],threshold,radius) for threshold in (218,236)]
+    if not all(results):
+        return None
+    (first,first_box),(second,second_box) = results
+    if (first!=second or grade_key(first).casefold() not in possible or
+            any(np.max(np.abs(box+[a,b,a,b]-[x,y,X,Y]))>.15*radius for box in (first_box,second_box))):
+        return None
+    return {**word,"text":first,"recognized":True,"sourceOcr":word["text"],"opticalReadings":[first,second]}
+
+
 def refine_printing(rgb, reading, legend):
     from website_printed_grades import paired_annotations
     words=reading.get("printing")
@@ -194,7 +219,8 @@ def refine_printing(rgb, reading, legend):
         return
     radius=float(np.median([m["radiusPixels"] for m in marks]))
     words=[part for w in words for part in ([w] if w["recognized"] else
-           separated_grades(rgb,w,radius,legend) or [caption_region(rgb,w,radius,legend) or w])]
+           separated_grades(rgb,w,radius,legend) or
+           [project_annotation(rgb,w,radius,legend) or caption_region(rgb,w,radius,legend) or w])]
     wanted=sum(r["grade"]=="?" for r in legend)
     if wanted and not any(w["text"]=="?" for w in words):
         words += unknown_annotations(rgb,marks,wanted)
@@ -289,7 +315,8 @@ def refine_plates(plates, original_rgb, *, version=None):
         from rockingest_engine.source_imports import module_revision
         from website_photo_sources import stored_reading, retain_reading
         revision=module_revision(("website_plate_evidence","website_station_contact","website_ascending_stations","website_single_pitch","website_station_forks","website_pitch_topo",
-                                  "website_printed_grades","numbered_web_photo","climbing_ingest_worker.numbered_topo"))
+                                  "website_printed_grades","numbered_web_photo","climbing_ingest_worker.numbered_topo",
+                                  "rockingest_engine.project_grades"))
     for slot,plate in plates.items():
         reading=plate["reading"]
         roster=rosters[slot]
