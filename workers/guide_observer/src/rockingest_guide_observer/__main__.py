@@ -141,6 +141,10 @@ CREATE TABLE IF NOT EXISTS observed_evidence(
     item_kind TEXT NOT NULL, snapshot TEXT NOT NULL, locator TEXT NOT NULL, capability TEXT NOT NULL,
     PRIMARY KEY(source,edition,section,item_key,id));
 CREATE INDEX IF NOT EXISTS evidence_scope ON observed_evidence(source,edition,section,snapshot,item_kind);
+CREATE TABLE IF NOT EXISTS observed_items(
+    source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, item_key TEXT NOT NULL,
+    snapshot TEXT NOT NULL, inventory TEXT NOT NULL, kind TEXT NOT NULL, document TEXT NOT NULL,
+    PRIMARY KEY(source,edition,section,item_key));
 """
 
 
@@ -184,6 +188,13 @@ def section_updates(db,row,page,now):
                    'place':item.get('place'),'number':item.get('number'),'name':item.get('name'),
                    'editionSha256':page['originalSha256'],'readerBasis':page['readerBasis'],
                    'inventoryId':row['inventory'],'ownerReceipt':item.get('ownerReceipt')}
+        open_issues = bool(item['holds']) or any(view['holds'] for view in item.get('appearances',[]))
+        db.execute("""INSERT INTO observed_items VALUES(?,?,?,?,?,?,?,?)
+            ON CONFLICT(source,edition,section,item_key) DO UPDATE SET snapshot=excluded.snapshot,
+            inventory=excluded.inventory,document=excluded.document
+            WHERE (observed_items.snapshot,observed_items.document) IS NOT (excluded.snapshot,excluded.document)""",
+            (*scope(row),key,basis,row['inventory'],item['kind'],packed({**context,'openIssues':open_issues,
+            'allViewsChecked':bool(item.get('allViewsChecked')),'source':item.get('source')})))
         evidence = []
         for spec in item['evidence']:
             evidence_id = spec['id']

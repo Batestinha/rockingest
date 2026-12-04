@@ -42,6 +42,38 @@ provided task directory. Authentication directories remain unavailable to tools.
 report the technical failure; an empty JSON object is not a source interpretation or a valid task result.
 '''
 
+TOOL_FREE_CODEX_FEATURES = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent','shell_snapshot',
+                            'code_mode_host','sleep_tool','skill_mcp_dependency_install')
+
+
+def tool_free_codex_args(args):
+    flags = [part for feature in TOOL_FREE_CODEX_FEATURES for part in ('-c',f'features.{feature}=false')]
+    # This fixed prompt reads supplied evidence only. Discovering project
+    # instructions can launch a sandbox helper before the first model turn.
+    return [*args[:-1],*flags,'-c','project_doc_max_bytes=0',args[-1]]
+
+
+def codex_startup_failure(stdout,stderr):
+    """Classify the local CLI's startup diagnostics without returning client output."""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event,dict) and event.get('type') in ('thread.started','turn.started','turn.completed'):
+            return None
+    for line in stderr.splitlines():
+        line = line.strip()
+        if line.startswith(('Error loading config.toml:', 'Error loading configuration:')):
+            return 'agent_native_cli_configuration_invalid'
+        if line.startswith(('Failed to read output schema file ','Failed to parse output schema file ',
+                            'Failed to parse output schema JSON:','Invalid output schema:')):
+            return 'agent_output_schema_invalid'
+        if (line.startswith(('sandbox setup failed:','bwrap:')) or
+                'failed to load AGENTS.md instructions for environment' in line and 'fs sandbox helper failed' in line):
+            return 'agent_native_cli_sandbox_unavailable'
+    return None
+
 
 def candidate_diagnostics(task, input_directory, scratch):
     """Render a reviewer's exact input before spending a native tool turn."""
@@ -124,10 +156,13 @@ def openai_subscription(
     prompt: str, *, timeout_seconds: int, cwd: Path | None, run_id: str,
     model_override: str, reasoning_effort: str | None = None,
     output_schema: Path | None = None, images: tuple[Path, ...] = (),
-    credential_file: str, artifact_output: bool = False,
+    credential_file: str, artifact_output: bool = False, tool_free: bool = False,
 ) -> str:
     cwd = cwd or Path.cwd()
-    prompt=SHELL_EXECUTION_POLICY+'\n'+prompt
+    if tool_free and artifact_output:
+        raise ValueError('tool_free_subscription_requires_native_json')
+    if not tool_free:
+        prompt=SHELL_EXECUTION_POLICY+'\n'+prompt
     command = ["codex"]
     model = model_override
     child = codex_child_process_config()
@@ -136,7 +171,7 @@ def openai_subscription(
         isolated_root.chmod(0o711)
         artifact_path=None;artifact_body=None;artifact_hash=None
         input_path=cwd/'task-input.json';task=None;diagnostics=None;native_images=images
-        if output_schema is not None and input_path.is_file():
+        if not tool_free and output_schema is not None and input_path.is_file():
             # Render before ownership transfer: the controller has no write
             # override into child-owned scratch. Everything is disposable.
             task=json.loads(input_path.read_text())
@@ -145,7 +180,7 @@ def openai_subscription(
         if artifact_output and output_schema is not None:
             from . import native_artifact
             artifact_path=native_artifact.prepare_workspace(scratch,child)
-        else:
+        elif not tool_free:
             prepare_codex_workspace(scratch, child, writable=True)
             if output_schema is not None:
                 prompt+='\n'+DIRECT_ANSWER_POLICY
@@ -233,11 +268,13 @@ diagnostics, never source markings or approval. The original source still determ
             output_schema=native_schema,
             images=native_images,
             canonical_auth_path=Path(credential_file),
-            scratch=scratch,
+            scratch=None if tool_free else scratch,
         )
+        if tool_free:
+            args = tool_free_codex_args(args)
         if images and artifact_path is not None:
             prompt = IMAGE_INSPECTION_POLICY + f"Image scratch directory: {scratch}\n\n" + prompt
-        elif images:
+        elif images and not tool_free:
             prompt = f"Source images are read-only. Image scratch directory, if a crop is needed: {scratch}\n\n" + prompt
         process: subprocess.Popen[str] | None = None
         try:
@@ -285,7 +322,9 @@ diagnostics, never source markings or approval. The original source still determ
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
-            from climbing_ingest_worker.agent_runtime import subscription_failure
+            from climbing_ingest_worker.agent_runtime import AgentError, subscription_failure
+            if tool_free and (code := codex_startup_failure(stdout,stderr)):
+                raise AgentError(code,retryable=False)
             raise subscription_failure(stdout,stderr)
         text = (
             read_child_handoff_file(output_path, child).decode("utf-8", errors="replace")

@@ -408,6 +408,17 @@ def section_issues(issues,scope,kind):
                 item['holds'][0]['diagnostics'] = [diagnostics[key] for key in sorted(diagnostics)]
             if row:
                 item['printedLegendNumber'] = row
+                witnesses = []
+                for other,_ in cluster:
+                    observed = other['printedLegendRow']
+                    witness = {'number':row,'box':legend_box(other),
+                               'name':str(observed.get('name') or '')[:240],
+                               'text':str(observed.get('text') or '')[:500]}
+                    if witness not in witnesses:
+                        witnesses.append(witness)
+                item['holds'][0]['locator']['printedLegendRows'] = witnesses[:16]
+                if len(witnesses)>16:
+                    item['holds'][0]['locator']['additionalPrintedLegendRows'] = len(witnesses)-16
             yield item,evidence
 
 
@@ -470,6 +481,35 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
             'total':len(index),'nextOffset':stop if stop<len(index) else None}
 
 
+@router.get(ITEMS + '/coverage')
+def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: UUID,
+                      offset: int = Query(0,ge=0,le=2200), limit: int = Query(12,ge=1,le=32),
+                      snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
+    from .guide_capture_coverage import RECIPE, coverage
+
+    with reading() as db:
+        row = current(db,request,source,edition)
+        bound = bound_inventory(db,edition,inventory)
+        found = coverage(db,row,bound['section'])
+    basis = digest([str(inventory),RECIPE,found])
+    if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
+        raise HTTPException(409,'guide_observer_snapshot_changed')
+    selected,size = [],0
+    for entry,specs in found[offset:offset+limit]:
+        item = {**entry,'evidence':[{'id':digest([entry['key'],spec]),**spec} for spec in specs]}
+        signed = signed_item(request,row,inventory,basis,item)
+        size += len(canonical(signed))+1
+        if size>MAX_PAGE_BYTES:
+            if not selected:
+                raise HTTPException(422,'guide_observer_item_detail_limit')
+            break
+        selected.append(signed)
+    stop = offset+len(selected)
+    return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
+            'captureClosed':row['capture_closed'],'coverageRecipe':RECIPE,'snapshot':basis,'items':selected,
+            'total':len(found),'nextOffset':stop if stop<len(found) else None}
+
+
 @router.get(ITEMS + '/evidence/{evidence_id}')
 def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evidence_id: str,
              item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
@@ -483,4 +523,5 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
         data,mime,source_digest = evidence_bytes(db,row,value['evidence'])
     return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                     'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
+                    'X-Evidence-Edition-Sha256':row['sha256'],
                     'X-Evidence-Representation':value['evidence']['kind']})

@@ -41,3 +41,41 @@ All requests use `X-Guide-Observer-Token` under `/guide-observer/v1`.
 Evidence includes captured PDF text and page frames, archived website DOM excerpts, exact small images, verified crops and full-frame JPEG previews bounded to a 1280-pixel edge. A preview is an attributed derivative identified separately from the original. Historical inventory may lack a scoped locator or bytes. The API reports that condition rather than substituting another page or photo. The feed observes what the deterministic importer accounted for. It does not certify unmeasured source coverage or unpublished fields.
 
 The local status `not_reported` means a complete newer inventory stopped reporting the hold. It is not a decision that the original concern was resolved. Partial scans, transient errors, edition rollover and unobserved scopes preserve prior holds and their ages. Evidence credentials are stored separately from observation and history JSON.
+
+## Independent source coverage and proposal review
+
+`GET /editions/{sourceId}/{editionId}/sections/{inventoryId}/coverage` follows the same scope, pagination and signed-evidence contract. It enumerates the archived table cells in column and captured pagination order, exact gallery titles and captions, scoped prose, and native PDF pages. It reports gallery entries whose original is missing or ambiguous. A ready sector can be inspected while source-wide capture remains open.
+
+Run the proposal broker separately from the importer and observer. Use the existing native-client image in an isolated runtime and include the observer package on its Python import path. The image's normal native-client credential isolation still applies. Mount only the broker configuration and state, its authorized importer read token, the commissioned settings projection, and the admitted provider credential directory. The observer and proposal runner never receive this directory or any account management credentials.
+
+Set `GUIDE_PROPOSAL_BROKER_CONFIG_FILE` for the broker. Its private JSON file has the keys below.
+
+```json
+{
+  "token": "<separately generated proposal token>",
+  "feedOrigin": "http://reader:4105",
+  "feedTokenFile": "/private/reader-token",
+  "state": "/private/broker/broker.sqlite",
+  "commissionedFile": "/private/commissioned.json",
+  "credentialDirectory": "/private/native-credentials",
+  "callSeconds": 120,
+  "outputTokens": 2048,
+  "dailyAttempts": 24
+}
+```
+
+The admitted settings projection retains `connections` and `routing.tasks.topo_verification` from commissioned configuration, with credential paths written for the broker's isolated mount. It uses exact enabled, verified vision configurations and requires its own live image-plus-JSON canary. OpenAI and Claude are peers, subscriptions precede paid fallback, and Grok is last. Shared paid API routes remain held until a broker can reserve the account's existing monthly budget. This broker has a call limit and no shared-account spending authority. The model sees only the fixed prompt and bounded source excerpts or images. The broker exposes one proposal route and no connection or settings API.
+
+```sh
+python -B -m rockingest_engine.guide_proposal_broker canary
+python -B -m rockingest_engine.guide_proposal_broker serve --host 0.0.0.0 --port 4115
+
+PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.proposals \
+  --state /private/observer/holds.sqlite \
+  --feed-origin http://reader:4105 --feed-token-file /private/reader-token \
+  --broker-origin http://broker:4115 --broker-token-file /private/proposal-token
+```
+
+The proposal worker shares only the observer's own SQLite state. Run it beside the observer for continuing intake. It retains a seeded sample of received entries without open holds and flags selected archived rows absent from the reader's inventory. One sector's missing evidence backs off without stopping others. The requested value is withheld from the prompt while the model can still read the selected source. A bounded image box remains a partial reading with the line pending.
+
+Use the same proposal module with `--state … --export` to read results without contacting either service. `--after` and `--limit` page by the returned `nextAfter`. A record contains the natural subject and source scope in `case`, a decision/value or abstention, deterministic `checks`, exact evidence IDs and source/read-byte SHA-256 values, source spans or read-frame boxes, skips, and provider, route, attempt and canary provenance. Capture status counts include unretained originals. Exports exclude signed read handles and contain no reference answers, owner changes, or promotion decisions.
