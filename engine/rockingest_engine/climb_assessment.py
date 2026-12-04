@@ -226,12 +226,12 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
         rocks = [r['fields'].get('name') for r in candidate['records'][1:] if r['fields']['kind'] in ('BOULDER', 'CLIFF')]
         mine = signals.location_identity({'name': fields.get('name'), 'printedLabel': fields.get('printedLabel')}, rocks)
+        refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
         if sector_capture:
-            refused = signals.refused(element, evidence, identity=mine)
+            # Frozen ZIPs can carry original map markers outside the legacy link index.
+            refused = sorted(set(refused).union(signals.refused(element, evidence, identity=mine)))
             if not sector_capture['complete']:
-                refused = [*refused,'sector_capture_evidence_incomplete']
-        else:
-            refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
+                refused.append('sector_capture_evidence_incomplete')
         if legacy_recovery and any(code.startswith('original_location_signal:') for code in refused):
             # A marker, view or coordinates of the source's own map names this climb or its rock: read it, once.
             signals.request_location_recheck(db, version, candidate, evidence, mine)

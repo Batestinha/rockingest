@@ -99,10 +99,13 @@ class FrozenSectorCaptureTests(TestCase):
                          'missing':[element],'dependencies':['subject'],'_foreground':True}
             with (patch.object(sector,'current',return_value=account),
                   patch('rockingest_engine.climb_omission_evidence.questions',return_value=[]),
+                  patch.object(original_signals, 'absence_blockers', return_value=['original_links_pending']) as existing,
                   patch.object(climb_assessment,'foreground_unit',return_value='work-id') as create,
                   patch('rockingest_engine.climb_requirements.require', return_value={'state':'pending','reason':None}),
                   patch('rockingest_engine.climb_preparation.reopen_superseded')):
                 self.assertIsNone(climb_assessment.omissions(db,version,candidate))
+            existing.assert_called_once()
+            self.assertIn('original_links_pending', candidate['errors'])
             data = create.call_args.args[4]
             self.assertEqual((create.call_args.args[2],data['elements']),('climb_assess',[element]))
             self.assertFalse(data['sourceCaptureClosed'])
@@ -114,9 +117,11 @@ class FrozenSectorCaptureTests(TestCase):
             verify.assert_not_called()
             self.assertEqual(audit.call_args.args[-1]['absenceRefused'],['sector_capture_evidence_incomplete'])
 
-    def test_sector_access_pin_does_not_position_same_named_rock(self):
-        found = {'kind':'my_map','map':{'markers':[{'name':'Same Name','kind':'place'}]}}
-        identity = original_signals.location_identity({'name':'Route'},['Same Name'])
-        self.assertTrue(original_signals.refused('location',[{'id':'page','originalLinks':[found]}],identity))
-        self.assertEqual(original_signals.refused('location',[
-            {'id':'page','originalLinks':[{**found,'targetScope':'sector'}]}],identity),[])
+    def test_sector_access_map_preserves_any_marker_naming_the_climb_or_rock(self):
+        marker = {'name':'Ravina', 'kind':'place'}
+        relevant = {'name':'Placa do ricochete', 'kind':'place'}
+        identity = original_signals.location_identity({'name':'Linha de tiro'}, ['Placa do ricochete'])
+        for markers, expected in (([marker], []), ([marker, relevant], ['original_location_signal:1'])):
+            link = {'kind':'my_map', 'targetScope':'sector', 'map':{'markers':markers}}
+            evidence = [{'id':'page', 'originalLinks':[link]}]
+            self.assertEqual(original_signals.refused('location', evidence, identity), expected)
