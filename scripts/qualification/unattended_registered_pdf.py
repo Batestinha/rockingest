@@ -143,6 +143,8 @@ def peer_endpoint(path):
         return 'Catalog','source media GET'
     if path.startswith('/v1/climbing/sources/') and path.endswith('/assembly-snapshot'):
         return 'Rockexplorer','source assembly snapshot GET'
+    if path.startswith('/v1/climbing/sources/') and path.endswith('/public-appearance-cuts'):
+        return 'Rockexplorer','public appearance cuts POST'
     if path.startswith('/v1/source-copies/'):
         return 'RockDB archive','source copy receipt GET'
     return 'Evidence peer','GET'
@@ -161,13 +163,16 @@ def known_error(error, peer):
     if (peer==('RockDev','published drawing media GET') and isinstance(parsed,dict) and
             parsed.get('error')=='media_provider_unavailable'):
         return 'media_provider_unavailable'
+    if (peer==('Rockexplorer','public appearance cuts POST') and isinstance(parsed,dict) and
+            parsed.get('error')=='public_appearance_epoch_changed'):
+        return 'public_appearance_epoch_changed'
     return None
 
 
-def read_peer(origin, path, token, ca, limit):
+def read_peer(origin, path, token, ca, limit, *, body=None):
     peer=peer_endpoint(path)
     try:
-        return read_photo_peer(origin,path,token,ca,limit,follow_redirects=False)
+        return read_photo_peer(origin,path,token,ca,limit,follow_redirects=False,**({'body':body} if body is not None else {}))
     except HTTPError as error:
         try:
             key=known_error(error,peer)

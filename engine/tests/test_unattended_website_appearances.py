@@ -142,7 +142,7 @@ class Fixture:
                          'imports':[{'id':self.climb,'complete':False}],
                          'aliases':[[f'climbing_ingest:{self.source}:{self.subject}',self.climb]]}
         self.payload = 'a'*64
-        self.receipt = {'operation':'UPSERT','revision':3,'revisionId':self.head,'climbId':self.climb,
+        self.receipt = {'id':uid(seed+9),'operation':'UPSERT','revision':3,'revisionId':self.head,'climbId':self.climb,
                         'idempotencyKey':self.ack,'payloadSha256':self.payload}
         self.view = {'slot':1,'number':'31','originalSha256':self.original_sha,'trace':'verified','visibility':'visible',
                      'traceRequirementId':self.trace,'source':{'sourceUrl':self.section},
@@ -175,7 +175,7 @@ class Fixture:
         self.config.write_text(json.dumps({'stateDirectory':str(self.state),'reference':str(self.ref),
             'referenceSha256':sha256(self.ref.read_bytes()).hexdigest(),'allowExistingEdition':existing,
             'peers':{name:{'origin':f'https://{name}-{seed}.test','tokenFile':str(self.root/(name+'.token')),
-                           'caFile':str(self.root/'ca.pem')} for name in ('owner','catalog','rockdev')}}))
+                           'caFile':str(self.root/'ca.pem')} for name in ('owner','publicOwner','catalog','rockdev')}}))
         self.registration = self.register() if existing else None
         self.proofs = {}
         self.owner_reads = 0
@@ -183,6 +183,9 @@ class Fixture:
         self.proof_traces = []
         self.locked_sections = []
         self.callbacks = {}
+        self.public_callbacks = {}
+        self.public_reads = []
+        self.public_overrides = {}
         self.path = drawing_path
         self.photos = [self]
         self.transient = 0
@@ -333,7 +336,27 @@ class Fixture:
             raise AssertionError(sql)
         return SimpleNamespace(fetchall=lambda:result,fetchone=lambda:next(iter(result),None),rowcount=0)
 
-    def get(self,origin,path,_token,_ca,_limit):
+    def get(self,origin,path,_token,_ca,_limit,*,body=None):
+        if path.endswith('/public-appearance-cuts'):
+            assert origin==f'https://publicOwner-{UUID(self.source).int}.test'
+            assert f'/{self.source}/' in path
+            query = json.loads(body)
+            assert (query['sourceDocumentId'],query['sourceSha256'])==(self.version,self.edition_sha)
+            self.public_reads.append(query['targets'])
+            if callback := self.public_callbacks.get(len(self.public_reads)):
+                callback()
+            results=[]
+            for target in query['targets']:
+                photo, = [p for p in self.photos if p.clean['assetId']==target['cleanedAssetId']]
+                assert (target['receiptId'],target['revisionId'],target['idempotencyKey'],target['payloadSha256'],
+                        target['originalSha256'],target['preparationId'])==(
+                        self.receipt['id'],self.receipt['revisionId'],self.ack,self.payload,
+                        photo.projected['sha256'],photo.preparation)
+                result = self.public_overrides.get(photo.preparation,{'status':'ready','cut':{
+                    **self.cut_receipt(photo.png),'byteSize':photo.png['byteSize'],
+                    'route':photo.png['publication']['routes'][0]}})
+                results.append({'target':target,**result})
+            return json.dumps({**query,'sourceId':self.source,'targets':results}).encode()
         if '/assembly-snapshot' in path:
             assert f'/{self.source}/' in path
             self.owner_reads += 1
@@ -341,6 +364,10 @@ class Fixture:
                 callback()
             return json.dumps(self.snapshot).encode()
         return self.media[path.rsplit('/',1)[1]]
+
+    @staticmethod
+    def cut_receipt(item):
+        return dict(mediaId=item['id'],assetId=item['assetId'],revisionId=item['versionId'],pngSha256=item['sha256'])
 
     def native(self,_origin,_token,_ca,cuts,destination,_deadline,*,staging):
         self.native_requests += 1
@@ -495,25 +522,73 @@ class WebsiteAppearanceTests(unittest.TestCase):
         f.snapshot['records'].extend([
             {'record':{'id':sector,'kind':'SECTOR','revision':7,'media':[f.png]}},
             {'record':{'id':cliff,'kind':'CLIFF','revision':3,'media':[clone]}}])
+        f.public_overrides[f.preparation] = {'status':'public_card_ambiguous','count':2,
+            'cuts':[f.cut_receipt(item) for item in (f.png,clone)]}
         observer=f.start()
         self.assertFalse(observer.step(1000))
         status=observer.state['rows']['0']
-        self.assertEqual(status['reason'],'receiver_has_multiple_publication_projections_for_this_appearance')
+        self.assertEqual(status['reason'],'receiver_has_multiple_public_cards_for_this_appearance')
         self.assertEqual(status['conflict']['projectionCount'],2)
         self.assertEqual(status['conflict']['backgroundSha256'],f.clean['sha256'])
         self.assertEqual({(p['recordId'],p['kind'],p['recordRevision'],p['publishedRevisionId'],p['publishedSha256'])
-                          for p in status['conflict']['projections']},{
+                          for cut in status['conflict']['projections'] for p in cut['contexts']},{
             (sector,'SECTOR',7,f.cut_id,f.png['sha256']),(cliff,'CLIFF',3,clone['versionId'],clone['sha256'])})
         self.assertEqual(f.proof_traces,[other.trace])
 
-    def test_second_owner_projection_during_attach_stops_that_proof(self):
+    def test_public_card_change_during_attach_stops_proof_and_current_replay_is_idempotent(self):
         f = Fixture(self,260,existing=True)
-        f.callbacks[2] = lambda:f.snapshot['records'].append({'record':{
-            'id':uid(801),'kind':'CLIFF','revision':4,'media':[deepcopy(f.png)]}})
+        f.public_callbacks[2] = lambda:f.public_overrides.update({f.preparation:{'status':'public_card_unavailable'}})
         observer=f.start()
         self.assertFalse(observer.step(1000))
         self.assertFalse(f.proofs)
-        self.assertEqual(observer.state['rows']['0']['conflict']['projectionCount'],2)
+        self.assertEqual(observer.state['rows']['0']['reason'],'receiver_public_card_unavailable')
+        self.assertEqual(f.native_requests,1)
+        self.assertEqual(f.public_reads[0],f.public_reads[1])
+        f.public_overrides.clear()
+        observer=f.start()
+        self.assertFalse(observer.step(1000))
+        self.assertTrue(observer.step(1000))
+        self.assertEqual(f.native_requests,2)
+        self.assertTrue(verifier.valid_sha(f.proofs[f.cut_id]['publicCardSha256']))
+        self.assertEqual(f.proof_traces,[f.trace])
+
+    def test_incomplete_hidden_cut_does_not_poison_public_selection_or_replay(self):
+        f = Fixture(self,275,existing=True)
+        clone={**f.png,'id':uid(773),'assetId':uid(773),'versionId':uid(774),'sha256':'d'*64}
+        f.snapshot['records'].append({'record':{'id':uid(775),'kind':'CLIFF','revision':19,'media':[clone]}})
+        observer=f.start()
+        self.assertFalse(observer.step(1000))
+        self.assertTrue(observer.step(1000))
+        f.snapshot['records'].pop()
+        self.assertTrue(f.start().step(1000))
+        self.assertEqual(f.proof_traces,[f.trace])
+        self.assertEqual(f.native_requests,1)
+
+    def test_unavailable_or_divergent_public_target_cannot_attest_stored_media(self):
+        for seed,status in ((770,'delivery_not_current'),(890,'public_record_unavailable'),
+                            (1110,'public_card_binding_mismatch'),(1280,'divergent_png'),(1510,'invalid_target')):
+            with self.subTest(status=status):
+                f = Fixture(self,seed,existing=True)
+                if status=='divergent_png':
+                    f.public_overrides[f.preparation] = {'status':'ready','cut':{
+                        **f.cut_receipt(f.png),'pngSha256':'e'*64,'byteSize':f.png['byteSize'],
+                        'route':f.png['publication']['routes'][0]}}
+                elif status=='invalid_target':
+                    target=verifier.public_target((f.row,f.view,{'receipt':f.receipt,'preparation':f.clean['preparation'],
+                        'frame':{'assetId':f.projected['assetId'],'projectedSha256':f.projected['sha256']}}))
+                    f.public_overrides[f.preparation]={'status':'ready','target':{**target,'receiptId':uid(422)}}
+                else:
+                    f.public_overrides[f.preparation] = {'status':status}
+                observer=f.start()
+                if status=='invalid_target':
+                    with self.assertRaisesRegex(ValueError,'different delivery or photo target'):
+                        observer.step(1000)
+                else:
+                    self.assertFalse(observer.step(1000))
+                    self.assertEqual(observer.state['rows']['0']['reason'],
+                        'public_card_not_in_current_receiver_snapshot' if status=='divergent_png' else 'receiver_'+status)
+                self.assertFalse(f.proofs)
+                self.assertEqual(f.native_requests,0)
 
     def test_explicit_frozen_jpeg_bound_leaves_authenticated_and_non_jpeg_limits_intact(self):
         f = Fixture(self,280)

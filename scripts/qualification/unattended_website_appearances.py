@@ -44,7 +44,9 @@ MAX_FROZEN_JPEG_PIXELS = 32_000_000
 MAX_APPEARANCES = 128
 MAX_SECTION_ROWS = 1024
 MAX_COMPARISONS = 4
-MAX_CONFLICT_PROJECTIONS = 16
+PUBLIC_CARD_BATCH_SIZE = 24
+PUBLIC_CARD_MAX_RESPONSE = 512 * 1024
+PUBLIC_CARD_WAIT = {'delivery_not_current','public_record_unavailable','public_card_unavailable','public_card_binding_mismatch'}
 TOLERANCE = 9  # Reference width is 1000.
 SCOPE = 'website_appearance_comparison'
 COMPARISON_POLICY = 'frozen_source_markings_and_catalog_frame_v2'
@@ -59,12 +61,9 @@ class EvidenceConflict(ValueError):
 
 
 class AmbiguousPublication(EvidenceConflict):
-    def __init__(self, background, candidates):
-        super().__init__('receiver_has_multiple_publication_projections_for_this_appearance')
-        contexts = sorted((context for context,_ in candidates),key=lambda context:
-                          (str(context['recordId']),str(context['mediaId']),str(context['publishedRevisionId'])))
-        self.details = {'backgroundSha256':background,'projectionCount':len(candidates),
-                        'projections':contexts[:MAX_CONFLICT_PROJECTIONS]}
+    def __init__(self, background, count, contexts):
+        super().__init__('receiver_has_multiple_public_cards_for_this_appearance')
+        self.details = {'backgroundSha256':background,'projectionCount':count,'projections':contexts}
 
 
 @lru_cache(maxsize=MAX_APPEARANCES)
@@ -404,7 +403,34 @@ def check_media_identity(owner, item, *, publication=False):
                                'receiver_has_conflicting_identity_or_bytes_for_this_photo')
 
 
-def receiver_cut(owner, row, view, producer):
+def public_target(observed):
+    row,view,producer = observed
+    receipt,preparation,frame = (producer[key] for key in ('receipt','preparation','frame'))
+    return {'climbId':row['climbId'],'subjectId':row['subjectId'],'receiptId':receipt['id'],
+            'idempotencyKey':receipt['idempotencyKey'],'revisionId':receipt['revisionId'],
+            'revision':receipt['revision'],'payloadSha256':receipt['payloadSha256'],
+            'originalAssetId':frame['assetId'],'originalSha256':frame['projectedSha256'],
+            'cleanedAssetId':view['cleanPhoto']['assetId'],'backgroundSha256':preparation['outputSha256'],
+            'preparationId':preparation['verificationId']}
+
+
+def public_cut_identity(cut):
+    if not isinstance(cut,dict):
+        raise ValueError('The public appearance peer returned an invalid cut identity')
+    values = tuple(cut.get(key) for key in ('mediaId','assetId','revisionId','pngSha256'))
+    if any(not isinstance(value,str) or not 1<=len(value)<=512 for value in values) or not valid_sha(values[-1]):
+        raise ValueError('The public appearance peer returned an invalid cut identity')
+    return values
+
+
+def snapshot_cut_identity(item):
+    return item.get('id'),item.get('assetId'),item.get('versionId'),item.get('sha256')
+
+
+def receiver_cut(owner, row, view, producer, public):
+    status = public['status']
+    if status in PUBLIC_CARD_WAIT:
+        raise ObservationPending('receiver_'+status)
     cid,subject = row['climbId'],row['subjectId']
     record,head = owner.records.get(cid),owner.heads.get(cid)
     receipt = producer['receipt']
@@ -448,23 +474,38 @@ def receiver_cut(owner, row, view, producer):
     check_media_identity(owner,original)
     check_media_identity(owner,clean)
     candidates = owner.publications[cid,clean['sha256']]
-    if len(candidates)>1:
-        raise AmbiguousPublication(clean['sha256'],candidates)
-    publications = [item for _,item in candidates]
-    for publication in publications:
-        check_media_identity(owner,publication,publication=True)
+    if status=='public_card_ambiguous':
+        contexts = []
+        for cut in public['cuts']:
+            identity = public_cut_identity(cut)
+            placements = [context for context,item in candidates if snapshot_cut_identity(item)==identity]
+            contexts.append({**cut,'contexts':sorted(placements,key=lambda context:context['recordId'])[:8]})
+        raise AmbiguousPublication(clean['sha256'],public['count'],contexts)
+    public_cut = public['cut']
+    selected = [item for _,item in candidates if snapshot_cut_identity(item)==public_cut_identity(public_cut)]
+    if not selected:
+        raise ObservationPending('public_card_not_in_current_receiver_snapshot')
+    for item in selected:
+        check_media_identity(owner,item,publication=True)
+    # A single immutable media entry may appear in several holder projections.
+    # Identity and native facts must agree; holder ordering has no authority.
+    if len({digest(item) for item in selected})!=1:
+        raise EvidenceConflict('receiver_public_card_has_conflicting_stored_media')
+    publications = selected[:1]
     try:
         publication,route = published_route(publications,clean['sha256'],cid)
     except ValueError as error:
         raise ObservationPending('waiting_for_unique_numbered_publication') from error
     if (publication.get('kind'),publication.get('provider'),publication.get('status'))!=('TOPO','ROCKDEV','READY'):
         raise EvidenceConflict('receiver_numbered_publication_is_not_ready_native_media')
+    if (publication['byteSize'],digest(route))!=(public_cut['byteSize'],digest(public_cut['route'])):
+        raise EvidenceConflict('receiver_public_card_differs_from_stored_native_media')
     cut = dict(climb=cid,revision=publication['versionId'],png=publication['sha256'],background=clean['sha256'])
     source = {'section':row['section'],'place':row['place'],'subjectId':subject,'slot':view['slot'],
               'traceRequirementId':view['traceRequirementId'],'cleanedAssetId':clean['assetId']}
     basis = {'sourceView':source,'cut':cut,'receiverRevision':head['revision_id'],
              'payloadSha256':receipt['payloadSha256'],'preparation':preparation['verificationId'],
-             'originalSha256':view['originalSha256'],'sourceFrame':frame,
+             'originalSha256':view['originalSha256'],'sourceFrame':frame,'publicCardSha256':digest(public),
              'comparisonSha256':digest([drawing,original,clean,publication,route,producer['size']])}
     return basis, drawing, original, clean, publication
 
@@ -516,7 +557,7 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     error = ordered_line_error(hand,stored,TOLERANCE)
     if error is None or error>TOLERANCE:
         raise ValueError('Stored receiver line differs from the full ordered source path')
-    result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256','sourceFrame')}
+    result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256','sourceFrame','publicCardSha256')}
     result.update(climbId=cut['climb'],number=drawing['label'],cleanedSha256=clean['sha256'],storedLineError=error,
                   sourceMarkings=marking_check,
                   frameComparison={'projectedOriginalError':round(source_error,3),'cleanError':round(clean_error,3),
@@ -554,8 +595,8 @@ class Verifier:
                 type(self.interval) is int and 1<=self.interval<=60 and type(self.allow_existing) is bool):
             raise ValueError('Invalid appearance verifier timeout, interval or intake mode')
         self.peers = {}
-        for name in ('owner','catalog','rockdev'):
-            peer = self.cfg['peers'][name]
+        for name in ('owner','publicOwner','catalog','rockdev'):
+            peer = self.cfg['peers'].get(name,self.cfg['peers']['owner']) if name=='publicOwner' else self.cfg['peers'][name]
             origin = urlsplit(peer['origin'])
             if (origin.scheme!='https' or not origin.hostname or origin.username or origin.password or
                     origin.query or origin.fragment or origin.path.rstrip('/') not in ('','/api')):
@@ -670,6 +711,45 @@ class Verifier:
             raise ValueError('The receiver returned a different source')
         return data
 
+    def public_cards(self, edition, observations):
+        requests = [(key,public_target(observed)) for key,observed in observations.items() if isinstance(observed,tuple)]
+        source,version = edition['source'],edition['version']
+        if not (canonical_uuid(source) and canonical_uuid(version)):
+            raise ValueError('Malformed source identity for public appearance query')
+        binding = dict(schemaVersion=1,sourceId=source,sourceDocumentId=version,sourceSha256=self.ref['editionSha256'])
+        path = f'/v1/climbing/sources/{source}/public-appearance-cuts'
+        results = {}
+        for start in range(0,len(requests),PUBLIC_CARD_BATCH_SIZE):
+            batch = requests[start:start+PUBLIC_CARD_BATCH_SIZE]
+            query = {key:value for key,value in binding.items() if key!='sourceId'}
+            query['targets'] = [target for _,target in batch]
+            body = json.dumps(query,separators=(',',':')).encode()
+            reply = json.loads(read_peer(*self.peer_request('publicOwner',path),PUBLIC_CARD_MAX_RESPONSE,body=body))
+            if not isinstance(reply,dict) or any(reply.get(key)!=value for key,value in binding.items()):
+                raise ValueError('The public appearance peer returned a different source edition')
+            rows = reply.get('targets')
+            if not isinstance(rows,list) or len(rows)!=len(batch):
+                raise ValueError('The public appearance peer returned an incomplete cut batch')
+            for (key,target),row in zip(batch,rows,strict=True):
+                if not isinstance(row,dict) or row.get('target')!=target:
+                    raise ValueError('The public appearance peer returned a different delivery or photo target')
+                status = row.get('status')
+                if status=='ready':
+                    cut = row.get('cut') or {}
+                    public_cut_identity(cut)
+                    if (type(cut.get('byteSize')) is not int or
+                            not 0<cut['byteSize']<=MAX_BYTES or not isinstance(cut.get('route'),dict)):
+                        raise ValueError('The public appearance peer returned a malformed ready cut')
+                elif status=='public_card_ambiguous':
+                    cuts,count = row.get('cuts'),row.get('count')
+                    if (type(count) is not int or count<2 or not isinstance(cuts,list) or len(cuts)!=min(count,8) or
+                            len({public_cut_identity(cut) for cut in cuts})!=len(cuts)):
+                        raise ValueError('The public appearance peer returned malformed conflicting cuts')
+                elif status not in PUBLIC_CARD_WAIT:
+                    raise ValueError('The public appearance peer returned an unknown cut status')
+                results[key] = row
+        return results
+
     def peer_request(self, name, path):
         origin,token,ca = self.peers[name]
         return origin,path,token,ca
@@ -716,7 +796,8 @@ class Verifier:
         def recheck(source_id):
             current = self.owner(source_id)
             try:
-                new,*_ = receiver_cut(owner_index(current),row,view,producer)
+                public = self.public_cards(self.state['edition'],{0:observed})[0]
+                new,*_ = receiver_cut(owner_index(current),row,view,producer,public)
             except AmbiguousPublication:
                 # Preserve the exact conflicting placements even when they first appear during attachment.
                 raise
@@ -746,17 +827,17 @@ class Verifier:
         expected.update(reference=self.cfg['referenceSha256'],publishedSha256=publication['sha256'],
                         publishedRevisionId=publication['revisionId'],
                         recordingSha256=audited['nativeRecording']['recordingSha256'],
-                        sourceFrameSha256=digest(audited['sourceFrame']))
+                        sourceFrameSha256=digest(audited['sourceFrame']),publicCardSha256=audited['publicCardSha256'])
         return view.get('publicationCheck')==expected
 
-    def check_row(self, key, reference, observed, snapshot, index, deadline):
+    def check_row(self, key, reference, observed, snapshot, index, public, deadline):
         if isinstance(observed,(str,ObservationPending,EvidenceConflict)):
             status = 'evidence_conflict' if isinstance(observed,EvidenceConflict) else 'waiting'
             self.save_row(key,status=status,reason=str(observed),conflict=None)
             return
         row,view,producer = observed
         try:
-            selected = receiver_cut(index,row,view,producer)
+            selected = receiver_cut(index,row,view,producer,public)
         except ObservationPending as error:
             self.save_row(key,status='waiting',reason=str(error),conflict=None)
             return
@@ -814,7 +895,9 @@ class Verifier:
                 self.retry_row(key,f'publication_evidence_unavailable_http_{error.status}')
             else:
                 self.save_row(key,status='comparison_failed',reason=str(error),comparison=None)
-        except (PeerUnavailable,NativeEvidenceUnavailable):
+        except PeerUnavailable as error:
+            self.retry_row(key,str(error))
+        except NativeEvidenceUnavailable:
             self.retry_row(key,'temporary_evidence_peer_failure')
         except (ValueError,AssertionError,KeyError,TypeError,struct.error,UnidentifiedImageError) as error:
             self.save_row(key,status='comparison_failed',reason=str(error) or 'malformed_appearance_evidence',comparison=None)
@@ -833,9 +916,11 @@ class Verifier:
         if any(isinstance(item,tuple) for item in observed.values()):
             snapshot = self.owner(edition['source'])
             index = owner_index(snapshot)
+            cards = self.public_cards(edition,observed)
         else:
             snapshot = index = None
-        attached = [self.check_row(str(i),ref,observed[key],snapshot,index,deadline)
+            cards = {}
+        attached = [self.check_row(str(i),ref,observed[key],snapshot,index,cards.get(key),deadline)
                     for i,(key,ref) in enumerate(self.references.items())]
         if not any(attached) and all(row['status']=='attached' for row in self.state['rows'].values()):
             self.checkpoint(stage='appearances_compared')
@@ -869,7 +954,8 @@ class Verifier:
                 count = self.state.get('peerRetries',0)+1
                 self.checkpoint(peerRetries=count,nextPeerRetryUnix=time.time()+min(120,self.interval*2**count))
                 if count>=MAX_TEMPORARY_RETRIES:
-                    raise ValueError('The verifier exhausted its temporary-failure retries') from error
+                    reason = str(error) if isinstance(error,PeerUnavailable) else 'qualification database unavailable'
+                    raise ValueError('The verifier exhausted its temporary-failure retries for '+reason) from error
             delay = max(self.interval,self.state.get('nextPeerRetryUnix',0)-time.time())
             time.sleep(max(0,min(delay,deadline-time.monotonic())))
         raise DeadlineExceeded('The verifier deadline expired with unresolved appearances')

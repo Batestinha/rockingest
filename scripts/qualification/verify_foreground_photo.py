@@ -21,8 +21,11 @@ from compare_foreground_guide import (
 )
 
 
-def read(origin, path, token, ca, limit, *, follow_redirects=True):
-    request=urllib.request.Request(origin+path,headers={"authorization":"Bearer "+token.read_text().strip()})
+def read(origin, path, token, ca, limit, *, follow_redirects=True, body=None):
+    headers={"authorization":"Bearer "+token.read_text().strip()}
+    if body is not None:
+        headers["content-type"]="application/json"
+    request=urllib.request.Request(origin+path,data=body,headers=headers)
     context=ssl.create_default_context(cafile=ca)
     if follow_redirects:
         opened=urllib.request.urlopen(request,context=context,timeout=25)

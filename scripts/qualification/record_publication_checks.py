@@ -113,6 +113,8 @@ def record_views(version,reference,rows,snapshot,*,read_current=None,guard=None)
                          recordingSha256=row['nativeRecording']['recordingSha256'])
             if 'sourceFrame' in row:
                 basis['sourceFrameSha256']=digest(row['sourceFrame'])
+            if 'publicCardSha256' in row:
+                basis['publicCardSha256']=row['publicCardSha256']
             proof=requirements.require(db,version,view['traceRequirementId'],'source_appearance_publication',basis)
             attached+=proof['receipt'] is None
             requirements.finish(db,proof['id'],'verified',receipt=basis)
