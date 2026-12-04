@@ -1,0 +1,291 @@
+{
+  "scope": "Parent read of project numbers 5 and 6 on all three original Moedinhas photographs, followed by ordinary multipart upload of the previously frozen two-language, three-photo archive to a fresh managed Rockingest and a fresh private Rockexplorer. Archive and identity were fixture peers. The narrow Catalog adapter used the original RockDB asset staging and receiver transport modules and PostgreSQL asset table. The sample omitted the linked map and other gallery photographs.",
+  "websiteEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "ordinaryArchive": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+  "previousArchiveEvidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-decimal-traverse-scope-2026-12-04.tar.gz",
+    "sha256": "77ce301cf55492615787991ba8d40e5478c70a213a1b3cdefb63685d6e1c630f",
+    "bytes": 26408548,
+    "members": 32,
+    "memberManifestSha256": "3fc9522d1b1c1710f76b97d144d16fbdb5daacbc857ce378704436a19611ba72",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "engine": "28314f1feae8361fadc0da9b8b59a21ceede6f08",
+  "rockexplorer": "7da0dffef513a9f742d156ac93e4dd3dd0798fa1",
+  "catalog": "0ed439ad412fce0725b318340c3c9808b3412343",
+  "referenceSha256": "e168884dadc5bef98505616811916ad7b5243dd7e80b12b98fcca595d7e6bd3f",
+  "sourceImageMeasurements": {
+    "9": {
+      "fiveUpperPhotoStroke": {
+        "maxGuideDifferenceAtWidth1000": 2.489,
+        "pairEndpointDistanceNative": 3.61,
+        "onTheKnownTwoExit": true,
+        "minimumClearanceFromWrongNumberAtWidth1000": 34.43
+      },
+      "numberedProjectIntervals": {
+        "5": {
+          "extent": "full",
+          "manualStations": 21,
+          "maximumPixelCorrection": 4.66,
+          "printedGrade": "Proj."
+        },
+        "6": {
+          "extent": "partial",
+          "manualStations": 14,
+          "maximumPixelCorrection": 4.6,
+          "printedGrade": "Proj."
+        }
+      }
+    },
+    "10": {
+      "fiveUpperPhotoStroke": {
+        "maxGuideDifferenceAtWidth1000": 4.557,
+        "pairEndpointDistanceNative": 3.61,
+        "onTheKnownTwoExit": true,
+        "minimumClearanceFromWrongNumberAtWidth1000": 25.271
+      },
+      "numberedProjectIntervals": {
+        "5": {
+          "extent": "full",
+          "manualStations": 18,
+          "maximumPixelCorrection": 4.29,
+          "printedGrade": "Proj."
+        },
+        "6": {
+          "extent": "partial",
+          "manualStations": 15,
+          "maximumPixelCorrection": 1.56,
+          "printedGrade": "Proj."
+        }
+      }
+    },
+    "11": {
+      "numberedProjectIntervals": {
+        "5": {
+          "extent": "partial",
+          "manualStations": 8,
+          "maximumPixelCorrection": 1.77,
+          "printedGrade": null
+        },
+        "6": {
+          "extent": "partial",
+          "manualStations": 18,
+          "maximumPixelCorrection": 3.71,
+          "printedGrade": "Proj."
+        }
+      }
+    }
+  },
+  "textureControl": {
+    "viewPairMutualLandmarks": {
+      "9to10": 99,
+      "10to9": 99,
+      "10to11": 15,
+      "11to10": 15
+    },
+    "passCount": 0,
+    "testedPositions": 24,
+    "interpretation": "Local surrounding rock gave inadequate independent support to carry a project endpoint across the third angle."
+  },
+  "method": "The source measurements used 94 manually marked stations on the three originals. The optical check localized blue ink within 4.66 native pixels of every manual station. Project 5 starts on its numbered disc on the first two plates and shares the single uphill exit of number 2. On the third photo 5 sits between forks. All three 6 discs identify one section, with the lower start unresolved.",
+  "initialTestConfiguration": {
+    "states": [
+      [
+        "discover",
+        "completed",
+        1,
+        null
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "running",
+        3,
+        "delivery_service_unavailable"
+      ]
+    ],
+    "materials": {
+      "facts": 2178,
+      "climb_outbox": 0,
+      "climb_requirements": 172,
+      "agent_attempts": 0,
+      "realOwnerReceipts": 0
+    },
+    "assetPostHttpStatuses": [
+      404,
+      404
+    ],
+    "reason": "The backend for this isolated test pointed straight to Rockexplorer. The Catalog asset staging endpoint lives on RockDB."
+  },
+  "registeredRun": {
+    "receipt": {
+      "capture": {
+        "id": "85d86a7c-1576-49b3-99b8-2f4e1f460b0a",
+        "filename": "moedinhas-three-boulder-views.zip",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312"
+    },
+    "repeat": {
+      "capture": {
+        "id": "85d86a7c-1576-49b3-99b8-2f4e1f460b0a",
+        "filename": "moedinhas-three-boulder-views.zip",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312"
+    },
+    "archiveVerified": true,
+    "identified": 102,
+    "totalOwnerReceipts": 0,
+    "modelAttempts": 0,
+    "sourceFacts": 2178,
+    "systemApprovedFields": 2173,
+    "traceRequirements": 163,
+    "allDurableClassesStable": {
+      "versions": true,
+      "pages": true,
+      "facts": true,
+      "entities": true,
+      "requirements": true,
+      "decisions": true,
+      "absenceUnits": true,
+      "currentCandidates": true,
+      "attempts": true,
+      "outbox": true
+    },
+    "namedProjectChecks": {
+      "5": {
+        "actualOwnerReceipt": null,
+        "sourceAppearances": {
+          "9": {
+            "trace": "blocked",
+            "extent": "partial",
+            "issues": [
+              "ambiguous_junction"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+          },
+          "10": {
+            "trace": "blocked",
+            "extent": "partial",
+            "issues": [
+              "ambiguous_junction"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed"
+          },
+          "11": {
+            "trace": "blocked",
+            "extent": "partial",
+            "issues": [
+              "ambiguous_junction"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070"
+          }
+        }
+      },
+      "6": {
+        "actualOwnerReceipt": null,
+        "sourceAppearances": {
+          "9": {
+            "trace": "blocked",
+            "extent": null,
+            "issues": [
+              "ambiguous_numbered_marker"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+          },
+          "10": {
+            "trace": "blocked",
+            "extent": "partial",
+            "issues": [
+              "ambiguous_junction"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed"
+          },
+          "11": {
+            "trace": "blocked",
+            "extent": "partial",
+            "issues": [
+              "ambiguous_junction"
+            ],
+            "source": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070"
+          }
+        }
+      }
+    },
+    "sourceOriginals": [
+      [
+        "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        [
+          "9"
+        ]
+      ],
+      [
+        "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        [
+          "4"
+        ]
+      ],
+      [
+        "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        [
+          "1",
+          "9"
+        ]
+      ]
+    ],
+    "terminalSourceRuns": [
+      [
+        "discover",
+        "completed",
+        null
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "blocked",
+        "source_requirements_outstanding"
+      ]
+    ]
+  },
+  "catalogByteCheck": {
+    "assets": 6,
+    "bytes": 9061661,
+    "everyBlobMatchedDeclaredSha256": true
+  },
+  "conclusions": [
+    "The ordinary worker found 102 bilingual guide rows and 172 trace requirements on the reduced archive. It reached a source requirement hold in one attempt with zero model calls. All ten observed source and owner data classes were identical on exact duplicate upload.",
+    "Both complete paths of number 5 stayed held as ambiguous junctions. The independent number 2 control agreed through their shared finishes. Number 6 retained an identifiable upper section on all three photographs. The image on plate 11 supplied insufficient local rock matches to carry a start over from the other angles.",
+    "The source evidence supports a deterministic shared-exit reader for an unnamed project with a single uphill continuation and a corroborated, previously verified neighbouring path. It supports explicit fork holds on the other four appearances."
+  ],
+  "boundedTrialOwnerReceipts": 0,
+  "lastWholeEspinhacoOwnerCount": 87,
+  "expectedWholeEspinhaco": 102,
+  "wholeSourceWindowEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-unnamed-projects-and-catalog-intake-2026-12-04.tar.gz",
+    "sha256": "cb926b6199ca47c0bfd8b099a2102b8714549e4d20a780e51a0f9062aa140fa5",
+    "bytes": 4688164,
+    "members": 35,
+    "memberManifestSha256": "e368744a88741aa84585fdd18f3e885684a746b0c40b714346249f1124e9a8a3",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

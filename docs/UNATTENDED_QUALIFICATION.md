@@ -232,6 +232,20 @@ in a separate measurement, two independent contrast readings could not
 establish a continuous route.
 [Ordinary upload, photographed sections and unresolved historical ink](evidence/cabo-espinhaco-two-held-climbs-publisher-ink-2026-12-04.json).
 
+On two Moedinhas photos, project 5 starts at its printed number and shares
+the uphill exit of climb 2. The two independent path readings agreed within
+4.56 pixels at a photo width of 1,000. On the third photo, 5 sits between
+forks. On all three photos, project 6 has a visible numbered upper section
+and more than one possible lower start.
+
+The managed worker held all six appearances after ordinary upload of the
+two language pages and three photos. RockDB stored six processed images and
+confirmed their byte hashes. Repeating the upload preserved the source
+edition and all 172 trace requirements. This archive contained no linked map
+and produced zero receiver receipts. The last whole Espinhaço run stood at
+87 of 102.
+[Original photos, independently measured paths and ordinary service readbacks](evidence/cabo-moedinhas-unnamed-projects-and-catalog-intake-2026-12-04.json).
+
 Two independently constructed PDF guides used lettered rows, different grade
 systems and different column orders. The earlier reader recognized zero rows.
 On fresh multipart uploads the candidate identified all eight climbs on their
