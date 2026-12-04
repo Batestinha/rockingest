@@ -1,0 +1,102 @@
+{
+  "schema": "rockingest.independent.observer-recovery-and-reader-gate.v1",
+  "date": "2026-12-04",
+  "scope": "Private engineering trials. These results add zero Espinhaço guidebook receipts and zero independently complete sources.",
+  "factorSolar": {
+    "producer": "d31b1833ffab8f453cfec580c97d562d7d1415a0",
+    "observer": "225025c324de54b6bd0eab6fc46e78fe6a8f55b2",
+    "originalReceipt": {
+      "deliveryId": "d30b165d-c27e-5f9f-99a7-ce60f3058f38",
+      "factRevisionId": "9692f93d-b4a0-55d8-ad2a-c961f5f60d04",
+      "payloadSha256": "6599e7fcc7a545e963a57aaae255de0de4328cc4c8567175bfc483afeb6fc46a",
+      "receiptId": "3c6c6945-4398-49f6-b87e-d65d2620b040",
+      "revisionId": "016b0972-3195-58d0-972c-bcd92db3bf51"
+    },
+    "before": {
+      "observerState": "blocked",
+      "ownerState": "pending_human_review"
+    },
+    "after": {
+      "observerState": "pending_human_review",
+      "ownerState": "pending_human_review",
+      "effectiveDescription": "empty",
+      "reader": "pending",
+      "audience": "not_observed",
+      "firstSeen": 1796401975,
+      "sourceHoldAgePreserved": true,
+      "additionalModelCalls": 0
+    },
+    "focusedTests": 102,
+    "fault": "The original producer lost the reply. Its process survived the fault instrument. This result measures receipt recovery after a software repair."
+  },
+  "ritualInicial": {
+    "original": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "engineeringEdition": "127dcd5e1b0f32fecb2e8ccb95ac7035088853bb7576bdab1a812898dfaa52d2",
+    "sourceId": "d4b8bdaf-288e-42b7-8d85-c4e79f7bc2ee",
+    "editionId": "7a7ba835-1db4-4396-9d3f-cb7d522b0e48",
+    "publisherPage": 5,
+    "editionPage": 3,
+    "number": "G1",
+    "expectedDescription": "Left traverse on the middle of the face, over the pool of water",
+    "referenceRecord": "baia-0097",
+    "ordinaryReceipts": 5,
+    "firstAttempt": {
+      "selection": "ordinary held description",
+      "status": "evidence_unavailable",
+      "skippedEvidenceReasons": [
+        "inventory_superseded",
+        "inventory_superseded"
+      ],
+      "modelCalls": 0
+    },
+    "nextPass": {
+      "oldInventory": "74c0268d-6924-5d8c-9cdb-256046f998a5",
+      "newInventory": "f44713f2-62ed-5c82-b1dc-2e20d411a9f4",
+      "ledgerState": "completed",
+      "unrelatedSampleCalls": 2,
+      "markedOffers": 0
+    }
+  },
+  "readerGate": {
+    "before": "f7276695f2c3369e4f6ee39ca9a6b82fe5dae2c9",
+    "after": "e2359bd59648d663b8b59019adf58b5e4a4fce74",
+    "independentControls": [
+      {
+        "case": "Control with one independently cleared target",
+        "before": "passed",
+        "after": "passed"
+      },
+      {
+        "case": "New pending photograph without an omission or competing source evidence",
+        "before": "passed",
+        "after": "rejected"
+      },
+      {
+        "case": "A different printed caption beside the same unmeasured image and numeric trace",
+        "before": "passed",
+        "after": "inconclusive"
+      },
+      {
+        "case": "Increased unresolved source count with no matching ledger item",
+        "before": "passed",
+        "after": "inconclusive"
+      },
+      {
+        "case": "Explicit physical_rock_unresolved on a second climb",
+        "before": "rejected",
+        "after": "rejected"
+      }
+    ],
+    "focusedTests": 12,
+    "retainedSource": "The original Espinhaço ledger covers 102 guidebook entries. Existing receipts alone did not pass the comparison. The checker requires independently bound baseline and candidate observations.",
+    "readerPromotions": 0
+  },
+  "evidence": {
+    "owner": "Rockingest engineering qualification",
+    "file": "rockingest-retained-mark-and-reader-gate-2026-12-04.tar.gz",
+    "sha256": "df09fea55df217ad51f8d5a0a266d5786510f49e25c04c1c77552ce5a2349986",
+    "bytes": 13866,
+    "members": 19,
+    "retainUntil": "Preserve while the qualification docs cite this evidence."
+  }
+}

@@ -24,6 +24,8 @@ either engineering agent and makes zero runtime model calls. The sidecar
 reviews source coverage and proposes evidence-cited readings. The engineer
 and checker work between qualification attempts.
 
+On 4 December the private Factor Solar producer recovered its lost acknowledgement from the same owner receipt. The sidecar reconciled its original open hold without another model call and reported the owner's pending human review. In a separate three-page Baía edition the importer delivered five climb records. The sidecar found Ritual Inicial’s missing description, encountered an inventory replacement before inference, and counted the unresolved question as completed. Count these as engineering trials. Espinhaço remained at 88 of 102 guidebook receipts and the formal window had yet to start. [Owner recovery, stale evidence and independent reader comparisons](evidence/sidecar-retained-mark-and-reader-gate-2026-12-04.json).
+
 The read-only stage scores Baía, Espinhaço and Ravina separately, by hold kind.
 Preserve the expected, attempted, correct, wrong, abstained and unscorable
 counts. Compare each proposal with the original evidence and its independent
