@@ -1,0 +1,101 @@
+{
+  "schema": "rockingest.independent.scoped-publisher-gallery.v1",
+  "date": "2026-12-04",
+  "guide": "Espinhaço",
+  "candidate": "84a00c186fe6c3b04fedfe26e7b3b30d42cbeec6",
+  "scope": "Read-only replay of the retained ordinary URL edition. Each product version used the same private database snapshot, unmodified 2,381,875,301-byte parent archive and separately registered 17-image supplement.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "inventoryId": "36652717-7687-56b2-aa5a-70edf9e249e9",
+  "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "separateGalleryArchiveSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+  "observationsByRelease": {
+    "9ec99fd1": {
+      "coverageItems": 372,
+      "pagesRead": 12,
+      "gallery": {
+        "en": {
+          "placementsWithSourceImage": 25,
+          "canonicalSourceBound": 25
+        },
+        "pt": {
+          "placementsWithSourceImage": 25,
+          "canonicalSourceBound": 25
+        }
+      },
+      "differentAcquisitionBodies": 25,
+      "independentRgbComparisons": 50,
+      "worstMeanAbsoluteRgbDifferenceOutOf255": 0.57
+    },
+    "27758f5e": {
+      "coverageItems": 372,
+      "pagesRead": 12,
+      "gallery": {
+        "en": {
+          "placementsWithSourceImage": 42,
+          "canonicalSourceBound": 42,
+          "parentImages": 25,
+          "separateCompanionImages": 17
+        },
+        "pt": {
+          "placementsWithSourceImage": 42,
+          "canonicalSourceBound": 42,
+          "parentImages": 25,
+          "separateCompanionImages": 17
+        }
+      },
+      "differentAcquisitionBodies": 42,
+      "independentRgbComparisons": 84,
+      "worstMeanAbsoluteRgbDifferenceOutOf255": 0.57
+    },
+    "84a00c18": {
+      "coverageItems": 372,
+      "pagesRead": 12,
+      "gallery": {
+        "en": {
+          "placementsWithSourceImage": 43,
+          "canonicalSourceBound": 42,
+          "parentImages": 34,
+          "publisherRenditions": 9,
+          "separateCompanionImages": 17
+        },
+        "pt": {
+          "placementsWithSourceImage": 43,
+          "canonicalSourceBound": 42,
+          "parentImages": 34,
+          "publisherRenditions": 9,
+          "separateCompanionImages": 17
+        }
+      },
+      "differentAcquisitionBodies": 51,
+      "independentRgbComparisons": 102,
+      "worstMeanAbsoluteRgbDifferenceOutOf255": 0.57
+    }
+  },
+  "checks": "All 43 slots, captions, titles and parent-page hashes matched the independent frozen publisher inventory in both languages. Every exposed source digest was reopened from the parent or separately registered supplement, then compared with the pixels of the served JPEG preview.",
+  "slot42": {
+    "title": "Espinhaço vertigem mag",
+    "status": "canonical bytes missing; an authenticated 873 × 617 publisher rendition is available",
+    "acquisitionSha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea"
+  },
+  "publication": {
+    "guidebookOwnerReceiptsAtCheckpoint": 88,
+    "guidebookClimbs": 102,
+    "newReceiptsInGalleryReplay": 0,
+    "modelCalls": 0
+  },
+  "retention": {
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "Preserve while cited by the qualification record.",
+    "privateCapturedImages": {
+      "file": "rockingest-espinhaco-all-originals-2026-12-04.zip",
+      "bytes": 67126140,
+      "sha256": "916aeb27dd1c599c79230487fd71d11f0a4127552e68d1c8037c97ee98560238"
+    },
+    "privateComparisons": {
+      "file": "rockingest-espinhaco-scoped-gallery-2026-12-04.tar.gz",
+      "sha256": "01d95b41c66612ff7419f9a59d55eca5c0684b2ff5e4aea1e8af62eb437a001d",
+      "bytes": 145373
+    }
+  }
+}
