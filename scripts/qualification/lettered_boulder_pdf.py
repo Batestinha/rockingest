@@ -39,7 +39,6 @@ SCAN_PAGE_PIXELS = 2400*2400
 SCAN_PANEL_LIMIT = 6
 FADING_LAYOUT = 'fading_lettered_boulder_table'
 FADING_TITLE = r'(?:Boulder|Bloc|Bloco|Bloque)\s+([0-9]{1,6}[A-Z]?)'
-FADING_NUMBER = r'[0-9]{1,6}[A-Z]?'
 TABLE_MARKS = '*★☆✶✦'
 
 
@@ -241,7 +240,8 @@ class ScanReads:
         self.remaining = 640
         self.seconds = 150.
 
-    def read(self, image, region, *, bar=None, alphabet=None, segmentation=None, scale=1, contrast=False):
+    def read(self, image, region, *, bar=None, alphabet=None, segmentation=None, scale=1, contrast=False,
+             level_heading=False):
         if self.remaining<=0 or self.seconds<=0:
             return None, 'lettered_table_scan_budget'
         self.remaining -= 1
@@ -254,9 +254,13 @@ class ScanReads:
             start = max(0, round(bar['y']*h)-y)
             band = crop.crop((0,start,crop.width,stop))
             if stop>start:
-                if np.median(np.asarray(band))<135:
-                    band = ImageOps.invert(band)
-                crop.paste(ImageOps.autocontrast(band),(0,start))
+                if level_heading:
+                    band = level_heading_background(band)
+                else:
+                    if np.median(np.asarray(band))<135:
+                        band = ImageOps.invert(band)
+                    band = ImageOps.autocontrast(band)
+                crop.paste(band,(0,start))
         if contrast:
             crop = ImageOps.autocontrast(crop)
         if scale!=1:
@@ -665,6 +669,20 @@ def fading_grade(image, budget, whole, column, x, y, height, outer):
     return [],grade_scope,None
 
 
+def shares_label_column(image, anchor, leading):
+    box = anchor[1]
+    centres = [peer[1]['x'] for peer in leading]
+    em = median([peer[1]['height'] for peer in leading])*image.height/image.width
+    left = abs(box['x']-median(centres))
+    if left<=max(3/image.width,.50*em):
+        return True
+    # A proportionally inset glyph can share the trailing edge when the
+    # punctuation also agrees. A displaced label cannot define its own axis.
+    trailing = [right(peer[1]) for peer in leading if peer[0][-1].isalpha()==anchor[0][-1].isalpha()]
+    return (len(trailing)>=2 and left<=.65*em and
+            abs(right(box)-median(trailing))<=max(3/image.width,.26*em))
+
+
 def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
     left = band['x']-.008
     letter_stop = band['x']+.033
@@ -672,13 +690,17 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
                       body['y']<=center(item)<bottom(body) and re.fullmatch(SCAN_LABEL,item[0],re.I)),key=center)
     if not anchors or label(anchors[0][0])!='A':
         return [],[]
-    reference_label, reference = anchors[0]
-    reference_words = words_in_line(labels,center(anchors[0]),reference['height']*.57,
-                                    right(reference),grade_x-.015)
-    x_em = reference['height']*image.height/image.width
-    x_tolerance = max(3/image.width,.35*x_em)
+    peers = []
+    for peer in anchors[:MAX_ROWS]:
+        y = center(peer)
+        name = words_in_line(labels,y,peer[1]['height']*.57,right(peer[1]),grade_x-.016)
+        independent = words_in_line(primary,y,peer[1]['height']*.57,left,grade_x-.016)
+        if name and any(c.isalpha() for c in quote(name)) and same_glyph_cell(independent,[peer]):
+            peers.append(peer)
+    leading = (peers if len(peers)>=2 else anchors)[:3]
     entries, holds, previous, prior = [],[],bottom(band),''
-    for printed,box in anchors[:MAX_ROWS]:
+    for anchor in anchors[:MAX_ROWS]:
+        printed,box = anchor
         y,height = center((printed,box)),box['height']
         if y-previous>max(.036,3.8*height):
             break
@@ -694,21 +716,22 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
         if number<=prior or not second or second[0][0]!=printed:
             holds.append(held('lettered_table_row_alignment_unverified',name_scope,quote=quote(second)))
             continue
-        if (abs(box['x']-reference['x'])>x_tolerance or not .72*reference['height']<=height<=1.50*reference['height']
-                or printed.endswith('.')!=reference_label.endswith('.')
-                or (reference_words and len(second)>1 and
-                    abs(second[1][1]['x']-reference_words[0][1]['x'])>max(5/image.width,.60*x_em))):
+        shares_column = len(leading)>=2 and shares_label_column(image,anchor,leading)
+        if not shares_column and anchor is anchors[0]:
+            # A one-row panel can still use the independently checked first
+            # cell beside the physical strip. It cannot admit later outliers.
+            shares_column = box['x']-band['x']<=.80*height*image.height/image.width
+        if not shares_column:
             holds.append(held('lettered_table_label_column_unverified',name_scope,quote=quote(second)[:500]))
             continue
-        prior=number
-        label_agrees = bool(measured and normalized_ocr(measured[0][0])==normalized_ocr(printed))
+        label_agrees = bool(measured and same_glyph_cell(measured,second[:1]))
         name,markers = corroborate_name(second[1:],[word for word in measured if word[1]['x']>=label_x],image,y,height)
         if not label_agrees or not name:
             # A bounded row read can resolve a merged word or broken letter in
             # the full-column OCR. It still has to agree with the label column.
             check,_ = budget.read(image,name_scope,segmentation='7',contrast=True,scale=2)
             local = words_in_line(check[0],y,height*.58,left,grade_x-.012) if check else []
-            if local and normalized_ocr(local[0][0])==normalized_ocr(printed):
+            if local and same_glyph_cell(local,second[:1]):
                 name,markers = corroborate_name(second[1:],local[1:],image,y,height)
                 label_agrees = bool(name)
         else:
@@ -717,6 +740,7 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
                 GRADE.fullmatch(quote(name)) or semantics.placeholder(quote(name)) or len(quote(name))>350):
             holds.append(held('lettered_table_raster_row_disagrees',name_scope,quote=quote(second)[:500]))
             continue
+        prior=number
         grade,grade_scope,grade_read = fading_grade(image,budget,primary,grades,grade_x,y,height,right(body))
         issue = None if grade else held('lettered_table_grade_unverified',grade_scope)
         if issue:
@@ -745,62 +769,112 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
     return entries,holds
 
 
-def fading_title(image, band, budget):
-    minimum_padding = max(3/image.width,.18*band['height']*image.height/image.width)
-    def title_read(stop):
-        scope = locations.box([(band['x'],band['y']),(stop,bottom(band))])
-        reading,error = budget.read(image,scope,bar=band,segmentation='7',scale=2)
-        words = sorted(reading[0],key=lambda item:item[1]['x']) if reading else []
+def heading_ink(image, digits, region):
+    """Measure aligned glyphs and the end of the identifier in native pixels."""
+    w,h = image.size
+    left,top = round(region['x']*w),round(region['y']*h)
+    sample = np.asarray(image.crop((left,top,round(right(region)*w),round(bottom(region)*h))),dtype=np.int16)
+    y = round(digits['y']*h)-top
+    base = round(bottom(digits)*h)-top
+    em = base-y
+    x = round(digits['x']*w)-left
+    end = round(right(digits)*w)-left
+    if em<6 or end<=x or sample.shape[1]-end<max(2,round(.16*em)):
+        return None
+    background = np.concatenate((sample[:max(0,y-1)],sample[base+1:]),axis=0)
+    if len(background)<3:
+        return None
+    change = sample-np.median(background,axis=0)
+    inside = change[max(0,y):base,x:end]
+    if not inside.size:
+        return None
+    light,dark = np.percentile(inside,[85,15])
+    if -dark>light:
+        change,light = -change,-dark
+    if light<9:
+        return None
+    mask = np.uint8(change>=max(7,light*.24))
+    _,_,stats,_ = cv2.connectedComponentsWithStats(mask)
+    glyphs = []
+    for gx,gy,gw,gh,area in stats[1:]:
+        if (max(2,.13*em)<=gw and .54*em<=gh<=1.28*em and .13*gw*gh<=area and
+                abs(gy+gh-base)<=.27*em and abs(gy-y)<=.43*em):
+            glyphs.append((int(gx),int(gx+gw)))
+    glyphs.sort()
+    enclosed = [(a,b) for a,b in glyphs if x-.2*em<=a and b<=end+.22*em]
+    if (not enclosed or enclosed[-1][1]<end-.36*em or
+            any(b>end+.22*em and a<end+1.4*em for a,b in glyphs) or
+            any(a-b>.63*em for (_,b),(a,_) in zip(enclosed,enclosed[1:]))):
+        return None
+    return len(enclosed),sha256(mask.tobytes()).hexdigest()
+
+
+def level_heading_background(band):
+    """Make a faded strip locally uniform without changing the source geometry."""
+    pixels = np.asarray(band,dtype=np.int16)
+    padding = max(1,pixels.shape[0]//6)
+    background = np.median(np.concatenate((pixels[:padding],pixels[-padding:]),axis=0),axis=0)
+    contrast = pixels-background
+    if np.median(background[:max(1,len(background)//3)])>=150:
+        contrast = -contrast
+    ink = np.uint8(np.clip(4*(contrast-5),0,255))
+    _,components,stats,_ = cv2.connectedComponentsWithStats(np.uint8(ink>20))
+    # This OCR retry may ignore isolated flecks, but the acceptance check
+    # still measures every potentially glyph-sized mark on the original.
+    low = stats[:,cv2.CC_STAT_HEIGHT]<.24*pixels.shape[0]
+    low[0] = False
+    ink[low[components]] = 0
+    return Image.fromarray(255-ink)
+
+
+def fading_title(image, band, budget, neighbour):
+    # Read a whole line past the usual scout edge, within the physical strip
+    # and before a neighboring title. The small extra margin is for the fade.
+    stop = min(neighbour, right(band)+.018, band['x']+.235)
+    scope = locations.box([(band['x'],band['y']),(stop,bottom(band))])
+    def read(flat=False):
+        result,error = budget.read(image,scope,bar=band,segmentation='7',scale=2,level_heading=flat)
+        words = sorted(result[0],key=lambda item:item[1]['x']) if result else []
         while words and not words[0][0].strip('|!¡[ '):
             words.pop(0)
-        return scope,reading,words,error
-    stop = band['x']+min(.145,band['width']*.85)
-    scope,text,words,error = title_read(stop)
-    if not text:
-        return None,{'code':error,'region':scope}
-    if not words or not re.fullmatch(r'Boulder|Bloc|Bloco|Bloque',words[0][0].lstrip('|!¡[ '),re.I):
-        return None,None
+        return result,words,error
+    def named(words):
+        return words and re.fullmatch(r'Boulder|Bloc|Bloco|Bloque',words[0][0].lstrip('|!¡[ '),re.I)
+    reading,words,error = read()
     heading = quote(words[:2]).lstrip('|!¡[ ')
     match = re.fullmatch(FADING_TITLE,heading,re.I)
-    held = {'code':'lettered_table_physical_heading_unresolved','region':scope,'quote':heading[:120]}
+    possible_title = not words or words[0][0].lstrip('|!¡[ ').lower().startswith(('bo','bl'))
+    if not match and possible_title and not error:
+        normalized,normalized_words,_ = read(flat=True)
+        candidate = quote(normalized_words[:2]).lstrip('|!¡[ ')
+        if alternative:=re.fullmatch(FADING_TITLE,candidate,re.I):
+            reading,words,heading,match = normalized,normalized_words,candidate,alternative
+    if not reading:
+        return None,{'code':error,'region':scope}
+    if not named(words):
+        return None,None
+    held = {'code':'lettered_table_physical_heading_unresolved','region':scope,'quote':quote(words)[:120]}
     if not match:
         return None,held
     digits = words[1][1]
-    digit_left = max(right(words[0][1]),digits['x']-minimum_padding)
-    # Reach past the scout crop even when the scout OCR found a plausible
-    # one-digit identifier at its edge. Measure that entire isolated identifier.
-    digit_right = min(right(band),max(digits['x']+.042,right(digits)+4*minimum_padding))
-    if digit_right-right(digits)<=minimum_padding:
+    em = digits['height']*image.height/image.width
+    if any(re.fullmatch(r'[0-9]+|[A-Z]',text,re.I) and box['x']-right(digits)<1.4*em for text,box in words[2:]):
         return None,held
-    vertical_padding = .22*digits['height']
-    identifier = locations.box([(digit_left,max(band['y'],digits['y']-vertical_padding)),
-                                (digit_right,min(bottom(band),bottom(digits)+vertical_padding))])
+    identifier = locations.box([(max(right(words[0][1]),digits['x']-.25*em),band['y']),
+                                (min(stop,right(digits)+1.4*em),bottom(band))])
+    native = heading_ink(image,digits,identifier)
+    if not native:
+        return None,held
+    count,ink_sha = native
     alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
-    checked,_ = budget.read(image,identifier,bar=band,segmentation='7',alphabet=alphabet)
-    if not checked or len(checked[0])!=1 or not re.fullmatch(FADING_NUMBER,checked[0][0][0],re.I):
-        checked,_ = budget.read(image,identifier,bar=band,segmentation='7',scale=2,alphabet=alphabet)
-    if not checked or len(checked[0])!=1:
-        return None,held
-    value, box = checked[0][0]
-    if not re.fullmatch(FADING_NUMBER,value,re.I) or digit_right-right(box)<=minimum_padding:
-        return None,held
-    if normalized_ocr(value)!=normalized_ocr(match[1]) or stop-right(digits)<=minimum_padding:
-        # A longer reading is plausible where the scout clipped its glyphs.
-        # Confirm it in its own heading before assigning any row to that rock.
-        if not normalized_ocr(value).startswith(normalized_ocr(match[1])):
-            return None,held
-        stop = min(right(band),right(box)+4*minimum_padding)
-        scope,text,words,_ = title_read(stop)
-        heading = quote(words[:2]).lstrip('|!¡[ ')
-        match = re.fullmatch(FADING_TITLE,heading,re.I)
-        if not match or normalized_ocr(value)!=normalized_ocr(match[1]) or stop-right(words[1][1])<=minimum_padding:
-            return None,{**held,'region':scope}
-    if not same_glyph_cell(checked[0],words[1:2]):
+    checked,_ = budget.read(image,identifier,bar=band,segmentation='7',scale=2,alphabet=alphabet)
+    agrees = checked and len(checked[0])==1 and same_glyph_cell(checked[0],words[1:2])
+    if count>len(match[1]) or count<len(match[1]) and not agrees:
         return None,held
     return {'rock':match[1].upper(),'printedRock':match[1],'rockName':None,'heading':heading,
             'headingRegion':bounds(words[:2]),'header':{'text':heading,'region':band},'layout':FADING_LAYOUT,
-            'headingReadingSha256':text[1],'headingIdentifierReadingSha256':checked[1],
-            'headingIdentifierRegion':identifier},None
+            'headingReadingSha256':reading[1],'headingInkSha256':ink_sha,'headingIdentifierRegion':identifier,
+            **({'headingIdentifierReadingSha256':checked[1]} if checked else {})},None
 
 
 def read_fading_tables(image, budget):
@@ -811,10 +885,12 @@ def read_fading_tables(image, budget):
     gray = image.convert('L')
     groups, holds = [],[]
     for band in bands[:SCAN_PANEL_LIMIT*2]:
-        table,hold = fading_title(gray,band,budget)
+        neighbour = min((other['x'] for other in bands if other['x']>band['x']+.12 and
+                         other['y']<bottom(band) and band['y']<bottom(other)),default=1.)
+        table,hold = fading_title(gray,band,budget,neighbour)
         if hold:
             holds.append(hold)
-        if not table:
+        if not table and (not hold or hold['code']!='lettered_table_physical_heading_unresolved'):
             continue
         group = next((items for items in groups if abs(items[0][0]['x']-band['x'])<=.018),None)
         if group is None:
@@ -826,10 +902,14 @@ def read_fading_tables(image, budget):
     panels=[]
     for group in groups:
         group.sort(key=lambda item:item[0]['y'])
+        if not any(table for _,table in group):
+            continue
         first,last = group[0][0],group[-1][0]
-        left = first['x']-.012
-        stop = min(.99,first['x']+max(.42,1.15*max(item['width'] for item,_ in group)))
         end = min(.985,bottom(last)+.235)
+        left = first['x']-.012
+        neighbour = min((band['x']-.008 for other in groups if other is not group for band,_ in other
+                         if band['x']>first['x']+.12 and band['y']>=first['y']-.04 and band['y']<end),default=.99)
+        stop = min(neighbour,first['x']+max(.42,1.15*max(item['width'] for item,_ in group)))
         envelope = locations.box([(left,bottom(first)),(stop,end)])
         full,error = budget.read(gray,envelope,segmentation='11')
         if not full:
@@ -859,6 +939,8 @@ def read_fading_tables(image, budget):
             holds.append({'code':name_error or grade_error,'region':envelope})
             continue
         for i,(band,table) in enumerate(group):
+            if not table:
+                continue
             last_row = group[i+1][0]['y'] if i+1<len(group) else end
             body = locations.box([(left,bottom(band)),(stop,last_row)])
             if not body:
@@ -895,6 +977,8 @@ def panel_proof(panel):
             proof['tableColumnReadings'] = panel['tableColumnReadings']
         if 'headingIdentifierReadingSha256' in panel:
             proof['headingIdentifierReadingSha256'] = panel['headingIdentifierReadingSha256']
+        if 'headingInkSha256' in panel:
+            proof['headingInkSha256'] = panel['headingInkSha256']
             proof['headingIdentifierRegion'] = panel['headingIdentifierRegion']
         if 'sectorEvidence' in panel:
             proof['sectorEvidence'] = panel['sectorEvidence']
