@@ -1,0 +1,397 @@
+{
+  "base": "727533bf1921cca0bd03091a378d0ea1d603d6f4",
+  "firstImplementation": "6e87f0bda39909f2a6ce9b66eae57cfd221e1b61",
+  "candidate": "903e8be9da35b107ecc5fc8da88ebf2d0e6bc830",
+  "integrated": "dab6c774f396eaacd19f074bbfe661ba074d7a14",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "ordinaryUploadSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+  "priorEvidence": "docs/evidence/cabo-ravina-historical-solid-traces-2026-12-04.json",
+  "testBoundary": "Fresh ordinary chunked intake and PostgreSQL. The local Platform fixture issued one edition-bound grant. The local asset receiver checked all image bytes, sizes, dimensions and asset identities. A wrapper recorded the output from the ordinary delivery photo selector, then ended the run before publication.",
+  "unavailableAssetService": {
+    "versionId": "57c6678c-a635-4fc2-9d1b-883e3539afa2",
+    "elapsedSeconds": 30.56,
+    "durableJob": [
+      "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+      "waiting",
+      "delivery_service_unavailable"
+    ],
+    "identified": 16,
+    "received": 0
+  },
+  "candidateMeasurement": {
+    "versionId": "30b1793b-6532-48fe-87ce-49491b9f9522",
+    "sourceId": "62209c0e-903f-48b0-963e-4c1a9abe3720",
+    "elapsedSeconds": 29.92,
+    "historicalSourceImage": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "historicalPanelId": "6447b6575efa9ab949c48c2bda4179d951254441f471bf6f4e6cdd078c224027",
+    "historicalCropInOriginalPixels": [
+      408,
+      101,
+      720,
+      540
+    ],
+    "historicalHold": {
+      "reason": "historical_panel_unaccounted_neutral_or_access_ink",
+      "panelPixelBoxes": [
+        [
+          121,
+          160,
+          234,
+          249
+        ],
+        [
+          145,
+          88,
+          210,
+          186
+        ],
+        [
+          92,
+          243,
+          166,
+          308
+        ],
+        [
+          158,
+          70,
+          218,
+          154
+        ],
+        [
+          58,
+          336,
+          98,
+          373
+        ],
+        [
+          113,
+          174,
+          152,
+          217
+        ],
+        [
+          272,
+          371,
+          303,
+          402
+        ],
+        [
+          9,
+          4,
+          82,
+          36
+        ],
+        [
+          252,
+          87,
+          286,
+          111
+        ],
+        [
+          119,
+          14,
+          180,
+          39
+        ],
+        [
+          207,
+          58,
+          234,
+          93
+        ],
+        [
+          216,
+          76,
+          246,
+          99
+        ],
+        [
+          182,
+          409,
+          209,
+          428
+        ],
+        [
+          276,
+          213,
+          305,
+          231
+        ],
+        [
+          139,
+          373,
+          161,
+          400
+        ],
+        [
+          109,
+          228,
+          125,
+          245
+        ]
+      ]
+    },
+    "historicalPhotoRows": [
+      [
+        "14",
+        "Revelação"
+      ],
+      [
+        "15",
+        "Gendarme"
+      ]
+    ],
+    "assetByteReceiptsFromFixture": {
+      "f7b64d21-9cd8-565c-886b-d50c39545056": {
+        "assetId": "f7b64d21-9cd8-565c-886b-d50c39545056",
+        "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+        "mimeType": "image/jpeg",
+        "width": 2400,
+        "height": 1778,
+        "byteSize": 1374053,
+        "receiptSha256": "65f49fcb383a8f658a5e2154309974cdda5d580c0304c7c26e3b9eea9132c09a"
+      },
+      "a89eb4a3-286a-5175-81ff-2ec6a564030d": {
+        "assetId": "a89eb4a3-286a-5175-81ff-2ec6a564030d",
+        "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "mimeType": "image/jpeg",
+        "width": 312,
+        "height": 439,
+        "byteSize": 58917,
+        "receiptSha256": "4f2f724baf57f05bfbac30b4d6b08245673001402d35bd54fa27a4f37cb9889a"
+      },
+      "adc86d90-d730-50f5-8108-e56650b2175d": {
+        "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+        "sha256": "75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced",
+        "mimeType": "image/jpeg",
+        "width": 2400,
+        "height": 1778,
+        "byteSize": 2022048,
+        "receiptSha256": "563849f98b61d309b839d26b381019abff5ea281eef0bfeaa8951f01d5bbf789"
+      }
+    },
+    "soleProjectedDrawing": {
+      "number": "1",
+      "name": "Linha de tiro",
+      "original": "f7b64d21-9cd8-565c-886b-d50c39545056",
+      "cleaned": "adc86d90-d730-50f5-8108-e56650b2175d"
+    },
+    "photoAssociationsBeforeProjection": 15,
+    "identified": 16,
+    "registeredAppearances": 22,
+    "sourceGeometryVerified": 3,
+    "receiverDeliveries": 0,
+    "fullyCheckedClimbs": 0,
+    "modelCalls": 0,
+    "unresolvedSourceReadings": 17
+  },
+  "integratedMeasurement": {
+    "versionId": "8a146109-170e-40f3-9fc7-e3f6531f5fa2",
+    "sourceId": "f33a3a8c-4ed6-41d1-b418-795a5e90a6c8",
+    "elapsedSeconds": 32.28,
+    "historicalSourceImage": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "historicalPanelId": "6447b6575efa9ab949c48c2bda4179d951254441f471bf6f4e6cdd078c224027",
+    "historicalCropInOriginalPixels": [
+      408,
+      101,
+      720,
+      540
+    ],
+    "historicalHold": {
+      "reason": "historical_panel_unaccounted_neutral_or_access_ink",
+      "panelPixelBoxes": [
+        [
+          121,
+          160,
+          234,
+          249
+        ],
+        [
+          145,
+          88,
+          210,
+          186
+        ],
+        [
+          92,
+          243,
+          166,
+          308
+        ],
+        [
+          158,
+          70,
+          218,
+          154
+        ],
+        [
+          58,
+          336,
+          98,
+          373
+        ],
+        [
+          113,
+          174,
+          152,
+          217
+        ],
+        [
+          272,
+          371,
+          303,
+          402
+        ],
+        [
+          9,
+          4,
+          82,
+          36
+        ],
+        [
+          252,
+          87,
+          286,
+          111
+        ],
+        [
+          119,
+          14,
+          180,
+          39
+        ],
+        [
+          207,
+          58,
+          234,
+          93
+        ],
+        [
+          216,
+          76,
+          246,
+          99
+        ],
+        [
+          182,
+          409,
+          209,
+          428
+        ],
+        [
+          276,
+          213,
+          305,
+          231
+        ],
+        [
+          139,
+          373,
+          161,
+          400
+        ],
+        [
+          109,
+          228,
+          125,
+          245
+        ]
+      ]
+    },
+    "historicalPhotoRows": [
+      [
+        "14",
+        "Revelação"
+      ],
+      [
+        "15",
+        "Gendarme"
+      ]
+    ],
+    "assetByteReceiptsFromFixture": {
+      "a89eb4a3-286a-5175-81ff-2ec6a564030d": {
+        "assetId": "a89eb4a3-286a-5175-81ff-2ec6a564030d",
+        "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "mimeType": "image/jpeg",
+        "width": 312,
+        "height": 439,
+        "byteSize": 58917,
+        "receiptSha256": "4f2f724baf57f05bfbac30b4d6b08245673001402d35bd54fa27a4f37cb9889a"
+      },
+      "f7b64d21-9cd8-565c-886b-d50c39545056": {
+        "assetId": "f7b64d21-9cd8-565c-886b-d50c39545056",
+        "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+        "mimeType": "image/jpeg",
+        "width": 2400,
+        "height": 1778,
+        "byteSize": 1374053,
+        "receiptSha256": "65f49fcb383a8f658a5e2154309974cdda5d580c0304c7c26e3b9eea9132c09a"
+      },
+      "adc86d90-d730-50f5-8108-e56650b2175d": {
+        "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+        "sha256": "75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced",
+        "mimeType": "image/jpeg",
+        "width": 2400,
+        "height": 1778,
+        "byteSize": 2022048,
+        "receiptSha256": "563849f98b61d309b839d26b381019abff5ea281eef0bfeaa8951f01d5bbf789"
+      }
+    },
+    "soleProjectedDrawing": {
+      "number": "1",
+      "name": "Linha de tiro",
+      "original": "f7b64d21-9cd8-565c-886b-d50c39545056",
+      "cleaned": "adc86d90-d730-50f5-8108-e56650b2175d"
+    },
+    "photoAssociationsBeforeProjection": 15,
+    "identified": 16,
+    "registeredAppearances": 22,
+    "sourceGeometryVerified": 3,
+    "receiverDeliveries": 0,
+    "fullyCheckedClimbs": 0,
+    "modelCalls": 0,
+    "unresolvedSourceReadings": 17
+  },
+  "independentCounterexamples": {
+    "pixelsChanged": 74,
+    "identicalBaselineRgbSha256": "0a9abe6d24ee6b8f3b5fcc465d6160c91dd5f4f95e756734ff45f7fdb4088bcb",
+    "prior": {
+      "acceptedBeforeAddingUnrelatedMark": true,
+      "previouslyMarkedAtAddedLocation": 0,
+      "artworkPixels": 1462,
+      "acceptedAfterAddingUnrelatedMark": true,
+      "addedMarkFlaggedForErasure": 72
+    },
+    "corrected": {
+      "acceptedBeforeAddingUnrelatedMark": true,
+      "previouslyMarkedAtAddedLocation": 0,
+      "artworkPixels": 1462,
+      "acceptedAfterAddingUnrelatedMark": false,
+      "hold": "historical_panel_unaccounted_colour_ink",
+      "bounds": [
+        [
+          19,
+          41,
+          33,
+          48
+        ]
+      ]
+    },
+    "mixed": {
+      "ownFullFrame": [],
+      "foreignCleanupInFullFrame": [
+        "modern"
+      ]
+    }
+  },
+  "regressions": "All 24 targeted tests passed with the publisher originals in their expected layout. The initial local invocation omitted the sibling archive mount for one test. Both logs are retained.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-historical-panel-preparation-2026-12-04.tar.gz",
+    "sha256": "26684fa0c93ed4008001f9358f256c6f5e8ca77faf495f4f408c5a7da276ace6",
+    "bytes": 136160,
+    "members": 37,
+    "memberManifestSha256": "cf6c3226760a1be7ece0cfd1e0a6cbe3216956f8da6b129c62c41b124d8ca125",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition, original reference and all dependent scores."
+  }
+}

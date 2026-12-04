@@ -571,6 +571,17 @@ Sultão do Swing itinerary and both cleaned photo backgrounds remained held.
 The source stage had three verified traces and zero Rockexplorer deliveries.
 [Line geometry, source facts and the ordinary duplicate upload](evidence/cabo-ravina-historical-solid-traces-2026-12-04.json).
 
+Two fresh Ravina uploads selected the same 312 × 439 historical photo
+crop for Revelação and Gendarme. Both kept the original image, with 16
+regions to resolve before cleaning it or publishing editable lines.
+Linha de tiro’s drawing used the cleaned version of its own modern photo.
+An independent test added a detached red mark. The first cleaner tried to
+erase 72 of its 74 pixels. The corrected cleaner reported the mark’s bounds
+and held the image. All 24 focused tests passed. The two uploads used a
+local asset receiver and stopped after photo selection, with zero
+Rockexplorer deliveries.
+[Photo selection, image hashes and retained marks](evidence/cabo-ravina-historical-panel-preparation-2026-12-04.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,
