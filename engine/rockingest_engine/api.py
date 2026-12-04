@@ -234,6 +234,7 @@ def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID |
 def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int = 0, limit: int = 50):
     from .guide_marked_reconciliation import decorate
     from .source_appearances import report
+    from .source_imports import reader_compatibility
     if offset < 0 or not 1 <= limit <= 100:
         raise HTTPException(400, 'invalid_progress_page')
     with connect() as db:
@@ -242,8 +243,12 @@ def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int
             alias=intake.website_alias(db,source_id)
             if alias and documentId in (None,alias['version_id']):
                 result=report(db,alias['canonical_source_id'],None,offset=offset,limit=limit)
-                return {**result,'submittedSourceId':str(source_id),'canonicalSourceId':alias['canonical_source_id']}
-            return decorate(db,report(db,source_id,documentId,offset=offset,limit=limit),include_age=True)
+                result.update(submittedSourceId=str(source_id),canonicalSourceId=alias['canonical_source_id'])
+            else:
+                result=decorate(db,report(db,source_id,documentId,offset=offset,limit=limit),include_age=True)
+            if holds:=reader_compatibility(db,result['versionId']):
+                result['readerCompatibility']=holds
+            return result
         except LookupError as error:
             raise HTTPException(404,str(error)) from error
 
