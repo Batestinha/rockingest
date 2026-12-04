@@ -85,6 +85,17 @@ run. The verifier recorded a failure, and the trial was ineligible for the
 48-hour gate.
 [Registered upload, recovery timestamps and terminal readbacks](evidence/baia-managed-context-timeout-2026-12-04.json).
 
+The map recovery regression used Baía’s original page 2 raster and stopped
+the Tesseract executable while it was waiting for that image. After a lost
+receiver acknowledgement, the previous reader hit its seven-second deadline
+and put the job on indefinite hold. The repaired reader recorded the map
+digest, page and crop, waited for its normal 40-second retry, and completed
+the third climb. All three receiver commits had revision one. Both existing
+receipts stayed identical. The directed test used three controlled climbs and
+a fixture receiver. The same change on the previous Baía trial’s source
+revision passed the test independently.
+[Optical fault, durable retry and receiver records](evidence/baia-map-ocr-recovery-2026-12-04.json).
+
 RockDev's first recovery attempt for Pregador reached the native drawing
 server on both photos. Both replay commands used snapshots verified before
 the server reopened its sessions. The server rejected the commands before

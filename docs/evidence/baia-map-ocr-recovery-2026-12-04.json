@@ -1,0 +1,142 @@
+{
+  "scope": "Ordinary upload of the exact Baía PDF, private PostgreSQL, actual Tesseract executable and original seven-second deadline on the original page 2 map. The extraction of three climbing subjects, downstream receiver transport, archive and approval fixtures are controlled. These receipts measure recovery logic only.",
+  "baseline": "1b13d2d0",
+  "implementation": "5e274ce842d68dc95976543d8cc06e25d7ac3f5c",
+  "integrated": "f8e10408dcf3e8f0d3937d113880deb6c376d1ab",
+  "matchedBackport": "8721542b82ac0d261357d0b09b70ef2557b73977",
+  "matchedBase": "4be92912a2a91750471ee9087ecdd1cf94bb1789",
+  "historicalAttempt": "baia-managed-context-timeout-2026-12-04.json",
+  "originalMap": {
+    "page": 2,
+    "pdf": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "bytes": 160625,
+    "embedded": "c360c9bd4cc07bbd3c4648a6d166a1390621f80bc7e628a3cf8bcaae3f64771f",
+    "pixels": [
+      1376,
+      973
+    ],
+    "format": "JPEG"
+  },
+  "arms": {
+    "base": {
+      "jobId": "a7182d40-a07a-5e50-b83f-b610fb8522dd",
+      "stateAfterFault": "blocked",
+      "attemptAtTimeout": 2,
+      "ownerReceiptsAtTimeout": 2,
+      "observedFaultSeconds": 7.0359,
+      "inputRegion": null,
+      "sealedError": {
+        "type": "TimeoutExpired",
+        "phase": "verify guide context",
+        "detail": null,
+        "reason": "Command '['tesseract', 'stdin', 'stdout', '--psm', '7']' timed out after 7 seconds"
+      },
+      "retryOn": "source_reader_or_publication_change",
+      "dueAt": null
+    },
+    "candidate": {
+      "jobId": "a373bbff-00e7-5255-bd22-3f5b5b53f722",
+      "stateAfterFault": "waiting",
+      "attemptAtTimeout": 2,
+      "ownerReceiptsAtTimeout": 2,
+      "observedFaultSeconds": 7.0122,
+      "inputRegion": {
+        "x": 43,
+        "y": 277,
+        "width": 131,
+        "height": 16
+      },
+      "sealedError": {
+        "code": "guide_map_ocr_timeout",
+        "type": "TimeoutExpired",
+        "phase": "verify guide context",
+        "reason": "guide_map_ocr_timeout",
+        "optical": {
+          "engine": "tesseract",
+          "region": {
+            "x": 43,
+            "y": 277,
+            "width": 131,
+            "height": 16
+          },
+          "operation": "read_map_coordinate",
+          "timeoutSeconds": 7,
+          "pageSegmentationMode": 7
+        },
+        "mapImage": {
+          "page": 2,
+          "imageSha256": "c360c9bd4cc07bbd3c4648a6d166a1390621f80bc7e628a3cf8bcaae3f64771f",
+          "nativePixels": [
+            1376,
+            973
+          ]
+        }
+      },
+      "retryOn": "service_recovery",
+      "completedAtAttempt": 3,
+      "waitedSeconds": 39.981542,
+      "ownerReceiptsAfter": 3,
+      "distinctClimbs": 3,
+      "earlierOwnerReceiptsPreserved": true
+    },
+    "matched": {
+      "jobId": "8cd0d955-77f2-54d4-93c1-01500b391456",
+      "stateAfterFault": "waiting",
+      "attemptAtTimeout": 2,
+      "ownerReceiptsAtTimeout": 2,
+      "observedFaultSeconds": 7.036,
+      "inputRegion": {
+        "x": 43,
+        "y": 277,
+        "width": 131,
+        "height": 16
+      },
+      "sealedError": {
+        "code": "guide_map_ocr_timeout",
+        "type": "TimeoutExpired",
+        "phase": "verify guide context",
+        "reason": "guide_map_ocr_timeout",
+        "optical": {
+          "engine": "tesseract",
+          "region": {
+            "x": 43,
+            "y": 277,
+            "width": 131,
+            "height": 16
+          },
+          "operation": "read_map_coordinate",
+          "timeoutSeconds": 7,
+          "pageSegmentationMode": 7
+        },
+        "mapImage": {
+          "page": 2,
+          "imageSha256": "c360c9bd4cc07bbd3c4648a6d166a1390621f80bc7e628a3cf8bcaae3f64771f",
+          "nativePixels": [
+            1376,
+            973
+          ]
+        }
+      },
+      "retryOn": "service_recovery",
+      "completedAtAttempt": 3,
+      "waitedSeconds": 39.979084,
+      "ownerReceiptsAfter": 3,
+      "distinctClimbs": 3,
+      "earlierOwnerReceiptsPreserved": true
+    }
+  },
+  "clock": "The test waited for the stored source-job due time. It issued no writes to the due time and made no manual reschedules.",
+  "mapCrosscheck": "All source reads recovered the Bikini and Endomorfismo coordinate pairs and the 10-metre scale. The original drawing also names a roadside kiosk with its own coordinate pair; none of these desktop reads returned the kiosk pair. It remains separately recorded. The three-climb recovery test does not qualify whole-guide map accuracy.",
+  "malformedEvidence": "An independent malformed-report check found the initial classifier accepts a missing or off-image crop, missing dimensions or a coordinate operation paired with glyph PSM 13. These records were artificial. All recorded real optical failures carried valid crops, program arguments, SHA and page.",
+  "formalGateEligible": false,
+  "fullRegisteredBaia": "The managed 141-climb qualification requires a new attempt.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-map-ocr-recovery-2026-12-04.tar.gz",
+    "bytes": 892672,
+    "sha256": "adac8f933d972dda46973e327c9153eb6bc1c87228f95a3c237b24167b2134f9",
+    "members": 30,
+    "memberManifestSha256": "ad435f039dfb7a5430f63aa0aa74d57d109200ce767ea4785958eb3412ac5435",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the December 4 Baía receipt and future map-timeout qualification."
+  }
+}
