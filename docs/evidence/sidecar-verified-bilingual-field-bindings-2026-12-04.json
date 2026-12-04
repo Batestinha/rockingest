@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-04",
+  "schema": "rockingest.independent-bilingual-capture-bindings.v1",
+  "observer": "562e53cff5593ef1acbbaabb0edfff30bc6de430",
+  "sourceIntakes": "The ordinary Baía PDF, the three-photo Espinhaço archive and the Ravina sector used for the previous capture comparison.",
+  "raw": {
+    "file": "rockingest-verified-bilingual-field-bindings-2026-12-04.tar.gz",
+    "sha256": "8d731f4c3b21044bc7434b41c960ea1e3533921b4b8ce5d098169aaf9e4ebcc3",
+    "bytes": 1071825
+  },
+  "sites": {
+    "esp": {
+      "reopenedFieldBindings": {
+        "independent_publisher_language_counterpart": 1039,
+        "native_witness_current_cell_reading": 1039
+      },
+      "remainingTableDispositions": {
+        "ignore": 174,
+        "coverage_hold": 172
+      },
+      "independentDatasetBlobs": 12,
+      "preservedUncertainty": {
+        "equipment": 30,
+        "grade": 22
+      }
+    },
+    "ravina": {
+      "reopenedFieldBindings": {
+        "independent_publisher_language_counterpart": 140,
+        "exact_current_cell_reading": 158
+      },
+      "remainingTableDispositions": {
+        "ignore": 64,
+        "coverage_hold": 22
+      },
+      "independentDatasetBlobs": 1,
+      "preservedUncertainty": {}
+    }
+  },
+  "baia": {
+    "pages": 20,
+    "nativeUtf8Lines": 487,
+    "embeddedRegionsIndependentlyMatched": 66,
+    "confirmedReferenceQuotes": 11,
+    "nextDefect": "Physical line wraps cut numbered descriptions into fragments. The printed project-only header on page 16 received no semantic omission question."
+  },
+  "adverseControls": {
+    "positive_regenerated_block": "read",
+    "positive_bilingual": "read",
+    "duplicate_english_placement": "coverage_hold",
+    "wrong_publisher_sourceSectorId": "coverage_hold",
+    "wrong_publisher_sourceRowId": "coverage_hold",
+    "wrong_publisher_collection": "coverage_hold",
+    "altered_literal": "coverage_hold",
+    "altered_native_stateSha256": "coverage_hold",
+    "altered_native_domPath": "coverage_hold",
+    "altered_native_stateRow": "coverage_hold",
+    "wrong_dataset_sha": "coverage_hold"
+  },
+  "geometryCalibration": {
+    "registered": 13,
+    "referencePathsAccepted": 13,
+    "reversedPathsRejected": 13,
+    "translatedPathsRejected": 13,
+    "truncatedFullPathsRejected": 6,
+    "fullClaimsOnPartialControlsRejected": 7,
+    "sidecarPathsScored": 0
+  },
+  "editionReceiptsAdded": 0,
+  "privateFocusedTestsPassed": 46,
+  "interpretation": "The field count measures agreement between retained source cells and current import facts in each language. The two language placements may cite the same underlying fact. Verify owner receipts and photos separately."
+}

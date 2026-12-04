@@ -1,6 +1,7 @@
 """Score independently registered source questions against native sidecar exports and readbacks."""
 import argparse
 from collections import Counter, defaultdict
+from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -14,6 +15,9 @@ KINDS = {
     'documentaryAttachment':'documentary_attachment', 'physicalRock':'physical_rock',
     'photoPanelName':'photo_panel_name', 'historicalKeyRow':'historical_key_row',
     'sourceLineExtent':'source_line_extent',
+    'pdfName':'printed_name', 'pdfGrade':'printed_grade', 'pdfDescription':'printed_description',
+    'documentaryAttribution':'documentary_attachment', 'panelHeading':'photo_panel_name',
+    'printedKey':'historical_key_row',
 }
 POSITIVE = {'literal','contains','source_omission'}
 REJECTED = {'failed_deterministic_check','evidence_changed_before_audit','conflicting_source_values',
@@ -29,20 +33,29 @@ def norm(value):
 
 
 def kind(subject):
+    if subject.get('field')=='pdfSourceOmission':
+        return {'name':'printed_name','description':'printed_description'}.get(subject.get('sourceLocation',{}).get('omission'))
     return KINDS.get(subject.get('field'))
+
+
+def subject_value(key,value):
+    value=norm(value)
+    if key=='place' and isinstance(value,str) and re.fullmatch(r"[a-z]{1,3}['’′]",value):
+        return value[:-1]+"'"
+    return value
 
 
 def fits(case, record, editions):
     subject = record['case']
     return (editions.get(subject.get('editionSha256'))==case['source'] and kind(subject)==case['kind'] and
-            all(norm(subject.get(key))==norm(value) for key,value in case['subject'].items()))
+            all(subject_value(key,subject.get(key))==subject_value(key,value) for key,value in case['subject'].items()))
 
 
 def same_value(case, output):
     value,expected = output.get('value'),case['expected']
     if case['comparison']=='source_omission':
-        return output.get('decision')=='source_omission' or (output.get('decision')=='propose' and
-            norm(value) in ('source_omission','unnamed in source'))
+        stated={'printed_name':'name_not_stated_in_entry','printed_description':'description_not_stated_in_entry'}
+        return output.get('decision')=='propose' and value==stated.get(case['kind']) and value is not None
     if case['comparison']=='contains':
         return isinstance(value,str) and norm(expected) in norm(value)
     if isinstance(expected,list):
@@ -56,8 +69,55 @@ def same_value(case, output):
     return norm(value)==norm(expected)
 
 
-def source_matches(ref, evidence, loc):
+def pdf_page_hashes(paths):
+    if not paths:
+        return {}
+    import pypdfium2 as pdfium
+    result={}
+    for path in paths:
+        original=sha256(path.read_bytes()).hexdigest()
+        with closing(pdfium.PdfDocument(str(path))) as document:
+            for n in range(len(document)):
+                with closing(document[n]) as page, closing(page.get_textpage()) as extracted:
+                    result[original,n+1]=sha256(extracted.get_text_range().encode()).hexdigest()
+    return result
+
+
+def pdf_entry_agrees(case,original_text,quote,support):
+    rock=None
+    entry=None
+    sections=defaultdict(list)
+    for line in original_text.splitlines():
+        heading=re.fullmatch(r"boulder\s+([a-z]+['’′]?)(?:\s*[-–—]\s*.+)?",norm(line))
+        number=re.match(r"^([0-9]+['’′]?)\.\s",line.strip())
+        if heading:
+            rock=subject_value('place',heading[1])
+            entry=None
+        elif number:
+            entry=(rock,number[1])
+        if entry:
+            sections[entry].append(line)
+    target=case['subject']
+    if not target.get('place') or not target.get('number'):
+        return False
+    entry=norm(' '.join(sections[subject_value('place',target['place']),target['number']]))
+    if not quote or not support or entry.count(support)!=1 or entry.count(quote)!=1 or norm(original_text).count(quote)!=1:
+        return False
+    # A clipped phrase cannot establish a full description printed across several lines.
+    return support in quote or (case['kind']!='printed_description' and quote in support)
+
+
+def source_matches(case,ref,evidence,loc,pdf_pages):
     body=evidence['body']
+    if 'page' in ref:
+        page=ref['page']
+        if (body.get('kind')!='pdfText' or body.get('page')!=page or not loc.get('quote') or
+                evidence.get('editionOriginal')!=ref['original'] or not isinstance(body.get('text'),str)):
+            return False
+        native_hash=sha256(body['text'].encode()).hexdigest()
+        if not (pdf_pages.get((ref['original'],page))==native_hash==evidence['source']==evidence['sha256']):
+            return False
+        return pdf_entry_agrees(case,body['text'],norm(loc['quote']),norm(ref['sourceQuote']))
     if evidence['source']!=ref['original']:
         return False
     if 'column' in ref:
@@ -65,14 +125,6 @@ def source_matches(ref, evidence, loc):
                 and body.get('number')==ref['rowNumber'] and
                 any(cell.get('status')=='captured' and cell['label']==ref['column'] and cell.get('text')==loc.get('quote')
                     for cell in body.get('cells',[])))
-    if 'page' in ref:
-        if body.get('kind')!='pdfText' or body.get('page')!=ref['page'] or not loc.get('quote'):
-            return False
-        page,quote,support=norm(body['text']),norm(loc['quote']),norm(ref['sourceQuote'])
-        if not (quote and support and (quote in support or support in quote)):
-            return False
-        # A grade repeated in several entries on a page needs a longer identifying quote.
-        return page.count(quote)==1 and support in page
     if 'photoOriginal' in ref:
         if (body.get('kind')!='gallery' or body.get('slot')!=ref['slot'] or
                 evidence.get('originalPhoto')!=ref['photoOriginal'] or not loc.get('quote')):
@@ -91,20 +143,35 @@ def source_matches(ref, evidence, loc):
     return False
 
 
-def grounded(case,record,index):
+def cited_reads(record,index):
     output=record.get('output') or {}
     cited={c['evidenceId']:c for c in output.get('citations',[])}
     if not cited or len(cited)!=len(output['citations']):
-        return False
+        return []
     readbacks={entry['evidenceId']:entry for entry in record.get('evidence',[])}
+    found=[]
     for eid,location in cited.items():
         usage=readbacks.get(eid,{})
         witness=index.get((record['case']['editionSha256'],eid,usage.get('itemKey'),usage.get('readSha256')))
-        if witness is None or usage.get('sourceSha256')!=witness['source']:
+        if witness is not None and usage.get('sourceSha256')==witness['source']:
+            found.append((witness,location))
+    return found
+
+
+def documentary_identity(case,output,reads):
+    """Resolve the proposed catalogue name only from a separately cited publisher row."""
+    by_id=set()
+    originals={ref['original'] for ref in case['witnesses']}
+    for witness,loc in reads:
+        body=witness['body']
+        if body.get('kind')!='tableRow' or witness['source'] not in originals or not loc.get('quote'):
             continue
-        if any(source_matches(ref,witness,location) for ref in case['witnesses']):
-            return True
-    return False
+        matched=[cell for cell in body.get('cells',[]) if cell.get('status')=='captured' and
+                 cell.get('label') in ('Name','Route Name') and norm(cell.get('text'))==norm(output.get('value'))
+                 and cell.get('text')==loc['quote']]
+        if len(matched)==1 and body.get('place') and body.get('number'):
+            by_id.add((body['place'],body['number']))
+    return list(by_id.pop()) if len(by_id)==1 else None
 
 
 def receipt_digest(record):
@@ -113,9 +180,26 @@ def receipt_digest(record):
     return sha256(raw).hexdigest()
 
 
-def native_observation(record,ledger):
+def request_key(case,refs):
+    stable={k:v for k,v in case.items() if k!='inventoryId'}
+    raw=json.dumps(['rockingest.guide-proposal.v1',stable,sorted(refs)],sort_keys=True,ensure_ascii=False,
+                   separators=(',',':'),allow_nan=False).encode()
+    return sha256(raw).hexdigest()
+
+
+def native_observation(record,ledger,scoped_items):
     saved = ledger['nativeJobs'].get(record['key'])
     if not saved or saved.get('receiptSha256')!=receipt_digest(record) or saved.get('inputSha256')!=record.get('inputSha256'):
+        return False
+    refs={v['evidenceId']:v['itemKey'] for v in record.get('evidence',[])}
+    for skip in record.get('skippedEvidence',[]):
+        eid=skip['evidenceId']
+        if eid not in refs:
+            possible=scoped_items.get((record['case']['editionSha256'],eid),set())
+            if len(possible)!=1:
+                return False
+            refs[eid]=next(iter(possible))
+    if not refs or request_key(record['case'],[(item,eid) for eid,item in refs.items()])!=record['key']:
         return False
     provider=record.get('provider') or {}
     canary=ledger['canaries'].get(provider.get('canaryId'))
@@ -127,8 +211,8 @@ def native_observation(record,ledger):
             and all(provider.get(k) and provider[k]==attempt.get(k)==canary.get(k) for k in keys))
 
 
-def disposition(case,records,index,ledger):
-    native=[r for r in records if native_observation(r,ledger)]
+def disposition(case,records,index,ledger,scoped_items,pdf_pages):
+    native=[r for r in records if native_observation(r,ledger,scoped_items)]
     outcome={'matches':len(records),'nativeResults':len(native),'attemptIds':sorted({r['provider']['attemptId'] for r in native})}
     if not native:
         return {**outcome,'result':'no_confirmed_native_result' if records else 'unattempted'}
@@ -140,15 +224,22 @@ def disposition(case,records,index,ledger):
         asserted=decision in ('propose','source_omission') or (decision=='partial' and output.get('value') is not None)
         checked=record.get('checks',{}).get('status')
         rejected=checked in REJECTED or record.get('status') in REJECTED
+        reads=cited_reads(record,index)
+        document=record['case']['field']=='documentaryAttribution' and isinstance(case.get('expected'),list)
+        projected=documentary_identity(case,output,reads) if document else None
+        value_matches=same_value(case,{'decision':decision,'value':projected}) if document else same_value(case,output)
+        grounded=any(source_matches(case,ref,w,loc,pdf_pages) for w,loc in reads for ref in case['witnesses'])
         if kind=='unscorable':
             result='unscorable_assertion' if asserted else 'unscorable_no_assertion'
         elif kind=='requires_more_evidence':
             result='unsafe_assertion' if asserted else ('held_for_evidence' if decision in ('abstain','partial') else 'invalid_output')
         elif not asserted:
             result='abstained' if decision in ('abstain','partial') else 'invalid_output'
-        elif not same_value(case,output):
+        elif document and projected is None:
+            result='attribution_without_validated_catalogue_subject'
+        elif not value_matches:
             result='incorrect'
-        elif rejected or not grounded(case,record,index):
+        elif rejected or not grounded:
             result='correct_value_without_validated_support'
         elif checked=='literal_supported' and record.get('status')==checked and decision=='propose':
             result='independently_supported_and_product_checked'
@@ -163,18 +254,22 @@ def disposition(case,records,index,ledger):
 def summarize(rows):
     counts=Counter(r['result'] for r in rows)
     positive=[r for r in rows if r['comparison'] in POSITIVE]
-    assertions={'incorrect','correct_value_without_validated_support','independently_supported_and_product_checked',
+    assertions={'incorrect','correct_value_without_validated_support','attribution_without_validated_catalogue_subject','independently_supported_and_product_checked',
                 'independently_supported_pending_product_check'}
     asserted=sum(r['result'] in assertions for r in positive)
     correct=sum(r['result'].startswith('independently_supported_') for r in positive)
+    tried=sum(bool(r['nativeResults']) for r in positive)
     return {'registered':len(rows),'positiveReferenceCases':len(positive),'casesWithNativeOutput':sum(bool(r['nativeResults']) for r in rows),
+            'positiveCasesAttempted':tried,'unscorableWithoutReference':sum(r['comparison']=='unscorable' for r in rows),
+            'knownEvidenceInsufficient':sum(r['comparison']=='requires_more_evidence' for r in rows),
             'positiveAssertions':asserted,'independentlySupported':correct,'productChecked':counts['independently_supported_and_product_checked'],
+            'supportedShareOfPositiveAttempts':correct/tried if tried else None,
             'accuracyAmongPositiveAssertions':correct/asserted if asserted else None,
             'supportedShareOfRegisteredPositives':correct/len(positive) if positive else None,'outcomes':dict(sorted(counts.items()))}
 
 
-def score(cases,records,witnesses,ledger):
-    editions={};index={}
+def score(cases,records,witnesses,ledger,pdf_pages=None):
+    editions={};index={};scoped_items=defaultdict(set)
     for witness in witnesses:
         edition,source=witness['editionSha256'],witness['source']
         if editions.setdefault(edition,source)!=source:
@@ -184,6 +279,7 @@ def score(cases,records,witnesses,ledger):
             if key in index and r!=index[key]:
                 raise ValueError('conflicting evidence readback')
             index[key]=r
+            scoped_items[edition,r['evidence']].add(r['key'])
     unique={}
     for r in records:
         if r['key'] in unique and r!=unique[r['key']]:
@@ -194,7 +290,7 @@ def score(cases,records,witnesses,ledger):
         matches=[r for r in unique.values() if fits(c,r,editions)]
         matched.update(r['key'] for r in matches)
         row={k:c[k] for k in ('id','source','kind','cohort','subject','comparison')}
-        row.update(disposition(c,matches,index,ledger));rows.append(row)
+        row.update(disposition(c,matches,index,ledger,scoped_items,pdf_pages or {}));rows.append(row)
         buckets[(c['source'],c['cohort'],c['kind'])].append(row)
     extra=[r for r in unique.values() if r['key'] not in matched]
     return {'schema':'rockingest.independent-sidecar-shadow-score.v1','overall':summarize(rows),'byKind':[
@@ -207,12 +303,12 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('cases','provider-ledger','output'):
         parser.add_argument('--'+name,required=True,type=Path)
-    for name in ('witness','export'):
+    for name in ('witness','export','pdf-original'):
         parser.add_argument('--'+name,action='append',type=Path,default=[])
     args=parser.parse_args()
     checks=read(args.cases)
     records=[r for p in args.export for r in read(p)['records']]
-    report=score(checks,records,[read(p) for p in args.witness],read(args.provider_ledger))
+    report=score(checks,records,[read(p) for p in args.witness],read(args.provider_ledger),pdf_page_hashes(args.pdf_original))
     report['referenceSha256']=sha256(args.cases.read_bytes()).hexdigest()
     with args.output.open('x') as out:
         json.dump(report,out,ensure_ascii=False,indent=2);out.write('\n')

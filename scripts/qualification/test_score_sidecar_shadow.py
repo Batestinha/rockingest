@@ -1,8 +1,9 @@
 """Checker regressions for coincidental values, unsupported assertions and unattempted holds."""
 import copy
+from hashlib import sha256
 import unittest
 
-from score_sidecar_shadow import receipt_digest, score
+from score_sidecar_shadow import documentary_identity, receipt_digest, request_key, same_value, source_matches, score
 
 class IndependentScore(unittest.TestCase):
     def setUp(self):
@@ -12,13 +13,14 @@ class IndependentScore(unittest.TestCase):
             'witnesses':[{'original':source,'column':'Grade','rowNumber':'2','subsector':'Ravina'}]}
         case={'field':'grade','place':'Ravina','number':'2','editionSha256':edition}
         provider={'provider':'openai','model':'commissioned-model','route':'pinned','attemptId':'attempt','canaryId':'canary'}
-        self.receipt={'key':'scoped proposal','case':case,'provider':provider,'checks':{'status':'literal_supported'},
+        proposal=request_key(case,[(key,eid)])
+        self.receipt={'key':proposal,'case':case,'provider':provider,'checks':{'status':'literal_supported'},
             'status':'literal_supported','inputSha256':'committed input','output':{'decision':'propose','value':'6c+','citations':[{'evidenceId':eid,'quote':'6c+','box':None}]},
             'evidence':[{'evidenceId':eid,'itemKey':key,'readSha256':read,'sourceSha256':source}]}
         self.witness={'source':domain,'editionSha256':edition,'reads':[{'evidence':eid,'key':key,'sha256':read,'source':source,
             'body':{'kind':'tableRow','number':'2','place':'Ravina','cells':[{'label':'Grade','text':'6c+','status':'captured'}]}}]}
         self.ledger={'canaries':{'canary':{**provider,'visionAndStructured':True}},'attempts':{'attempt':{**provider,
-            'job':'scoped proposal','kind':'proposal','outcome':'completed'}},'nativeJobs':{}}
+            'job':proposal,'kind':'proposal','outcome':'completed'}},'nativeJobs':{}}
         self.record_broker_receipt()
 
     def record_broker_receipt(self):
@@ -71,6 +73,63 @@ class IndependentScore(unittest.TestCase):
     def test_edited_export_cannot_substitute_a_reading(self):
         self.receipt['output']['value']='someone edited the exported value'
         self.assertEqual(self.assessment()['cases'][0]['result'],'no_confirmed_native_result')
+
+    def test_receipt_requires_the_original_native_question(self):
+        self.receipt['case']['number']='12'
+        self.case['subject']['number']='12'
+        self.witness['reads'][0]['body']['number']='12'
+        self.assertEqual(self.assessment()['cases'][0]['result'],'no_confirmed_native_result')
+
+    def test_pdf_read_is_bound_to_document_page_subject_and_entire_source_quote(self):
+        text='Boulder E’\r\n1. A - IV **\r\nLONG left description\r\nBoulder G\r\n1. B - IV **'
+        page_hash=sha256(text.encode()).hexdigest()
+        original='f'*64
+        evidence={'source':page_hash,'sha256':page_hash,'editionOriginal':original,'body':{'kind':'pdfText','page':4,'text':text}}
+        ref={'page':4,'original':original,'sourceQuote':'1. A - IV **'}
+        case={'subject':{'place':"E'",'number':'1','page':4},'kind':'printed_grade'}
+        hashes={(original,4):page_hash}
+        def accepted():
+            return source_matches(case,ref,evidence,loc,hashes)
+        loc={'quote':'1. A - IV **'}
+        self.assertTrue(accepted())
+        loc={'quote':'IV'}
+        self.assertFalse(accepted())
+        loc={'quote':'1. A - IV **'}
+        case['subject']['place']='G'
+        self.assertFalse(accepted())
+        case['subject']['place']="E'"
+        evidence['body']['page']=5
+        self.assertFalse(accepted())
+        evidence['body']['page']=4
+        evidence['body']['text']=text+' '
+        self.assertFalse(accepted())
+        evidence['body']['text']=text
+        self.assertFalse(source_matches(case,ref,evidence,loc,{}))
+        case['kind']='printed_description'
+        ref['sourceQuote']='LONG left description'
+        loc['quote']='left description'
+        self.assertFalse(accepted())
+        loc['quote']='LONG left description'
+        self.assertTrue(accepted())
+
+    def test_explicit_name_omission_is_distinct_from_abstention_or_missing_description(self):
+        case={'kind':'printed_name','expected':None,'comparison':'source_omission'}
+        self.assertTrue(same_value(case,{'decision':'propose','value':'name_not_stated_in_entry'}))
+        self.assertFalse(same_value(case,{'decision':'abstain','value':None}))
+        self.assertFalse(same_value(case,{'decision':'propose','value':'description_not_stated_in_entry'}))
+
+    def test_documentary_attribution_needs_a_unique_bound_named_row(self):
+        ref={'original':'publisher'}
+        case={'witnesses':[ref],'expected':['Cliff','12']}
+        witness={'source':'publisher','body':{'kind':'tableRow','place':'Cliff','number':'12',
+            'cells':[{'label':'Route Name','text':'Breeze','status':'captured'}]}}
+        quote={'quote':'Breeze'}
+        proposal={'value':'Breeze'}
+        self.assertEqual(documentary_identity(case,proposal,[(witness,quote)]),['Cliff','12'])
+        self.assertIsNone(documentary_identity(case,proposal,[]))
+        wrong=copy.deepcopy(witness);wrong['body']['number']='13'
+        self.assertIsNone(documentary_identity(case,proposal,[(witness,quote),(wrong,quote)]))
+        self.assertIsNone(documentary_identity(case,proposal,[(dict(witness,source='alien'),quote)]))
 
     def test_unadmitted_provider_or_wrong_edition_cannot_score(self):
         self.ledger['canaries']['canary']['visionAndStructured']=False
