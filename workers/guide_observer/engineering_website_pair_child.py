@@ -50,20 +50,23 @@ def measure(archive, selection):
     holds.extend(inventory_overlaid_keys(inventory,checked,plates,docs,primary))
     holds.extend(inventory_side_legends(inventory,checked,plates,docs,primary))
     inventory_swatch_numerals(inventory,checked,plates)
-    # The ordinary overlaid-key branch computes these located issues without
-    # geometry. Keep its readings and discard the unavailable ledger handles.
-    overlaid = [{**row,'appearances':[view for view in row['appearances'] if view.get('overlaidKey')]} for row in inventory]
+    # These ordinary historical branches compute located issues without a
+    # staged stroke. Do not assess branches whose raw reader supplied a path.
+    historical = [{**row,'appearances':[view for view in row['appearances'] if
+                    view.get('overlaidKey') or view.get('sideLegend') or
+                    (view.get('panel') and not view['panel'].get('solidStroke'))]} for row in inventory]
 
     def no_ledger(_db,_version,_key,_basis,geometry,issues):
         if geometry is not None or not issues:
-            raise ValueError('raw overlaid view unexpectedly attempted a geometry verification')
+            raise ValueError('raw historical view unexpectedly attempted a geometry verification')
 
     with patch.object(source_appearances,'trace',no_ledger):
-        record_traces(None,None,overlaid,plates,{}, {})
-    for row in overlaid:
+        record_traces(None,None,historical,plates,{}, {})
+    for row in historical:
         for view in row['appearances']:
             view.pop('traceRequirementId',None)
-            view['photoHold'].pop('inputSha256',None)
+            if prep:=view.get('photoHold'):
+                prep.pop('inputSha256',None)
     # Unavailable originals are explicit even for placements for which the
     # catalogue could not establish any route association.
     gallery = [{'slot':item['index']+1,'slug':item['slug'],'assetUrl':item['assetUrl'],
