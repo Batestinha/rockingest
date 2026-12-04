@@ -354,7 +354,8 @@ def run(job):
         args.linked_map=blobs.path(data['linkedMap']) if data.get('linkedMap') else None
         args.linked_map_capture=data.get('linkedMapCapture')
         args.linked_map_hold=data.get('linkedMapHold')
-        args.sector_overview_images,args.sector_overview_holds=captured_sector_overview(row,data)
+        args.sector_overview_images,args.sector_overview_holds=[],[]
+        args.load_sector_overview=lambda: captured_sector_overview(row,data)
         args.source_settings=args.gallery_readings=args.photo_audit_dir=None
         try:
             result=website_reader(args)
@@ -365,10 +366,16 @@ def run(job):
         holds=[item for item in result['nativeAssemblies'] if item['errors']]
         scope_holds = result.get('sectorCapture', {}).get('holds', [])
         capture_progress = {'captureHoldCount':len(scope_holds),'captureHolds':scope_holds[:32]} if scope_holds else {}
+        incomplete_pages = result.get('sectorCapture', {}).get('unreadablePages', [])
         refusals=result['outbox']['refusals']
         transient=any(f.get('retryOn')=='service_recovery' for f in refusals)
         with connect() as db:
             progress=source_appearances.report(db,row['source_id'],row['id'],section=data['section'],limit=0)
+            if incomplete_pages:
+                return 'blocked',{'reason':'sector_capture_page_evidence_incomplete','unreadablePages':incomplete_pages,
+                                  'identified':progress['identified'],'received':progress['received'],
+                                  'observedCatalogueRows':result['observedCatalogueRows'],**capture_progress,
+                                  'retryOn':'source_or_reader_change'}
             if (not holds and not refusals and progress['identified'] and progress['identified']==progress['received']
                     and not progress['unresolvedSourceReadings']):
                 submit(db,row['id'],'publication:'+data['section'],section=data['section'],assemblyBasis=job['basis'])

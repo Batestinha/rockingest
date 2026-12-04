@@ -290,7 +290,7 @@ def origin(url):
 
 
 def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=None,
-          map_attachments=(), overview_images=()):
+          map_attachments=(), overview_images=(), page_holds=()):
     """Read exact retained resources. A missing resource is a cited hold, even if some originals can be read."""
     counts = Counter(archive.namelist())
     manifest_member = archive.getinfo('manifest.json')
@@ -299,11 +299,19 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
     edition = version['sha256']
     if edition != version['original_blob'] or not origin(section):
         raise ValueError('invalid_sector_capture_edition')
-    holds, pages, resources = [], [], []
+    holds, pages, resources = list(page_holds), [], []
     records = {record['url']:record for record in manifest['documents'] if not record.get('alias')}
     if len(records) != sum(not record.get('alias') for record in manifest['documents']):
         raise ValueError('ambiguous_sector_capture_document')
     captured_urls = {doc['url'] for _,doc in docs}
+    failed_pages = {hold['pageUrl']:hold for hold in page_holds}
+    accounted_urls = captured_urls | failed_pages.keys()
+    if (section not in accounted_urls or len(captured_urls)!=len(docs) or
+            captured_urls & failed_pages.keys() or len(failed_pages)!=len(page_holds) or
+            any(url not in records or origin(url)!=origin(section) or
+                (records[url]['inventory'],records[url]['language'])!=(hold['inventorySha256'],hold['language'])
+                for url,hold in failed_pages.items())):
+        raise ValueError('missing_or_ambiguous_sector_capture_primary')
     maps = {checked_map[1]['id']:checked_map[1]} if checked_map else {}
     expected_images = defaultdict(set)
     for number, doc in docs:
@@ -313,7 +321,7 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
             raise ValueError('invalid_sector_capture_page_identity')
         holds.extend(doc.get('frozenCaptureHolds', ()))
         for alternate in doc['alternates']:
-            if alternate['url'] not in captured_urls:
+            if alternate['url'] not in accounted_urls:
                 holds.append({'code':'sector_capture_missing_alternate','pageUrl':url,'url':alternate['url']})
         html_sha = doc.get('assembledHtmlSha256') or doc['originalSha256']
         links = []
@@ -341,8 +349,6 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
         pages.append({'url':url,'language':doc['language'],'page':number,'textSha256':sha256(text.encode()).hexdigest(),
                       'sha256':doc['originalSha256'],'assembledHtmlSha256':html_sha,
                       'inventorySha256':ref,'links':shown})
-    if section not in captured_urls or len(captured_urls) != len(docs):
-        raise ValueError('missing_or_ambiguous_sector_capture_primary')
     if len(expected_images) > MAX_RESOURCES:
         holds.append({'code':'sector_capture_image_limit','count':len(expected_images)})
 
@@ -438,6 +444,8 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
             'manifestSha256':sha256(archive.read(manifest_member)).hexdigest(),
             'mapSha256':checked_map[0]['sha256'] if checked_map else None,
             'mapAttachments':list(map_attachments),'complete':not holds,'holds':holds}
+    if failed_pages:
+        body['unreadablePages'] = sorted(failed_pages)
     return {**body,'evidenceSha256':digest(body)}
 
 

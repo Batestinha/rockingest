@@ -1,7 +1,9 @@
 from io import BytesIO
 from copy import deepcopy
 import json
+from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -170,6 +172,72 @@ class FrozenSectorCaptureTests(TestCase):
             captured(archive,record,frozen_only=True)
         self.assertEqual(raised.exception.details['code'],'sector_capture_invalid_page_evidence')
         self.assertEqual(raised.exception.details['component'],'originalHtml')
+
+    def test_partial_catalogue_uses_only_readable_languages_and_keeps_canonical_scope(self):
+        from foreground_website_rows import run
+
+        translated = 'https://guide.test/en/sector'
+        locales = {'pt':PRIMARY,'en':translated}
+        cases = ({'pt':'missing'},{'pt':'invalid'},{'en':'missing'},{'en':'invalid'},
+                 {'pt':'missing','en':'invalid'})
+        for failures in cases:
+            with self.subTest(failures=failures), TemporaryDirectory() as directory:
+                path = Path(directory)
+                archive_path = path/'capture.zip'
+                records, originals = [], {}
+                with ZipFile(archive_path,'w') as archive:
+                    for language,url in locales.items():
+                        html = f'''<html lang="{language}"><head>
+                            <link rel="alternate" hreflang="x-default" href="{PRIMARY}">
+                            <link rel="alternate" hreflang="pt" href="{PRIMARY}">
+                            <link rel="alternate" hreflang="en" href="{translated}"></head>
+                            <body><main><h1>Sector</h1><table><thead><tr><th>#</th><th>Sub Sector</th>
+                            <th>Route Name</th><th>Grade</th></tr></thead><tbody>
+                            <tr><td>1</td><td>Face</td><td>Traverse</td><td>6a</td></tr>
+                            </tbody></table></main></body></html>'''.encode()
+                        raw = blobs.put(html)
+                        originals[url] = raw
+                        if failures.get(language)!='missing':
+                            archive.writestr('sha256/'+raw,b'invalid original' if language in failures else html)
+                        page = web_inventory.inventory(html,url,original_sha=raw)
+                        page['originalSha256'] = raw
+                        inventory = blobs.put(canonical(page))
+                        archive.writestr('sha256/'+inventory,canonical(page))
+                        records.append({'url':url,'language':language,'inventory':inventory})
+                    archive.writestr('manifest.json',canonical({'recipe':'website-guidebook-v4','documents':records,'originals':[]}))
+                sha = blobs.put(archive_path.read_bytes())
+                version = {**VERSION,'sha256':sha,'original_blob':sha}
+                args = SimpleNamespace(sha256=sha,source_id='source',version_id='edition',sector_url=PRIMARY,
+                                       sector_page_urls=list(locales.values()),overview_path=[],source_settings=None,
+                                       load_sector_overview=Mock(side_effect=AssertionError('cross-language overview acquisition')),
+                                       copy_receipt=path/'receipt.json',output=path/'out.json')
+                args.copy_receipt.write_text('{}')
+                with (patch('foreground_website_rows.version_record',return_value=version),
+                      patch('rockingest_engine.source_imports.reader_revision',return_value='offline-reader'),
+                      patch('foreground_website_rows.connect'), patch('foreground_website_rows.register_page') as stage_page,
+                      patch('foreground_website_rows.source_appearances.inventory') as stage_inventory,
+                      patch('foreground_website_rows.checked_plates',side_effect=AssertionError('photo/geometry pipeline')),
+                      patch('foreground_website_rows.deliver',side_effect=AssertionError('owner delivery'))):
+                    result = run(args)
+                scope = result['sectorCapture']
+                readable = [lang for lang in locales if lang not in failures]
+                self.assertEqual((scope['section'],scope['complete']),(PRIMARY,False))
+                self.assertEqual(scope['unreadablePages'],sorted(locales[lang] for lang in failures))
+                self.assertEqual([page['language'] for page in scope['pages']],readable)
+                self.assertEqual([call.args[2]['language'] for call in stage_page.call_args_list],readable)
+                self.assertEqual({(hold['pageUrl'],hold['language'],hold['component'],hold['sha256'],hold['code'])
+                                  for hold in scope['holds']},
+                                 {(locales[lang],lang,'originalHtml',originals[locales[lang]],
+                                   f'sector_capture_{kind}_page_evidence') for lang,kind in failures.items()})
+                args_saved, kwargs_saved = stage_inventory.call_args
+                self.assertEqual((args_saved[2],kwargs_saved['stage'],kwargs_saved['capture_scope']),(PRIMARY,0,scope))
+                self.assertEqual(len(args_saved[3]),len(readable))
+                if readable:
+                    row, = args_saved[3]
+                    self.assertEqual(row['table'][0]['fields']['Grade'],'6a')
+                    self.assertEqual(row['source']['sourceUrl'],locales[readable[0]])
+                    self.assertIn('sector_capture_page_evidence_incomplete',row['assemblyErrors'])
+                self.assertEqual(result['nativeAssemblies'],[])
 
     def test_exact_late_image_changes_scope_without_rebinding_original(self):
         version, manifest = self.archive({PRIMARY:f'<img src="{IMAGE}"><a href="{IMAGE}">Overview</a>'})

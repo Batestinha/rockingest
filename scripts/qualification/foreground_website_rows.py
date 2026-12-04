@@ -505,6 +505,41 @@ def delivery_photos(db, version, assets, preparations, checked_drawings):
     return photos,sorted(set(pending)|unchecked_subjects(photos,expected,cleaned))
 
 
+def read_pages(archive, records, *, frozen_only):
+    from rockingest_engine.website_sector_capture import FrozenPageError
+
+    pages, holds = [], []
+    for number,record in records:
+        try:
+            page = captured(archive,record,frozen_only=frozen_only)
+        except FrozenPageError as error:
+            holds.append({**error.details,'language':record['language']})
+        else:
+            pages.append((number,page))
+    return pages, holds
+
+
+def save_partial_catalogue(args, version, docs, readings, scope):
+    from rockingest_engine.source_imports import reader_revision
+
+    reason = 'sector_capture_page_evidence_incomplete'
+    rows = inventory_rows(readings,args.sector_url,include_table=True)
+    for row in rows:
+        row.setdefault('assemblyErrors',[]).append(reason)
+        for view in row['appearances']:
+            view.update(trace='blocked',issues=[{'code':reason}])
+    basis = digest([scope['evidenceSha256'],reader_revision('application/zip')])
+    with connect() as db:
+        for number,doc in docs:
+            register_page(db,version,doc,number)
+        source_appearances.inventory(db,args.version_id,args.sector_url,rows,
+                                    [*scope['holds'],*readings['unresolvedLegends']],basis=basis,stage=0,capture_scope=scope)
+    result = {'sourceId':args.source_id,'versionId':args.version_id,'sectorCapture':scope,
+              'observedCatalogueRows':len(readings['tableClimbs']),'nativeAssemblies':[],'outbox':{'refusals':[]}}
+    args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
+    return result
+
+
 def run(args):
     from rockingest_engine import website_sector_capture
 
@@ -517,32 +552,36 @@ def run(args):
     map_capture = getattr(args,"linked_map_capture",None)
     pinned_pages = {page["url"] for page in (map_capture or map_hold or {}).get("pages", [])}
     scope_urls = getattr(args,"sector_page_urls",None)
+    if scope_urls or pinned_pages:
+        scope_urls = {*(scope_urls or pinned_pages),args.sector_url}
     frozen_only = not version["capture_closed"]
     with ZipFile(blobs.path(args.sha256)) as archive:
         from rockingest_engine.source_readers import json_member
         manifest = json_member(archive,"manifest.json")
         manifest_bytes = archive.read("manifest.json")
         records = [(i, r) for i, r in enumerate(manifest["documents"], 1) if not r.get("alias") and
-                   (r["url"] in (scope_urls or pinned_pages) if scope_urls or pinned_pages else
+                   (r["url"] in scope_urls if scope_urls else
                     urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path))]
-        docs = [(i, captured(archive, r, frozen_only=True) if frozen_only else captured(archive,r)) for i, r in records]
+        docs,page_holds = read_pages(archive,records,frozen_only=frozen_only)
         overview_paths = {v for path in args.overview_path for v in (path,"/en"+path)}
-        overviews, overview_holds = [], []
-        for i,r in enumerate(manifest['documents'],1):
-            if r.get('alias') or urlsplit(r['url']).netloc!=target.netloc or urlsplit(r['url']).path not in overview_paths:
-                continue
-            try:
-                overview = captured(archive,r,frozen_only=frozen_only)
-            except website_sector_capture.FrozenPageError as error:
-                overview_holds.append(error.details)
-                continue
+        overview_records = [(i,r) for i,r in enumerate(manifest['documents'],1) if not r.get('alias') and
+                            urlsplit(r['url']).netloc==target.netloc and urlsplit(r['url']).path in overview_paths]
+        overviews,overview_holds = read_pages(archive,overview_records,frozen_only=frozen_only)
+        for _,overview in overviews:
             overview_holds.extend(overview.get('frozenCaptureHolds',()))
-            overviews.append((i,overview))
-    if not docs:
+        partial_scope = None
+        if page_holds:
+            partial_scope = website_sector_capture.build(archive,manifest,version,args.sector_url,docs,None,
+                            overview_images=getattr(args,'sector_overview_images',()),page_holds=page_holds)
+    if not docs and partial_scope is None:
         raise ValueError("No sector pages found")
     readings = read_sector([with_trusted_catalogue(d) for _,d in docs],
                            [with_trusted_catalogue(d) for _,d in overviews])
     readings['unresolvedLegends'].extend(overview_holds)
+    if partial_scope is not None:
+        return save_partial_catalogue(args,version,docs,readings,partial_scope)
+    if load_overview := getattr(args,'load_sector_overview',None):
+        args.sector_overview_images,args.sector_overview_holds = load_overview()
     from website_linked_pitches import read_linked_pitches
     linked_pitch_layouts = {}
     with ZipFile(blobs.path(args.sha256)) as archive:
