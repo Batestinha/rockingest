@@ -50,7 +50,7 @@ class PreDispatchRefusal(BrokerUnavailable):
 
 
 class Broker:
-    def __init__(self,origin,token_file,timeout,gate):
+    def __init__(self,origin,token_file,timeout,gate,engineer=None):
         url = urlsplit(origin)
         if (url.scheme not in ('http','https') or not url.hostname or url.username is not None or url.password is not None or
                 url.path not in ('','/') or url.query or url.fragment):
@@ -65,6 +65,7 @@ class Broker:
         self.routing_url = origin.rstrip('/')+wire.ROUTING_PATH
         self.headers = {'X-Guide-Engineering-Token':token.decode('ascii'),'Content-Type':'application/json'}
         self.timeout,self.gate = timeout,gate
+        self.engineer = engineer
         self.route_checked_at,self.route_snapshot = 0,None
 
     def routes(self):
@@ -78,13 +79,22 @@ class Broker:
             if isinstance(error,HTTPError):
                 error.close()
             raise BrokerUnavailable('reader_engineering_route_status_unavailable') from None
-        if (not state.fields(result,'routeEpoch routeCount') or not state.matches(SHA,result['routeEpoch']) or
+        if not isinstance(result,dict):
+            raise BrokerUnavailable('reader_engineering_route_status_invalid')
+        if result.get('engineer')!=self.engineer:
+            raise BrokerUnavailable(wire.PIN_REQUIRED if self.engineer is None else wire.PIN_MISMATCH)
+        expected = 'routeEpoch routeCount'+(' engineer reason' if self.engineer else '')
+        if (not state.fields(result,expected) or not state.matches(SHA,result['routeEpoch']) or
                 type(result['routeCount']) is not int or not 0<=result['routeCount']<=64):
+            raise BrokerUnavailable('reader_engineering_route_status_invalid')
+        if self.engineer and result['reason']!=(None if result['routeCount'] else wire.PIN_UNAVAILABLE):
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
         self.route_checked_at,self.route_snapshot = now,result
         return result
 
     def propose(self,value):
+        if value.get('engineer')!=self.engineer:
+            raise WorkBlocked(wire.PIN_MISMATCH)
         body = packed(value).encode()
         if len(body)>wire.MAX_BODY:
             raise WorkBlocked('reader_model_request_size_limit')
@@ -108,12 +118,15 @@ class Broker:
                 except (ValueError,TypeError,AttributeError,OSError):
                     reason = None
             if (code,reason) in ((409,'reader_engineering_route_changed_before_dispatch'),
-                                 (424,'reader_engineering_source_feed_temporarily_unavailable')):
-                if code==409:
+                                 (424,'reader_engineering_source_feed_temporarily_unavailable'),
+                                 (409,wire.PIN_REQUIRED),(409,wire.PIN_MISMATCH),
+                                 (503,wire.PIN_UNAVAILABLE),(503,wire.PIN_CANARY_UNAVAILABLE)):
+                if code!=424:
                     self.route_snapshot = None
                 raise PreDispatchRefusal(reason) from None
             if code in (400,409,413,422):
-                raise WorkBlocked('reader_engineering_broker_request_rejected') from None
+                raise WorkBlocked(reason if reason==wire.PROVIDER_MISMATCH else
+                                  'reader_engineering_broker_request_rejected') from None
             raise BrokerUnavailable('reader_engineering_broker_unavailable') from None
         except (URLError,ValueError,OSError):
             raise BrokerUnavailable('reader_engineering_broker_unavailable') from None
@@ -299,7 +312,7 @@ def evidence_refs(ledger, seen):
     return refs
 
 
-def make_request(gate,ledger,repo,scopes,offer,route_epoch=None):
+def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
     known, options = [],[]
@@ -332,6 +345,8 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None):
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
+    if engineer is not None:
+        request['engineer'] = engineer
     request['key'] = wire.request_key(request)
     try:
         return wire.parse_request(gate,request)
@@ -463,10 +478,19 @@ def declaration(request,answer,candidate):
 
 
 def confirmed_reply(reply,request):
-    if (not state.fields(reply,'contract key inputSha256 status reason output evidence provider') or
+    engineer = request.get('engineer')
+    expected = 'contract key inputSha256 status reason output evidence provider'+(' engineer routeEpoch' if engineer else '')
+    if (not state.fields(reply,expected) or
             reply['contract']!=wire.CONTRACT or reply['key']!=request['key'] or
             not state.matches(SHA,reply['inputSha256']) or reply['status'] not in ('candidate','no_code')):
         raise WorkBlocked('reader_native_receipt_invalid')
+    provider = reply['provider']
+    if engineer and ((reply['engineer'],reply['routeEpoch'])!=(engineer,request['routeEpoch']) or
+                      (provider is not None or reply['status']=='candidate') and
+                      (not wire.provider_matches(provider,engineer) or
+                       not all(state.matches(SHA,provider.get(key)) for key in ('route','catalogSha256')) or
+                       not all(wire.valid_uuid(provider.get(key)) for key in ('attemptId','canaryId')))):
+        raise WorkBlocked(wire.PROVIDER_MISMATCH)
     evidence = reply['evidence']
     if not isinstance(evidence,list) or len(evidence)>wire.MAX_EVIDENCE:
         raise WorkBlocked('reader_native_receipt_invalid')
@@ -480,7 +504,6 @@ def confirmed_reply(reply,request):
         if not state.matches(NAME,reply['reason']):
             raise WorkBlocked('reader_native_receipt_invalid')
         return None
-    provider = reply['provider']
     if (not isinstance(provider,dict) or not all(wire.valid_uuid(provider.get(key)) for key in ('attemptId','canaryId')) or
             not state.matches(SHA,provider.get('route')) or wire.digest([request['key'],evidence])!=reply['inputSha256']):
         raise WorkBlocked('reader_native_receipt_invalid')
@@ -512,9 +535,12 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
             ON CONFLICT(key) DO UPDATE SET phase=excluded.phase,candidate=coalesce(excluded.candidate,native_runs.candidate),
               result_sha=coalesce(excluded.result_sha,native_runs.result_sha)''',
             (request['key'],offer['workId'],phase,candidate,digest))
-        provider = reply.get('provider') if reply else None
+        provider = reply.get('provider') if isinstance(reply,dict) else None
         details = {'requestKey':request['key'],'baseline':request['baseline'],'candidate':candidate,'resultSha256':digest,
                    'phase':phase,'attemptId':provider.get('attemptId') if isinstance(provider,dict) else None}
+        if 'engineer' in request:
+            details.update(engineer=request['engineer'],routeEpoch=request['routeEpoch'],
+                           canaryId=provider.get('canaryId') if isinstance(provider,dict) else None)
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
@@ -530,7 +556,7 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
     return state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
 
 
-def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True):
+def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True,engineer=None):
     if paused():
         return None
     now = int(time.time())
@@ -545,12 +571,17 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
     work = {key:offer[key] for key in WORK_FIELDS}
     request, reply = None,None
     try:
-        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch)
+        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer)
         record_native(db,offer,request,int(time.time()),'prepared')
         if paused():
             return None
         reply = broker.propose(request)
-        answer = confirmed_reply(reply,request)
+        try:
+            answer = confirmed_reply(reply,request)
+        except WorkBlocked:
+            if engineer:
+                record_native(db,offer,request,int(time.time()),'invalid_receipt',reply=reply)
+            raise
         if paused():
             return None
         if answer is None:
@@ -582,6 +613,20 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
         return finish_no_code(db,ledger,repo,offer,work,str(error),route_epoch)
 
 
+def read_engineer_pin(gate,path):
+    try:
+        pin = path.absolute()
+        info = pin.lstat()
+        if pin!=pin.resolve(strict=True) or info.st_uid not in (0,os.geteuid()) or info.st_mode & 0o022:
+            raise ValueError
+        engineer = gate.json_bytes(gate.file_bytes(pin,4096))
+        if wire.valid_engineer(engineer):
+            return engineer
+    except (OSError,ValueError,TypeError,gate.GateError):
+        pass
+    raise WorkBlocked('reader_engineering_campaign_pin_invalid')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--enable',action='store_true')
@@ -595,6 +640,9 @@ def main():
     parser.add_argument('--gate-sha256')
     parser.add_argument('--broker-origin')
     parser.add_argument('--broker-token-file',type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--engineer-pin',type=Path)
+    mode.add_argument('--generic-routing',action='store_true')
     parser.add_argument('--worker',default='native-reader-engineer')
     parser.add_argument('--lease-seconds',type=bounded(120,3600),default=2400)
     parser.add_argument('--request-seconds',type=bounded(15,2000),default=1900)
@@ -604,6 +652,8 @@ def main():
     if not args.enable or args.pause_file is None:
         print(packed({'status':'reader_engineering_consumer_disabled'}))
         return
+    if args.engineer_pin is None and not args.generic_routing:
+        parser.error('select an exact --engineer-pin or explicitly enable --generic-routing')
     if not all((args.state,args.ledger,args.scope_file,args.git_dir,args.baseline,args.gate,args.gate_sha256,
                 args.broker_origin,args.broker_token_file)) or args.state.resolve()==args.ledger.resolve() or (
                 args.request_seconds>=args.lease_seconds-60) or not state.matches(state.WORKER,args.worker):
@@ -614,9 +664,10 @@ def main():
         signal.signal(signum,lambda *_:stop.set())
     try:
         gate = wire.gate_module(args.gate,args.gate_sha256)
+        engineer = read_engineer_pin(gate,args.engineer_pin) if args.engineer_pin is not None else None
         scopes = ScopeSource(args.scope_file,gate)
         repo = CandidateRepo(args.git_dir,args.baseline,gate,args.state.absolute().parent)
-        broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate)
+        broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate,engineer)
         with args.state.with_name(args.state.name+'.native.lock').open('ab') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             with closing(state.writable(args.state)) as db, closing(state.readonly(args.ledger)) as ledger:
@@ -630,22 +681,27 @@ def main():
                             recover_scope(db,current_scopes,int(time.time()))
                         current_routes = {'routeEpoch':None,'routeCount':0} if paused() else broker.routes()
                         result = consume(db,ledger,repo,current_scopes,broker,args.worker,args.lease_seconds,paused,
-                            route_epoch=current_routes['routeEpoch'],route_ready=bool(current_routes['routeCount']))
+                            route_epoch=current_routes['routeEpoch'],route_ready=bool(current_routes['routeCount']),engineer=engineer)
                         status = {'status':'reader_engineering_consumer_paused' if paused() else 'idle'}
                         if not paused() and not current_routes['routeCount']:
-                            status = {'status':'reader_engineering_commissioned_route_unavailable'}
+                            status = {'status':current_routes.get('reason') or 'reader_engineering_commissioned_route_unavailable'}
                         if result:
                             status = {key:result[key] for key in ('workId','outcome','reviewStatus')}
                         delay = args.poll_seconds
                     except (BrokerUnavailable,state.EngineeringError) as error:
                         status = {'status':str(error)}
                         delay = max(args.poll_seconds,min(delay*2,600))
+                    if engineer:
+                        status['engineer'] = engineer
                     if args.once or packed(status)!=previous:
                         previous = packed(status)
                         print(previous,flush=True)
                     if args.once:
                         return
                     stop.wait(delay)
+    except WorkBlocked as error:
+        print(packed({'error':str(error)}),file=sys.stderr)
+        raise SystemExit(2) from None
     except (ValueError,TypeError,KeyError,AttributeError,OSError,sqlite3.Error,subprocess.SubprocessError):
         print(packed({'error':'reader_engineering_consumer_state_unavailable'}),file=sys.stderr)
         raise SystemExit(2) from None

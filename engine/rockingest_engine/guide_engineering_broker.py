@@ -1,6 +1,7 @@
 """Private engineering adapter for the commissioned native guide broker."""
 import argparse
 from contextlib import closing
+from datetime import datetime
 import fcntl
 import hmac
 from io import BytesIO
@@ -10,9 +11,11 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+import stat
 from time import time
 
 from PIL import Image, ImageDraw
+from climbing_ingest_worker import native_reasoning
 
 from rockingest_guide_observer.__main__ import Feed, FeedError, packed
 from rockingest_guide_observer import engineering_native_protocol as wire
@@ -34,14 +37,18 @@ def configuration():
     path = os.environ.get(CONFIG)
     if not path:
         raise ValueError('reader_engineering_broker_disabled')
-    with Path(path).open('rb') as stream:
+    fd = os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o022 or info.st_uid not in (0,os.geteuid()):
+            raise ValueError('reader_engineering_broker_config_permissions')
         raw = stream.read(24_001)
     if len(raw)>24_000:
         raise ValueError('reader_engineering_broker_config_limit')
     value = json.loads(raw)
     keys = ('tokenFile feedOrigin feedTokenFile state commissionedFile credentialDirectory callSeconds outputTokens '
             'dailyAttempts gateFile gateSha256 pauseFile')
-    if not wire.fields(value,keys):
+    if not wire.fields(value,keys) and not (wire.fields(value,keys+' engineer') and wire.valid_engineer(value['engineer'])):
         raise ValueError('reader_engineering_broker_config_invalid')
     for key,lo,hi in (('callSeconds',15,300),('outputTokens',256,4096),('dailyAttempts',1,200)):
         if type(value[key]) is not int or not lo<=value[key]<=hi:
@@ -112,9 +119,10 @@ def signatures(records):
 
 def acceptance(db,config,runtime,key,route):
     now = int(time())
-    old = db.execute('SELECT id FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
+    old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
     if old:
-        return old['id']
+        if not config.get('engineer') or pinned_canary(old,config['engineer'],route):
+            return old['id']
     expected = str(100000+secrets.randbelow(900000))
     with Image.new('RGB',(320,120),'white') as image, BytesIO() as raw:
         ImageDraw.Draw(image).text((40,27),expected,fill='black',font_size=45)
@@ -123,6 +131,7 @@ def acceptance(db,config,runtime,key,route):
     message = ('Reader engineering route canary. Read the six digits in the attached image. Return decision "canary", '
                'the digits in reason, and empty targets and edits, using the exact engineering JSON schema.')
     answer,receipt = runtime.call(db,config,key,route,message,wire.SCHEMA,[('image/png',frame)],'engineering_canary')
+    receipt = bind_provider(runtime,config.get('engineer'),route,receipt,'engineering_canary')
     try:
         result = wire.strict_json(answer)
     except (ValueError,TypeError):
@@ -142,6 +151,8 @@ def acceptance(db,config,runtime,key,route):
 def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),provider=None):
     result = {'contract':wire.CONTRACT,'key':request['key'],'inputSha256':input_sha,'status':status,
               'reason':reason,'output':output,'evidence':list(evidence),'provider':provider}
+    if 'engineer' in request:
+        result.update(engineer=request['engineer'],routeEpoch=request['routeEpoch'])
     with db:
         db.execute('''INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)
             ON CONFLICT(key) DO UPDATE SET status=excluded.status,receipt=excluded.receipt''',
@@ -149,25 +160,101 @@ def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),pro
     return result
 
 
+def catalog_pin(route,engineer,now):
+    """Require the commissioned account's exact advertised subscription settings."""
+    catalog = route.get('credential',{}).get('capabilities',{}).get('modelCatalog',{})
+    if (catalog.get('stale') is not False or
+            catalog.get('source')!=('subscription_client' if engineer['provider']=='openai' else 'provider_documentation')):
+        return None
+    try:
+        fetched = datetime.fromisoformat(catalog['fetchedAt'].replace('Z','+00:00'))
+        if fetched.tzinfo is None or fetched.timestamp()>now:
+            return None
+    except (AttributeError,KeyError,ValueError,TypeError,OverflowError,OSError):
+        return None
+    entries = catalog.get('entries')
+    models = catalog.get('models')
+    if (not isinstance(models,list) or engineer['model'] not in models or
+            not isinstance(entries,list) or not 1<=len(entries)<=500):
+        return None
+    found = [entry for entry in entries if isinstance(entry,dict) and entry.get('model')==engineer['model']]
+    if len(found)!=1:
+        return None
+    entry, = found
+    efforts = entry.get('reasoningEfforts')
+    if engineer['provider']=='openai' and (not isinstance(efforts,list) or engineer['effort'] not in efforts):
+        return None
+    if native_reasoning.settings_error(engineer['provider'],engineer['model'],'subscription',entry,route['settings']):
+        return None
+    return wire.digest([catalog['source'],catalog['fetchedAt'],entry])
+
+
+def pinned_canary(old,engineer,route):
+    try:
+        receipt = wire.strict_json(old['receipt'])
+        return (wire.provider_matches(receipt,engineer) and receipt.get('visionAndStructured') is True and
+                receipt.get('kind')=='engineering_canary' and receipt.get('attemptId')==old['id'] and
+                receipt.get('route')==route['route'] and receipt.get('connectionId')==route['connectionId'] and
+                receipt.get('catalogSha256')==route['catalogSha256'])
+    except (TypeError,ValueError,KeyError):
+        return False
+
+
+def bind_provider(runtime,engineer,route,receipt,kind):
+    if not engineer:
+        return receipt
+    fields = ('provider','model','access','route','connectionId')
+    if (not isinstance(receipt,dict) or any(receipt.get(key)!=route[key] for key in fields) or
+            not wire.valid_uuid(receipt.get('attemptId')) or receipt.get('kind')!=kind or
+            route['settings']!=wire.engineer_settings(engineer)):
+        raise runtime.Refusal(503,wire.PROVIDER_MISMATCH)
+    # These are the exact native parameters the trusted runtime sends on this route.
+    return {**receipt,'reasoningSettings':route['settings'],'catalogSha256':route['catalogSha256']}
+
+
 def configured_routes(config,runtime,key):
-    admitted = runtime.commissioned(config,int(time()),task='parser_repair')
+    now = int(time())
+    admitted = runtime.commissioned(config,now,task='parser_repair')
+    engineer = config.get('engineer')
+    if engineer:
+        admitted = [{**route,'catalogSha256':stamp} for route in admitted if route['access']=='subscription' and
+                    (route['provider'],route['model'],route['settings'])==
+                    (engineer['provider'],engineer['model'],wire.engineer_settings(engineer)) and
+                    (stamp:=catalog_pin(route,engineer,now))]
     # Keep the shared vision broker's OpenAI/Claude peer ordering and Grok's
     # last position. Admission still excludes all unreserved paid API paths.
     routed = runtime.routing([route for route in admitted if route['access']=='subscription'],key)
     if len(routed)>64:
         raise ValueError('reader_engineering_commissioning_limit')
-    supported = [{**route,'route':wire.digest([CANARY_VERSION,route['route'],wire.SCHEMA])} for route in routed]
+    supported = [{**route,'route':wire.digest([CANARY_VERSION,route['route'],wire.SCHEMA]+
+                 ([engineer,route['catalogSha256'],route['order']] if engineer else []))} for route in routed]
     # Different work keys intentionally rotate peer precedence. The route
     # epoch describes the authorized policy, independent of that permutation.
-    epoch = wire.digest(sorted((route['route'],route['order']) for route in supported))
+    identities = sorted((route['route'],route['order']) for route in supported)
+    epoch = wire.digest([engineer,identities] if engineer else identities)
     return supported,epoch
+
+
+def ensure_current_route(config,runtime,key,epoch,route):
+    if config.get('engineer'):
+        routes,current = configured_routes(config,runtime,key)
+        if epoch!=current or not any(item['route']==route['route'] for item in routes):
+            raise runtime.Refusal(409,'reader_engineering_route_changed_before_dispatch')
 
 
 def propose(db,config,runtime,request):
     key = request['key']
+    engineer = config.get('engineer')
+    if engineer!=request.get('engineer'):
+        reason = wire.PIN_REQUIRED if engineer and 'engineer' not in request else wire.PIN_MISMATCH
+        raise runtime.Refusal(409,reason)
     prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
     if prior and prior['receipt']:
         saved = json.loads(prior['receipt'])
+        if engineer and ((saved.get('engineer'),saved.get('routeEpoch'))!=(engineer,request['routeEpoch']) or
+                         (saved.get('provider') is not None or saved.get('status')=='candidate') and
+                         not wire.provider_matches(saved.get('provider'),engineer)):
+            raise runtime.Refusal(409,wire.PROVIDER_MISMATCH)
         if saved['status']=='candidate':
             reopened,_,_ = evidence_rows(config,request)
             if signatures(reopened)!=saved['evidence']:
@@ -181,6 +268,8 @@ def propose(db,config,runtime,request):
     routes,epoch = configured_routes(config,runtime,key)
     if 'routeEpoch' in request and request['routeEpoch']!=epoch:
         raise runtime.Refusal(409,'reader_engineering_route_changed_before_dispatch')
+    if engineer and not routes:
+        raise runtime.Refusal(503,wire.PIN_UNAVAILABLE)
     inputs,images,transient = evidence_rows(config,request)
     evidence = signatures(inputs)
     input_sha = wire.digest([key,evidence])
@@ -196,7 +285,7 @@ def propose(db,config,runtime,request):
     available = [route for route in routes if not db.execute('SELECT 1 FROM route_wait WHERE route=? AND next_at>?',
                                                             (route['route'],now)).fetchone()][:runtime.MAX_ROUTE_TRIES]
     if not available:
-        raise runtime.Refusal(503,'reader_engineering_commissioned_route_unavailable')
+        raise runtime.Refusal(503,wire.PIN_CANARY_UNAVAILABLE if engineer else 'reader_engineering_commissioned_route_unavailable')
     with db:
         db.execute("INSERT OR IGNORE INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')",(key,now,input_sha))
     context = {**{field:request[field] for field in ('baseline','format','primaryWorkId','holds','readers')},'evidence':inputs}
@@ -204,12 +293,14 @@ def propose(db,config,runtime,request):
     for route in available:
         if Path(config['pauseFile']).exists():
             raise runtime.Refusal(503,'reader_engineering_broker_paused')
+        ensure_current_route(config,runtime,key,epoch,route)
         try:
             canary = acceptance(db,config,runtime,key,route)
         except runtime.Refusal:
             continue
         if Path(config['pauseFile']).exists():
             raise runtime.Refusal(503,'reader_engineering_broker_paused')
+        ensure_current_route(config,runtime,key,epoch,route)
         seen_attempts = db.execute('SELECT count(*) FROM calls WHERE job=? AND kind=?',(key,JOB_KIND)).fetchone()[0]
         try:
             raw,provider = runtime.call(db,config,key,route,prompt,wire.SCHEMA,images,JOB_KIND)
@@ -218,7 +309,10 @@ def propose(db,config,runtime,request):
             if recorded>seen_attempts and refusal.reason not in CONFIRMED_REFUSALS:
                 return record(db,request,input_sha,'no_code','native_attempt_unconfirmed',evidence=evidence)
             continue
-        provider = {**provider,'canaryId':canary}
+        try:
+            provider = {**bind_provider(runtime,engineer,route,provider,JOB_KIND),'canaryId':canary}
+        except runtime.Refusal as refusal:
+            return record(db,request,input_sha,'no_code',refusal.reason,evidence=evidence)
         try:
             output = wire.parse_answer(wire.strict_json(raw),request,evidence)
         except (ValueError,TypeError,KeyError,RecursionError):
@@ -226,11 +320,16 @@ def propose(db,config,runtime,request):
         fresh,_,_ = evidence_rows(config,request)
         if signatures(fresh)!=evidence:
             return record(db,request,input_sha,'no_code','source_evidence_changed_before_audit',evidence=evidence,provider=provider)
+        try:
+            ensure_current_route(config,runtime,key,epoch,route)
+        except runtime.Refusal:
+            return record(db,request,input_sha,'no_code','reader_engineering_route_changed_after_dispatch',
+                          evidence=evidence,provider=provider)
         return record(db,request,input_sha,output['decision'],output['reason'] or None,
                       output=output,evidence=evidence,provider=provider)
     if db.execute('SELECT 1 FROM calls WHERE job=? AND kind=? LIMIT 1',(key,JOB_KIND)).fetchone():
         return record(db,request,input_sha,'no_code','native_reader_attempt_unavailable',evidence=evidence)
-    raise runtime.Refusal(503,'reader_engineering_vision_schema_unavailable')
+    raise runtime.Refusal(503,wire.PIN_CANARY_UNAVAILABLE if engineer else 'reader_engineering_vision_schema_unavailable')
 
 
 def process(config,runtime,gate,request):
@@ -261,7 +360,10 @@ def application(config,token,runtime,gate):
             return JSONResponse({'error':'reader_engineering_broker_credential_required'},403)
         try:
             admitted,epoch = await anyio.to_thread.run_sync(configured_routes,config,runtime,'0'*64)
-            return JSONResponse({'routeEpoch':epoch,'routeCount':len(admitted)},headers={'Cache-Control':'private, no-store'})
+            result = {'routeEpoch':epoch,'routeCount':len(admitted)}
+            if engineer:=config.get('engineer'):
+                result.update(engineer=engineer,reason=None if admitted else wire.PIN_UNAVAILABLE)
+            return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
         except (OSError,ValueError,TypeError,KeyError,AttributeError):
             return JSONResponse({'error':'reader_engineering_commissioned_route_unavailable'},503)
 
@@ -285,7 +387,10 @@ def application(config,token,runtime,gate):
             result = await anyio.to_thread.run_sync(process,config,runtime,gate,value)
             return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
         except runtime.Refusal as error:
-            return JSONResponse({'error':error.reason},error.status)
+            details = {'error':error.reason}
+            if engineer:=config.get('engineer'):
+                details['engineer'] = engineer
+            return JSONResponse(details,error.status,headers={'Cache-Control':'private, no-store'})
         except (ValueError,TypeError,KeyError,AttributeError,RecursionError,TimeoutError,gate.GateError):
             return JSONResponse({'error':'reader_engineering_broker_request_invalid'},400)
         except (OSError,sqlite3.Error):

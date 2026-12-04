@@ -81,13 +81,22 @@ Run the consumer under a supervisor with a stable worker name and state path.
 
 ```sh
 PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.engineering_consumer \
-  --enable --pause-file /private/engineering/pause --worker reader-engineer \
+  --enable --engineer-pin /private/engineering/engineer.json \
+  --pause-file /private/engineering/pause --worker reader-engineer \
   --state /private/engineering/work.sqlite --ledger /private/observer/holds.sqlite \
   --git-dir /private/engineering/staging.git --baseline "$BASELINE_COMMIT" \
   --gate /trusted/guide_observer/engineering_gate.py --gate-sha256 "$GATE_SHA256" \
   --scope-file /private/engineering/sector-ids.json \
   --broker-origin http://private-engineering-broker:4118 --broker-token-file /private/engineering/broker.token
 ```
+
+For a named campaign, set the exact provider, model and native effort in the
+operator-owned pin file and repeat that object as `engineer` in the private
+broker configuration. For example, the named Sol engineer uses
+`{"provider":"openai","model":"gpt-6.2-sol","effort":"high"}`.
+Use `--generic-routing` and omit the broker's `engineer` field for work
+that permits any commissioned reader engineer. Starting the consumer
+requires an explicit choice of these modes.
 
 Run `python -B -m rockingest_engine.guide_engineering_broker` in the same
 isolated native-client image used for guide proposals, with the observer
@@ -101,15 +110,33 @@ private JSON file with these keys.
 | `state`, `commissionedFile`, `credentialDirectory` | A dedicated broker journal, approved native accounts and routing projection, and the isolated native credential mount. |
 | `gateFile`, `gateSha256` | The trusted gate file shared with the consumer and its exact SHA-256. |
 | `callSeconds`, `outputTokens`, `dailyAttempts` | Explicit per-call deadline, per-call output cap, and daily attempt cap. |
+| `engineer` | The campaign's exact provider, model and native effort. |
 
 Use the commissioned `routing.tasks.parser_repair` configuration. The broker
-uses the native proposal broker's OpenAI and Claude peer ordering and puts
-Grok last among the admitted subscriptions. It requires a fresh vision
-canary for the exact reader-edit schema and native route generation.
+preserves the native proposal broker's OpenAI and Claude peer ordering for
+generic use and puts Grok last among the admitted subscriptions. A named
+campaign checks its pin on both ends before admitting a route. OpenAI
+subscription routes must list the exact model and advertise the exact effort
+in the account's authenticated catalog. If the campaign has no eligible route,
+the supervisor reports `reader_engineering_pinned_engineer_unavailable` and
+leaves the work queued. Requests and receipts retain the exact engineer and
+route epoch. The broker rechecks the route around its read-only vision and
+structured-output canary and before retaining a reader result. A changed
+catalog or route generation requires a fresh canary.
+
 Shared paid API budget reservation is unavailable to this adapter. The
 provider sees only the allowlisted base readers, the target descriptions,
 and bounded source readbacks. The broker reopens scoped originals before and
 after inference. Raw prompts and evidence bytes live only for the request.
+
+An operator with Configure access can reopen the already connected subscription
+under Settings, Accounts, Manage account, then select **Refresh
+account**. The authenticated workspace request is
+`POST /api/workspace/v1/agent-connections/{connection_id}/model-catalog/refresh`.
+The existing subscription client performs a catalog read under the account
+lock. Check the refreshed model list and advertised efforts before
+commissioning the exact route. The refresh itself runs no model turn and
+updates the account catalog without editing task routing.
 
 The consumer accepts only unique, non-overlapping edits against the exact
 base-file bytes and in-scope affected holds. It uses local Git plumbing and

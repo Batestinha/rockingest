@@ -17,6 +17,7 @@ from test_observer import A, EDITION, ORIGINAL, SOURCE, catalog, entry, page, se
 
 READER = 'scripts/qualification/website_printed_grades.py'
 ROUTE_A,ROUTE_B,ROUTE_C = (char*64 for char in 'abc')
+ENGINEER = {'provider':'openai','model':'gpt-6.2-sol','effort':'high'}
 
 
 def run_git(*args):
@@ -49,6 +50,11 @@ class FakeBroker:
                 'targets':[{'workId':request['primaryWorkId'],'namedVariant':False,'evidenceIds':[picked['evidenceId']]}],
                 'edits':[{'path':READER,'baseSha256':request['readers'][0]['sha256'],'before':'threshold = 2',
                           'after':'threshold = 3'}]})
+        if engineer:=request.get('engineer'):
+            result.update(engineer=engineer,routeEpoch=request['routeEpoch'])
+            if result['provider']:
+                result['provider'].update(provider=engineer['provider'],model=engineer['model'],access='subscription',
+                                          reasoningSettings=wire.engineer_settings(engineer),catalogSha256=ROUTE_B)
         return result
 
 
@@ -105,10 +111,54 @@ class ConsumerTests(unittest.TestCase):
             observer.section_updates(self.writer,row,page('A',A,items,snapshot=snapshot),self.now-90)
         state.intake(self.db,self.ledger,self.now,32)
 
-    def pump(self,broker,*,scope=None,route=ROUTE_A,repo=None,shift=0):
+    def pump(self,broker,*,scope=None,route=ROUTE_A,repo=None,shift=0,engineer=None,route_ready=True):
         with patch.object(worker.time,'time',return_value=self.now+shift):
             return worker.consume(self.db,self.ledger,repo or self.repo,self.scopes if scope is None else scope,
-                broker,'native',300,lambda:False,route_epoch=route)
+                broker,'native',300,lambda:False,route_epoch=route,route_ready=route_ready,engineer=engineer)
+
+    def test_exact_engineer_is_bound_to_the_request_and_durable_staging_receipt(self):
+        self.observe([self.hold(1)])
+        broker = FakeBroker()
+        result = self.pump(broker,engineer=ENGINEER)
+        self.assertEqual(result['outcome'],'candidate')
+        request, = broker.requests
+        self.assertEqual(request['engineer'],ENGINEER)
+        changed = {**request,'engineer':{**ENGINEER,'effort':'medium'}}
+        self.assertNotEqual(wire.request_key(changed),request['key'])
+        with self.assertRaisesRegex(ValueError,'reader_model_input_identity_invalid'):
+            wire.parse_request(self.gate,changed)
+        events = state.replay(self.db,0,20,result['workId'])['records']
+        [staged] = [row['details'] for row in events if row['kind']=='native_staged']
+        self.assertEqual((staged['engineer'],staged['routeEpoch'],staged['canaryId']),(ENGINEER,ROUTE_A,str(UUID(int=21))))
+
+    def test_pinned_consumer_rejects_an_unpinned_route_and_wrong_effort_receipt(self):
+        self.observe([self.hold(1)])
+        token = self.root/'broker-token'
+        token.write_text('fixture-token-0123456789-abcdefghijk')
+        token.chmod(0o600)
+        service = worker.Broker('http://127.0.0.1:8123',token,20,self.gate,ENGINEER)
+        with patch.object(service.opener,'open') as http:
+            response = http.return_value.__enter__.return_value
+            response.read.return_value = json.dumps({'routeEpoch':ROUTE_A,'routeCount':1}).encode()
+            with self.assertRaisesRegex(worker.BrokerUnavailable,wire.PIN_MISMATCH):
+                service.routes()
+            response.read.return_value = json.dumps({'routeEpoch':ROUTE_B,'routeCount':0,'engineer':ENGINEER,
+                                                    'reason':wire.PIN_UNAVAILABLE}).encode()
+            self.assertEqual(service.routes()['reason'],wire.PIN_UNAVAILABLE)
+        model = FakeBroker()
+        self.assertIsNone(self.pump(model,engineer=ENGINEER,route_ready=False))
+        self.assertEqual(model.requests,[])
+        real = model.propose
+
+        def incorrect(request):
+            receipt = real(request)
+            receipt['provider']['reasoningSettings']['reasoning.effort'] = 'medium'
+            return receipt
+
+        with patch.object(model,'propose',side_effect=incorrect):
+            result = self.pump(model,engineer=ENGINEER)
+        self.assertEqual((result['outcome'],result['reason']),('no_code',wire.PROVIDER_MISMATCH))
+        self.assertEqual(run_git('--git-dir',str(self.bare),'for-each-ref','refs/heads/reader-engineering'),'')
 
     def test_scope_registry_reopens_legacy_with_same_age_and_a_single_new_generation(self):
         self.observe([self.hold(1)])

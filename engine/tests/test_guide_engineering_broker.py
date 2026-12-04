@@ -19,6 +19,7 @@ from rockingest_engine import guide_engineering_broker as broker
 from rockingest_guide_observer import engineering_native_protocol as wire
 
 read_scoped_evidence = broker.evidence_rows
+ENGINEER = {'provider':'openai','model':'gpt-6.2-sol','effort':'high'}
 
 
 class FakeRuntime:
@@ -35,10 +36,14 @@ class FakeRuntime:
         self.calls = []
         self.ranking_input = []
         self.failure = None
+        self.admitted = None
+        self.on_call = None
 
     def commissioned(self,config,now,*,task):
         if task!='parser_repair':
             raise AssertionError('engineering must use commissioned parser repair routing')
+        if self.admitted is not None:
+            return self.admitted
         return [{'provider':name,'access':access,'route':wire.digest([name,access,self.generation]),'order':rank}
                 for rank,(name,access) in enumerate((('openai','api'),('xai','subscription'),('anthropic','subscription'),
                                                     ('openai','subscription')))]
@@ -55,7 +60,10 @@ class FakeRuntime:
         identifier = str(uuid4())
         with db:
             db.execute('INSERT INTO calls VALUES(?,?,?)',(identifier,key,kind))
-        receipt = {'route':route['route'],'attemptId':identifier,'kind':kind}
+        receipt = {key:route[key] for key in ('provider','model','access','route','connectionId') if key in route}
+        receipt.update(attemptId=identifier,kind=kind)
+        if self.on_call:
+            self.on_call(kind,receipt)
         if kind=='engineering_canary':
             assert images[0][0]=='image/png' and images[0][1].startswith(b'\x89PNG')
             return json.dumps({'decision':'canary','reason':'100042','targets':[],'edits':[]}),receipt
@@ -65,6 +73,16 @@ class FakeRuntime:
         assert 'fixture-capability' not in prompt
         assert all('capability' not in item for item in context['evidence'])
         return json.dumps({'decision':'no_code','reason':'no_general_reader_change','targets':[],'edits':[]}),receipt
+
+
+def commissioned_engineer(*,model=None,effort='high',access='subscription',catalogued=True):
+    model = model or ENGINEER['model']
+    entry = {'model':model,'reasoningEfforts':[effort]}
+    return {'provider':'openai','model':model,'access':access,'settings':{'reasoning.effort':effort},
+            'route':wire.digest([model,effort,access]),'order':0,'connectionId':str(UUID(int=20)),
+            'credential':{'capabilities':{'modelCatalog':{'source':'subscription_client','stale':False,
+                'fetchedAt':'2026-01-01T00:00:00Z','models':[model] if catalogued else [],
+                'entries':[entry] if catalogued else []}}}}
 
 
 class EngineeringBrokerTests(unittest.TestCase):
@@ -96,6 +114,8 @@ class EngineeringBrokerTests(unittest.TestCase):
                    'refs':[{'workId':hold['workId'],'itemKey':hold['itemKey'],'evidenceId':'d'*64,'snapshot':'c'*64,
                             'capability':'fixture-capability'}],
                     'routeEpoch':broker.configured_routes(self.config,self.runtime,'0'*64)[1]}
+        if 'engineer' in self.config:
+            request['engineer'] = self.config['engineer']
         request['key'] = wire.request_key(request)
         return wire.parse_request(self.gate,request)
 
@@ -139,6 +159,95 @@ class EngineeringBrokerTests(unittest.TestCase):
             self.run_request(self.request())
         self.assertEqual(self.runtime.calls,[])
         self.assertEqual(self.db.execute('SELECT count(*) FROM jobs').fetchone()[0],0)
+
+    def test_pinned_engineer_absent_from_catalog_cannot_launch_any_canary_or_peer(self):
+        self.config['engineer'] = ENGINEER
+        exact_model_wrong_effort = commissioned_engineer()
+        model, = exact_model_wrong_effort['credential']['capabilities']['modelCatalog']['entries']
+        model['reasoningEfforts'] = ['medium']
+        self.runtime.admitted = [commissioned_engineer(catalogued=False),commissioned_engineer(model='gpt-6.1-sol'),
+                                 commissioned_engineer(effort='medium'),commissioned_engineer(access='api'),
+                                 exact_model_wrong_effort]
+        case = self.request()
+        self.assertEqual(broker.configured_routes(self.config,self.runtime,case['key'])[0],[])
+        with self.assertRaisesRegex(FakeRuntime.Refusal,wire.PIN_UNAVAILABLE):
+            self.run_request(case)
+        self.assertEqual(self.runtime.calls,[])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM jobs').fetchone()[0],0)
+        self.evidence.assert_not_called()
+        generic = {key:v for key,v in case.items() if key!='engineer'}
+        generic['key'] = wire.request_key(generic)
+        with self.assertRaisesRegex(FakeRuntime.Refusal,wire.PIN_REQUIRED):
+            self.run_request(generic)
+        with self.assertRaisesRegex(FakeRuntime.Refusal,wire.PIN_MISMATCH):
+            broker.propose(self.db,{'pauseFile':self.config['pauseFile']},self.runtime,case)
+
+    def test_pinned_receipt_and_canary_bind_exact_effort_and_renewed_catalog(self):
+        self.config['engineer'] = ENGINEER
+        exact = commissioned_engineer()
+        self.runtime.admitted = [commissioned_engineer(model='gpt-6-astra'),exact]
+        case = self.request()
+        result = self.run_request(case)
+        self.assertEqual((result['engineer'],result['routeEpoch']),(ENGINEER,case['routeEpoch']))
+        self.assertTrue(wire.provider_matches(result['provider'],ENGINEER))
+        canary = json.loads(self.db.execute('SELECT receipt FROM canaries').fetchone()[0])
+        self.assertEqual(canary['catalogSha256'],result['provider']['catalogSha256'])
+        self.assertTrue(wire.provider_matches(canary,ENGINEER))
+        self.assertEqual(self.runtime.calls,[('openai','engineering_canary'),('openai',broker.JOB_KIND)])
+        self.assertEqual(self.run_request(case),result)
+        exact['credential']['capabilities']['modelCatalog']['fetchedAt'] = '2026-01-02T00:00:00Z'
+        changed = self.request()
+        self.assertNotEqual(case['routeEpoch'],changed['routeEpoch'])
+        self.run_request(changed)
+        self.assertEqual(sum(kind=='engineering_canary' for _,kind in self.runtime.calls),2)
+
+    def test_policy_rotation_after_canary_never_dispatches_reader_work(self):
+        self.config['engineer'] = ENGINEER
+        self.runtime.admitted = [commissioned_engineer()]
+        case = self.request()
+
+        def rotate(kind,_):
+            if kind=='engineering_canary':
+                self.runtime.admitted = [commissioned_engineer(model='gpt-6.1-sol')]
+
+        self.runtime.on_call = rotate
+        with self.assertRaisesRegex(FakeRuntime.Refusal,'reader_engineering_route_changed_before_dispatch'):
+            self.run_request(case)
+        self.assertEqual(self.runtime.calls,[('openai','engineering_canary')])
+        self.assertEqual(self.db.execute('SELECT count(*) FROM jobs WHERE receipt IS NOT NULL').fetchone()[0],0)
+
+    def test_wrong_provider_receipt_never_confirms_reader_attempt(self):
+        self.config['engineer'] = ENGINEER
+        self.runtime.admitted = [commissioned_engineer()]
+        case = self.request()
+
+        def mismatch(kind,receipt):
+            if kind==broker.JOB_KIND:
+                receipt['model'] = 'gpt-6.1-sol'
+
+        self.runtime.on_call = mismatch
+        result = self.run_request(case)
+        self.assertEqual((result['engineer'],result['status'],result['reason']),
+                         (ENGINEER,'no_code',wire.PROVIDER_MISMATCH))
+        self.assertIsNone(result['provider'])
+        self.assertEqual(self.run_request(case),result)
+        self.assertEqual(sum(kind==broker.JOB_KIND for _,kind in self.runtime.calls),1)
+
+    def test_policy_rotation_during_reader_attempt_preserves_uncertainty_without_another_call(self):
+        self.config['engineer'] = ENGINEER
+        self.runtime.admitted = [commissioned_engineer()]
+        case = self.request()
+
+        def rotate(kind,_):
+            if kind==broker.JOB_KIND:
+                self.runtime.admitted = [commissioned_engineer(model='gpt-6.1-sol')]
+
+        self.runtime.on_call = rotate
+        result = self.run_request(case)
+        self.assertEqual((result['status'],result['reason']),('no_code','reader_engineering_route_changed_after_dispatch'))
+        self.assertTrue(wire.provider_matches(result['provider'],ENGINEER))
+        self.assertEqual(self.run_request(case),result)
+        self.assertEqual(sum(kind==broker.JOB_KIND for _,kind in self.runtime.calls),1)
 
     def test_killed_before_inference_reservation_can_resume_same_key(self):
         case = self.request()

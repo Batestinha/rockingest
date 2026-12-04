@@ -24,6 +24,14 @@ SHORT_CODE = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.:>\-]{0,299}\Z')
 TEXT = {'type':'string'}
 BOOLEAN = {'type':'boolean'}
 NO_CODE = frozenset(('insufficient_source_evidence','outside_reader_scope','no_general_reader_change'))
+MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}\Z')
+EFFORT = re.compile(r'[A-Za-z0-9_.-]{1,80}\Z')
+SUBSCRIPTION_EFFORT = {'openai':'reasoning.effort','anthropic':'effort','xai':'reasoning_effort'}
+PIN_REQUIRED = 'reader_engineering_campaign_pin_required'
+PIN_MISMATCH = 'reader_engineering_campaign_pin_mismatch'
+PIN_UNAVAILABLE = 'reader_engineering_pinned_engineer_unavailable'
+PIN_CANARY_UNAVAILABLE = 'reader_engineering_pinned_engineer_canary_unavailable'
+PROVIDER_MISMATCH = 'reader_engineering_provider_identity_mismatch'
 
 
 def schema_object(properties):
@@ -97,11 +105,29 @@ def reference_id(ref):
     return {key:ref[key] for key in ('workId','itemKey','evidenceId','snapshot')}
 
 
+def valid_engineer(value):
+    return (fields(value,'provider model effort') and isinstance(value['provider'],str) and
+            value['provider'] in SUBSCRIPTION_EFFORT and matches(MODEL,value['model']) and
+            matches(EFFORT,value['effort']) and value['effort']!='model_default')
+
+
+def engineer_settings(engineer):
+    return {SUBSCRIPTION_EFFORT[engineer['provider']]:engineer['effort']}
+
+
+def provider_matches(receipt,engineer):
+    return (isinstance(receipt,dict) and
+            (receipt.get('provider'),receipt.get('model'),receipt.get('access'),receipt.get('reasoningSettings'))==
+            (engineer['provider'],engineer['model'],'subscription',engineer_settings(engineer)))
+
+
 def request_key(value):
     core = [CONTRACT,value['baseline'],value['format'],value['primaryWorkId'],value['holds'],
         [(item['path'],item['sha256']) for item in value['readers']],[reference_id(ref) for ref in value['refs']]]
     if 'routeEpoch' in value:
         core += [value['routeEpoch'],[hexsum(ref['capability'].encode()) for ref in value['refs']]]
+    if 'engineer' in value:
+        core.append(value['engineer'])
     return digest(core)
 
 
@@ -118,6 +144,10 @@ def parse_request(gate,value):
         if not matches(SHA,value['routeEpoch']):
             raise ValueError('reader_model_route_epoch_invalid')
         keys += ' routeEpoch'
+    if isinstance(value,dict) and 'engineer' in value:
+        if not valid_engineer(value['engineer']) or 'routeEpoch' not in value:
+            raise ValueError('reader_model_engineer_pin_invalid')
+        keys += ' engineer'
     if (not fields(value,keys) or
             value['contract']!=CONTRACT or not matches(OID,value['baseline']) or
             not matches(SHA,value['primaryWorkId']) or not matches(SHA,value['key'])):
