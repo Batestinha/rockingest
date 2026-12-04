@@ -20,12 +20,15 @@ from urllib.request import ProxyHandler, Request, build_opener
 import unittest
 from unittest.mock import patch
 from uuid import UUID
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_proposal_broker as broker
-from rockingest_guide_observer import pdf_recheck, proposal_protocol as protocol, supervision
+from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_observer_evidence
+from rockingest_engine import guide_proposal_broker as broker
+from rockingest_guide_observer import historical_native, pdf_recheck, supervision
+from rockingest_guide_observer import proposal_protocol as protocol
 
 
 def uid(n):
@@ -212,6 +215,225 @@ class ProposalBroker(unittest.TestCase):
                 child.communicate()
                 raise
             self.assertIn(child.returncode,(0,-15),errors)
+
+    def historical_request(self,field='panelHeadingForNumber',number='7'):
+        original='5'*64
+        case={**SCOPE,'field':field,'slot':2,'number':number,'name':'withheld subject',
+              'sourceLocation':{'captureItemKey':REF['itemKey'],'accountingKey':'7'*64,'originalSha256':original}}
+        scope={'kind':'numbered-visual-scope','field':field,'number':number,'slot':2,'originalSha256':original,
+               'accountingKey':'7'*64,'basis':'held_printed_row','numbering':'printed',
+               'candidateAreas':[[0,0,.5,1],[.5,0,1,1]]}
+        refs=[REF,{**REF,'evidenceId':'2'*64}]
+        with Image.new('RGB',(90,60),'orange') as im, BytesIO() as raw:
+            im.save(raw,format='PNG')
+            frame=raw.getvalue()
+        return {'contract':protocol.CONTRACT,'case':case,'evidence':refs},frame,scope
+
+    def historical_feed(self,request,frame,scope):
+        case=request['case']
+        refs=request['evidence']
+        def evidence(source,edition,inventory,item,evidence,snapshot,capability):
+            assert (source,edition,inventory)==(case['sourceId'],case['editionId'],case['inventoryId'])
+            supplied=next(ref for ref in refs if ref['evidenceId']==evidence)
+            self.assertEqual((item,snapshot,capability),(supplied['itemKey'],supplied['snapshot'],supplied['capability']))
+            read=({'Content-Type':'application/json','X-Evidence-Representation':'numbered-visual-scope'} if evidence==refs[0]['evidenceId']
+                  else {'Content-Type':'image/png','X-Evidence-Representation':'source-preview'})
+            return (protocol.canonical(scope) if evidence==refs[0]['evidenceId'] else frame,
+                    PageHeaders({**read,'X-Evidence-Edition-Sha256':case['editionSha256'],
+                      'X-Evidence-Source-Sha256':case['sourceLocation']['originalSha256'],'X-Evidence-Slot':str(case['slot'])}))
+        return evidence
+
+    def historical_answer(self,context,decision,value,boxes):
+        return {'decision':decision,'value':value,'reason':'Read from the attached frame.',
+                **{k:context[k] for k in ('frameEvidenceId','questionEvidenceId','number')},
+                'locations':[{'role':role,**dict(zip(historical_native.BOX_FIELDS,box))} for role,box in boxes.items()]}
+
+    def historical_native_peer(self,answer,*,canary_failure=False):
+        def native(route,prompt,schema,images,config,identifier):
+            self.assertEqual(schema,historical_native.SCHEMA)
+            self.assertEqual(len(images),1)
+            self.assertNotIn(TOKEN,prompt)
+            self.assertNotIn('withheld subject',prompt)
+            self.assertNotIn('fixture.',prompt)
+            context=json.loads(prompt.splitlines()[-1])['visualQuestion']
+            if 'slot' not in context:
+                self.calls.append('historical_canary')
+                _,_,(expected,heading,reference)=broker.historical_canary_prompt('112345')
+                self.assertEqual(context,expected)
+                self.assertNotIn('112345',prompt)
+                result=self.historical_answer(context,'propose',heading,reference)
+                if canary_failure:
+                    result['locations'][0]['role']='legendRow'
+            else:
+                self.calls.append('proposal')
+                result=answer(context)
+            return protocol.canonical(result).decode(),{}
+        return native
+
+    def test_historical_wire_uses_exact_frame_and_two_locations_with_old_checker(self):
+        request,frame,scope=self.historical_request()
+        boxes={'heading':[.05,.05,.22,.13],'number':[.12,.2,.17,.3]}
+        answer=lambda ctx: self.historical_answer(ctx,'propose','Ledge',boxes)
+        with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                broker,'native',side_effect=self.historical_native_peer(answer)):
+            response=self.post(request)
+            self.assertEqual(response.status_code,200)
+            result=response.json()
+            self.assertEqual(result['status'],'partial_requires_independent_review')
+            self.assertEqual(result['historicalStrategy'],historical_native.CONTRACT)
+            self.assertEqual(result['output']['citations'],[{'evidenceId':request['evidence'][1]['evidenceId'],
+                                                             'quote':None,'box':boxes['heading']}])
+            self.assertEqual(result['checks']['historicalLocations'],
+                             [{'role':role,'box':box} for role,box in boxes.items()])
+            self.assertTrue(result['checks']['physicalParentPending'])
+            self.assertTrue(result['checks']['linePending'])
+            self.assertTrue(result['checks']['visualMembershipPending'])
+            self.assertNotIn('markedOffer',result)
+            self.assertEqual(result,self.post(request).json())
+        self.assertEqual(self.calls,['historical_canary','proposal'])
+        with closing(broker.db_state(self.config)) as state:
+            self.assertEqual(state.execute('SELECT count(*) FROM canaries').fetchone()[0],1)
+            base=broker.commissioned(self.config,broker.time())[0]
+            key=state.execute('SELECT route FROM canaries').fetchone()['route']
+        self.assertNotIn(key,(base['route'],broker.profile_route(base,True)['route']))
+
+    def test_historical_bad_citations_are_precise_and_never_queued_again(self):
+        arms=[('wrong_id','proposal_historical_evidence_identity_mismatch','failed_deterministic_check'),
+              ('cross_box','proposal_historical_heading_number_scope_unverified','failed_deterministic_check'),
+              ('invalid','proposal_historical_box_invalid','provider_structured_output_invalid'),
+              ('text_only','proposal_historical_location_roles_invalid','provider_structured_output_invalid')]
+        for pos,(case,error,status) in enumerate(arms):
+            with self.subTest(case=case):
+                request,frame,scope=self.historical_request(number=str(20+pos))
+                def answer(ctx):
+                    boxes={'heading':[.05,.05,.22,.13],'number':[.12,.2,.17,.3]}
+                    if case=='cross_box':
+                        boxes['number']=[.62,.2,.67,.3]
+                    if case=='invalid':
+                        boxes['number']=[.66,.2,.64,.3]
+                    value=self.historical_answer(ctx,'propose','Ledge',boxes)
+                    if case=='wrong_id':
+                        value['frameEvidenceId']='8'*64
+                    if case=='text_only':
+                        value['locations']=[]
+                    return value
+                with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                        broker,'native',side_effect=self.historical_native_peer(answer)):
+                    result=self.post(request).json()
+                    self.assertEqual(result['status'],status)
+                    self.assertIsNone(result['output'])
+                    self.assertTrue(result['checks']['physicalParentPending'])
+                    if status=='provider_structured_output_invalid':
+                        self.assertEqual(result['checks']['validationReason'],error)
+                        self.assertFalse(result['checks']['retryable'])
+                    else:
+                        self.assertEqual(result['checks']['citations'][0]['check'],error)
+                    self.assertEqual(self.post(request).json(),result)
+        self.assertEqual(self.calls,['historical_canary']+['proposal']*4)
+
+    def test_historical_heading_partial_requires_a_location_and_leaves_membership_pending(self):
+        request,frame,scope=self.historical_request()
+        rendition=request['evidence'][1]['evidenceId']
+        old={'decision':'propose','value':'Ledge','reason':'Printed on the image.',
+             'citations':[{'evidenceId':rendition,'quote':'Ledge','box':[.08,.14,.22,.21]}]}
+        with self.assertRaisesRegex(ValueError,historical_native.LEGACY_ERROR):
+            protocol.parsed(old)
+        def answer(ctx):
+            return self.historical_answer(ctx,'partial','Ledge',{'heading':[.08,.14,.22,.21]})
+        with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                broker,'native',side_effect=self.historical_native_peer(answer)):
+            response=self.post(request)
+            self.assertEqual(response.status_code,200)
+            result=response.json()
+            self.assertEqual(result['output']['decision'],'partial')
+            self.assertEqual([x['role'] for x in result['checks']['historicalLocations']],['heading'])
+            self.assertTrue(result['checks']['historicalReadingPending'])
+            self.assertTrue(result['checks']['visualMembershipPending'])
+
+    def test_historical_read_requires_one_exact_scope_and_one_photo(self):
+        request,frame,scope=self.historical_request()
+        first,second=request['evidence']
+        self.assertEqual(self.post({**request,'evidence':[first,second,{**second,'evidenceId':'9'*64}]}).status_code,400)
+        self.assertEqual(self.post({**request,'evidence':[first,{**second,'itemKey':'9'*64}]}).status_code,400)
+        for changed in ({**scope,'slot':3},{**scope,'candidateAreas':[[0,0,True,1]]},
+                        {**scope,'number':'different subject'}):
+            with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,changed)):
+                response=self.post(request)
+                self.assertEqual(response.status_code,200)
+                self.assertEqual(response.json()['status'],'numbered_visual_original_or_scope_unavailable')
+        self.assertFalse(self.calls)
+
+    def test_historical_upgrade_requires_legacy_digest_fresh_canary_and_one_new_attempt(self):
+        request,frame,scope=self.historical_request('legendRowForNumber')
+        case,refs=request['case'],request['evidence']
+        old_key=protocol.proposal_key(case,refs,legacy_historical=True)
+        old_id=uid(89)
+        provenance={'key':old_key,'status':'provider_structured_output_invalid','inputSha256':'6'*64,
+                    'provider':{'attemptId':old_id,'nativeResponseSha256':'4'*64},
+                    'checks':{'validationReason':historical_native.LEGACY_ERROR},
+                    'evidence':[{'evidenceId':ref['evidenceId'],'readSha256':sha256(raw).hexdigest(),
+                                 'sourceSha256':scope['originalSha256']}
+                                for ref,raw in zip(refs,(protocol.canonical(scope),frame))]}
+        saved=protocol.canonical(provenance).decode()
+        with closing(broker.db_state(self.config)) as state, state:
+            state.execute('INSERT INTO jobs VALUES(?,?,?,?,?)',(old_key,1,'6'*64,provenance['status'],saved))
+        propose=lambda ctx:self.historical_answer(ctx,'propose','7 - Slab 5B',{'legendRow':[.1,.2,.45,.25]})
+        with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                broker,'native',side_effect=self.historical_native_peer(propose,canary_failure=True)):
+            self.assertEqual(self.post(request).status_code,409)
+            self.assertEqual(self.post({**request,'retryOf':uid(90)}).status_code,409)
+            paused=self.post({**request,'retryOf':old_id})
+            self.assertEqual(paused.json(),{'error':'proposal_historical_canary_unavailable'})
+        new_key=protocol.proposal_key(case,refs)
+        self.assertNotEqual(new_key,old_key)
+        with closing(broker.db_state(self.config)) as state, state:
+            self.assertIsNone(state.execute('SELECT status FROM jobs WHERE key=?',(new_key,)).fetchone())
+            route=broker.profile_route(broker.commissioned(self.config,broker.time())[0],historical=True)
+            state.execute('DELETE FROM route_wait WHERE route=?',(route['route'],))
+        with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame+b'changed',scope)), patch.object(
+                broker,'native',side_effect=self.historical_native_peer(propose)):
+            rejected=self.post({**request,'retryOf':old_id})
+            self.assertEqual(rejected.json(),{'error':'proposal_historical_legacy_evidence_changed'})
+        with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                broker,'native',side_effect=self.historical_native_peer(propose)):
+            first=self.post({**request,'retryOf':old_id}).json()
+            self.assertEqual(first['status'],'partial_requires_independent_review')
+            self.assertEqual(first['historicalUpgrade'],{'previousJobKey':old_key,'previousAttemptId':old_id,
+                                                         'previousReceiptSha256':protocol.digest(provenance)})
+            self.assertEqual(self.post({**request,'retryOf':old_id}).json(),first)
+        with closing(broker.db_state(self.config)) as state:
+            self.assertEqual(state.execute('SELECT receipt FROM jobs WHERE key=?',(old_key,)).fetchone()[0],saved)
+            self.assertEqual(state.execute("SELECT count(*) FROM calls WHERE job=? AND kind='proposal'",(new_key,)).fetchone()[0],1)
+        self.assertEqual(self.calls,['historical_canary','historical_canary','proposal'])
+
+    @unittest.skipUnless(os.environ.get('GUIDE_HISTORICAL_SOURCE_CONTEXT') and os.environ.get('GUIDE_HISTORICAL_SOURCE_ARCHIVE'),
+                         'requires the ordinary sanitized historical capture')
+    def test_historical_actual_source_into_native_schema_without_reference_values(self):
+        cases=json.loads(Path(os.environ['GUIDE_HISTORICAL_SOURCE_CONTEXT']).read_bytes())
+        with ZipFile(os.environ['GUIDE_HISTORICAL_SOURCE_ARCHIVE']) as archive:
+            for spec in cases:
+                case=spec['case']
+                original=case['sourceLocation']['originalSha256']
+                data=archive.read('sha256/'+original)
+                self.assertEqual(sha256(data).hexdigest(),original)
+                frame=guide_observer_evidence.preview(data,original)
+                sources=spec['scopedSourceReads']
+                first,second=sources
+                self.assertEqual(sha256(frame).hexdigest(),second['sha256'])
+                scope=first['body']
+                self.assertEqual(sha256(protocol.canonical(scope)).hexdigest(),first['sha256'])
+                refs=[{**REF,'itemKey':ref['key'],'evidenceId':ref['evidence']} for ref in sources]
+                request={'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+                answer=lambda ctx:self.historical_answer(ctx,'abstain',None,{})
+                with patch.object(self,'evidence',side_effect=self.historical_feed(request,frame,scope)), patch.object(
+                        broker,'native',side_effect=self.historical_native_peer(answer)):
+                    response=self.post(request)
+                    self.assertEqual(response.status_code,200)
+                    result=response.json()
+                    self.assertEqual(result['status'],'abstained')
+                    self.assertEqual(result['checks']['visualQuestion']['candidateAreas'],scope['candidateAreas'])
+                    self.assertEqual(result['checks']['visualQuestion']['number'],case['number'])
+                    self.assertTrue(result['checks']['linePending'])
 
     def paragraph(self,raw=None):
         raw=raw or b'Boulder R\r\n3. Corner - 6a\r\nFollow the left \r\nedge of the slab.\r\n4. Top - 6b'

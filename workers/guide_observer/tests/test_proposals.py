@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from rockingest_guide_observer import __main__ as observer, marked_delivery, pdf_recheck, proposals, proposal_protocol as protocol
+from rockingest_guide_observer import __main__ as observer, historical_native, marked_delivery, pdf_recheck, proposals
+from rockingest_guide_observer import proposal_protocol as protocol
 from test_observer import SOURCE, EDITION, A, B, ORIGINAL, HOLD1, catalog, entry, page, sectors
 
 
@@ -337,6 +338,64 @@ class CaptureCases(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual({r['evidenceId'] for r in refs},{display['id'],correct['id']})
         protocol.request({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+
+    def test_normal_runner_upgrades_one_compatible_historical_result_and_keeps_old_attempt(self):
+        self.store('A',page('A',A,[]))
+        key,source='a'*64,'b'*64
+        display=signed('full-historical','source-preview',slot=3,originalSha256=source)
+        correct=signed('numbered-8','numbered-visual-scope',slot=3,originalSha256=source,accountingKey='c'*64)
+        sheet={'kind':'gallery','key':key,'slot':3,'originalSha256':source,'evidence':[display,correct],
+               'accounting':[{'key':'c'*64,'field':'panelHeadingForNumber','status':'parked','reason':'historical_visual_question',
+                              'subject':{'number':'8'},'slot':3}]}
+        self.capture('A',coverage([sheet]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        row=proposals.fair_target(self.db,120)
+        case=json.loads(row['case_json'])
+        refs,reason=proposals.selection(self.db,row,case)
+        self.assertIsNone(reason)
+        legacy=protocol.proposal_key(case,refs,legacy_historical=True)
+        attempt=str(UUID(int=92))
+        prior={'key':legacy,'status':'provider_structured_output_invalid','output':None,
+               'checks':{'validationReason':historical_native.LEGACY_ERROR,'retryable':True},
+               'provider':{'attemptId':attempt,'nativeResponseSha256':'2'*64}}
+        legacy_record=observer.packed({**prior,'case':case})
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',(legacy,row['key'],121,legacy_record))
+            self.db.execute("""UPDATE proposal_targets SET result_key=?,evidence_state='provider_structured_output_invalid',
+                               runs=1,last_attempt=121 WHERE key=?""",(legacy,row['key']))
+        calls=[]
+        latest=protocol.proposal_key(case,refs)
+        class TestBroker:
+            def propose(the,selected,selected_refs,*,retry_of):
+                self.assertEqual((selected,selected_refs,retry_of),(case,refs,attempt))
+                calls.append(retry_of)
+                if len(calls)==1:
+                    raise observer.FeedError(503,'proposal_historical_canary_unavailable')
+                if len(calls)==2:
+                    raise SystemExit(137)
+                return {'key':latest,'status':'partial_requires_independent_review',
+                        'historicalStrategy':historical_native.CONTRACT,'checks':{'linePending':True},
+                        'historicalUpgrade':{'previousJobKey':legacy,'previousAttemptId':attempt,
+                                             'previousReceiptSha256':protocol.digest(prior)}}
+        adapter=TestBroker()
+        self.assertEqual(proposals.run_one(self.db,adapter,121,30),'proposal_historical_canary_unavailable')
+        self.assertEqual(self.db.execute('SELECT result_key FROM proposal_targets').fetchone()[0],legacy)
+        self.assertIsNone(proposals.run_one(self.db,adapter,160,30))
+        with self.assertRaises(SystemExit):
+            proposals.run_one(self.db,adapter,181,30)
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        self.assertIsNone(proposals.run_one(self.db,adapter,300,30))
+        self.assertEqual(proposals.run_one(self.db,adapter,301,30),'partial_requires_independent_review')
+        self.assertIsNone(proposals.run_one(self.db,adapter,700,30))
+        self.assertEqual(calls,[attempt]*3)
+        data=proposals.export(self.db,0,20)
+        self.assertEqual(data['records'][0],json.loads(legacy_record))
+        self.assertEqual(data['records'][1]['historicalUpgrade']['previousAttemptId'],attempt)
+        self.assertEqual(data['sourceRechecks'][0]['state'],'upgraded')
+        state=self.db.execute('SELECT result_key,first_seen,runs FROM proposal_targets').fetchone()
+        self.assertEqual(tuple(state),(latest,120,1))
 
     def gallery_question(self,key,language,*,slot=7,caption='8 Cedar 6a',original='a'*64,field='captionName',
                          status='read',number='8',line=1):
