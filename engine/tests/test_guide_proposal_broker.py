@@ -1,13 +1,22 @@
 """Exercise the actual auth and proposal broker with a deterministic native stand-in."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
+from importlib.util import find_spec
 import json
 import os
+import socket
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic, sleep
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
 import unittest
 from unittest.mock import patch
 from uuid import UUID
@@ -16,7 +25,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_proposal_broker as broker
-from rockingest_guide_observer import pdf_recheck, proposal_protocol as protocol
+from rockingest_guide_observer import pdf_recheck, proposal_protocol as protocol, supervision
 
 
 def uid(n):
@@ -107,6 +116,102 @@ class ProposalBroker(unittest.TestCase):
     def post(self,value=None):
         value = value or {'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF]}
         return self.client.post(protocol.BROKER_PATH,headers=self.headers,json=value)
+
+    def test_managed_broker_leases_entire_native_call_and_refuses_new_work_while_paused(self):
+        directory = Path(self.config['state']).parent
+        control = directory/'control'
+        supervision.init(control)
+        runtime = supervision.Runtime(control,directory/'status.json',mode='read-only')
+        entered, release = Event(), Event()
+
+        def native(*args):
+            if args[2]!=broker.CANARY_SCHEMA:
+                entered.set()
+                if not release.wait(5):
+                    self.fail('test did not release the pinned native operation')
+            return self.native(*args)
+
+        with patch.object(broker.app.state,'runtime',runtime,create=True), patch.object(broker,'native',side_effect=native):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                active = pool.submit(self.post)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    (control/supervision.PAUSE).touch()
+                    self.assertEqual(supervision.boundary(control),'draining')
+                    rejected = self.post()
+                    self.assertEqual((rejected.status_code,rejected.json()),
+                                     (503,{'error':'proposal_broker_paused'}))
+                    self.assertEqual(self.calls,['canary'])
+                finally:
+                    release.set()
+                accepted = active.result(5)
+            self.assertEqual(accepted.json()['status'],'literal_supported')
+            self.assertEqual(supervision.boundary(control),'drained')
+            (control/supervision.PAUSE).unlink()
+            self.assertEqual(self.post().json(),accepted.json())
+            self.assertEqual(self.calls,['canary','proposal'])
+
+    @unittest.skipUnless(find_spec('uvicorn'),'requires the engine HTTP server dependency')
+    def test_managed_broker_entrypoint_binds_scoped_http(self):
+        state = Path(self.config['state'])
+        directory = state.parent
+        control = directory/'control'
+        supervision.init(control)
+        (control/supervision.PAUSE).touch()
+        config = directory/'config.json'
+        config.write_bytes(protocol.canonical(self.config))
+        Path(self.config['feedTokenFile']).write_text('loopback-reader-is-not-an-admin-token')
+        Path(self.config['commissionedFile']).write_bytes(protocol.canonical({'connections':[],
+            'routing':{'tasks':{'topo_verification':{'primary':{'provider':'openai','accessType':'subscription',
+                                                               'model':'model-one','reasoningSettings':{}}}}}}))
+        with socket.socket() as reserve:
+            reserve.bind(('127.0.0.1',0))
+            port = reserve.getsockname()[1]
+        child = subprocess.Popen([sys.executable,'-B','-m','rockingest_engine.guide_proposal_broker',
+                                  'serve','--host','127.0.0.1','--port',str(port)],
+            env={**os.environ,broker.CONFIG:str(config),'GUIDE_BROKER_CONTROL_DIR':str(control)},
+            stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+        url = f'http://127.0.0.1:{port}'+protocol.BROKER_PATH
+        raw = protocol.canonical({'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF]})
+
+        local = build_opener(ProxyHandler({}))
+
+        def request(token):
+            req = Request(url,data=raw,headers={'X-Guide-Proposal-Token':token,'Content-Type':'application/json'})
+            try:
+                with local.open(req,timeout=1) as response:
+                    return response.status,json.load(response)
+            except HTTPError as error:
+                with error:
+                    return error.code,json.load(error)
+
+        try:
+            deadline = monotonic()+8
+            while monotonic()<deadline and child.poll() is None:
+                try:
+                    denied = request('unrelated-token')
+                except URLError:
+                    sleep(.05)
+                    continue
+                break
+            else:
+                self.fail('managed broker did not start')
+            self.assertEqual(denied,(403,{'error':'proposal_broker_credential_required'}))
+            self.assertEqual(request(TOKEN),(503,{'error':'proposal_broker_paused'}))
+            health = supervision.role_status(state.with_name(state.name+'.broker.json'),
+                                             state.with_name(state.name+'.broker.lock'))
+            self.assertTrue(health['running'])
+            self.assertEqual(health['last']['commissioning']['result'],'proposal_commissioned_route_unavailable')
+            self.assertFalse(state.exists())  # A paused authenticated caller did not spend or open the journal.
+        finally:
+            child.terminate()
+            try:
+                _,errors = child.communicate(timeout=6)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.communicate()
+                raise
+            self.assertIn(child.returncode,(0,-15),errors)
 
     def paragraph(self,raw=None):
         raw=raw or b'Boulder R\r\n3. Corner - 6a\r\nFollow the left \r\nedge of the slab.\r\n4. Top - 6b'

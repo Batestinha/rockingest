@@ -285,11 +285,11 @@ def step(db,submitter,now):
     if checking and (now>=recovery['deadline'] or checks>=RECEIPT_RECOVERY_CHECKS):
         save(db,row['key'],{**previous,'receiptRecovery':{**recovery,'state':'exhausted'},
                            'lastError':{'reason':'guide_marked_receipt_recovery_exhausted'}},None)
-        return
+        return 'guide_marked_receipt_recovery_exhausted'
     if now>=row['deadline'] or checks>=MAX_CHECKS:
         save(db,row['key'],{**previous,'state':previous['state'] if previous.get('receipt') else 'status_unconfirmed','lastError':{
             'reason':'guide_marked_status_budget_exhausted'}},None)
-        return
+        return 'guide_marked_status_budget_exhausted'
     deadline=recovery['deadline'] if checking else row['deadline']
     delay=min(MAX_DELAY,MIN_DELAY*2**min(6,checks))
     scheduled=min(deadline,now+delay)
@@ -315,18 +315,18 @@ def step(db,submitter,now):
             if checking:
                 result['receiptRecovery']={**recovery,'state':'stopped'}
             save(db,row['key'],result,None)
-            return
+            return result['state']
     if checking:
         if failed or recoverable_block(result):
             save(db,row['key'],{**result,'receiptRecovery':recovery},scheduled)
-            return
+            return result['state']
         outcome='receipt_observed' if result.get('receipt') else 'producer_status_changed'
         recovery={**recovery,'state':outcome}
         scheduled=min(row['deadline'],now+delay)
     elif not recovery and recoverable_block(result):
         with db:
             begin_receipt_recovery(db,row,result,now,now+MIN_DELAY,row['checks']+1)
-        return
+        return 'checking_owner_receipt'
     if recovery:
         result['receiptRecovery']=recovery
     if result['state'] in WATCH:
@@ -335,6 +335,7 @@ def step(db,submitter,now):
     else:
         next_at=None
     save(db,row['key'],result,next_at)
+    return result['state']
 
 
 def save(db,key,result,next_at):

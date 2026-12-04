@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, proposal_protocol as protocol
+from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, proposal_protocol as protocol, supervision
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -145,6 +145,7 @@ def scan_step(db,feed,now,interval,warm_due):
             unchanged=store_capture_page(db,row,page,now,interval)
         if unchanged:
             warm_due[(*scope(row),row['inventory'])]=now+interval
+        return 'coverage_page_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'proposal_coverage_invalid')
         reset = issue.status==409
@@ -152,6 +153,7 @@ def scan_step(db,feed,now,interval,warm_due):
             db.execute("""UPDATE capture_scans SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=?
               WHERE (source,edition,section)=(?,?,?)""",(0 if reset else row['cursor'],None if reset else row['snapshot'],
                    now+max(60,interval),now,issue.reason,*scope(row)))
+        return issue.reason
 
 
 def field_from(code):
@@ -568,6 +570,8 @@ def recheck_one(db,broker,now,interval,retain_marked):
         receipt=broker.propose(case,refs,recheck_of=attempt)
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason=error.reason if isinstance(error,FeedError) else 'proposal_retained_receipt_invalid'
+        if reason=='proposal_broker_paused':
+            attempts-=1
         retry=isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT and attempts<pdf_recheck.MAX_RECHECKS
         with db:
             save('retrying' if retry else 'held',reason,next_at if retry else None)
@@ -591,7 +595,7 @@ def recheck_one(db,broker,now,interval,retain_marked):
 
 def run_one(db,broker,now,interval,*,retain_marked=False):
     if recheck_one(db,broker,now,interval,retain_marked):
-        return
+        return 'retained_attempt_rechecked'
     row = fair_target(db,now)
     if not row:
         return
@@ -599,7 +603,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     refs, reason = selection(db,row,case)
     if reason:
         unavailable(db,row,reason)
-        return
+        return reason
     with db:
         db.execute('DELETE FROM proposal_waiting WHERE target_key=?',(row['key'],))
         db.execute('UPDATE proposal_targets SET last_attempt=?,next_at=?,runs=runs+1,evidence_state=NULL WHERE key=?',
@@ -617,8 +621,14 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason = error.reason if isinstance(error,FeedError) else 'proposal_receipt_invalid'
         with db:
-            db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
-        return
+            if reason=='proposal_broker_paused':
+                # The broker refused before beginning an operation. Retain the
+                # prior attempt/accounting with ordinary retry delay on resume.
+                db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
+                           (row['runs'],row['last_attempt'],reason,row['key']))
+            else:
+                db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
+        return reason
     failures=admission.unread_evidence(receipt)
     if (case['field']=='photoMembership' and receipt['status']=='visual_membership_original_unavailable'
             and not receipt.get('provider') and not receipt.get('attempts') and not failures):
@@ -627,7 +637,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         with db:
             db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
                        (row['runs'],row['last_attempt'],receipt['status'],row['key']))
-        return
+        return receipt['status']
     signed=receipt.get('markedOffer')
     receipt={key:value for key,value in receipt.items() if key!='markedOffer'}
     recorded = {**receipt,'case':case}
@@ -659,6 +669,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
             db.execute("""UPDATE proposal_admission SET state='held_without_evidence',reason=?
                 WHERE target_key=? AND inventory=? AND capture_snapshot=? AND state='eligible'""",
                 (condition,row['key'],case['inventoryId'],row['complete_snapshot']))
+    return condition
 
 
 def export(db,after,limit,admission_after=0,marked_after=0):
@@ -750,12 +761,14 @@ def export_admission(db,after,limit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state',required=True,type=Path)
+    parser.add_argument('--control',type=Path,help='Operator-provisioned pause directory')
     parser.add_argument('--feed-origin')
     parser.add_argument('--feed-token-file',type=Path)
     parser.add_argument('--broker-origin')
     parser.add_argument('--broker-token-file',type=Path)
-    parser.add_argument('--marked-delivery-origin')
-    parser.add_argument('--marked-delivery-token-file',type=Path)
+    parser.add_argument('--marked-delivery-origin',default=os.environ.get('GUIDE_MARKED_DELIVERY_ORIGIN') or None)
+    parser.add_argument('--marked-delivery-token-file',type=Path,
+                        default=os.environ.get('GUIDE_MARKED_DELIVERY_TOKEN_FILE') or None)
     parser.add_argument('--poll-seconds',type=bounded(10,3600),default=30)
     parser.add_argument('--seed',default='guide-quality-sample-v1')
     parser.add_argument('--samples-per-section',type=bounded(0,8),default=2)
@@ -790,20 +803,37 @@ def main():
         submitter = (marked_delivery.Submitter(args.marked_delivery_origin,args.marked_delivery_token_file,12)
                      if args.marked_delivery_origin else None)
         warm_due={}
-        with closing(proposal_db(args.state)) as db:
-            while not stop.is_set():
-                now = int(time.time())
+        runtime = supervision.Runtime(args.control,args.state.with_name(args.state.name+'.proposals.json'),
+                                      mode='marked' if submitter else 'read-only') if args.control else None
+        if runtime:
+            runtime.update('starting')
+        db = supervision.open_state(runtime,stop,args.once,lambda: proposal_db(args.state))
+        if db is None:
+            return
+        with closing(db):
+            def coverage():
                 with db:
                     install_pending_scans(db)
-                scan_step(db,feed,now,args.poll_seconds,warm_due)
+                now = int(time.time())
+                result = scan_step(db,feed,now,args.poll_seconds,warm_due)
                 with db:
                     choose_targets(db,now,args.seed,args.samples_per_section)
-                if submitter:
-                    marked_delivery.step(db,submitter,int(time.time()))
-                run_one(db,broker,now,args.poll_seconds,retain_marked=bool(submitter))
+                return result
+
+            while not stop.is_set():
+                admitted = supervision.perform(runtime,'accounting',coverage)
+                if admitted and submitter and not stop.is_set():
+                    admitted = supervision.perform(runtime,'reconciling_marked',
+                        lambda: marked_delivery.step(db,submitter,int(time.time())))
+                if admitted and not stop.is_set():
+                    supervision.perform(runtime,'proposing',lambda: run_one(
+                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter)))
                 if args.once:
                     return
-                stop.wait(args.poll_seconds)
+                if runtime:
+                    runtime.interruptible(stop,args.poll_seconds)
+                else:
+                    stop.wait(args.poll_seconds)
 
 
 if __name__=='__main__':

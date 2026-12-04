@@ -16,6 +16,8 @@ from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import UUID
 
+from . import supervision
+
 PREFIX = '/guide-observer/v1'
 MAX_BODY = 540 * 1024
 MAX_EVIDENCE = 1024 * 1024
@@ -319,6 +321,7 @@ def catalog_step(db,feed,row,now,interval):
                 discover_editions(db,page,now)
             db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=NULL WHERE key=?""",
                        (*cursor_after(page,now,interval),now,row['key']))
+        return 'feed_page_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_catalog_invalid')
         with db:
@@ -326,6 +329,7 @@ def catalog_step(db,feed,row,now,interval):
             db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=? WHERE key=?""",
                        (0 if reset else row['cursor'],None if reset else row['snapshot'],
                         now+interval,now,issue.reason,row['key']))
+        return issue.reason
 
 
 def section_step(db,feed,row,now,interval):
@@ -340,6 +344,7 @@ def section_step(db,feed,row,now,interval):
             if page['nextOffset'] is None:
                 db.execute("""UPDATE sections SET last_complete=?,item_count=? WHERE (source,edition,section)=(?,?,?)""",
                            (now,page['total'],source,edition,section))
+        return 'section_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_inventory_invalid')
         with db:
@@ -350,6 +355,7 @@ def section_step(db,feed,row,now,interval):
                     now+min(3600,interval*2**min(6,failures-1)),now,failures,issue.reason,source,edition,section))
             if issue.reason in ('inventory_superseded','edition_superseded','guide_observer_edition_unknown'):
                 db.execute("UPDATE discovery SET next_at=0 WHERE key IN ('catalog',?)",(source+'/'+edition,))
+        return issue.reason
 
 
 def report(db,now,overdue):
@@ -372,9 +378,15 @@ def report(db,now,overdue):
             'feedIssues':scopes,'catalogIssues':catalogs,'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue)}
 
 
-def run(db,feed,stop,*,interval,batch,overdue,once):
+def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):
     previous = None
     while not stop.is_set():
+        if runtime and runtime.gate.paused():
+            runtime.update('paused')
+            if once:
+                return
+            runtime.interruptible(stop,interval)
+            continue
         # Alternate discovery and section work strictly. A failing section gets
         # bounded backoff and cannot consume another section's request slot.
         for _ in range(batch):
@@ -382,17 +394,35 @@ def run(db,feed,stop,*,interval,batch,overdue,once):
             if stop.is_set():
                 break
             if row := due(db,'discovery',now):
-                catalog_step(db,feed,row,now,interval)
+                if not supervision.perform(runtime,'discovering',lambda: catalog_step(db,feed,row,now,interval)):
+                    break
+            if stop.is_set():
+                break
             if row := due(db,'sections',now):
-                section_step(db,feed,row,now,interval)
-        result = report(db,int(time.time()),overdue)
-        changed = packed({key:value for key,value in result.items() if key!='at'})
-        if once or changed!=previous:
-            print(packed(result),flush=True)
-            previous = changed
+                if not supervision.perform(runtime,'observing',lambda: section_step(db,feed,row,now,interval)):
+                    break
+        def report_turn():
+            nonlocal previous
+            result = report(db,int(time.time()),overdue)
+            changed = packed({key:value for key,value in result.items() if key!='at'})
+            if once or changed!=previous:
+                print(packed(result),flush=True)
+                previous = changed
+
+        # A local alarm scan can touch many rows on a large registry. Keep it
+        # inside the same handoff boundary, without writing a heartbeat each poll.
+        if runtime:
+            with runtime.gate.permit() as admitted:
+                if admitted:
+                    report_turn()
+        else:
+            report_turn()
         if once:
             return
-        stop.wait(interval)
+        if runtime:
+            runtime.interruptible(stop,interval)
+        else:
+            stop.wait(interval)
 
 
 def bounded(lo,hi):
@@ -407,6 +437,7 @@ def bounded(lo,hi):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state',type=Path,required=True,help='Private sidecar SQLite file')
+    parser.add_argument('--control',type=Path,help='Operator-provisioned pause directory')
     parser.add_argument('--origin',help='Pinned observer HTTP origin on the isolated network')
     parser.add_argument('--token-file',type=Path,help='Observer token only')
     parser.add_argument('--poll-seconds',type=bounded(5,3600),default=30)
@@ -457,9 +488,16 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error('another sidecar owns this state file')
-        with closing(database(args.state)) as db:
+        runtime = supervision.Runtime(args.control,args.state.with_name(args.state.name+'.observer.json'),
+                                      mode='read-only') if args.control else None
+        if runtime:
+            runtime.update('starting')
+        db = supervision.open_state(runtime,stop,args.once,lambda: database(args.state))
+        if db is None:
+            return
+        with closing(db):
             run(db,feed,stop,interval=args.poll_seconds,
-                batch=args.batch,overdue=args.overdue_seconds,once=args.once)
+                batch=args.batch,overdue=args.overdue_seconds,once=args.once,runtime=runtime)
 
 
 if __name__=='__main__':

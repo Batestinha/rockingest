@@ -2,7 +2,7 @@ name: ${GUIDE_OBSERVER_PROJECT:?Choose the observer project name}
 
 services:
   observer:
-    profiles: [guide-observer]
+    profiles: [guide-observer, guide-proposals]
     image: ${GUIDE_OBSERVER_PYTHON_IMAGE:?Set a local Python 3.11+ image}
     pull_policy: never
     init: true
@@ -11,20 +11,37 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: "on-failure:5"
-    entrypoint: [python, -B, /observer/main.py]
+    stop_grace_period: 30s
+    environment:
+      PYTHONPATH: /observer/lib
+    entrypoint: [python, -B, -m, rockingest_guide_observer]
     command:
       - --origin
       - ${GUIDE_OBSERVER_ORIGIN:?Set the isolated engine origin}
       - --token-file
-      - /observer/token
+      - /observer/reader-token
       - --state
       - /observer/state/holds.sqlite
+      - --control
+      - /observer/control
       - --poll-seconds
       - ${GUIDE_OBSERVER_POLL_SECONDS:-30}
     volumes:
-      - ./src/rockingest_guide_observer/__main__.py:/observer/main.py:ro,Z
-      - ${GUIDE_OBSERVER_TOKEN_FILE:?Set the read credential file}:/observer/token:ro,Z
-      - ${GUIDE_OBSERVER_STATE_DIR:?Set the private sidecar directory}:/observer/state:rw,Z
+      - ./src:/observer/lib:ro,z
+      - type: bind
+        source: ${GUIDE_OBSERVER_TOKEN_FILE:?Set the scoped read credential file}
+        target: /observer/reader-token
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_OBSERVER_STATE_DIR:?Set the private sidecar directory}
+        target: /observer/state
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_OBSERVER_CONTROL_DIR:?Set the operator-initialized pause directory}
+        target: /observer/control
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
     networks: [reader]
 
 networks:

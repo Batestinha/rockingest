@@ -1,7 +1,8 @@
 """Private, read-evidence-only native inference broker for the guide observer."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime
 from functools import partial
+import fcntl
 from hashlib import sha256
 from math import hypot
 from io import BytesIO
@@ -27,7 +28,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config, disposable_codex_directory, prepare_codex_workspace,
 )
 from rockingest_guide_observer.__main__ import Feed, FeedError
-from rockingest_guide_observer import historical_protocol, line_protocol, pdf_recheck, proposal_protocol as protocol
+from rockingest_guide_observer import historical_protocol, line_protocol, pdf_recheck, proposal_protocol as protocol, supervision
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
@@ -615,6 +616,46 @@ def evidence_identity(rows):
     return [(row['evidenceId'],row['readSha256'],row['sourceSha256']) for row in rows]
 
 
+@contextmanager
+def commissioned_operation(config, runtime):
+    """Cover both the native call and its journal commit, independently of the caller."""
+    if not runtime:
+        yield
+        return
+    with runtime.gate.permit() as admitted:
+        if not admitted:
+            raise Refusal(503,'proposal_broker_paused')
+        path = Path(config['state'])
+        with path.with_name(path.name+'.native.lock').open('a') as lock:
+            try:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Refusal(429,'proposal_broker_busy') from None
+            yield
+
+
+def serve_proposal(config,case,refs,retry_of,recheck_of,runtime):
+    with commissioned_operation(config,runtime):
+        if runtime:
+            runtime.update('proposing',active=True)
+        status = 'proposal_broker_unavailable'
+        try:
+            result = run_proposal(config,case,refs,retry_of,recheck_of)
+            attestable=result
+            if derived:=result.get('sourceDerivation'):
+                attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
+            if offer:=guide_literal_offer.from_receipt(case,attestable):
+                result={**result,'markedOffer':offer}
+            status = result['status']
+            return result
+        except Refusal as error:
+            status = error.reason
+            raise
+        finally:
+            if runtime:
+                runtime.update('listening',completed='proposing',result=status)
+
+
 @app.post(protocol.BROKER_PATH)
 async def propose(request: Request):
     try:
@@ -642,12 +683,8 @@ async def propose(request: Request):
             if not guide_literal_offer.identifier(recheck_of) or 'retryOf' in submitted:
                 raise Refusal(400,'proposal_recheck_identity_invalid')
         case,refs = protocol.request(submitted)
-        result = await anyio.to_thread.run_sync(run_proposal,config,case,refs,protocol.retry_of(submitted),recheck_of)
-        attestable=result
-        if derived:=result.get('sourceDerivation'):
-            attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
-        if offer:=guide_literal_offer.from_receipt(case,attestable):
-            result={**result,'markedOffer':offer}
+        result = await anyio.to_thread.run_sync(serve_proposal,config,case,refs,protocol.retry_of(submitted),
+                                                 recheck_of,getattr(app.state,'runtime',None))
         return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
     except Refusal as error:
         return JSONResponse({'error':error.reason},error.status)
@@ -665,14 +702,58 @@ def main():
     parser.add_argument('mode',choices=('serve','canary'))
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=4115)
+    parser.add_argument('--control',type=Path,default=os.environ.get('GUIDE_BROKER_CONTROL_DIR') or None,
+                        help='Operator-provisioned pause directory')
     parser.add_argument('--sweep',action='store_true',help='Check the bounded fallback set after a canary passes')
     parser.add_argument('--line',action='store_true',help='Commission the independent line geometry schema and image canary')
     options = parser.parse_args()
     os.umask(0o077)
     config = configuration()
+    path = Path(config['state'])
+    runtime = None
+    if options.control:
+        runtime = supervision.Runtime(options.control,path.with_name(path.name+'.broker.json'),
+                                      mode='marked-proof' if os.environ.get('GUIDE_MARKED_BROKER_SIGNING_KEY_FILE')
+                                      else 'read-only')
     if options.mode=='serve':
-        uvicorn.run(app,host=options.host,port=options.port,workers=1,access_log=False)
+        if not runtime:
+            uvicorn.run(app,host=options.host,port=options.port,workers=1,access_log=False)
+            return
+        path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        with path.with_name(path.name+'.broker.lock').open('a') as lease:
+            try:
+                fcntl.flock(lease,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:
+                parser.error('another broker owns this journal')
+            runtime.update('starting')
+            # Validate the locally commissioned projection without spending a canary.
+            try:
+                Feed(config['feedOrigin'],Path(config['feedTokenFile']),8)
+                if signing_key := os.environ.get('GUIDE_MARKED_BROKER_SIGNING_KEY_FILE'):
+                    guide_literal_offer.key_file(signing_key)
+                available = commissioned(config,time())
+                if available:
+                    codex_child_process_config()
+            except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError):
+                parser.error('invalid scoped feed, commissioned settings or native controller identity')
+            startup = 'commissioned_route_available' if available else 'proposal_commissioned_route_unavailable'
+            runtime.update('listening',completed='commissioning',result=startup)
+            app.state.runtime = runtime
+            uvicorn.run(app,host=options.host,port=options.port,workers=1,access_log=False)
         return
+    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    try:
+        with commissioned_operation(config,runtime):
+            checked = run_canary_cli(config,options)
+    except Refusal as error:
+        print(protocol.canonical({'routes':[],'reason':error.reason}).decode())
+        raise SystemExit(1) from None
+    print(protocol.canonical({'routes':checked}).decode())
+    if not any(row.get('canaryId') for row in checked):
+        raise SystemExit(1)
+
+
+def run_canary_cli(config,options):
     checked = []
     with closing(db_state(config)) as db:
         for route in routing(commissioned(config,time()),'0'*64):
@@ -685,9 +766,7 @@ def main():
                 checked.append({'provider':route['provider'],'model':route['model'],'reason':error.reason})
             if len(checked)>=MAX_ROUTE_TRIES:
                 break
-    print(protocol.canonical({'routes':checked}).decode())
-    if not any(row.get('canaryId') for row in checked):
-        raise SystemExit(1)
+    return checked
 
 
 if __name__=='__main__':

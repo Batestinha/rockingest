@@ -27,7 +27,62 @@ PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer \
 
 `--once` issues one bounded poll turn. `--status` reads current overdue and stalled alarms without contacting the importer. `--poll-seconds`, `--timeout-seconds`, `--batch` and `--overdue-seconds` control polling. Fetch a specific evidence representation for an open hold with `--evidence HOLD_KEY EVIDENCE_ID`. The command writes the hash-checked bytes to stdout and reports rejected or obsolete handles as errors.
 
-For an isolated installation, configure the local Python image, private token, state directory, and the same reader network in [compose.yaml](compose.yaml). Launch only the observer with `docker compose -f workers/guide_observer/compose.yaml --profile guide-observer up -d observer`. Its container receives the one token and its state directory. Only use cleartext HTTP over loopback or the private qualification network. Use HTTPS for a routed origin. The client refuses redirects and does not use proxy environment settings.
+## Supervised qualification installation
+
+The manifests start only explicitly selected roles. Use a private Compose project, already loaded local images, and the qualification reader network. Use cleartext HTTP only on loopback or a private qualification network. Use HTTPS for a routed origin. The scoped clients prohibit redirects and proxy inheritance.
+
+| Files and profile | Running roles |
+| --- | --- |
+| [compose.yaml](compose.yaml), `guide-observer` | Read-only intake/hold observer |
+| Also [compose.proposals.yaml](compose.proposals.yaml), `guide-proposals` | Observer, continuous proposal worker and native broker |
+| Also [compose.marked.yaml](compose.marked.yaml), `guide-proposals` | Same roles with the separate marked endpoint and broker signing capability |
+
+The primary file takes `GUIDE_OBSERVER_PROJECT`, `GUIDE_OBSERVER_PYTHON_IMAGE`, `GUIDE_OBSERVER_UID`, `GUIDE_OBSERVER_GID`, `GUIDE_OBSERVER_ORIGIN`, `GUIDE_OBSERVER_TOKEN_FILE`, `GUIDE_OBSERVER_STATE_DIR`, `GUIDE_OBSERVER_CONTROL_DIR` and `GUIDE_OBSERVER_NETWORK`. The chosen UID/GID must read the dedicated token and write the private sidecar state directory. Use an `intakeActors` grant for ordinary future registrations from an authorized actor. The engine retains the evidence signing key and issues the signed, per-representation read handles.
+
+```sh
+export PYTHONPATH=workers/guide_observer/src
+python -B -m rockingest_guide_observer.supervision init --control "$GUIDE_OBSERVER_CONTROL_DIR"
+
+docker compose -f workers/guide_observer/compose.yaml --profile guide-observer up -d
+docker compose -f workers/guide_observer/compose.yaml \
+  -f workers/guide_observer/compose.proposals.yaml --profile guide-proposals up -d
+```
+
+For proposals set `GUIDE_PROPOSAL_TOKEN_FILE`, `GUIDE_BROKER_NATIVE_IMAGE`, `GUIDE_BROKER_CONFIG_FILE`, `GUIDE_BROKER_COMMISSIONED_FILE`, `GUIDE_BROKER_NATIVE_CREDENTIAL_DIR`, `GUIDE_BROKER_STATE_DIR`, `GUIDE_BROKER_PROVIDER_NETWORK` and `GUIDE_BROKER_SECCOMP_PROFILE`. Use the pinned native-client engine image compatible with this candidate and the ordinary broker's dependencies. Compose mounts the exact broker module and observer package from this checkout read-only. Keep that checkout fixed while the roles run. Match the existing native controller boundary. Only the broker controller runs as container root with the five native-controller capabilities, and the native client runs as the distinct UID/GID 62010. Provision root-owned private broker state and credentials. Only the dedicated admitted native auth cache is writable for the existing rotation and renewal locks. Do not mount the application's connection store or duplicate an active rotating credential across independent stores. The provider network and seccomp policy must match the qualification host's authorized native-provider egress and confinement. Apply any required host-specific sandbox settings through the operator's approved private overlay. `GUIDE_BROKER_CPUS` defaults to one core. No role publishes a host port. Only the broker needs provider egress. The reader network must route to the scoped qualification peer.
+
+Use these container paths in the broker's existing JSON.
+
+| Key | Value |
+| --- | --- |
+| `token` | Same value as the proposal worker's dedicated token file |
+| `feedOrigin` | Qualification reader's origin accessible from the broker |
+| `feedTokenFile` | `/observer/reader-token` |
+| `state` | `/broker/state/broker.sqlite` |
+| `commissionedFile` | `/broker/commissioned.json` |
+| `credentialDirectory` | `/broker/native-credentials` |
+
+For marked mode add the third file before `--profile`, and set `GUIDE_MARKED_DELIVERY_ORIGIN`, `GUIDE_MARKED_DELIVERY_TOKEN_FILE` and `GUIDE_MARKED_BROKER_SIGNING_KEY_FILE`. The isolated engine needs `ROCKINGEST_DETERMINISTIC_IMPORTS=qualification`, its foreground qualification database and its existing `ENGINE_GUIDE_MARKED_GRANT_FILE`, with the exact broker signing key, the worker's separate delivery token, authorized provider/model/route tuples and authorized editions or intake actors. An engine still needs its ordinary source-import and assembly configuration. The overlay grants no marker access to the read-only observer. The broker can sign only evidence it actually reviewed through the established offer contract. Producer admission, ordinary assembly and owner review still apply. Leaving out the marked overlay keeps the proposal worker without a delivery token and the broker without its signing identity.
+
+### Pause, drain and inspect
+
+All three roles share one operator-owned control directory mounted read-only. Keep it on a local filesystem with working `flock`, make the directory searchable by the worker UID, and keep the initialized lock files in place. The status command reads the private role leases and last safe operation results. Use the existing observer status and proposal export for hold ages, exact admission reasons, provider receipts and marked owner status.
+
+```sh
+python -B -m rockingest_guide_observer.supervision status \
+  --control "$GUIDE_OBSERVER_CONTROL_DIR" \
+  --observer-state "$GUIDE_OBSERVER_STATE_DIR/holds.sqlite" \
+  --broker-state "$GUIDE_BROKER_STATE_DIR/broker.sqlite"
+python -B -m rockingest_guide_observer.supervision pause \
+  --control "$GUIDE_OBSERVER_CONTROL_DIR" --deadline-seconds 300
+python -B -m rockingest_guide_observer.supervision resume --control "$GUIDE_OBSERVER_CONTROL_DIR"
+
+python -B -m rockingest_guide_observer --state "$GUIDE_OBSERVER_STATE_DIR/holds.sqlite" --status
+python -B -m rockingest_guide_observer.proposals --state "$GUIDE_OBSERVER_STATE_DIR/holds.sqlite" --export
+```
+
+The operator should use each role's authorized state-directory access. `pause` closes new operations before waiting. A `drained` result means the broker has released its own native-call and journal lease even if its requester disappeared. The workers and importer stay running. A deadline exits nonzero and keeps the marker in place. Wait for a later `drained` result before reclaiming model capacity or stopping the sidecar. Process-local work outside this manifest, including engineering roles, is outside that proof unless it also uses the same operation lock. Dependencies need to stay available while draining.
+
+Observer and proposal work retain their ordinary persisted cursor, first-seen observations, broker receipts and pending offer checks. Ambiguous interrupted native attempts and offers retain their existing audit and retry decisions. The broker's daily call limit, per-call deadline, fallback route limit and native canary still apply. A listening broker with no eligible commissioned route is a hold. A configured route has yet to demonstrate successful inference until its exact canary passes. Run the existing canary inside the running broker container with `docker compose … exec broker python -B -m rockingest_engine.guide_proposal_broker canary --control /observer/control`. Add `--line` for the separate geometry schema. This uses the same gate as ordinary calls. A blocked or pending owner offer does not prove a user-visible value.
 
 ## Read API
 
@@ -64,7 +119,7 @@ Set `GUIDE_PROPOSAL_BROKER_CONFIG_FILE` for the broker. Its private JSON file ha
 }
 ```
 
-The admitted settings projection retains `connections` and `routing.tasks.topo_verification` from commissioned configuration, with credential paths written for the broker's isolated mount. It uses exact enabled, verified vision configurations and requires its own live image-plus-JSON canary. OpenAI and Claude are peers, subscriptions precede paid fallback, and Grok is last. Shared paid API routes remain held until a broker can reserve the account's existing monthly budget. This broker has a call limit and no shared-account spending authority. The model sees only the fixed prompt and bounded source excerpts or images. The broker exposes one proposal route and no connection or settings API.
+The admitted settings projection retains `connections` and `routing.tasks.topo_verification` from commissioned configuration, with credential paths written for the broker's isolated mount. It uses exact enabled, verified vision configurations and requires its own live image-plus-JSON canary. OpenAI and Claude are peers, subscriptions precede paid fallback, and Grok is last. Shared paid API routes remain held until a broker can reserve the account's existing monthly budget. This broker has a call limit and no shared-account spending authority. The model sees only the fixed prompt and bounded source excerpts or images. The broker exposes one proposal route. The commissioning, connection and settings files remain local.
 
 ```sh
 python -B -m rockingest_engine.guide_proposal_broker canary
