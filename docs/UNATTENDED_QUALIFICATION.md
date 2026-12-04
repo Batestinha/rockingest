@@ -518,6 +518,14 @@ original, panel and printed key. The source-reader exercise identified 16
 climbs and issued zero receiver deliveries.
 [Corrected progress and original-pixel checks](evidence/cabo-ravina-composite-coverage-repair-2026-12-03.json).
 
+A later upload located Sultão do Swing, Revelação and Gendarme on the
+historical Sultão photograph. Registered appearances increased from 19 to 22
+across the same 16 climbs. Erasing 88 pixels in the final digit of the
+photographed 14 removed only the Revelação match. The printed key still
+listed all three. Every new appearance carried a hold for its line and
+endpoints. This source-stage test produced zero receiver deliveries.
+[Cited photo positions, negative control and registered holds](evidence/cabo-ravina-historical-colour-key-2026-12-04.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,

@@ -1,0 +1,247 @@
+{
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "frozenPhotoHashes": {
+    "2": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "3": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2"
+  },
+  "sourceArchiveSubsetSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+  "sourceArchiveSubsetBytes": 11848514,
+  "reference": {
+    "path": "scripts/qualification/gold/cabo-ravina-historical-colour-key-v1.json",
+    "sha256": "65c83c26b39d75745bf94f8ff2841549ac347c44be69f9ba3b3b55d8cca62c0f"
+  },
+  "compared": {
+    "base": {
+      "seconds": 28.62,
+      "registeredAppearances": 19,
+      "unresolvedSourceReadings": 21,
+      "verifiedSourceTraces": 1,
+      "locatedSultaoNumbers": [],
+      "heldSourceJobs": [
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "platform_system_submitter_not_configured"
+        ]
+      ]
+    },
+    "candidate": {
+      "seconds": 29.49,
+      "registeredAppearances": 22,
+      "unresolvedSourceReadings": 17,
+      "verifiedSourceTraces": 1,
+      "locatedSultaoNumbers": [
+        "13",
+        "14",
+        "15"
+      ],
+      "heldSourceJobs": [
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "platform_system_submitter_not_configured"
+        ]
+      ],
+      "sourceMeasurements": {
+        "13": {
+          "name": "Sultão do Swing",
+          "photographedNumberBox": [
+            498,
+            290,
+            523,
+            306
+          ],
+          "centreErrorNativePixels": 1.5,
+          "pigment": "red",
+          "historicalKeyAsPrinted": "13 - Sultão do Swing, 25m+45m, L1: 6c?, L2: 6b?;",
+          "rawHistoricalOCR": "13 - Sultão do Swing, 25m+45m, L1: 6c?, L2: 6b?;",
+          "OCRReadingChannels": [],
+          "presentDayGradeAsPrinted": "6c+?, [pêndulo 35m], 6b+",
+          "hold": "complete_stroke_and_endpoints_unverified"
+        },
+        "14": {
+          "name": "Revelação",
+          "photographedNumberBox": [
+            536,
+            168,
+            558,
+            184
+          ],
+          "centreErrorNativePixels": 1.0,
+          "pigment": "cyan",
+          "historicalKeyAsPrinted": "14 - Revelação, 25m, 6c+?;",
+          "rawHistoricalOCR": "14 - Rovalação, 25m, 6c+7;",
+          "OCRReadingChannels": [
+            {
+              "name": "Revelação",
+              "text": "14 - Revelação, 25m, 6c+?;",
+              "channel": 1,
+              "nameConfidence": 93.2
+            },
+            {
+              "name": "Revelação",
+              "text": "14 - Revelação, 25m, 6c+7;",
+              "channel": 2,
+              "nameConfidence": 63.5
+            }
+          ],
+          "presentDayGradeAsPrinted": "6c",
+          "hold": "complete_stroke_and_endpoints_unverified"
+        },
+        "15": {
+          "name": "Gendarme",
+          "photographedNumberBox": [
+            553,
+            259,
+            576,
+            274
+          ],
+          "centreErrorNativePixels": 0.707,
+          "pigment": "yellow",
+          "historicalKeyAsPrinted": "15 - Gendarme, 45m, 6b?.",
+          "rawHistoricalOCR": "15 - Gendarme, 45m, 6b?.",
+          "OCRReadingChannels": [
+            {
+              "name": "Gendarme",
+              "text": "15 - Gendarme, 45m, 6b?.",
+              "channel": 0,
+              "nameConfidence": 95.8
+            },
+            {
+              "name": "Gendarme",
+              "text": "15 - Gendarme, 45m, 6b?.",
+              "channel": 1,
+              "nameConfidence": 95.83
+            }
+          ],
+          "presentDayGradeAsPrinted": "6b, V+.",
+          "hold": "complete_stroke_and_endpoints_unverified"
+        }
+      }
+    }
+  },
+  "negativeControl": {
+    "sourceSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "maskedGlyph": "4 in the photographed cyan 14",
+    "regionNativePixels": [
+      545,
+      165,
+      560,
+      186
+    ],
+    "changedPixels": 88,
+    "samples": {
+      "control": {
+        "pngSha256": "25283b868950df8a8ad8fe5e05a799951b79ac8a1bd32b517519b63e53779da2",
+        "panelBox": [
+          408,
+          101,
+          720,
+          540
+        ],
+        "keyNumbers": [
+          "13",
+          "14",
+          "15"
+        ],
+        "located": [
+          {
+            "number": "13",
+            "pigment": "red",
+            "box": [
+              498,
+              290,
+              523,
+              306
+            ]
+          },
+          {
+            "number": "14",
+            "pigment": "cyan",
+            "box": [
+              536,
+              168,
+              558,
+              184
+            ]
+          },
+          {
+            "number": "15",
+            "pigment": "yellow",
+            "box": [
+              553,
+              259,
+              576,
+              274
+            ]
+          }
+        ],
+        "holds": []
+      },
+      "erased": {
+        "pngSha256": "8c5f31defdf326a9370eead98037e7a60122593fe07ffe544ff7f9394f474bd7",
+        "panelBox": [
+          408,
+          101,
+          720,
+          540
+        ],
+        "keyNumbers": [
+          "13",
+          "14",
+          "15"
+        ],
+        "located": [
+          {
+            "number": "13",
+            "pigment": "red",
+            "box": [
+              498,
+              290,
+              523,
+              306
+            ]
+          },
+          {
+            "number": "15",
+            "pigment": "yellow",
+            "box": [
+              553,
+              259,
+              576,
+              274
+            ]
+          }
+        ],
+        "holds": [
+          {
+            "code": "composite_numeral_context_unverified",
+            "box": [
+              538,
+              170,
+              542,
+              181
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "identified": 16,
+  "directReceiverReceiptsInThisTest": 0,
+  "sourceQualified": false,
+  "runnerCalls": 0,
+  "scope": "A fresh chunked upload of the frozen Ravina sector into each isolated source database. The archive service retained the original bytes. Rockexplorer and the Platform identity service were outside this source-stage harness.",
+  "base": "60ea845aaf6e823ee7eb42db47fed6679929fc19",
+  "implementation": "ce43afe2c8fc024c19e84669f56187e25de42200",
+  "integrated": "54ac4c665a2b3c5ffc17fa65bf9cceed8e21053e",
+  "testResults": "Nineteen regressions passed on the first run. The original-photo test expected three named JPEGs. It passed on rerun against the three original hash-verified files under their expected names. The negative-control script initially lacked the web-capture import path. A first source registration lacked local pinned fonts; both scored registrations used the same six receiver fonts.",
+  "unresolved": "All three panel appearances needed complete strokes and endpoints. The untouched shared-key sheet still printed conflicting pigment and numeral evidence. A literal historical grade from the photo and a modern catalogue grade can differ. The import needs their independent attribution.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-historical-colour-key-2026-12-04.tar.gz",
+    "sha256": "55c5672a40c866a65269695571a22cb6dd7e33191bd1b03dbaf46a9b95f5e5f9",
+    "bytes": 379744,
+    "members": 27,
+    "memberManifestSha256": "9560a6f8df65fbffe78f6cd851f422343997a4bf24adb7d9e53998afe152f439",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the frozen source, reference version and all dependent scores."
+  }
+}
