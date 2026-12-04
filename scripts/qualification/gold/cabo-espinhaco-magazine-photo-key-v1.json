@@ -1,0 +1,861 @@
+{
+  "schema": "rockingest.overlaid-photo-key-reference.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "originalSha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+  "pixels": [
+    873,
+    617
+  ],
+  "placements": [
+    {
+      "language": "en",
+      "pageUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "pageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "slot": 42,
+      "slug": "d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif",
+      "galleryTitle": "Espinhaço vertigem mag",
+      "caption": "Croqui do Espinhaço da Revista Vertigem. "
+    },
+    {
+      "language": "pt",
+      "pageUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "pageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "slot": 42,
+      "slug": "d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif",
+      "galleryTitle": "Espinhaço vertigem mag",
+      "caption": "Croqui do Espinhaço da Revista Vertigem. "
+    }
+  ],
+  "measurement": "Hand transcription of both corner keys from the single-frame GIF. Boxes are in unscaled original pixels with right and bottom exclusive. Row boxes contain the printed row; nearby colour swatches give the baseline. Historic spellings and punctuation are transcribed to legibility. The modern bilingual table supplies separate possible correspondences for checking source coverage.",
+  "columns": [
+    {
+      "namespace": "number",
+      "rows": [
+        {
+          "printedKey": "1",
+          "printedName": "Cavalgar o tigre",
+          "nativeBand": [
+            34,
+            405,
+            132,
+            418
+          ],
+          "sampledSwatchBand": [
+            26,
+            411,
+            32,
+            414
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "1",
+            "name": "Cavalgar o tigre"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "2",
+          "printedName": "Já não há heróis",
+          "nativeBand": [
+            34,
+            416,
+            132,
+            428
+          ],
+          "sampledSwatchBand": [
+            26,
+            422,
+            32,
+            424
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "2",
+            "name": "Já não há heróis"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "3",
+          "printedName": "Kamikaze",
+          "nativeBand": [
+            34,
+            427,
+            132,
+            439
+          ],
+          "sampledSwatchBand": [
+            26,
+            433,
+            32,
+            435
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "3",
+            "name": "Kamikaze"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "4",
+          "printedName": "Transatlântica",
+          "nativeBand": [
+            34,
+            438,
+            132,
+            450
+          ],
+          "sampledSwatchBand": [
+            26,
+            444,
+            32,
+            446
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "4",
+            "name": "Transatlântica"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "5",
+          "printedName": "Tomatada",
+          "nativeBand": [
+            34,
+            449,
+            132,
+            461
+          ],
+          "sampledSwatchBand": [
+            26,
+            455,
+            32,
+            457
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "5",
+            "name": "Tomatada"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "6",
+          "printedName": "Tás-me cegando",
+          "nativeBand": [
+            34,
+            460,
+            132,
+            472
+          ],
+          "sampledSwatchBand": [
+            26,
+            466,
+            32,
+            468
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "6",
+            "name": "Tás-me cegando"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "7",
+          "printedName": "Olhos tristes",
+          "nativeBand": [
+            34,
+            471,
+            132,
+            483
+          ],
+          "sampledSwatchBand": [
+            26,
+            477,
+            32,
+            479
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "7",
+            "name": "Olhos tristes"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "8",
+          "printedName": "Mancha branca",
+          "nativeBand": [
+            34,
+            482,
+            132,
+            494
+          ],
+          "sampledSwatchBand": [
+            26,
+            488,
+            32,
+            490
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "8",
+            "name": "Mancha branca"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "9",
+          "printedName": "Nómadas do vento",
+          "nativeBand": [
+            34,
+            493,
+            132,
+            505
+          ],
+          "sampledSwatchBand": [
+            26,
+            499,
+            32,
+            501
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "9",
+            "name": "Nómadas do vento"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "10",
+          "printedName": "Normal",
+          "nativeBand": [
+            34,
+            504,
+            132,
+            516
+          ],
+          "sampledSwatchBand": [
+            26,
+            510,
+            32,
+            512
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "10",
+            "name": "Normal"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "11",
+          "printedName": "Lunática",
+          "nativeBand": [
+            34,
+            515,
+            132,
+            527
+          ],
+          "sampledSwatchBand": [
+            26,
+            521,
+            32,
+            523
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "11",
+            "name": "Lunática"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "12",
+          "printedName": "Radicais livres",
+          "nativeBand": [
+            34,
+            526,
+            132,
+            538
+          ],
+          "sampledSwatchBand": [
+            26,
+            532,
+            32,
+            534
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "12",
+            "name": "Em busca dos radicais Livres"
+          },
+          "identityNote": "shorter historic wording; needs separate identity evidence"
+        },
+        {
+          "printedKey": "13",
+          "printedName": "Imaginária",
+          "nativeBand": [
+            34,
+            537,
+            132,
+            549
+          ],
+          "sampledSwatchBand": [
+            26,
+            543,
+            32,
+            545
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "13",
+            "name": "Imaginária"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "14",
+          "printedName": "Direita",
+          "nativeBand": [
+            34,
+            548,
+            132,
+            560
+          ],
+          "sampledSwatchBand": [
+            26,
+            554,
+            32,
+            556
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "14",
+            "name": "Via da direita"
+          },
+          "identityNote": "shorter historic wording; needs separate identity evidence"
+        },
+        {
+          "printedKey": "15",
+          "printedName": "Cuba livre",
+          "nativeBand": [
+            34,
+            559,
+            132,
+            571
+          ],
+          "sampledSwatchBand": [
+            26,
+            565,
+            32,
+            567
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "15",
+            "name": "Cuba livre"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "16",
+          "printedName": "Miradouro",
+          "nativeBand": [
+            34,
+            570,
+            132,
+            582
+          ],
+          "sampledSwatchBand": [
+            26,
+            576,
+            32,
+            578
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "16",
+            "name": "Miradouro"
+          },
+          "identityNote": "same number and name in title sector"
+        },
+        {
+          "printedKey": "17",
+          "printedName": "Le vagabound",
+          "nativeBand": [
+            34,
+            581,
+            132,
+            593
+          ],
+          "sampledSwatchBand": [
+            26,
+            587,
+            32,
+            589
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "17",
+            "name": "Le vagabound"
+          },
+          "identityNote": "same number and name in title sector"
+        }
+      ]
+    },
+    {
+      "namespace": "letter",
+      "rows": [
+        {
+          "printedKey": "A",
+          "printedName": "Herói cornudo",
+          "nativeBand": [
+            735,
+            384,
+            867,
+            396
+          ],
+          "sampledSwatchBand": [
+            727,
+            390,
+            734,
+            392
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "18",
+            "name": "Herói cornudo"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "B",
+          "printedName": "Cornudo",
+          "nativeBand": [
+            735,
+            395,
+            867,
+            407
+          ],
+          "sampledSwatchBand": [
+            727,
+            401,
+            734,
+            403
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "19",
+            "name": "Cornudo"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "C",
+          "printedName": "Pregador",
+          "nativeBand": [
+            735,
+            406,
+            867,
+            418
+          ],
+          "sampledSwatchBand": [
+            727,
+            412,
+            734,
+            414
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "20",
+            "name": "Pregador"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "D",
+          "printedName": "Long life",
+          "nativeBand": [
+            735,
+            417,
+            867,
+            429
+          ],
+          "sampledSwatchBand": [
+            727,
+            423,
+            734,
+            425
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "21",
+            "name": "Long life"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "E",
+          "printedName": "Logicamente ilógica",
+          "nativeBand": [
+            735,
+            428,
+            867,
+            440
+          ],
+          "sampledSwatchBand": [
+            727,
+            434,
+            734,
+            436
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "22",
+            "name": "Logicamente ilógica"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "F",
+          "printedName": "Esta via não é para velhos",
+          "nativeBand": [
+            735,
+            439,
+            867,
+            451
+          ],
+          "sampledSwatchBand": [
+            727,
+            445,
+            734,
+            447
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "23",
+            "name": "Esta via não é para velhos"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "G",
+          "printedName": "Heróis da BD",
+          "nativeBand": [
+            735,
+            450,
+            867,
+            462
+          ],
+          "sampledSwatchBand": [
+            727,
+            456,
+            734,
+            458
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "24",
+            "name": "Heróis da BD"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "H",
+          "printedName": "JMN",
+          "nativeBand": [
+            735,
+            461,
+            867,
+            473
+          ],
+          "sampledSwatchBand": [
+            727,
+            467,
+            734,
+            469
+          ],
+          "identityNote": "JMN has no exact named modern row; H does not establish a match to modern number 25"
+        },
+        {
+          "printedKey": "I",
+          "printedName": "Corredor 8",
+          "nativeBand": [
+            735,
+            472,
+            867,
+            484
+          ],
+          "sampledSwatchBand": [
+            727,
+            478,
+            734,
+            480
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "26",
+            "name": "Corredor 8 (proj.)"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "J",
+          "printedName": "Guantanamo",
+          "nativeBand": [
+            735,
+            483,
+            867,
+            495
+          ],
+          "sampledSwatchBand": [
+            727,
+            489,
+            734,
+            491
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "27",
+            "name": "Guantanamo"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "L",
+          "printedName": "Telefuncken",
+          "nativeBand": [
+            735,
+            494,
+            867,
+            506
+          ],
+          "sampledSwatchBand": [
+            727,
+            500,
+            734,
+            502
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "28",
+            "name": "Telefuncken"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "M",
+          "printedName": "Espuma branca",
+          "nativeBand": [
+            735,
+            505,
+            867,
+            516
+          ],
+          "sampledSwatchBand": [
+            727,
+            511,
+            734,
+            512
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "29",
+            "name": "Espuma branca"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "N",
+          "printedName": "E tu tens força na verga?",
+          "nativeBand": [
+            735,
+            515,
+            867,
+            527
+          ],
+          "sampledSwatchBand": [
+            727,
+            521,
+            734,
+            523
+          ],
+          "catalogueCandidate": {
+            "place": "Espinhaço",
+            "number": "30",
+            "name": "E tu tens força na verga? (proj.)"
+          },
+          "identityNote": "letter and modern number use independent namespaces; cited name correspondence only"
+        },
+        {
+          "printedKey": "O",
+          "printedName": "Aresta sem nome",
+          "nativeBand": [
+            735,
+            526,
+            867,
+            538
+          ],
+          "sampledSwatchBand": [
+            727,
+            532,
+            734,
+            534
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "1",
+            "name": "Aresta sem nome"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        },
+        {
+          "printedKey": "P",
+          "printedName": "Fendinha",
+          "nativeBand": [
+            735,
+            537,
+            867,
+            550
+          ],
+          "sampledSwatchBand": [
+            727,
+            543,
+            734,
+            546
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "2",
+            "name": "Fendinha"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        },
+        {
+          "printedKey": "Q",
+          "printedName": "Diedro",
+          "nativeBand": [
+            735,
+            548,
+            867,
+            560
+          ],
+          "sampledSwatchBand": [
+            727,
+            554,
+            734,
+            556
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "3",
+            "name": "Diedro"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        },
+        {
+          "printedKey": "R",
+          "printedName": "Palacete",
+          "nativeBand": [
+            735,
+            559,
+            867,
+            571
+          ],
+          "sampledSwatchBand": [
+            727,
+            565,
+            734,
+            567
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "4",
+            "name": "Palacete"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        },
+        {
+          "printedKey": "S",
+          "printedName": "Palácio da Lua",
+          "nativeBand": [
+            735,
+            570,
+            867,
+            582
+          ],
+          "sampledSwatchBand": [
+            727,
+            576,
+            734,
+            578
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "5",
+            "name": "Palácio da lua"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        },
+        {
+          "printedKey": "T",
+          "printedName": "É balente",
+          "nativeBand": [
+            735,
+            582,
+            867,
+            593
+          ],
+          "sampledSwatchBand": [
+            727,
+            588,
+            734,
+            589
+          ],
+          "catalogueCandidate": {
+            "place": "Bloco Superior",
+            "number": "6",
+            "name": "É balente!"
+          },
+          "identityNote": "matching modern name in another subsector of this same sector guide; historic key alone leaves its route unlocated"
+        }
+      ]
+    }
+  ],
+  "independentOnPhotoControls": [
+    {
+      "namespace": "number",
+      "printedKey": "15",
+      "name": "Cuba livre",
+      "pigment": "magenta",
+      "glyphBox": [
+        623,
+        454,
+        633,
+        462
+      ],
+      "glyphCentre": [
+        628,
+        458
+      ],
+      "measurement": "Manually located away from both legends. Within the native window [622,453,635,464], 38 pixels exceed min(red,blue) minus green by 44.",
+      "upperTerminalRegion": [
+        465,
+        49,
+        475,
+        58
+      ],
+      "lowerBranchAmbiguity": "Two magenta lower branches are visible. The printed key has one Cuba livre row. The original does not separately name a 15.a in this key.",
+      "fullPathScored": false
+    }
+  ],
+  "controls": [
+    "Appearance or a source-linked uncertainty is required for the printed row. A legend match alone cannot verify a trace or its background.",
+    "The letter column contains 19 rows. The publisher skips K. H is JMN. A printed letter never acts as a modern ordinal.",
+    "The source scope of the photographs remains open for all key rows whose on-photo position has not been independently measured."
+  ]
+}

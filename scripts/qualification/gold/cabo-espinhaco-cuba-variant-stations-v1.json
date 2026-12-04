@@ -1,0 +1,668 @@
+{
+  "schema": "rockingest.named-multipitch-exit-reference.v1",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "method": "Both originals were read from the foot to the last printed station. Coordinates are native original pixels with the origin at top left. The measured centres and sampled shaft positions are independent controls. Cropped endpoints, printed text, obscured spans and the complete path between samples require separate evidence.",
+  "placements": [
+    {
+      "page": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "language": "en",
+      "pageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "slot": 6,
+      "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+      "title": "Sector Perdido & Espinhaço ",
+      "publisherRowsAndMatchingCaptionLines": {
+        "15": "15\tCuba livre\t6c/A2+, A3, A4",
+        "15.a": "15.a\tCuba livre (variante)\t7a+, 7c, 7b (saída pela Telefuncken)",
+        "21": "21\tLong life\t7a",
+        "27": "27\tGuantanamo\t7c+",
+        "28": "28\tTelefuncken\t7b"
+      }
+    },
+    {
+      "page": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "language": "en",
+      "pageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "slot": 7,
+      "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+      "title": "Espinhaço",
+      "publisherRowsAndMatchingCaptionLines": {
+        "15": "15\tCuba livre\t6c/A2+, A3, A4",
+        "15.a": "15.a\tCuba livre (variante)\t7a+, 7c, 7b (saída pela Telefuncken)",
+        "21": "21\tLong life\t7a",
+        "27": "27\tGuantanamo\t7c+",
+        "28": "28\tTelefuncken\t7b"
+      }
+    },
+    {
+      "page": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "language": "pt",
+      "pageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "slot": 6,
+      "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+      "title": "Sector Perdido & Espinhaço ",
+      "publisherRowsAndMatchingCaptionLines": {
+        "15": "15\tCuba livre\t6c/A2+, A3, A4",
+        "15.a": "15.a\tCuba livre (variante)\t7a+, 7c, 7b (saída pela Telefuncken)",
+        "21": "21\tLong life\t7a",
+        "27": "27\tGuantanamo\t7c+",
+        "28": "28\tTelefuncken\t7b"
+      }
+    },
+    {
+      "page": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "language": "pt",
+      "pageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "slot": 7,
+      "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+      "title": "Espinhaço",
+      "publisherRowsAndMatchingCaptionLines": {
+        "15": "15\tCuba livre\t6c/A2+, A3, A4",
+        "15.a": "15.a\tCuba livre (variante)\t7a+, 7c, 7b (saída pela Telefuncken)",
+        "21": "21\tLong life\t7a",
+        "27": "27\tGuantanamo\t7c+",
+        "28": "28\tTelefuncken\t7b"
+      }
+    }
+  ],
+  "photos": {
+    "6": {
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "stations": {
+        "greenGroundNumber": {
+          "pigment": "green",
+          "nativeCentre": [
+            5292.5,
+            2644.5
+          ],
+          "centreBounds": [
+            5292,
+            2644,
+            5294,
+            2646
+          ],
+          "radiusRange": [
+            33,
+            34
+          ],
+          "supportOf360": [
+            332,
+            326,
+            311
+          ]
+        },
+        "firstStation": {
+          "pigment": "green",
+          "nativeCentre": [
+            4818.5,
+            1995.0
+          ],
+          "centreBounds": [
+            4817,
+            1994,
+            4821,
+            1997
+          ],
+          "radiusRange": [
+            20,
+            21
+          ],
+          "supportOf360": [
+            297,
+            301,
+            314
+          ]
+        },
+        "secondStation": {
+          "pigment": "green",
+          "nativeCentre": [
+            4760.0,
+            1576.5
+          ],
+          "centreBounds": [
+            4759,
+            1575,
+            4762,
+            1579
+          ],
+          "radiusRange": [
+            18,
+            20
+          ],
+          "supportOf360": [
+            296,
+            302,
+            322
+          ]
+        },
+        "greenExitVia28": {
+          "pigment": "green",
+          "nativeCentre": [
+            4698.0,
+            1181.5
+          ],
+          "centreBounds": [
+            4696,
+            1180,
+            4701,
+            1184
+          ],
+          "radiusRange": [
+            17,
+            19
+          ],
+          "supportOf360": [
+            352,
+            355,
+            360
+          ]
+        },
+        "redExitOf27": {
+          "pigment": "red",
+          "nativeCentre": [
+            4662.0,
+            1213.5
+          ],
+          "centreBounds": [
+            4660,
+            1212,
+            4665,
+            1216
+          ],
+          "radiusRange": [
+            17,
+            19
+          ],
+          "supportOf360": [
+            340,
+            346,
+            349
+          ]
+        },
+        "red21ToOrange15": {
+          "thresholdMeasurements": {
+            "65": {
+              "orangeLastY": 2465,
+              "redFirstY": 2467,
+              "orangeX": 5202.0,
+              "redX": 5204.0
+            },
+            "78": {
+              "orangeLastY": 2465,
+              "redFirstY": 2467,
+              "orangeX": 5201.5,
+              "redX": 5204.0
+            },
+            "91": {
+              "orangeLastY": 2464,
+              "redFirstY": 2467,
+              "orangeX": 5201.5,
+              "redX": 5204.0
+            }
+          },
+          "symbol": "straight pigment change, no station circle on photo 6"
+        }
+      },
+      "sampledGreenStroke": {
+        "1": [
+          {
+            "centre": [
+              5259,
+              2570
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              5222,
+              2460
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              5193,
+              2380
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              5119,
+              2293
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              5065,
+              2209
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              4975,
+              2085
+            ],
+            "paintWidthPixels": 3
+          },
+          {
+            "centre": [
+              4946,
+              2025
+            ],
+            "paintWidthPixels": 5
+          }
+        ],
+        "2": [
+          {
+            "centre": [
+              4834,
+              1920
+            ],
+            "paintWidthPixels": 4
+          },
+          {
+            "centre": [
+              4834,
+              1819
+            ],
+            "paintWidthPixels": 3
+          },
+          {
+            "centre": [
+              4812,
+              1747
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              4789,
+              1676
+            ],
+            "paintWidthPixels": 3
+          }
+        ],
+        "3": [
+          {
+            "centre": [
+              4778,
+              1500
+            ],
+            "paintWidthPixels": 4
+          },
+          {
+            "centre": [
+              4775,
+              1421
+            ],
+            "paintWidthPixels": 7
+          },
+          {
+            "centre": [
+              4759,
+              1315
+            ],
+            "paintWidthPixels": 4
+          },
+          {
+            "centre": [
+              4726,
+              1249
+            ],
+            "paintWidthPixels": 4
+          }
+        ]
+      },
+      "variantStationOrder": [
+        "greenGroundNumber",
+        "firstStation",
+        "secondStation",
+        "greenExitVia28"
+      ],
+      "aidItineraryStationOrder": [
+        "red21ToOrange15",
+        "firstStation",
+        "secondStation",
+        "redExitOf27"
+      ],
+      "stationAppearance": {
+        "first": "diagonal green slash on white; red stars also cross on 7",
+        "second": "white centre on 6; diagonal green slash and red stars on 7"
+      },
+      "fullGeometryScored": false
+    },
+    "7": {
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "stations": {
+        "greenGroundNumber": {
+          "pigment": "green",
+          "nativeCentre": [
+            3530.5,
+            2744.0
+          ],
+          "centreBounds": [
+            3530,
+            2743,
+            3532,
+            2746
+          ],
+          "radiusRange": [
+            34,
+            35
+          ],
+          "supportOf360": [
+            336,
+            330,
+            316
+          ]
+        },
+        "red21Top": {
+          "pigment": "red",
+          "nativeCentre": [
+            3446.0,
+            2449.0
+          ],
+          "centreBounds": [
+            3444,
+            2448,
+            3449,
+            2451
+          ],
+          "radiusRange": [
+            18,
+            20
+          ],
+          "supportOf360": [
+            328,
+            333,
+            333
+          ]
+        },
+        "firstStation": {
+          "pigment": "green",
+          "nativeCentre": [
+            2956.0,
+            1633.5
+          ],
+          "centreBounds": [
+            2955,
+            1632,
+            2958,
+            1636
+          ],
+          "radiusRange": [
+            29,
+            31
+          ],
+          "supportOf360": [
+            304,
+            308,
+            308
+          ]
+        },
+        "secondStation": {
+          "pigment": "green",
+          "nativeCentre": [
+            2901.5,
+            940.0
+          ],
+          "centreBounds": [
+            2900,
+            939,
+            2904,
+            942
+          ],
+          "radiusRange": [
+            28,
+            32
+          ],
+          "supportOf360": [
+            281,
+            277,
+            283
+          ]
+        },
+        "greenExitVia28": {
+          "pigment": "green",
+          "nativeCentre": [
+            2775.0,
+            329.5
+          ],
+          "centreBounds": [
+            2773,
+            328,
+            2778,
+            332
+          ],
+          "radiusRange": [
+            30,
+            34
+          ],
+          "supportOf360": [
+            353,
+            360,
+            360
+          ]
+        },
+        "redExitOf27": {
+          "pigment": "red",
+          "nativeCentre": [
+            2713.5,
+            453.5
+          ],
+          "centreBounds": [
+            2712,
+            452,
+            2716,
+            456
+          ],
+          "radiusRange": [
+            32,
+            35
+          ],
+          "supportOf360": [
+            312,
+            318,
+            321
+          ]
+        }
+      },
+      "sampledGreenStroke": {
+        "1": [
+          {
+            "centre": [
+              3516,
+              2637
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              3485,
+              2540
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              3475,
+              2458
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              3408,
+              2320
+            ],
+            "paintWidthPixels": 7
+          },
+          {
+            "centre": [
+              3400,
+              2241
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              3363,
+              2128
+            ],
+            "paintWidthPixels": 4
+          },
+          {
+            "centre": [
+              3286,
+              2054
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              3223,
+              1971
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              3143,
+              1826
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              3101,
+              1729
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              3068,
+              1663
+            ],
+            "paintWidthPixels": 7
+          }
+        ],
+        "2": [
+          {
+            "centre": [
+              2965,
+              1578
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2951,
+              1482
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2931,
+              1386
+            ],
+            "paintWidthPixels": 15
+          },
+          {
+            "centre": [
+              2884,
+              1170
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2883,
+              1039
+            ],
+            "paintWidthPixels": 5
+          }
+        ],
+        "3": [
+          {
+            "centre": [
+              2931,
+              829
+            ],
+            "paintWidthPixels": 7
+          },
+          {
+            "centre": [
+              2894,
+              755
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2860,
+              698
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              2868,
+              611
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              2846,
+              530
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              2824,
+              444
+            ],
+            "paintWidthPixels": 6
+          }
+        ]
+      },
+      "variantStationOrder": [
+        "greenGroundNumber",
+        "firstStation",
+        "secondStation",
+        "greenExitVia28"
+      ],
+      "aidItineraryStationOrder": [
+        "red21Top",
+        "firstStation",
+        "secondStation",
+        "redExitOf27"
+      ],
+      "stationAppearance": {
+        "first": "diagonal green slash on white; red stars also cross on 7",
+        "second": "white centre on 6; diagonal green slash and red stars on 7"
+      },
+      "fullGeometryScored": false
+    }
+  },
+  "photoWithoutTheseClimbs": 8,
+  "routeEvidence": {
+    "main": "15, Cuba livre. The orange line starts at the top of red 21. It ends on the red station of 27. The two middle shared stations are distinct from the finish.",
+    "variant": "15.a, Cuba livre (variante). The green 15.A foot marker is a different start. The final pitch takes the green Telefuncken line to the green terminal station as the publisher specifies.",
+    "circleMeasurement": "A native circle was fitted to the transition from printed colour to surrounding pixels in 360 directions at three contrast thresholds. The reported bounds span near-optimal results. The scarred second ring on photo 7 retains at least 277 directions. On photo 6 the transition from 21 to 15 has no ring and is measured from the pigment transition.",
+    "coverage": "These controls qualify only the documented route identities, ordered stations and listed isolated stroke samples. The small magazine photograph and the older sketch have independent printed keys."
+  }
+}
