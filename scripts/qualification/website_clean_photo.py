@@ -234,11 +234,32 @@ def registered_original(reading, owner_sha, load_original):
     def supports(line, pigment):
         span = line.get("stationSpanProof")
         aid = line.get("aidStationProof")
-        if not (line.get("stationBranch") or span or aid) or line.get("originalSha256") != reading["originalSha256"]:
+        named = line.get("namedExitProof")
+        if not (line.get("stationBranch") or span or aid or named) or line.get("originalSha256") != reading["originalSha256"]:
             return False
         native = frame()
         if native is None:
             return False
+        if named:
+            from website_named_exit import native_route, registered_segments
+            from website_photo_sources import named_exposed_coverage
+            peer=[p for p in reading["lines"] if p["label"]==named["partner"]["label"] and
+                  p["originalSha256"]==named["originalSha256"] and p["colour"]==line["colour"] and
+                  (p.get("stationBranch") or p.get("stationSpanProof"))]
+            if len(peer)!=1:
+                return False
+            ground=named["ground"]
+            interior=[m for m in named["suffixedNumerals"] if m!=ground]
+            measured,issue=native_route(np.asarray(native),reading,ground,interior,peer[0],named["catalogueGrades"],
+                                        family=named.get("middlePitchOcclusion",{}).get("companion"))
+            if issue or any(measured.get(k)!=named.get(k) for k in ("middlePitchOcclusion","pitchObservations")):
+                return False
+            segments=registered_segments(named)
+            points=[*segments[0],*(point for segment in segments[1:] for point in segment[1:])]
+            if line["pitchSegments"]!=segments or line["points"]!=points:
+                return False
+            return all(named_exposed_coverage(np.asarray(native),{**line,"points":segment},reading)>=.98
+                       for segment in segments)
         if aid:
             from website_aid_stations import read_path
             measured,_,_=read_path(np.asarray(native),reading,aid["numeral"],aid["captionGrades"],aid["originalSha256"],

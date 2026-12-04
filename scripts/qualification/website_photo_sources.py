@@ -344,6 +344,19 @@ def ink_coverage(rgb, points, colour, pigment=None, *, marked_regions=()):
     return coloured / max(1, samples)
 
 
+def named_exposed_coverage(rgb, line, reading):
+    # Recheck the painted stroke in this rendition between the native glyph/ring rims.
+    proof=line["namedExitProof"]
+    symbols=[*proof["suffixedNumerals"],*(pitch["to"] for pitch in proof["pitchObservations"])]
+    if occlusion:=proof.get("middlePitchOcclusion"):
+        symbols.append(occlusion)
+    width,height=reading["pixels"]
+    scale=rgb.shape[1]/width,rgb.shape[0]/height
+    marked=[([symbol["centre"][0]*scale[0],symbol["centre"][1]*scale[1]],symbol["radiusPixels"]*min(scale))
+            for symbol in symbols]
+    return ink_coverage(rgb,line["points"],None,reading["panorama"]["pigments"][line["colour"]],marked_regions=marked)
+
+
 def passes_number(line, mark, frame):
     points = np.asarray(line["points"]) * frame
     segments = np.diff(points, axis=0)
@@ -521,14 +534,8 @@ def visual_fields(photo, plate, ref, marks, rgb):
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
             pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals or aid or named else None
-            marked_regions=()
-            if named:
-                # The verified glyphs and station eyes are printed inside the route.
-                # Measure the exposed paint independently between their native rims.
-                symbols=[*named["suffixedNumerals"],*(pitch["to"] for pitch in named["pitchObservations"])]
-                marked_regions=[(symbol["centre"],symbol["radiusPixels"]) for symbol in symbols]
-            coverage = ink_coverage(rgb, line["points"], None if span or intervals or aid or named else line["colour"],
-                                    pigment,marked_regions=marked_regions)
+            coverage = (named_exposed_coverage(rgb,line,reading) if named else
+                        ink_coverage(rgb,line["points"],None if span or intervals or aid else line["colour"],pigment))
             if coverage >= (.68 if aid else .98):
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):

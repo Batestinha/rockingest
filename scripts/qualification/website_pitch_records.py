@@ -25,7 +25,11 @@ def stage_photographed_grade(db,version,unit,entity,child,cite,line,ordinal,grad
     for observed in filter(None,words):
         left,top,right,bottom = observed["box"]
         printed = observed["grade"]
-        grade_cite = {**cite,"sourceText":printed,"locator":{**cite["locator"],
+        text=observed.get("printedGroup",printed)
+        if heading:=observed.get("aidHeading"):
+            x,y,X,Y=heading["box"]
+            left,top,right,bottom=min(left,x),min(top,y),max(right,X),max(bottom,Y)
+        grade_cite = {**cite,"sourceText":text,"locator":{**cite["locator"],
             "region":{"x":left,"y":top,"width":right-left,"height":bottom-top},
             "pitchOrdinal":ordinal,"photographedPitchGrade":printed}}
         # Re-seal the exact photographic reading and region, separate from the
@@ -33,6 +37,9 @@ def stage_photographed_grade(db,version,unit,entity,child,cite,line,ordinal,grad
         from rockingest_engine import semantics
         grade_cite["evidenceSha256"] = semantics.digest({k:v for k,v in grade_cite.items() if k!="evidenceSha256"})
         values = {"source_photo_grade":printed}
+        if text!=printed:
+            values["record_information"]={"schemaVersion":1,"gradeReadings":[{
+                "id":"photo","kind":"PHOTO_CAPTION","text":text}]}
         if grade_key(printed)!=grade_key(reference):
             values["source_grade_finding"] = {"kind":"unclear","printed":printed,"entryGrade":reference,
                                               "page":cite["pageNumber"]}

@@ -92,7 +92,7 @@ def printed_roster(rgb, reading):
             "paintMaskSha256":hashlib.sha256(solid.tobytes()).hexdigest()}
 
 
-def type_read(region, threshold, radius):
+def type_read(region, threshold, radius, *, timeout=12):
     light = ((region.min(axis=2)>=threshold)&(np.ptp(region,axis=2)<25)).astype(np.uint8)
     _,ids,stats,_ = cv2.connectedComponentsWithStats(light)
     keep = (stats[:,4]>=.017*radius**2) & (stats[:,3]>.12*radius)
@@ -101,7 +101,7 @@ def type_read(region, threshold, radius):
     field = cv2.resize(glyphs,None,fx=2,fy=2,interpolation=cv2.INTER_CUBIC)
     field = cv2.copyMakeBorder(field,15,15,15,15,cv2.BORDER_CONSTANT,value=255)
     output = subprocess.run(["tesseract","stdin","stdout","--psm","7","tsv"],
-                            input=cv2.imencode(".png",field)[1].tobytes(),capture_output=True,check=True,timeout=12)
+                            input=cv2.imencode(".png",field)[1].tobytes(),capture_output=True,check=True,timeout=timeout)
     words = [r for r in csv.DictReader(io.StringIO(output.stdout.decode()),delimiter="\t")
              if r["level"]=="5" and r["text"].strip()]
     if not words:
