@@ -489,7 +489,8 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
 
 def pdf(db,edition):
     records = db.execute("""SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,
-        p.geometry->'imageRegions' AS regions,u.receipt->>'imageSha256' AS image_sha,
+        p.geometry->'imageRegions' AS regions, p.width,p.height,
+        encode(sha256(convert_to(p.geometry::text,'UTF8')),'hex') AS geometry_sha, u.receipt->>'imageSha256' AS image_sha,
         u.receipt->>'textSha256' AS captured_sha,u.kind AS capture_kind,
         CASE WHEN jsonb_typeof(p.geometry->'layers')='array'
              THEN jsonb_array_length(p.geometry->'layers')=1 AND p.geometry->>'imageSha256'=p.image_blob
@@ -507,7 +508,8 @@ def pdf(db,edition):
         evidence = [{'kind':'page-text',**locator,'quote':None,'region':None}]
         if image_bound:
             evidence.append({'kind':'page-image',**locator,'quote':None,'region':None})
-        capture = {**captured_page(row)['_capture'],'regions':row['regions']}
+        capture = {**captured_page(row)['_capture'],'regions':row['regions'],
+                   'geometrySha256':row.get('geometry_sha'),'frameSize':[row.get('width'),row.get('height')]}
         result.append(({'kind':'pdfPage','key':digest([str(edition['id']),RECIPE,locator]),'locator':locator,
                         'status':'captured','imageStatus':'bound' if image_bound else 'capture_page_render_unverified',
                         '_capture':capture},evidence))

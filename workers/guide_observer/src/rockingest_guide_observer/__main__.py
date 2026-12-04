@@ -136,6 +136,10 @@ CREATE TABLE IF NOT EXISTS sections(
     last_complete INTEGER, item_count INTEGER,
     status TEXT NOT NULL DEFAULT 'active', failures INTEGER NOT NULL DEFAULT 0, error TEXT,
     PRIMARY KEY(source,edition,section));
+CREATE TABLE IF NOT EXISTS pending_section_items(
+    source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, position INTEGER NOT NULL,
+    item_key TEXT NOT NULL, inventory TEXT NOT NULL, snapshot TEXT NOT NULL, total INTEGER NOT NULL,
+    PRIMARY KEY(source,edition,section,position), UNIQUE(source,edition,section,item_key));
 CREATE TABLE IF NOT EXISTS holds(
     key TEXT PRIMARY KEY, source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL,
     first_seen INTEGER NOT NULL, last_progress INTEGER NOT NULL, last_attempt INTEGER,
@@ -431,12 +435,39 @@ def catalog_step(db,feed,row,now,interval):
         return issue.reason
 
 
+def remember_section_page(db,row,page):
+    owner = scope(row)
+    offset,total = row['cursor'],page['total']
+    items = page['items']
+    stop = offset+len(items)
+    if (type(total) is not int or stop>total or (page['nextOffset'] is None)!=(stop==total) or
+            page['nextOffset'] is not None and (not items or page['nextOffset']!=stop)):
+        raise FeedError(422,'feed_inventory_page_incomplete')
+    if not offset:
+        db.execute('DELETE FROM pending_section_items WHERE (source,edition,section)=(?,?,?)',owner)
+    else:
+        previous = db.execute("""SELECT position,inventory,snapshot,total FROM pending_section_items
+              WHERE (source,edition,section)=(?,?,?) ORDER BY position DESC LIMIT 1""",owner).fetchone()
+        if not previous or tuple(previous)!=(offset-1,row['inventory'],page['snapshot'],total):
+            raise FeedError(409,'feed_inventory_checkpoint_changed')
+    for position,item in enumerate(items,offset):
+        if not SHA.fullmatch(item['key']):
+            raise FeedError(422,'feed_item_identity_invalid')
+        inserted = db.execute("""INSERT INTO pending_section_items VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
+                  (*owner,position,item['key'],row['inventory'],page['snapshot'],total))
+        if not inserted.rowcount:
+            raise FeedError(409,'feed_inventory_duplicate_item')
+    if page['nextOffset'] is None:
+        db.execute('DELETE FROM pending_section_items WHERE (source,edition,section)=(?,?,?)',owner)
+
+
 def section_step(db,feed,row,now,interval):
     source,edition,section = scope(row)
     path = f'/editions/{source}/{edition}/sections/{row["inventory"]}/items'
     try:
         page = feed.page(path,row['cursor'],row['snapshot'],10)
         with db:
+            remember_section_page(db,row,page)
             section_updates(db,row,page,now)
             db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,last_success=?,failures=0,error=NULL
                 WHERE (source,edition,section)=(?,?,?)""",(*cursor_after(page,now,interval),now,now,source,edition,section))
@@ -448,6 +479,8 @@ def section_step(db,feed,row,now,interval):
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_inventory_invalid')
         with db:
             reset = issue.status==409
+            if reset:
+                db.execute('DELETE FROM pending_section_items WHERE (source,edition,section)=(?,?,?)',scope(row))
             failures = min(row['failures']+1,12)
             db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,failures=?,error=?
                 WHERE (source,edition,section)=(?,?,?)""",(0 if reset else row['cursor'],None if reset else row['snapshot'],
@@ -475,7 +508,7 @@ def report(db,now,overdue):
     catalogs = [dict(row) for row in db.execute("""SELECT key,status,error,last_scan FROM discovery
         WHERE error IS NOT NULL OR status<>'active' ORDER BY last_scan LIMIT 100""")]
     coverage = dict(db.execute("""SELECT count(*) AS knownSections,count(last_complete) AS observedSections,
-        coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
+        count(*) FILTER(WHERE cursor>0 OR error IS NOT NULL) AS incompleteScans,coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
     reader_jobs = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,h.state,h.first_seen,
           d.status AS scope_status,json_extract(h.observation,'$.hold.code') AS code,
           json_extract(h.observation,'$.hold.locator.stage') AS stage,

@@ -1,5 +1,5 @@
 """Scoped, answer-free raster evidence for retained PDF table name readings."""
-from collections import Counter
+from collections import defaultdict
 from hashlib import sha256
 from io import BytesIO
 from math import ceil, floor
@@ -10,12 +10,12 @@ from PIL import Image
 
 from .db import digest
 from .guide_observer_evidence import MAX_SOURCE_IMAGE, MAX_TEXT, pdf_name_page, read_blob, sha
+from .guide_observer_projection import MAX_PDF_ITEMS
 
 KIND = 'pdfTableName'
 RECIPE = 'captured-pdf-table-name-v1'
 LAYOUT = 'lettered_boulder_table'
 RASTER_LAYOUTS = frozenset(('scanned_lettered_boulder_table','fading_lettered_boulder_table'))
-MAX_ROWS = 600
 ROLES = ('table-text', 'printed-row-label', 'printed-name-cell')
 HEADING = 'printed-table-heading'
 
@@ -120,18 +120,23 @@ def row_packet(edition,section,reading,pages):
 
 
 def packets(edition,section,data,captured):
-    pages = {item['locator']['page']:item for item,_ in captured if item['kind']=='pdfPage'}
-    candidates = [p for row in observations(data) if (p:=row_packet(edition,section,row,pages))]
-    counts = Counter(item['key'] for item,_ in candidates)
+    pages = defaultdict(list)
+    for item,_ in captured:
+        if item['kind']=='pdfPage':
+            pages[item['locator']['page']].append(item)
+    unique = {number:matches[0] for number,matches in pages.items() if len(matches)==1}
     result = {}
-    for item,specs in candidates[:MAX_ROWS]:
-        if counts[item['key']]>1:
-            item = {**item,'status':'pdf_table_name_row_ambiguous'}
-            specs = []
-        result.setdefault(item['key'],(item,specs))
-    if len(candidates)>MAX_ROWS:
-        key = digest([edition['sha256'],section,RECIPE,'limit'])
-        result[key] = ({'kind':KIND,'key':key,'status':'pdf_table_name_row_limit','locator':{},'omitted':len(candidates)-MAX_ROWS},[])
+    for reading in observations(data):
+        if not (packet:=row_packet(edition,section,reading,unique)):
+            continue
+        item,specs = packet
+        key = item['key']
+        if previous:=result.get(key):
+            result[key] = ({**previous[0],'status':'pdf_table_name_row_ambiguous'},[])
+        else:
+            if len(result)>=MAX_PDF_ITEMS:
+                raise HTTPException(422,'pdf_table_name_inventory_limit')
+            result[key] = (item,specs)
     return list(result.values())
 
 

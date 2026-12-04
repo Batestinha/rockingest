@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from . import blobs, source_appearances, source_imports
 from .db import canonical, connect, digest
 from .guide_observer_evidence import MAX_SPECS, evidence_bytes, evidence_specs, sha
+from . import guide_observer_projection as projection
 
 PREFIX = '/guide-observer/v1'
 TOKEN_HEADER = 'x-guide-observer-token'
@@ -286,11 +287,23 @@ def reader_layout_hold(db, row, core, job):
     return {**semantic,'snapshot':digest(semantic)}
 
 
-def bound_inventory(db, edition, inventory):
+def bound_inventory(db, edition, inventory, *, pdf=False):
+    metadata_key = None
+    if pdf:
+        revision = db.execute("""SELECT s.section,s.updated_at,u.xmin::text AS inventory_revision
+            FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
+            WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory'""",
+            (edition,inventory)).fetchone()
+        if revision and revision.get('inventory_revision'):
+            metadata_key = ('inventory',str(edition),str(inventory),revision['section'],revision['inventory_revision'])
+            if (retained:=projection.cache.get(metadata_key)) is not None:
+                return retained
     bound = db.execute("""SELECT s.section,s.updated_at,octet_length(u.input::text) AS bytes,
-          u.input->>'basis' AS basis,u.input->'stage' AS stage,
+          u.xmin::text AS inventory_revision,u.input->>'basis' AS basis,u.input->'stage' AS stage,
           u.input->'captureScope'->>'complete'='true' AS website_scope_ready,
-          jsonb_array_length(u.input->'entries') AS count
+          jsonb_array_length(u.input->'entries') AS count,
+          coalesce(jsonb_array_length(u.input->'unresolved'),0)+
+            coalesce(jsonb_array_length(u.input->'documentaryMediaHolds'),0) AS issue_count
         FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
         WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory' AND u.input->>'section'=s.section""",
         (edition,inventory)).fetchone()
@@ -298,9 +311,12 @@ def bound_inventory(db, edition, inventory):
         prior = db.execute("SELECT 1 FROM units WHERE id=%s AND version_id=%s AND kind='source_entry_inventory'",
                            (inventory,edition)).fetchone()
         raise HTTPException(409 if prior else 404, 'inventory_superseded' if prior else 'guide_observer_inventory_unknown')
-    if bound['bytes'] > MAX_INVENTORY or bound['count'] > MAX_ENTRIES:
+    if (bound['bytes'] > MAX_INVENTORY or bound['count'] > (projection.MAX_PDF_ENTRIES if pdf else MAX_ENTRIES) or
+            pdf and bound.get('issue_count',0)>2*projection.MAX_PDF_ITEMS):
         raise HTTPException(422, 'guide_observer_inventory_limit')
-    return bound
+    if metadata_key and (bound['section'],bound['inventory_revision'])!=metadata_key[-2:]:
+        raise HTTPException(409,'guide_observer_snapshot_changed')
+    return projection.cache.store(metadata_key,bound,512)
 
 
 def current_inventory(db,edition,inventory):
@@ -347,7 +363,7 @@ def evidence_scope(row,inventory,item,evidence_ref,snapshot):
     return [str(row['source_id']),str(row['id']),row['sha256'],str(inventory),item,evidence_ref,snapshot]
 
 
-def signed_item(request,row,inventory,snapshot,item,*,expires=None):
+def signed_item(request,row,inventory,snapshot,item,*,expires=None,projection_kind=None,inventory_revision=None):
     output = dict(item)
     refs = []
     for spec in item['evidence']:
@@ -355,6 +371,10 @@ def signed_item(request,row,inventory,snapshot,item,*,expires=None):
         value = {'scope':bound,'evidence':spec,'climbId':item.get('climbId'),'ownerReceipt':item.get('ownerReceipt')}
         if expires is not None:
             value['expiresAt'] = expires
+        if projection_kind is not None:
+            value['projection'] = projection_kind
+        if inventory_revision is not None:
+            value['inventoryRevision'] = inventory_revision
         capability = sign(request,value)
         if len(capability)>MAX_CAPABILITY:
             raise HTTPException(422,'guide_observer_evidence_locator_limit')
@@ -538,8 +558,9 @@ def section_issues(issues,scope,kind):
 def ledger(db, edition, bound):
     from .guide_marked_reconciliation import decorate
     from .guide_review_output import projected
+    pdf = edition['media_type']=='application/pdf'
     owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
-                                                 section=bound['section'],limit=MAX_ENTRIES))
+              section=bound['section'],limit=projection.MAX_PDF_ENTRIES if pdf else MAX_ENTRIES))
     scope = [str(edition['id']),bound['section']]
     outputs = projected(db,edition,owner['entries'])
     added = []
@@ -551,8 +572,6 @@ def ledger(db, edition, bound):
     summary = owner['sections'][0]
     for field in ('unresolved','documentaryMediaHolds'):
         added.extend(section_issues(summary.get(field,[]),scope,field))
-    if len(added)>MAX_ITEMS:
-        raise HTTPException(422, 'guide_observer_item_limit')
     records = {}
     for item,specs in added:
         index = {digest([item['key'],spec]):spec for spec in specs}
@@ -564,17 +583,31 @@ def ledger(db, edition, bound):
         if item['key'] in records and records[item['key']][0] != item:
             raise HTTPException(422, 'guide_observer_item_identity_conflict')
         records[item['key']] = item,index
+        if len(records)>(projection.MAX_PDF_ITEMS if pdf else MAX_ITEMS):
+            raise HTTPException(422, 'guide_observer_item_limit')
     return dict(sorted(records.items()))
+
+
+def item_projection(db, row, inventory, bound):
+    cache_key = projection.key(row,inventory,bound,'items')
+    if cache_key and (retained:=projection.cache.get(cache_key)) is not None:
+        return retained
+    if cache_key and not projection.source_only(db,row,inventory):
+        cache_key = None
+    index = ledger(db,row,bound)
+    items = tuple(item for item,_ in index.values())
+    size = projection.projection_bytes(items) if row['media_type']=='application/pdf' else 0
+    snapshot = digest([str(inventory),'guide-observer-acknowledged-records-v2',items])
+    return projection.cache.store(cache_key,(items,snapshot),size)
 
 
 def visible(db, request, source, edition, inventory, expected):
     row = current(db,request,source,edition)
-    bound = bound_inventory(db,edition,inventory)
-    index = ledger(db,row,bound)
-    snapshot = digest([str(inventory),'guide-observer-acknowledged-records-v2',list(item for item,specs in index.values())])
+    bound = bound_inventory(db,edition,inventory,pdf=row['media_type']=='application/pdf')
+    items,snapshot = item_projection(db,row,inventory,bound)
     if expected is not None and snapshot != expected:
         raise HTTPException(409, 'guide_observer_snapshot_changed')
-    return row,bound,index,snapshot
+    return row,bound,items,snapshot
 
 
 ITEMS = '/editions/{source}/{edition}/sections/{inventory}'
@@ -606,15 +639,16 @@ def reader_evidence(request: Request, source: UUID, edition: UUID, evidence_id: 
 
 
 @router.get(ITEMS + '/items')
-def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset: int = Query(0,ge=0,le=MAX_ITEMS),
+def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset: int = Query(0,ge=0,le=projection.MAX_PDF_ITEMS),
           limit: int = Query(10,ge=1,le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     if offset and not snapshot:
         raise HTTPException(409, 'guide_observer_snapshot_required')
     with reading() as db:
-        row,bound,index,current_snapshot = visible(db,request,source,edition,inventory,snapshot)
+        row,bound,entries,current_snapshot = visible(db,request,source,edition,inventory,snapshot)
     selected, size = [],0
-    for item,_ in list(index.values())[offset:offset+limit]:
-        proposed = signed_item(request,row,inventory,current_snapshot,item)
+    for item in entries[offset:offset+limit]:
+        proposed = signed_item(request,row,inventory,current_snapshot,item,
+                               inventory_revision=bound.get('inventory_revision') if row['media_type']=='application/pdf' else None)
         size += len(canonical(proposed)) + 1
         if size>MAX_PAGE_BYTES:
             if not selected:
@@ -625,44 +659,75 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'captureClosed':row['capture_closed'],
             'readerBasis':bound['basis'],'stage':bound['stage'],'snapshot':current_snapshot,'items':selected,
-            'total':len(index),'nextOffset':stop if stop<len(index) else None}
+            'total':len(entries),'nextOffset':stop if stop<len(entries) else None}
+
+
+def coverage_projection(db,row,inventory,bound):
+    from .guide_capture_coverage import RECIPE, coverage
+    from .guide_capture_accounting import ACCOUNTING_VERSION, current_inputs
+    from . import guide_pdf_name_review as pdf_names, guide_physical_rock as physical, guide_website_assessment as website
+
+    cache_key = projection.key(row,inventory,bound,'coverage')
+    if cache_key and projection.no_current_facts(db,row):
+        cache_key = (*cache_key,projection.page_revisions(db,row))
+        if (retained:=projection.cache.get(cache_key)) is not None:
+            return retained
+        if not projection.source_only(db,row,inventory):
+            cache_key = None
+    else:
+        cache_key = None
+    found = coverage(db,row,bound['section'])
+    index,reading_basis,limited = current_inputs(db,row,inventory,found)
+    if row['media_type']=='application/zip' and not limited:
+        physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
+        found = [*found,*((item,specs) for item,specs,_ in physical_packets)]
+    if bound.get('website_scope_ready'):
+        found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
+    if row['media_type']=='application/pdf':
+        found = [*found,*pdf_names.packets(row,bound['section'],index.get('pdf_name_inventory',{}),found)]
+        size = projection.projection_bytes(found)
+    else:
+        size = 0
+    basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
+    pdf_name_grants = any(item['kind']==pdf_names.KIND and specs for item,specs in found)
+    if cache_key:
+        # Drop the raw inventory from the cached accounting structure once the
+        # name packets and page bindings have been materialized.
+        index.pop('pdf_name_inventory',None)
+        size += bound['bytes']
+        if size>projection.MAX_PROJECTED_BYTES:
+            cache_key = None
+    return projection.cache.store(cache_key,(tuple(found),index,limited,basis,pdf_name_grants),size)
 
 
 @router.get(ITEMS + '/coverage')
 def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: UUID,
-                      offset: int = Query(0,ge=0,le=2200), limit: int = Query(12,ge=1,le=32),
+                      offset: int = Query(0,ge=0,le=projection.MAX_PDF_ITEMS+201), limit: int = Query(12,ge=1,le=32),
                       snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
-    from .guide_capture_coverage import RECIPE, coverage
-    from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
+    from .guide_capture_coverage import RECIPE
+    from .guide_capture_accounting import account
     from .guide_historical_questions import evidence as question_evidence
-    from . import guide_pdf_name_review as pdf_names, guide_physical_rock as physical, guide_website_assessment as website
+    from . import guide_pdf_name_review as pdf_names, guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
-        bound = bound_inventory(db,edition,inventory)
-        found = coverage(db,row,bound['section'])
-        index,reading_basis,limited = current_inputs(db,row,inventory,found)
-        if row['media_type']=='application/zip' and not limited:
-            physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
-            found = [*found,*((item,specs) for item,specs,_ in physical_packets)]
-        if bound.get('website_scope_ready'):
-            found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
-        if row['media_type']=='application/pdf':
-            found = [*found,*pdf_names.packets(row,bound['section'],index.get('pdf_name_inventory',{}),found)]
-    basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
+        bound = bound_inventory(db,edition,inventory,pdf=row['media_type']=='application/pdf')
+        found,index,limited,basis,pdf_name_grants = coverage_projection(db,row,inventory,bound)
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
     renewal = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+1)*WEBSITE_CAPABILITY_WINDOW
     expires = renewal+WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
-    pdf_name_grants = any(item['kind']==pdf_names.KIND and specs for item,specs in found)
     for entry,specs in found[offset:offset+limit]:
         dedicated = entry['kind'] in (website.KIND,pdf_names.KIND)
         item = dict(entry) if dedicated else account(entry,index,limited)
         selectors = specs if dedicated else [*specs,*question_evidence(item)]
         item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
         until = renewal+WEBSITE_CAPABILITY_WINDOW if entry['kind']==pdf_names.KIND else expires
-        signed = signed_item(request,row,inventory,basis,item,expires=until)
+        pdf_evidence = entry['kind'] in ('pdfPage',pdf_names.KIND)
+        signed = signed_item(request,row,inventory,basis,item,expires=until,
+                             projection_kind='pdfCoverage' if pdf_evidence else None,
+                             inventory_revision=bound.get('inventory_revision') if pdf_evidence else None)
         size += len(canonical(signed))+1
         if size>MAX_PAGE_BYTES:
             if not selected:
@@ -685,13 +750,26 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
         value = open_capability(request)
         if value['scope']!=evidence_scope(row,inventory,item,evidence_id,snapshot):
             raise HTTPException(404, 'guide_observer_evidence_unknown')
-        verify_receipt(db,edition,value)
         spec = value['evidence']
+        verify_receipt(db,edition,value)
+        if value.get('inventoryRevision') is not None:
+            bound = bound_inventory(db,edition,inventory,pdf=True)
+            if bound.get('inventory_revision')!=value['inventoryRevision']:
+                raise HTTPException(409,'guide_observer_snapshot_changed')
+
+        def verify_coverage_scope():
+            if value.get('projection')=='pdfCoverage':
+                bound = bound_inventory(db,edition,inventory,pdf=True)
+                _,_,_,basis,_ = coverage_projection(db,row,inventory,bound)
+                if basis!=snapshot:
+                    raise HTTPException(409,'guide_observer_snapshot_changed')
+
         if packet := spec.get('pdfNameItem'):
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
             from .guide_pdf_name_review import read
-            data,mime,source_digest = read(db,row,inventory,bound_inventory(db,edition,inventory)['section'],item,spec)
+            data,mime,source_digest = read(db,row,inventory,bound_inventory(db,edition,inventory,pdf=True)['section'],item,spec)
+            verify_coverage_scope()
             return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                 'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                 'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
@@ -724,6 +802,7 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             bound = bound_inventory(db,edition,inventory)
             current_gallery_evidence(db,row,bound['section'],item,spec)
         data,mime,source_digest = evidence_bytes(db,row,spec)
+        verify_coverage_scope()
     location={f'X-Evidence-{key.capitalize()}':str(spec[key]) for key in ('page','slot') if type(spec.get(key)) is int}
     if provenance:=spec.get('galleryProvenance'):
         location['X-Evidence-Archive-Sha256'] = provenance['archiveSha256']

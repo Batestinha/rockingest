@@ -144,6 +144,19 @@ class SidecarState(unittest.TestCase):
         self.assertEqual(self.hold(HOLD1)['state'],'open')
         self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],1)
 
+    def test_duplicate_last_item_cannot_close_a_scan(self):
+        observer.section_step(self.db,FeedQueue(page('A',A,[entry(HOLD1),entry(HOLD2)])),self.section('A'),100,10)
+        fresh='c'*64
+        observer.section_step(self.db,FeedQueue(page('A',A,[entry(HOLD1)],snapshot=fresh,following=1,total=2)),
+                              self.section('A'),111,10)
+        result=observer.section_step(self.db,FeedQueue(page('A',A,[entry(HOLD1)],snapshot=fresh,total=2)),
+                                     self.section('A'),112,10)
+        self.assertEqual(result,'feed_inventory_duplicate_item')
+        self.assertEqual(self.hold(HOLD2)['state'],'open')
+        self.assertEqual(self.section('A')['last_complete'],100)
+        self.assertEqual(self.section('A')['cursor'],0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],2)
+
     def test_edition_reader_hold_survives_retry_and_resolves_only_on_bound_progress(self):
         def digest(value):
             return sha256(observer.packed(value).encode()).hexdigest()

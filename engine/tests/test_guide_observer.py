@@ -86,6 +86,8 @@ class Q:
             rows = [row] if row else []
         elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
             rows = [{'section':self.test.website_section,'inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
+        elif sql.startswith('SELECT s.section,s.updated_at,u.xmin'):
+            rows = []  # Retain this fixture's original no-revision fallback.
         elif 'octet_length(u.input' in sql:
             rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000,
                      'website_scope_ready':bool(self.test.assessment)}] if str(params[1])==INVENTORY else []
