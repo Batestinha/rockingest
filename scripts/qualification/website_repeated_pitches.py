@@ -203,18 +203,58 @@ def stroke_word_distance(path, box, radius):
     return None
 
 
+def grade_boundary_is_clear(pale, inner, em):
+    """Check that the measured word neither cuts a glyph nor omits adjacent type."""
+    x,y,end,bottom = inner
+    _,ids,stats,_ = cv2.connectedComponentsWithStats(pale)
+    tolerance = max(1,round(.055*em))
+    for i,(left,top,width,height,area) in enumerate(stats[1:],1):
+        if area<.017*em**2:
+            continue
+        right,low = left+width,top+height
+        dx = max(x-right,left-end)
+        if dx<=0 and top<bottom and low>y:
+            spill = max(x-left,y-top,right-end,low-bottom)
+            if spill>tolerance:
+                inside = np.count_nonzero(ids[y:bottom,x:end]==i)
+                if 0<inside<area-tolerance:
+                    return False
+        if not (0<=dx<=.48*em and .13*em<=width<=1.05*em):
+            continue
+        # A core glyph sits on the baseline. A sign can sit higher but has a
+        # clear horizontal stroke of its own.
+        if .41*em<=height<=1.16*em and abs(low-bottom)<=.23*em:
+            return False
+        if .08*em<=height<=.88*em and y+.28*em<=top+height/2<=bottom+.06*em:
+            shape = ids[top:low,left:right]==i
+            if shape.sum(axis=1).max()>=.67*width:
+                return False
+    return True
+
+
 def isolated_grade(rgb, box):
     """Re-read complete, separate source glyphs without a grade whitelist."""
     x,y,end,bottom = box
     em = bottom-y
     if not (8<=em<=108 and .59*em<=end-x<=2.95*em):
         return None
-    patch = rgb[y:bottom,x:end]
+    h,w = rgb.shape[:2]
+    clear = round(.48*em)
+    if x<clear or w-end<clear or y<0 or bottom>h:
+        return None
+    left,top = max(0,x-round(.85*em)),max(0,y-round(.20*em))
+    right,low = min(w,end+round(.85*em)),min(h,bottom+round(.20*em))
+    patch = rgb[top:low,left:right]
+    inner = (x-left,y-top,end-left,bottom-top)
+    region = np.s_[inner[1]:inner[3],inner[0]:inner[2]]
     light = patch.min(axis=2)
     neutral = np.ptp(patch,axis=2)<37
     reads = []
     for level,mode in ((191,"7"),(205,"13")):
-        pale = ((light>=level)&neutral).astype(np.uint8)
+        surroundings = ((light>=level)&neutral).astype(np.uint8)
+        if not grade_boundary_is_clear(surroundings,inner,em):
+            return None
+        pale = surroundings[region]
         _,ids,stats,_ = cv2.connectedComponentsWithStats(pale)
         parts = sorted((tuple(bounds),i) for i,bounds in enumerate(stats[1:],1)
                        if bounds[4]>=.017*em**2 and bounds[3]>=.10*em)

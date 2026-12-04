@@ -74,6 +74,23 @@ class IsolatedGradeTests(unittest.TestCase):
         second = observation(self.rgb,"",printed(self.rgb,"6c",(19,108)))
         self.assertIsNone(self.read_grade([first,second]))
 
+    def test_requires_visible_word_boundaries_even_without_an_ocr_fragment(self):
+        bounds = printed(self.rgb,"5b-",(16,80))
+        x,y,X,Y = bounds
+        parts = cv2.connectedComponentsWithStats((self.rgb.min(2)>=191).astype(np.uint8))[2][1:]
+        core = sorted(parts,key=lambda part:part[0])[:2]
+        stem_end = max(left+width for left,_,width,_,_ in core)
+        with self.subTest(case="unreported suffix"):
+            self.assertIsNone(self.read_grade([observation(self.rgb,"",np.array([x,y,stem_end,Y]))]))
+        self.rgb[:] = 91
+        bounds = printed(self.rgb,"5b",(16,80))
+        x,y,X,Y = bounds
+        clipped = ([x+5,y,X,Y],[x,y+3,X,Y],[x,y,X-2,Y])
+        for box in clipped:
+            with self.subTest(box=box):
+                self.assertIsNone(self.read_grade([observation(self.rgb,"",np.array(box))]))
+        self.assertEqual(self.read_grade([observation(self.rgb,"",bounds)])["grade"],"5b")
+
 
 @unittest.skipUnless(all(os.environ.get("ROCKINGEST_GRADE_RUNTIME_"+part) for part in ("IMAGES","READINGS","CONTROL")),
                      "requires the original JPEGs and preserved gallery readings")
