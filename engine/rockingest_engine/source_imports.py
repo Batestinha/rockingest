@@ -48,7 +48,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_decimal_boulders','website_cross_view_wall','website_wall_paint',
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
-    'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture',
+    'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture','rockingest_engine.website_sector_image_evidence',
     'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
     'website_authored_cliff',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')

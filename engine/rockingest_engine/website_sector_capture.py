@@ -2,20 +2,19 @@
 
 from collections import Counter, defaultdict
 from hashlib import sha256
-from io import BytesIO
 import json
 import re
 from urllib.parse import parse_qsl, urlsplit
 from zipfile import BadZipFile
 
 from bs4 import BeautifulSoup
-from PIL import Image
 from psycopg.types.json import Jsonb
 from climbing_web_capture.html_extract import extract_html
 
 from . import blobs, capture, original_signals, source_map_links, website_map_topo
 from .db import digest, foreground_unit, stable_id
 from .web_sector_reading import CATALOGUE_FIELDS, published_rows, sector_identity
+from .website_sector_image_evidence import ImageBudget, ImageEvidenceHold, image_frame, retain_archive_image
 
 
 SCHEMA = 'rockingest.website-sector-evidence.v1'
@@ -379,38 +378,33 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
             if supplement := item.get('supplementSha256'):
                 proof['supplementSha256'] = supplement
             attached[url].append({'sha256':reading['sha256'],'acquisition':proof})
-    remaining = MAX_IMAGE_BYTES
-    seen = {}
+    image_budget = ImageBudget(MAX_IMAGE_BYTES)
+    readings = {}
     for url, page_urls in sorted(expected_images.items())[:MAX_RESOURCES]:
         refs = archived[url] | {item['sha256'] for item in attached[url]}
-        code = 'sector_capture_missing_image' if not refs else 'sector_capture_ambiguous_image'
-        if len(refs) == 1:
-            ref, = refs
+        source = {'url':url,'pageUrls':sorted(page_urls)}
+        if len(refs)!=1:
+            holds.append({'code':'sector_capture_missing_image' if not refs else 'sector_capture_ambiguous_image',
+                          **source,'originalSha256s':sorted(refs)})
+            continue
+        ref, = refs
+        archived_member = ref in archived[url]
+        key = ref,archived_member
+        if key not in readings:
             try:
-                if ref not in seen:
-                    limit = min(remaining, capture.MAX_IMAGE)
-                    if ref in archived[url]:
-                        raw = member(archive, counts, ref, limit)
-                    else:
-                        with blobs.path(ref).open('rb') as stream:
-                            raw = stream.read(limit+1)
-                    if not raw or len(raw) > limit or sha256(raw).hexdigest() != ref:
-                        raise ValueError('invalid_sector_image_bytes')
-                    with Image.open(BytesIO(raw)) as image:
-                        if image.width * image.height > website_map_topo.MAX_PIXELS:
-                            raise ValueError('oversize_sector_image')
-                        image.verify()
-                    if not blobs.path(ref).exists():
-                        blobs.put(raw)
-                    seen[ref] = True
-                    remaining -= len(raw)
-                acquisition = attached[url][0]['acquisition'] if attached[url] else None
-                resources.append({'url':url,'sha256':ref,'pageUrls':sorted(page_urls),
-                                  **({'acquisition':acquisition} if acquisition else {})})
-                continue
-            except (BadZipFile, KeyError, OSError, TypeError, ValueError, Image.DecompressionBombError):
-                code = 'sector_capture_invalid_image'
-        holds.append({'code':code,'url':url,'pageUrls':sorted(page_urls), 'originalSha256s':sorted(refs)})
+                raw = (image_budget.archive_bytes(archive,counts,ref) if archived_member else image_budget.stored_bytes(ref))
+                frame = image_frame(raw)
+                if archived_member:
+                    retain_archive_image(raw,ref)
+                readings[key] = frame,None
+            except ImageEvidenceHold as error:
+                readings[key] = None,error.details
+        frame,hold = readings[key]
+        if hold:
+            holds.append({**hold,**source,'originalSha256s':[ref],'nativePreview':'unavailable'})
+            continue
+        acquisition = attached[url][0]['acquisition'] if attached[url] else None
+        resources.append({**source,'sha256':ref,**frame,**({'acquisition':acquisition} if acquisition else {})})
     if checked_map:
         from .website_map_capture import kml_root
         map_counts = Counter(map_bundle.namelist()) if map_bundle else None
@@ -430,16 +424,13 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
                 image, = matches
                 ref = image['sha256']
                 try:
-                    raw = member(map_bundle,map_counts,ref,min(remaining,capture.MAX_IMAGE))
+                    raw = image_budget.archive_bytes(map_bundle,map_counts,ref)
                     if len(raw) != image['bytes']:
-                        raise ValueError('oversize_sector_placemark_image')
-                    if not blobs.path(ref).exists():
-                        blobs.put(raw)
+                        raise ImageEvidenceHold('sector_capture_image_integrity_failure',reason='placemark_receipt_size_mismatch')
+                    retain_archive_image(raw,ref)
                     resources.append({'url':url,'sha256':ref,'pageUrls':sorted(captured_urls),'mapSha256':map_sha})
-                    remaining -= len(raw)
-                except (BadZipFile, KeyError, OSError, TypeError, ValueError):
-                    holds.append({'code':'sector_capture_invalid_placemark_image','url':url,
-                                  'mapSha256':map_sha,'marker':marker})
+                except ImageEvidenceHold as error:
+                    holds.append({**error.details,'url':url,'mapSha256':map_sha,'marker':marker,'originalSha256s':[ref]})
     body = {'schema':SCHEMA,'originalSha256':edition,'section':section,'pages':pages,'images':resources,
             'manifestSha256':sha256(archive.read(manifest_member)).hexdigest(),
             'mapSha256':checked_map[0]['sha256'] if checked_map else None,
