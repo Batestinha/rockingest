@@ -1,0 +1,247 @@
+{
+  "schema": "rockingest.independent.project-junction-pair.v1",
+  "controlsSha256": "f8b09e338dcc02a1087b333dda9a534f65112d0d9ca3de0ab80a5f517bd20c74",
+  "source": {
+    "sourceArchive": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "prior": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+    "addedBrowserStates": [
+      "059aecb2be028bcbbe96064998f3b55ceaa655e62cb9999db3f6af9c7d469e26",
+      "07c6ecd584c4e6f14017129b6903a18bd8827bfda0fe46f94812af0148eeb16e",
+      "53baddf1ea007952141336402a1be2583c67459d1e81ee912b4b1198cab8355c",
+      "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+      "642b21c8f32cdb5c2293ab4a1e14e3b7e819f7f19281de3c6db841a0fdaee770",
+      "6e1ff2b213c52a3a41c40bf7c3704e74b4e08b15745fac222676ffc9316cee0a",
+      "763c2ad81a4f0a8a03c228002c6c4528743944161464bfa0796f485af57145d4",
+      "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+      "ae533f78911618edc6aaf21ae618d5fcb8f756c3edba38e7046fee43d36f9e4b",
+      "d41eb20898a68f2c7386a2c5ec8d6e08bc0fbc2605a720e04e652a1d27fdc183",
+      "e599d526de3cdd2b07f2c667d637e19cbc67372bcff969fad798b5bb8541aa94"
+    ],
+    "unchangedMembers": 25,
+    "input": "18ea8db7395404f78d639efa0bf9173f34140e8a31e8382bf9633449407d6fe3",
+    "bytes": 22583270
+  },
+  "base": "fd8d6908",
+  "candidate": "27e4d50bc2f884cd254a13c814de7869ad14521f",
+  "rowsInBoth": 102,
+  "unchangedOtherEntries": 100,
+  "sameStagedGeometryFacts": 14,
+  "sameStagedGeometryAndCitationsByClimb": true,
+  "previouslyVerifiedTraces": 14,
+  "allPreviousVerifiedTracesUnchanged": true,
+  "traceRequirementsPerArm": 163,
+  "fourChangedHeldRequirements": [
+    [
+      "trace requirement",
+      "Moedinhas",
+      "2.1",
+      9,
+      "2.1",
+      null
+    ],
+    [
+      "trace requirement",
+      "Moedinhas",
+      "2.1",
+      10,
+      "2.1",
+      null
+    ],
+    [
+      "trace requirement",
+      "Moedinhas",
+      "3.2",
+      9,
+      "3.2",
+      null
+    ],
+    [
+      "trace requirement",
+      "Moedinhas",
+      "3.2",
+      10,
+      "3.2",
+      null
+    ]
+  ],
+  "observations": [
+    {
+      "number": "2.1",
+      "slot": 9,
+      "direction": "lower",
+      "boundary": "junction",
+      "numberAtBoundary": null,
+      "lowerJunctionDegree": 4,
+      "endpointErrorNativePx": [
+        7.23,
+        0.94
+      ],
+      "interiorChecks": 6,
+      "maxInteriorErrorNativePx": 2.79,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "2.1",
+      "slot": 9,
+      "direction": "upper",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "3.2",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        0.94,
+        0.4
+      ],
+      "interiorChecks": 4,
+      "maxInteriorErrorNativePx": 7.53,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "2.1",
+      "slot": 10,
+      "direction": "lower",
+      "boundary": "junction",
+      "numberAtBoundary": null,
+      "lowerJunctionDegree": 3,
+      "endpointErrorNativePx": [
+        3.68,
+        1.91
+      ],
+      "interiorChecks": 5,
+      "maxInteriorErrorNativePx": 2.96,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "2.1",
+      "slot": 10,
+      "direction": "upper",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "3.2",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        1.91,
+        0.37
+      ],
+      "interiorChecks": 5,
+      "maxInteriorErrorNativePx": 2.19,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "3.2",
+      "slot": 9,
+      "direction": "lower",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "2.1",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        0.94,
+        0.4
+      ],
+      "interiorChecks": 4,
+      "maxInteriorErrorNativePx": 7.53,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "3.2",
+      "slot": 9,
+      "direction": "upper",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "1",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        0.4,
+        0.17
+      ],
+      "interiorChecks": 5,
+      "maxInteriorErrorNativePx": 2.45,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "3.2",
+      "slot": 10,
+      "direction": "lower",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "2.1",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        1.91,
+        0.37
+      ],
+      "interiorChecks": 5,
+      "maxInteriorErrorNativePx": 2.19,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    },
+    {
+      "number": "3.2",
+      "slot": 10,
+      "direction": "upper",
+      "boundary": "other_printed_numeral",
+      "numberAtBoundary": "1",
+      "lowerJunctionDegree": null,
+      "endpointErrorNativePx": [
+        0.37,
+        0.26
+      ],
+      "interiorChecks": 7,
+      "maxInteriorErrorNativePx": 4.4,
+      "readerInkFraction": 1.0,
+      "atRegisteredTolerance": true
+    }
+  ],
+  "newFullTraceReceipts": 0,
+  "ownerReceipts": 0,
+  "gate": "withheld_target_full_trace_requirements_still_blocked",
+  "replay": {
+    "base": {
+      "activatedRuns": 0,
+      "identicalRequirements": 163,
+      "identicalRevisions": 2184
+    },
+    "candidate": {
+      "activatedRuns": 0,
+      "identicalRequirements": 163,
+      "identicalRevisions": 2184
+    }
+  },
+  "stage": "Two isolated ordinary uploads of the same three frozen publisher photographs, the archive-acknowledging stub and no climbing owner.",
+  "sourceImages": {
+    "9": {
+      "bodySha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "pixels": [
+        2303,
+        1709
+      ]
+    },
+    "10": {
+      "bodySha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "pixels": [
+        2263,
+        1697
+      ]
+    },
+    "11": {
+      "bodySha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "pixels": [
+        2274,
+        1708
+      ]
+    }
+  },
+  "comparisonWasBlinded": false,
+  "independence": "The reviewer saw the engineering team’s qualitative interpretation before recording the measurements. The original JPEGs and printed rows supplied the independent coordinates and competing start paths. The candidate numbers were not consulted for the registration.",
+  "sectorArchiveScope": "Three of the 43 Espinhaço gallery placements. Each independent database admitted 102 guidebook entries. Both remaining branches below the junction are visible in both photographs and the source rows do not identify which belongs to either project.",
+  "evidence": {
+    "file": "rockingest-espinhaco-decimal-project-spans-2026-12-04.tar.gz",
+    "sha256": "34dfcbbc8d991bf7c4beae5e62ed0317a785b3081c31cd40ccb64feffda4f1ca",
+    "bytes": 985388,
+    "members": 27,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While a qualification score cites these source measurements and receipts."
+  }
+}

@@ -1,0 +1,228 @@
+{
+  "stage": "Private read-only engineering trial of photographed surface membership. The three historical climbs were selected explicitly.",
+  "qualificationBranchDiagnostics": "bdee6a232d5eaf332f156a6d29a9c295b7e555f9",
+  "sourceApiAndObserverCandidate": "6bb0ccb31d67a00f72ee7f1645c0870cc9f4ec7f",
+  "transport": {
+    "stockRuntime": "d7955fc5992056fbce21f0f8d648346082f7c79c",
+    "capsule": "2013c4fccb17b4a8a877123eccc62628443c1dd25327679a588c897920e0ab17",
+    "probeSha256": "bc4a8290043a4ce307e60360270a2fb30d0969733d90d723b6f190d2d3dfa056",
+    "independentReferenceSha256": "f6305e4d98f4bf4bb59a3e0a44aae869d7eab076a518bddae48410eb0c7d560c",
+    "source": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+    "edition": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+    "archive": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "localCoverageItems": 75,
+    "privateNativeTrialCoverageItems": 77,
+    "difference": "The private receiver edition also contains the two prior scoped website assessments.",
+    "coverageOffsets": [
+      0,
+      20,
+      40,
+      60
+    ],
+    "wrongClimbCapabilityHttp": 404,
+    "writeAccessRefused": true
+  },
+  "failedPreflights": [
+    {
+      "stage": "V3",
+      "nativeCalls": 0,
+      "result": "Section discovery failed before any model use."
+    },
+    {
+      "stage": "V4",
+      "nativeCalls": 0,
+      "result": "Edition discovery returned 200 and sections returned 500 on the stock and direct paths. The source relay shadowed its route scope with a SQL result. The exact local HTTP regression reproduced the failure. V5 passed sections, all coverage pages and scope checks."
+    }
+  ],
+  "perClimb": [
+    {
+      "number": "13",
+      "name": "Sultão do Swing",
+      "trace": "trace_unavailable",
+      "catalogueRowLanguages": [
+        "pt"
+      ],
+      "independentOriginalMeasurement": {
+        "panelBoundsExactlyEqual": false,
+        "panelEdgeErrorPx": [
+          -1,
+          -2,
+          0,
+          0
+        ],
+        "traceState": "trace_unavailable",
+        "actualPublisherRowLanguages": [
+          "pt"
+        ],
+        "scopeEvidenceBodies": 3,
+        "substitutedCapabilityHttp": 404,
+        "outputImageNativePixels": [
+          720,
+          540
+        ]
+      },
+      "nativeStatus": "physical_rock_scope_partial",
+      "nativeAttempts": 0,
+      "output": null,
+      "stableReceiptSha256": "3c19589e322537f6cd3e4ff8b73cebdd4dd87259393dd54899ae7f5dfed817be",
+      "evidenceChecksMatchedAcrossRecovery": true,
+      "refusal": "trace_unavailable"
+    },
+    {
+      "number": "14",
+      "name": "Revelação",
+      "trace": "confined_to_panel",
+      "catalogueRowLanguages": [
+        "pt",
+        "en"
+      ],
+      "independentOriginalMeasurement": {
+        "panelBoundsExactlyEqual": false,
+        "panelEdgeErrorPx": [
+          -1,
+          -2,
+          0,
+          0
+        ],
+        "traceState": "confined_to_panel",
+        "actualPublisherRowLanguages": [
+          "pt",
+          "en"
+        ],
+        "scopeEvidenceBodies": 4,
+        "substitutedCapabilityHttp": 404,
+        "outputImageNativePixels": [
+          720,
+          540
+        ],
+        "points": 18,
+        "independentSourcePoints": 29,
+        "nativeMaxReferenceToTracePx": 3.59,
+        "nativeMaxTraceToReferencePx": 3.62,
+        "bothWithinRegisteredTolerance": true,
+        "nativeStartDeltaPx": 2.69,
+        "nativeEndDeltaPx": 1.5,
+        "pointsInsideIndependentPanel": true,
+        "sharedLowerWith": null
+      },
+      "nativeStatus": "website_assessment_invalid_reading",
+      "nativeAttempts": 1,
+      "output": null,
+      "stableReceiptSha256": "b43a87a5d036ffbd8d89799f01d0b029bd4be9c84a8ec88ebc9cacb551dad046",
+      "evidenceChecksMatchedAcrossRecovery": true,
+      "refusal": "source_inspection_incomplete"
+    },
+    {
+      "number": "15",
+      "name": "Gendarme",
+      "trace": "confined_to_panel",
+      "catalogueRowLanguages": [
+        "pt"
+      ],
+      "independentOriginalMeasurement": {
+        "panelBoundsExactlyEqual": false,
+        "panelEdgeErrorPx": [
+          -1,
+          -2,
+          0,
+          0
+        ],
+        "traceState": "confined_to_panel",
+        "actualPublisherRowLanguages": [
+          "pt"
+        ],
+        "scopeEvidenceBodies": 3,
+        "substitutedCapabilityHttp": 404,
+        "outputImageNativePixels": [
+          720,
+          540
+        ],
+        "points": 25,
+        "independentSourcePoints": 35,
+        "nativeMaxReferenceToTracePx": 3.06,
+        "nativeMaxTraceToReferencePx": 3.18,
+        "bothWithinRegisteredTolerance": true,
+        "nativeStartDeltaPx": 2.69,
+        "nativeEndDeltaPx": 0.71,
+        "pointsInsideIndependentPanel": true,
+        "sharedLowerWith": "14"
+      },
+      "nativeStatus": "website_assessment_invalid_reading",
+      "nativeAttempts": 1,
+      "output": null,
+      "stableReceiptSha256": "4fa122987f701debf99c6ba1a1466ccd6a00fa50708a666312b59d397cc45f1d",
+      "evidenceChecksMatchedAcrossRecovery": true,
+      "refusal": "source_inspection_incomplete"
+    }
+  ],
+  "modelRoute": {
+    "model": "gpt-6.1-sol",
+    "provider": "openai",
+    "accessType": "subscription",
+    "reasoningSettings": {
+      "reasoning.effort": "high"
+    }
+  },
+  "calls": {
+    "visionAndStructuredCanary": 1,
+    "positiveTraceQuestions": 2,
+    "partialTraceControl": 0,
+    "recoverAndReplay": 0,
+    "total": 3
+  },
+  "scopeScores": {
+    "independentlySupportedPositivePhotos": 2,
+    "attempted": 2,
+    "usablePhotographReadings": 0,
+    "invalidStructuredAnswers": 2,
+    "independentlyCheckableReturnedClassifications": 0,
+    "visualAccuracyAmongValidOutputs": null,
+    "photoHoldResolution": "0/2",
+    "publisherRowAppearancesOnAttemptedQuestions": 3,
+    "publisherRowsWithUsableReturnedAssessment": 0,
+    "incompleteTraceParkedBeforeInference": "1/1",
+    "distinctPhotographsInTwoAttempts": 1,
+    "semantics": "Both native requests returned answers, but the prior validator rejected them. Its journal kept their hashes and no admissible answer; the precise rejection reason and substantive visual correctness cannot be reconstructed."
+  },
+  "lookupRecovery": {
+    "oldError": "physical_receipt_source_changed",
+    "actual": "All evidence IDs and byte digests matched on both paid answers. The broker omitted its source proof on invalid answers. The original qualification harness treated that missing echo as changed source. A bounded continuation reopened the same journal, checked the originals per ID and retained all prior receipts.",
+    "priorCallsAtRecovery": 2,
+    "newCallsForRemainingQuestion": 1,
+    "duplicateCalls": 0
+  },
+  "owner": {
+    "ravinaReceipts": 0,
+    "priorApproachProofs": 2,
+    "ownerBuild": "ab73af8a448654d05a7b5462aa15657690fd906f",
+    "probe": "Exact compiled owner rules and private retained public/editor snapshots, with zero submissions in the contract comparison.",
+    "acceptedControlReceipt": "e3a7c6af-ab17-456c-9445-8fc240c64cf4",
+    "physicalFieldMarkRefusals": {
+      "parentId": "unverified_field_not_markable",
+      "climb[rockId]": "unverified_field_not_markable"
+    },
+    "markedDescriptionControl": "3c6c6945-4398-49f6-b87e-d65d2620b040",
+    "editor": "Pending proposed description displayed with its mark.",
+    "public": "Previous approved description remains blank pending review.",
+    "locationTextScope": "A separate, already stated location hint can be marked when other whereabouts are present. It supplies no field-level mark on the physical reference.",
+    "probeSha256": "c27cd1e48a4c2370c72c92046893c17ffced5a38d53d9d3bbe44ede71b6c416a"
+  },
+  "serviceDiagnosticComparison": {
+    "base": "fd8d6908",
+    "candidate": "bdee6a23",
+    "testsOnEach": 92,
+    "baseErrors": 3,
+    "candidateFailures": 0,
+    "candidateSkips": 0,
+    "behavior": "Rejected readings on current evidence retain a bounded reason, counts, attempt and scope. A changed input retains the separate stale-evidence result. This repair cannot recover the reasons for the two historical native refusals."
+  },
+  "ownerWrites": 0,
+  "evidence": {
+    "file": "rockingest-ravina-physical-surface-2026-12-04.tar.gz",
+    "sha256": "1a2550d811a5f053395d9656ebb9e44214dcc26c0f3ea044de03c06e733d2c22",
+    "bytes": 91701,
+    "members": 55,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While a qualification score cites these source measurements and receipts."
+  }
+}
