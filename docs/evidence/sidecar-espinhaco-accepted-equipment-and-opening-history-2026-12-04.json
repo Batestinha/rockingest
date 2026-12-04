@@ -1,0 +1,184 @@
+{
+  "schema": "rockingest.independent.equipment-and-history-replay.v1",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "oldOwnerRecords": 76,
+  "newOwnerRecords": 88,
+  "immutableRevisionsChecked": 294,
+  "distinctRevisionsCitedByMatches": 262,
+  "factFieldCounts": {
+    "equipment_condition": 165,
+    "opened_by": 69,
+    "opened_at": 60
+  },
+  "independentBilingualRows": 101,
+  "catalogueSha256": "7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5",
+  "previousCandidate": "b01249cae40b03ce8ccf4cb8cfcc8e2ae1b77ab1",
+  "acceptedCandidate": "2d2cd983715021a3de82f8d5d9d27b146abe2c01",
+  "coverage": {
+    "capturedKinds": {
+      "gallery": 86,
+      "tableRow": 202,
+      "uncataloguedImage": 52,
+      "sectionText": 32
+    },
+    "publisherBoundRowsIncluded": 192,
+    "publisherGalleryDocumentaryProofs": 16
+  },
+  "previousCandidateFourFields": {
+    "old": {
+      "unverified": 194,
+      "match": 210
+    },
+    "new": {
+      "unverified": 170,
+      "match": 234
+    }
+  },
+  "equivalentEvidenceCountPerLabelBothLanguages": {
+    "Bolt Conditions": 44,
+    "Rebolted": 44
+  },
+  "previousIndependentFindingsPreserved": 159,
+  "historicalFindingsObserved": 177,
+  "laterResolvedAtOriginalAge": 177,
+  "matchedOrHeld": {
+    "old": {
+      "literalMatches": 210,
+      "confirmedOmissions": 18,
+      "unverifiedOf404": 176,
+      "matchesByColumn": {
+        "Opened by": 56,
+        "Date": 36,
+        "Bolt Conditions": 56,
+        "Rebolted": 62
+      },
+      "historicalOmissions": [
+        [
+          "Moedinhas",
+          "1",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "1",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "14",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "14",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "15",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "15",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "16",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "16",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "17",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "17",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "18",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "18",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "19",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "19",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "4",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "4",
+          "Rebolted"
+        ],
+        [
+          "Moedinhas",
+          "9",
+          "Bolt Conditions"
+        ],
+        [
+          "Moedinhas",
+          "9",
+          "Rebolted"
+        ]
+      ],
+      "allReviewMatches": 370,
+      "allReviewMismatches": 177,
+      "allReviewUnverified": 1466
+    },
+    "new": {
+      "literalMatches": 262,
+      "confirmedOmissions": 0,
+      "unverifiedOf404": 142,
+      "matchesByColumn": {
+        "Opened by": 64,
+        "Date": 43,
+        "Bolt Conditions": 72,
+        "Rebolted": 83
+      },
+      "historicalOmissions": [],
+      "allReviewMatches": 639,
+      "allReviewMismatches": 0,
+      "allReviewUnverified": 1374
+    }
+  },
+  "currentOwnerReceiptsAddedInReplay": 0,
+  "guidebookOwnerReceiptsAtLastIntake": 88,
+  "allViewsVerifiedAtLastIntake": 17,
+  "privateCleanup": {
+    "privateScopeRemoved": "rk-ack-equipment2-zxluju33",
+    "preservedPgControl": "90d685dcff0e57d34bd94b14e9cfd43b70e70a652332341636f7580ce3841e3b"
+  },
+  "archive": {
+    "file": "rockingest-espinhaco-receipted-equipment-and-opening-history-2026-12-04.tar.gz",
+    "sha256": "1a11d7562f9fed782e1929066792180fad547bdc004d9cd3894f34112ac17d62",
+    "bytes": 447563,
+    "members": 27,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}

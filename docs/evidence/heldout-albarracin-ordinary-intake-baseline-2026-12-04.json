@@ -1,0 +1,173 @@
+{
+  "schema": "rockingest.independent.parked-source-reader.v1",
+  "original": {
+    "name": "Albarracín, printed pages 99–200",
+    "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+    "bytes": 234990961,
+    "registeredHistoricalSource": "39ebb173-ad0c-4164-a89e-ff5e1b06895a",
+    "registeredHistoricalEdition": "abd8f663-544f-4148-ab13-715ce9b2245c",
+    "privateSource": "c29632b4-8262-4328-abd5-47a0a2858d7e",
+    "privateEdition": "7166c23d-89f9-4731-af42-817858265db9"
+  },
+  "baseline": {
+    "release": "f499dc5fae980c8c85281332348b1215751cb2ad",
+    "intake": "Ordinary multipart upload, 29 chunks, registered historical submitter, separate empty owner and source archive.",
+    "archiveReceiptSha256": "2e4ee8cffb4c9c026c4bcd9ba2aa6387f596fe567760b8b4d4c43637cc8da302",
+    "startedAt": "2026-12-04T22:12:47.809290+00:00",
+    "finishedAt": "2026-12-04T22:13:54.105172+00:00",
+    "pages": 102,
+    "pagesWithText": 102,
+    "captureClosed": false,
+    "readerReportSha256": "0a0463d1ef84bdb1c4b8497bd76eaad16d361c51202703fbd1cc0bdad07fea28",
+    "states": [
+      {
+        "step": "discover",
+        "state": "completed",
+        "reason": null,
+        "attempts": 1,
+        "dueAt": null
+      },
+      {
+        "step": "numbered_pdf",
+        "state": "blocked",
+        "reason": "unsupported_numbered_pdf_layout",
+        "attempts": 1,
+        "dueAt": null
+      }
+    ],
+    "sourceReading": {
+      "lineCandidates": 0,
+      "maps": 0,
+      "namedInlineVariants": 0,
+      "numberedEntries": 0,
+      "pages": 102,
+      "photos": 0,
+      "rocks": 0
+    },
+    "owner": {
+      "deliveryReceipts": 0,
+      "distinctClimbIds": 0,
+      "ownerHeads": 0
+    },
+    "scopedHoldCount": 0,
+    "cataloguedTechnicalSections": 1,
+    "itemsInTechnicalSection": 0,
+    "modelCalls": 0,
+    "operatingBoundary": "An application-starvation guard closed the private worker after its ordinary job had parked. Private SQL, the scoped feed and the climbing receiver independently confirmed the resulting state."
+  },
+  "repairedObserver": {
+    "release": "cf0a3790ab3bdbedf4365b085a90a30cbdad5716",
+    "source": "The same closed database on a private copy-on-write layer, with SELECT-only API access and two ordinary local HTTP observer invocations.",
+    "jobId": "16915cf0-41c0-5050-9a01-9e1150ca3d6a",
+    "holdKey": "4812ba61492d3dcdae0724cd4614e631a0b5d53ccb084abf83fa00802bff3a2a",
+    "holdCode": "unsupported_numbered_pdf_layout",
+    "stage": "numbered_pdf",
+    "scope": "edition",
+    "authenticatedEvidence": [
+      {
+        "page": 1,
+        "kind": "page-text",
+        "evidenceId": "4a186e8545fda8469c00413d751ef5bab22474bd87956726370ab537b630f619",
+        "sourceSha256": "e92d8eb0446b93cd4d5e6663fd28de1abad45c61c6ea80a04f480e6986feda79",
+        "readSha256": "e92d8eb0446b93cd4d5e6663fd28de1abad45c61c6ea80a04f480e6986feda79",
+        "bytes": 822
+      },
+      {
+        "page": 1,
+        "kind": "page-image",
+        "evidenceId": "f44d87a2ff8e0616443c941cffb95b1d620fbcdf97c44ab1048a7617d938739a",
+        "sourceSha256": "c342e6427f13754844afdb40bc0e3222898052e3a62217f8ee7e584fd456b419",
+        "readSha256": "eb85280e41922feed2498c568e08c804b3566b27b97f06ff5ab6bf31a6f93764",
+        "bytes": 195906
+      },
+      {
+        "page": 34,
+        "kind": "page-text",
+        "evidenceId": "2b63474df5db63ff5cf4f267fde29f2b6d516c1b8a462f6042169d93bf8963e3",
+        "sourceSha256": "541f2e673495e24c238d570b42e0b3287057be75ad98f06e27971c5589b9f584",
+        "readSha256": "541f2e673495e24c238d570b42e0b3287057be75ad98f06e27971c5589b9f584",
+        "bytes": 661
+      },
+      {
+        "page": 34,
+        "kind": "page-image",
+        "evidenceId": "38849dfa58d45fc9fb6159b57effc41dc9dcc62bc37835a719f888c56990967f",
+        "sourceSha256": "ad11b5c8038f93e4005a5f87d2f79e2ae389b4fa3d1199ab0e9a87f789605201",
+        "readSha256": "0517bfeeaf4b5f4d63a23b4a6353497fdb353a6c75877fcb618e9c1d2dcbf702",
+        "bytes": 223139
+      },
+      {
+        "page": 68,
+        "kind": "page-text",
+        "evidenceId": "3436d9c99d312b2071678bb153aa9b5250477c7d52f0828ce7581a99b91b25f7",
+        "sourceSha256": "6e602564d62a70635027c56a7e6ebf05811fba258cea180766e8855e7fc1108f",
+        "readSha256": "6e602564d62a70635027c56a7e6ebf05811fba258cea180766e8855e7fc1108f",
+        "bytes": 456
+      },
+      {
+        "page": 68,
+        "kind": "page-image",
+        "evidenceId": "0031dccc5e980e489d4079c5dc34c4ccab96c6c0d708efad4a3b92d3aab0ae06",
+        "sourceSha256": "db87eb5c7fde63f8eb83ae7af154f33396bf4f220ac14c9e8d97d5698031a0c9",
+        "readSha256": "93b33e68b2cec09fb462206d79dd237d21bc10ce1f7bd51b84a8f513151aa4c8",
+        "bytes": 195224
+      },
+      {
+        "page": 102,
+        "kind": "page-text",
+        "evidenceId": "874dcba4bc3e67b770d93f8bd0a269b20f44d1caa48eaf9f9df40aa1acb6eee8",
+        "sourceSha256": "2ba93e0f91c355fb6c4e44ebb84e13c077c4ba6cb823b9d405b1318c3527fd87",
+        "readSha256": "2ba93e0f91c355fb6c4e44ebb84e13c077c4ba6cb823b9d405b1318c3527fd87",
+        "bytes": 1075
+      },
+      {
+        "page": 102,
+        "kind": "page-image",
+        "evidenceId": "b14c143f89b412e8541b373ede0806d03d721714a8999533d2b28a7c69b69d0e",
+        "sourceSha256": "a914222ed989dd4566f3860914eee2de9fc155f85a8027202a6f3ce5c684b0e5",
+        "readSha256": "2693d184bceaa82e7ae88823ceeaa9910be03ee6e4a3ab363865b50c0bcd9b45",
+        "bytes": 213603
+      }
+    ],
+    "capturedImages": 102,
+    "observerEvents": 1,
+    "engineeringItems": 1,
+    "firstSeenUnchangedAfterRestart": true,
+    "foreignEditionStatus": 404,
+    "thresholdCheck": {
+      "thresholdSeconds": 20,
+      "clockAdvancedSeconds": 61,
+      "overdue": 1,
+      "stalled": 1
+    },
+    "nextDependency": "independent_edition_selector_required"
+  },
+  "blindReaderTransfer": {
+    "product": "a7bd4f4679df4f936813c49aff16c12e65c42cfc",
+    "readerOnly": "3d69de85cff94bcde456f3754286a6b229d3ae39",
+    "readerMeasuredAt": "Same retained pages, complete read_source operation, no staging or delivery permission.",
+    "independentTestInputs": "Two invented scanner layouts yielded seven and six identified table rows in ordinary reader trials. The reader engineer had not seen the held-out PDF.",
+    "capturedPages": 102,
+    "recognizedRows": 0,
+    "independentReferenceExamples": {
+      "cabrerizoLetteredClimbs": 32,
+      "cabrerizoNamedUnletteredVariants": 1,
+      "arrastraderoLetteredClimbs": 228
+    },
+    "holds": {
+      "lettered_table_ambiguous_columns": 5,
+      "lettered_table_no_readable_rows": 1
+    },
+    "readerAdmitted": false,
+    "nextTrainingExample": "After the blind score, the engineer received only the first page’s exact scoped text and image. The other 101 pages remain outside the engineering input."
+  },
+  "archive": {
+    "file": "rockingest-heldout-albarracin-ordinary-intake-baseline-2026-12-04.tar.gz",
+    "sha256": "c2b5f1274e3a1a4170027370d0dbd6b7453d43d488503d67bec23462cad53a8b",
+    "bytes": 3212691,
+    "members": 58,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  },
+  "formalQualification": false
+}

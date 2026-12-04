@@ -1,0 +1,157 @@
+{
+  "guide": "Cabo da Roca, Espinhaço",
+  "case": "Tás-me cegando, guide number 6",
+  "sourceArchiveSha256": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+  "linkedPublisherPdf": {
+    "sha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+    "page": 2,
+    "printedPitchGrades": [
+      "V+",
+      "6b+",
+      "7a+"
+    ],
+    "relevantRelationships": [
+      "Pitch one recommends a belay at the first bolt of Kamikaze’s second pitch.",
+      "Pitch two leaves Kamikaze at the dyke.",
+      "Pitch three reaches its own anchors before the documented join with Mancha Branca."
+    ]
+  },
+  "fixture": "Two photo originals and the publisher catalogue with 101 text rows. This run compared source reading and trace staging only.",
+  "independentMethod": "Manual identification on exposed ink of each original, then the center of the sole green run intersecting that estimate at each row. Seed rectangles and disc identities were known to the checker before measuring, and the tester had seen the engineering summary.",
+  "perView": {
+    "6": {
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "completeLinesPreserved": 9,
+      "sourceHoldCountPreserved": 203,
+      "numberOfChangedHolds": 1,
+      "stagedGeometry": null,
+      "sections": {
+        "2": {
+          "independentPoints": 7,
+          "testedNativeDistances": [
+            2.054,
+            3.106,
+            4.188,
+            2.827,
+            2.597,
+            2.788,
+            1.168
+          ],
+          "worstNativePixels": 4.188,
+          "ordinaryPhotographedGrade": "6b+",
+          "unresolved": [
+            "extent_below_numbered_disc",
+            "connection_to_remaining_itinerary"
+          ]
+        },
+        "3": {
+          "independentPoints": 8,
+          "testedNativeDistances": [
+            2.158,
+            1.872,
+            2.57,
+            2.642,
+            2.187,
+            1.389,
+            0.936,
+            0.309
+          ],
+          "worstNativePixels": 2.642,
+          "ordinaryPhotographedGrade": null,
+          "unresolved": [
+            "extent_below_numbered_disc",
+            "connection_to_remaining_itinerary",
+            "printed_grade_not_bound_to_stroke"
+          ]
+        }
+      }
+    },
+    "7": {
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "completeLinesPreserved": 14,
+      "sourceHoldCountPreserved": 190,
+      "numberOfChangedHolds": 1,
+      "stagedGeometry": null,
+      "sections": {
+        "2": {
+          "independentPoints": 8,
+          "testedNativeDistances": [
+            0.042,
+            2.338,
+            2.162,
+            1.369,
+            1.941,
+            2.107,
+            2.642,
+            1.462
+          ],
+          "worstNativePixels": 2.642,
+          "ordinaryPhotographedGrade": null,
+          "unresolved": [
+            "extent_below_numbered_disc",
+            "connection_to_remaining_itinerary",
+            "printed_grade_not_bound_to_stroke"
+          ]
+        },
+        "3": {
+          "independentPoints": 11,
+          "testedNativeDistances": [
+            3.05,
+            2.637,
+            2.577,
+            3.105,
+            3.286,
+            2.401,
+            0.095,
+            2.859,
+            3.882,
+            1.873,
+            0.918
+          ],
+          "worstNativePixels": 3.882,
+          "ordinaryPhotographedGrade": null,
+          "unresolved": [
+            "extent_below_numbered_disc",
+            "connection_to_remaining_itinerary",
+            "printed_grade_not_bound_to_stroke"
+          ]
+        }
+      }
+    }
+  },
+  "independentOriginalPointsAcrossFourSections": 34,
+  "worstDeviationNativePixels": 4.188,
+  "gradeReadback": "The ordinary reader bound the printed 6b+ on the middle section of gallery photo 6. The other optical grades stayed unresolved. Independent inspection also saw 6b+ and 7a+ on the corresponding green segments of photo 7.",
+  "replay": "Both staged reads left all earlier photo lines unchanged. Re-executing the new reading produced the same staged output.",
+  "gate": {
+    "baseline": "f499dc5fae980c8c85281332348b1215751cb2ad",
+    "candidate": "5eef531cf9f63181b1a7cac79a1a80d6798ae603",
+    "decision": "rejected",
+    "issue": {
+      "code": "path_outside_reader_allowlist",
+      "path": "scripts/qualification/website_linked_pitch_traces.py"
+    }
+  },
+  "targetHoldCleared": false,
+  "newOwnerDeliveries": 0,
+  "wholeGuideOwnerReceiptsAtLastUrlBoundary": 88,
+  "guidebookClimbs": 102,
+  "wholeGuideClimbsAllViewsChecked": 17,
+  "qualificationWindowStarted": false,
+  "retainedEvidence": {
+    "file": "rockingest-espinhaco-tas-me-cegando-numbered-sections-2026-12-04.tar.gz",
+    "bytes": 1370765,
+    "sha256": "d4395e5b8eb17edd26b3a3a63d2acdeac9ef1ad60790fb54cdc99ffadf16f624",
+    "members": 13,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While these measurements support the original-source qualification history."
+  }
+}

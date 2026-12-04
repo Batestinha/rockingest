@@ -1,0 +1,55 @@
+{
+  "commit": "98ac447e5139792289d066beffa0c58b0bbac2b1",
+  "retainedOriginalEvidenceSha256": "046c506033d632169c008121d117d5f7d1183e660744d77bbb6e9e4f4ba89c0e",
+  "inputSource": "Offline import of original case and raw native receipt for 13, 14 and 15. The first-observation clock is set to the recorded start of the V6 run for this age check.",
+  "threeStatuses": {
+    "13": "physical_rock_scope_partial",
+    "14": "website_assessment_observed",
+    "15": "provider_unavailable"
+  },
+  "nativeAttemptReceiptSha256": "d813bdc769164246f58b47646afe4b6bc27d149b0719709252328c56298e9981",
+  "hasObservedNativeResponse": false,
+  "readOnlyAlarm": {
+    "open": 1,
+    "overdue": 1,
+    "oldestAgeSeconds": 180,
+    "items": [
+      {
+        "targetKey": "940f912f934dd638e062f66321b0c3c4dadeda6ebef8b7b579d89c4e20de6348",
+        "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+        "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+        "section": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+        "inventoryId": "90951fbf-c9ba-556d-9e0f-6c4d706c2306",
+        "field": "websitePhysicalRock",
+        "status": "provider_unavailable",
+        "ageSeconds": 180,
+        "lastEvidenceAt": 1796420782,
+        "lastEvidenceAgeSeconds": 156,
+        "lastAttempt": {
+          "kind": "proposal",
+          "outcome": "agent_subscription_unavailable",
+          "attemptId": "abc1f520-41cb-4ccf-bb41-2be4e1c2ae07",
+          "startedAt": 1796420782,
+          "route": "9bf1e52d19846d9ad316d9101ebdd50c26ea4c7a2d47e1edba6c5ebbcfe3a05d"
+        },
+        "reasons": [
+          "agent_subscription_unavailable"
+        ],
+        "nextTrigger": "reconcile_reserved_native_attempt",
+        "evidence": [],
+        "requestedEvidenceIds": []
+      }
+    ]
+  },
+  "sameOnReplay": true,
+  "outOfScopeOpen": 0,
+  "callsDuringReplay": 0,
+  "archive": {
+    "file": "rockingest-ravina-unanswered-native-alarms-2026-12-04.tar.gz",
+    "sha256": "38ae3a9a930092ca44cabcd517882c469c286b6cf03fc6eb6ace1c979a45fe50",
+    "bytes": 18495,
+    "members": 6,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}
