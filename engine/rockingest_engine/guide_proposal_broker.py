@@ -175,6 +175,10 @@ def acquire_evidence(config,case,refs):
             raise Refusal(409,'proposal_evidence_wrong_edition')
         mime = headers.get_content_type()
         kind,parts,attributes = protocol.representation(raw,mime)
+        location = case.get('sourceLocation',{})
+        if case['field']=='pageLiteral' and kind=='pdfText':
+            parts = (protocol.pdf_literal_part(raw,location) if
+                     location.get('captureItemKey')==ref['itemKey'] else [])
         if kind=='image' and (len(images)>=protocol.MAX_IMAGES or len(raw)>protocol.MAX_IMAGE_BYTES):
             skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_image_budget'})
             continue

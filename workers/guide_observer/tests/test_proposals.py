@@ -130,3 +130,75 @@ class CaptureCases(unittest.TestCase):
               'citations':[{'evidenceId':'f'*64,'quote':None,'box':[.1,.2,.3,.4]}]},[visual])
         self.assertEqual(response['status'],'partial_requires_independent_review')
         self.assertTrue(response['linePending'])
+
+    def test_selects_independent_fields_and_genuine_visual_questions_with_exact_placements(self):
+        self.store('A',page('A',A,[]))
+        row=capture_row('source-a','7')
+        row['accounting']=[{'key':protocol.digest(field),'field':field,'status':'read','column':column,
+                            'label':label,'reason':'exact_current_cell_reading'}
+                           for column,(field,label) in enumerate(
+                               (('name','Route Name'),('grade','Grade'),('type','Type'),('style','Style')),2)]
+        photo={'kind':'gallery','key':'c'*64,'slot':2,'evidence':[signed('gallery','capture-block'),
+                        signed('preview','source-preview',originalSha256='b'*64)]}
+        photo['accounting']=[
+            {'key':protocol.digest(field),'field':field,'status':state,'slot':2,
+             'reason':'read_or_open','printedLabel':'8' if field=='printedKey' else None,
+             **({'box':[43,100,95,115],'panelId':'left'} if field in ('printedKey','panel') else {})}
+            for field,state in (('printedKey','parked'),('attachment','read'),('panel','parked'),
+                                ('photoCaption','coverage_hold'))]
+        pdf={'kind':'pdfPage','key':'d'*64,'locator':{'page':6},'evidence':[signed('pdf','page-text'),signed('pic','page-image')],
+             'accounting':[{'key':'e'*64,'field':'pageLiteral','status':'read','reason':'literal_read',
+                            'line':14,'byteSpan':[90,97]}]}
+        foreign=capture_row('other-exact-display','7')
+        self.capture('A',coverage([row,photo,pdf,foreign]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        targets = {json.loads(r['case_json'])['field']:r for r in self.db.execute('SELECT * FROM proposal_targets')}
+        self.assertEqual(set(targets),{'name','grade','type','style','printedKey','attachment','panel','photoCaption','pageLiteral'})
+        for field,target in targets.items():
+            case=json.loads(target['case_json'])
+            key = row['key'] if field in ('name','grade','type','style') else pdf['key'] if field=='pageLiteral' else photo['key']
+            refs,reason=proposals.selection(self.db,target,case)
+            self.assertIsNone(reason)
+            self.assertEqual({r['itemKey'] for r in refs},{key})
+            protocol.request({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+        key=json.loads(targets['printedKey']['case_json'])
+        self.assertEqual((key['number'],key['slot'],key['sourceLocation']['box']),('8',2,[43,100,95,115]))
+        context=protocol.prompt_context(key,[])
+        self.assertNotIn('number',context['subject'])
+        self.assertNotIn('printedLabel',context['sourceLocation'])
+        self.assertNotIn('captureItemKey',context['sourceLocation'])
+        self.assertEqual(len(proposals.export(self.db,0,10)['captureAccounting']),9)
+
+    def test_incomplete_capture_refresh_leaves_observed_accounting_in_place(self):
+        self.store('A',page('A',A,[]))
+        first=capture_row('a','1')
+        second=capture_row('b','2')
+        self.capture('A',coverage([first,second]))
+        changed={**first,'status':'rechecked'}
+        page_one={**coverage([changed]),'snapshot':'1'*64,'nextOffset':1,'total':2}
+        self.capture('A',page_one)
+        def completed():
+            scan=self.db.execute('SELECT * FROM capture_scans WHERE section=?',('A',)).fetchone()
+            return {r['key']:r['status'] for r in proposals.capture_rows(self.db,scan,('tableRow',))}
+        self.assertEqual(completed(),{first['key']:'captured',second['key']:'captured'})
+        self.db.close()
+        self.db = proposals.proposal_db(self.path)
+        self.capture('A',{**coverage([second]),'snapshot':'1'*64,'total':2})
+        self.assertEqual(completed(),{first['key']:'rechecked',second['key']:'captured'})
+
+    def test_pdf_literal_requires_exact_signed_capture_item_line_and_own_byte_span(self):
+        raw='Atenção\r\n  Rota livre\nOther'.encode()
+        cell={'captureItemKey':'e'*64,'line':2,'byteSpan':[len('Atenção\r\n'.encode()),len('Atenção\r\n  Rota livre'.encode())]}
+        parts=protocol.pdf_literal_part(raw,cell)
+        self.assertEqual(parts[0]['text'],'Rota livre')
+        self.assertFalse(protocol.pdf_literal_part(raw,{**cell,'line':1}))
+        case={'field':'pageLiteral','sourceLocation':cell}
+        read = {'kind':'pdfText','parts':parts,'attributes':{},'evidenceId':'f'*64,'itemKey':'e'*64,'readSha256':'a'*64,
+                'sourceSha256':'b'*64,'representation':'page-text'}
+        response={'decision':'propose','value':'Rota livre','reason':'Literal page text.',
+                  'citations':[{'evidenceId':'f'*64,'quote':'Rota livre','box':None}]}
+        proof = protocol.check(case,response,[read])
+        self.assertEqual(proof['status'],'literal_supported')
+        self.assertEqual(proof['citations'][0]['byteSpan'],[cell['byteSpan'][0]+2,cell['byteSpan'][1]])
+        self.assertEqual(protocol.check(case,response,[{**read,'itemKey':'9'*64}])['status'],'failed_deterministic_check')

@@ -366,8 +366,12 @@ def section_issue(issue, scope, kind, row_anchor=None):
     return item,list(evidence_specs(issue))
 
 
+def legend_witness(issue):
+    return issue.get('printedLegendRow') or issue.get('printedKeyRow')
+
+
 def legend_box(issue):
-    row = issue.get('printedLegendRow')
+    row = legend_witness(issue)
     if not isinstance(row,dict):
         return None
     bounds = row.get('box')
@@ -385,7 +389,7 @@ def section_issues(issues,scope,kind):
     for issue in issues:
         if not isinstance(issue,dict) or not issue.get('code'):
             continue
-        printed = issue.get('printedLegendRow')
+        printed = legend_witness(issue)
         row = printed.get('number') if isinstance(printed,dict) else None
         item,_ = section_issue(issue,scope,kind,row)
         grouped.setdefault(item['key'],[]).append((issue,row))
@@ -410,7 +414,7 @@ def section_issues(issues,scope,kind):
                 item['printedLegendNumber'] = row
                 witnesses = []
                 for other,_ in cluster:
-                    observed = other['printedLegendRow']
+                    observed = legend_witness(other)
                     witness = {'number':row,'box':legend_box(other),
                                'name':str(observed.get('name') or '')[:240],
                                'text':str(observed.get('text') or '')[:500]}
@@ -486,17 +490,19 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
                       offset: int = Query(0,ge=0,le=2200), limit: int = Query(12,ge=1,le=32),
                       snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     from .guide_capture_coverage import RECIPE, coverage
+    from .guide_capture_accounting import account, current_inputs
 
     with reading() as db:
         row = current(db,request,source,edition)
         bound = bound_inventory(db,edition,inventory)
         found = coverage(db,row,bound['section'])
-    basis = digest([str(inventory),RECIPE,found])
+        index,reading_basis,limited = current_inputs(db,row,inventory,found)
+    basis = digest([str(inventory),RECIPE,found,reading_basis])
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
     for entry,specs in found[offset:offset+limit]:
-        item = {**entry,'evidence':[{'id':digest([entry['key'],spec]),**spec} for spec in specs]}
+        item = {**account(entry,index,limited),'evidence':[{'id':digest([entry['key'],spec]),**spec} for spec in specs]}
         signed = signed_item(request,row,inventory,basis,item)
         size += len(canonical(signed))+1
         if size>MAX_PAGE_BYTES:

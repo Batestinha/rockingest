@@ -24,6 +24,10 @@ CREATE TABLE IF NOT EXISTS capture_items(
  key TEXT NOT NULL, snapshot TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL,
  PRIMARY KEY(source,edition,section,key));
 CREATE INDEX IF NOT EXISTS capture_snapshot ON capture_items(source,edition,section,inventory,snapshot,kind);
+CREATE TABLE IF NOT EXISTS capture_pending(
+ source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, inventory TEXT NOT NULL,
+ key TEXT NOT NULL, snapshot TEXT NOT NULL, kind TEXT NOT NULL, item TEXT NOT NULL,
+ PRIMARY KEY(source,edition,section,key));
 CREATE TABLE IF NOT EXISTS proposal_targets(
  key TEXT PRIMARY KEY, source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL,
  kind TEXT NOT NULL, case_json TEXT NOT NULL, first_seen INTEGER NOT NULL, last_attempt INTEGER,
@@ -51,21 +55,41 @@ def install_pending_scans(db):
         complete_snapshot=NULL,next_at=0,error=NULL WHERE capture_scans.inventory<>excluded.inventory""")
 
 
+def same_completed_capture(db,row,page):
+    if row['cursor'] or not row['complete_snapshot'] or page['snapshot']!=row['complete_snapshot']:
+        return False
+    # Capabilities have no time-varying nonce. Observe one returned capability
+    # before skipping a warm scan so a signing-key rotation refreshes every page.
+    for item in page['items']:
+        for spec in item['evidence']:
+            known = db.execute("""SELECT snapshot,capability FROM observed_evidence
+               WHERE (source,edition,section,item_key,id)=(?,?,?,?,?)""",(*scope(row),item['key'],spec['id'])).fetchone()
+            return bool(known and known['snapshot']==page['snapshot'] and known['capability']==spec['capability'])
+    return False
+
+
 def store_capture_page(db,row,page,now,interval):
     if (page['sourceId'],page['editionId'],page['section'],page['inventoryId'])!=(*scope(row),row['inventory']):
         raise FeedError(422,'proposal_coverage_scope_changed')
     basis = page['snapshot']
+    if same_completed_capture(db,row,page):
+        db.execute("""UPDATE capture_scans SET next_at=?,last_scan=?,error=NULL
+                      WHERE (source,edition,section)=(?,?,?)""",(now+interval,now,*scope(row)))
+        return
+    if not row['cursor']:
+        db.execute('DELETE FROM capture_pending WHERE (source,edition,section)=(?,?,?)',scope(row))
+    elif row['snapshot']!=basis:
+        raise FeedError(409,'proposal_coverage_snapshot_changed')
     for item in page['items']:
         key = item['key']
         if not protocol.checksum(key):
             raise FeedError(422,'proposal_coverage_identity_invalid')
         source_item = {**item,'editionSha256':page['originalSha256'],
                        'evidence':[{name:value for name,value in ref.items() if name!='capability'} for ref in item['evidence']]}
-        db.execute("""INSERT INTO capture_items VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source,edition,section,key)
-          DO UPDATE SET inventory=excluded.inventory,snapshot=excluded.snapshot,item=excluded.item
-          WHERE (capture_items.inventory,capture_items.snapshot,capture_items.item)
-            IS NOT (excluded.inventory,excluded.snapshot,excluded.item)""",
+        inserted = db.execute("""INSERT INTO capture_pending VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""",
           (*scope(row),row['inventory'],key,basis,item['kind'],packed(source_item)))
+        if not inserted.rowcount:
+            raise FeedError(409,'proposal_coverage_duplicate_identity')
         for ref in item['evidence']:
             if not protocol.checksum(ref['id']) or not 1<=len(ref['capability'])<=7000:
                 raise FeedError(422,'proposal_coverage_evidence_invalid')
@@ -77,6 +101,16 @@ def store_capture_page(db,row,page,now,interval):
                    IS NOT (excluded.snapshot,excluded.locator,excluded.capability)""",
             (*scope(row),key,ref['id'],item['kind'],basis,packed(locator),ref['capability']))
     cursor,snapshot,after = cursor_after(page,now,interval)
+    if not cursor:
+        where = 'WHERE (source,edition,section)=(?,?,?) AND inventory=? AND snapshot=?'
+        args = (*scope(row),row['inventory'],basis)
+        count = db.execute('SELECT count(*) FROM capture_pending '+where,args).fetchone()[0]
+        if count!=page['total']:
+            raise FeedError(409,'proposal_coverage_snapshot_incomplete')
+        if row['complete_snapshot']!=basis:
+            db.execute('DELETE FROM capture_items WHERE (source,edition,section)=(?,?,?)',scope(row))
+            db.execute('INSERT INTO capture_items SELECT * FROM capture_pending '+where,args)
+        db.execute('DELETE FROM capture_pending '+where,args)
     db.execute("""UPDATE capture_scans SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=NULL,
       complete_snapshot=CASE WHEN ?=0 THEN ? ELSE complete_snapshot END
       WHERE (source,edition,section)=(?,?,?)""",(cursor,snapshot,after,now,cursor,basis,*scope(row)))
@@ -111,6 +145,12 @@ def field_from(code):
         return 'name'
     if 'style' in value:
         return 'style'
+    if any(fragment in value for fragment in ('legend','printed_key','historical_key')):
+        return 'printedKey'
+    if 'panel' in value:
+        return 'panel'
+    if any(fragment in value for fragment in ('attachment','original_not_retained','photo_unmapped')):
+        return 'attachment'
     if 'caption' in value:
         return 'photoCaption'
     if any(fragment in value for fragment in ('line','appear','stroke','trace','terminal','station','junction','clean')):
@@ -126,16 +166,20 @@ def candidate(case,source,edition,section,*,kind,field,key,inventory):
     nested = hold.get('locator') or {}
     witnesses = nested.get('printedLegendRows') or []
     compact = witnesses[0] if witnesses else {}
-    return {'sourceId':source,'editionId':edition,'editionSha256':case['editionSha256'],'inventoryId':inventory,
+    found = {'sourceId':source,'editionId':edition,'editionSha256':case['editionSha256'],'inventoryId':inventory,
             'section':section,'place':case.get('place'),'number':case.get('number') or compact.get('number'),
             'name':case.get('name'),'page':locator.get('page') or nested.get('page'),
             'slot':locator.get('slot') or nested.get('slot'),'panelId':locator.get('panelId') or nested.get('panelId'),
             'kind':kind,'field':field,'holdCode':hold.get('code'),'targetKey':key}
+    if compact:
+        found['sourceLocation'] = {'box':compact.get('box'),'printedLabel':compact.get('number')}
+    return found
 
 
 def target(db,case,now):
     db.execute("""INSERT INTO proposal_targets(key,source,edition,section,kind,case_json,first_seen,next_at)
-       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET case_json=excluded.case_json
+       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET case_json=excluded.case_json,
+       next_at=CASE WHEN proposal_targets.result_key IS NULL THEN excluded.next_at ELSE proposal_targets.next_at END
        WHERE proposal_targets.case_json<>excluded.case_json""",
        (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),now,now))
 
@@ -150,16 +194,24 @@ def choose_targets(db,now,seed,samples):
         if case['inventoryId']==hold['inventory']:
             target(db,candidate(case,*scope(hold),kind='held',field=field_from(case['hold']['code']),
                                 key=hold['key'],inventory=hold['inventory']),now)
-    if not samples:
-        return
     ready = db.execute("""SELECT s.*,c.complete_snapshot FROM sections s JOIN capture_scans c USING(source,edition,section)
       WHERE s.status='active' AND c.complete_snapshot IS NOT NULL AND s.last_complete IS NOT NULL
       AND c.inventory=s.inventory ORDER BY s.source,s.edition,s.section""").fetchall()
-    scope_bases = [(row,protocol.digest([row['inventory'],row['complete_snapshot'],samples])) for row in ready]
+    scope_bases = [(row,protocol.digest([row['inventory'],row['complete_snapshot'],samples,'accounting-v1'])) for row in ready]
     scopes = [(row,basis) for row,basis in scope_bases if not db.execute("""SELECT 1 FROM selected_samples
            WHERE (source,edition,section,seed,basis)=(?,?,?,?,?)""",(*scope(row),seed,basis)).fetchone()]
     for row,basis in scopes[:1]:
         inventory = row['inventory']
+        accounted = capture_rows(db,row,('tableRow','gallery','pdfPage','uncataloguedImage','captureHold','sectionText'))
+        if any('accounting' in item for item in accounted):
+            capture_targets(db,row,accounted,now,seed,samples)
+            db.execute('INSERT INTO selected_samples VALUES(?,?,?,?,?)',(*scope(row),seed,basis))
+            continue
+        if not samples:
+            db.execute('INSERT INTO selected_samples VALUES(?,?,?,?,?)',(*scope(row),seed,basis))
+            continue
+        # Older feed snapshots did not carry field-level accounting. Keep their
+        # existing replay behavior until the current representation is fetched.
         inputs = db.execute("""SELECT o.item_key,o.document FROM observed_items o
               WHERE (source,edition,section)=(?,?,?) AND inventory=? AND kind='entry'
               AND json_extract(document,'$.openIssues')=0 AND json_extract(document,'$.ownerReceipt.revision') IS NOT NULL
@@ -186,6 +238,55 @@ def choose_targets(db,now,seed,samples):
             target(db,candidate(item,*scope(row),kind='sample',field='sourceCoverage',key=key,inventory=inventory),now)
 
 
+def capture_targets(db,row,items,now,seed,samples):
+    families = {}
+    seen = set()
+    for item in items:
+        locator = item.get('locator') or {}
+        for reading in item.get('accounting',[]):
+            status,field = reading['status'],reading['field']
+            if status=='ignore' or field not in protocol.FIELDS:
+                continue
+            if (item['kind']=='sectionText' or not item.get('evidence') or
+                    (field=='pageLiteral' and not reading.get('line')) or
+                    (field in protocol.VISUAL and not any(
+                         ref['kind'] in ('source-preview','source-crop','page-image') for ref in item['evidence']))):
+                continue  # Still reported through captureAccounting.
+            kind = 'sample' if status=='read' else 'held'
+            # Avoid requesting the same unresolved field on every persisted inventory replay.
+            if kind=='sample' and not samples:
+                continue
+            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel')
+                        if reading.get(key) is not None}
+            location['captureItemKey'] = item['key']
+            location['accountingKey'] = reading['key']
+            if (language := locator.get('language')):
+                location['language'] = language
+            if location.get('printedLabel') is not None:
+                location['printedLabel'] = str(location['printedLabel'])
+            ident = reading.get('subject') or item
+            source = {**ident,'editionSha256':item['editionSha256'],
+                      'source':{'page':locator.get('page'),'slot':reading.get('slot') or item.get('slot'),
+                                'panelId':reading.get('panelId')},
+                      'hold':{'code':reading['reason']} if kind=='held' else {}}
+            key = protocol.digest(['capture-reading-case-v1',*scope(row),reading['key'],kind,seed if kind=='sample' else None])
+            if key in seen:
+                continue
+            seen.add(key)
+            case = candidate(source,*scope(row),kind=kind,field=field,key=key,inventory=row['inventory'])
+            if field in ('printedKey','printedNumber') and not case['number'] and reading.get('printedLabel'):
+                case['number'] = str(reading['printedLabel'])
+            case['sourceLocation'] = location
+            family = kind,field
+            families.setdefault(family,[]).append(case)
+    # Bound one poll's extra targets while representing each available field.
+    # An unselected placement remains accounted for, with its exact reason.
+    for (kind,_),cases in sorted(families.items()):
+        chosen = sorted(cases,key=lambda case:protocol.digest([seed,case['targetKey']]))
+        for case in chosen[:(samples if kind=='sample' else max(1,samples))]:
+            target(db,case,now)
+
+
 def capture_rows(db,row,kinds):
     if not row['complete_snapshot']:
         return []
@@ -210,7 +311,9 @@ def read_refs(db,row,selectors):
 
 
 def selection(db,row,case):
-    if row['kind']=='held':
+    location = case.get('sourceLocation') or {}
+    capture_key = location.get('captureItemKey')
+    if row['kind']=='held' and not capture_key:
         latest = db.execute("SELECT observation,state FROM holds WHERE key=?",(row['key'],)).fetchone()
         if not latest or latest['state']!='open':
             return [], 'hold_not_reported'
@@ -227,19 +330,29 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
-    capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage'))
+    capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'))
     own = [(data['itemKey'],spec['id']) for spec in data.get('evidence',[])]
     matches = [item for item in capture if (
         item['kind']=='tableRow' and case['number'] and item.get('number')==case['number'] and
         (not case['place'] or protocol.normalized(item.get('place') or '')==protocol.normalized(case['place']))) or
         (item['kind']=='pdfPage' and case['page'] and item['locator']['page']==case['page'])]
+    direct = [item for item in capture if item['key']==capture_key]
+    if capture_key:
+        expected = 'read' if row['kind']=='sample' else ('parked','coverage_hold')
+        statuses = (expected,) if isinstance(expected,str) else expected
+        if not any(r['key']==location['accountingKey'] and r['status'] in statuses
+                   for item in direct for r in item.get('accounting',[])):
+            return [],'source_accounting_target_no_longer_current'
+        # Use the signed exact placement. Never substitute another language row,
+        # PDF page or photo merely because its route number or slot agrees.
+        matches = direct
     if not data and not matches:
         # The sample's subject can be unknown to captured tables (e.g. a
         # completed PDF with a page number absent from its older item summary).
         return [],'source_context_unavailable'
     slots = {case['slot']} if case['slot'] else {spec.get('slot') for spec in data.get('evidence',[])
                                               if spec.get('appearanceKey') and spec.get('slot')}
-    galleries = [item for item in capture if item['kind']=='gallery' and item.get('slot') in slots]
+    galleries = [] if capture_key else [item for item in capture if item['kind']=='gallery' and item.get('slot') in slots]
     galleries.sort(key=lambda item:(not (case['name'] and protocol.normalized(case['name']) in
                    protocol.normalized(item.get('caption') or '')),item.get('slot') or 0,item['key']))
     prose = [item for item in capture if item['kind']=='sectionText' and item.get('text') and item['role']=='text']
@@ -250,7 +363,7 @@ def selection(db,row,case):
     already = []
     for item in [*matches[:2],*galleries[:2]]:
         already.extend((item['key'],ref['id']) for ref in item['evidence'])
-    context = [(item['key'],ref['id']) for item in prose[:2] for ref in item['evidence']]
+    context = [(item['key'],ref['id']) for item in prose[:2] for ref in item['evidence']] if not capture_key else []
     if case['field'] in protocol.VISUAL:
         sparse = read_refs(db,row,[*already,*context,*own])
         sparse.sort(key=lambda ref:{'source-preview':0,'source-crop':1,'page-image':2,'capture-block':3,
@@ -350,7 +463,15 @@ def export(db,after,limit):
         FROM capture_items i JOIN capture_scans c USING(source,edition,section)
         WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,status,original_status
         ORDER BY i.kind,status,original_status""")]
+    accounting = [dict(row) for row in db.execute("""SELECT i.kind,
+           json_extract(a.value,'$.field') AS field,json_extract(a.value,'$.status') AS status,
+           json_extract(a.value,'$.reason') AS reason,count(*) AS count
+        FROM capture_items i JOIN capture_scans c USING(source,edition,section)
+        JOIN json_each(i.item,'$.accounting') a
+        WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,field,status,reason
+        ORDER BY i.kind,field,status,reason""")]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
+            'captureAccounting':accounting,
             'records':[json.loads(r['record']) for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}
 

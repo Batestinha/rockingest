@@ -2,6 +2,7 @@
 from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
+from os import stat
 import json
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
@@ -152,13 +153,19 @@ def gallery_rows(archive,inventory,page):
     if any(block.get('galleryItem') for block in page['blocks']):
         return ()
     path = archive.filename
-    from os import stat
     metadata = stat(path)
     return recovered_gallery(path,(metadata.st_size,metadata.st_mtime_ns,metadata.st_ino),inventory)
 
 
 def website(edition,section):
-    with ZipFile(blobs.path(edition['original_blob'])) as archive:
+    path = blobs.path(edition['original_blob'])
+    marker = stat(path)
+    return website_capture(str(edition['id']),section,path,(marker.st_dev,marker.st_ino,marker.st_size,marker.st_mtime_ns))
+
+
+@lru_cache(maxsize=6)
+def website_capture(edition,section,path,archive_marker):
+    with ZipFile(path) as archive:
         manifest = json_member(archive,'manifest.json',MAX_MANIFEST)
         bodies = originals(manifest)
         result = []
@@ -171,14 +178,14 @@ def website(edition,section):
             except (HTTPException,OSError,ValueError,TypeError,KeyError):
                 recovered = ()
                 location = {'sourceUrl':page['url'],'sourceSha256':page['originalSha256'],'inventorySha256':inventory}
-                result.append(({'key':digest([str(edition['id']),section,RECIPE,location,'galleryRecovery']),
+                result.append(({'key':digest([edition,section,RECIPE,location,'galleryRecovery']),
                     'kind':'captureHold','locator':location,'status':'capture_gallery_metadata_not_retained'},[]))
             for block in [*page['blocks'],*recovered]:
                 kind,report = contents(block)
                 if kind is None:
                     continue
                 loc = scope_of(page,block,inventory)
-                key = digest([str(edition['id']),section,RECIPE,loc,kind])
+                key = digest([edition,section,RECIPE,loc,kind])
                 evidence = [{'kind':'capture-block','recordKind':kind,'section':section,'locator':loc}]
                 original = None
                 if kind=='gallery':
@@ -199,8 +206,11 @@ def website(edition,section):
 
 
 def pdf(db,edition):
-    records = db.execute("""SELECT id,number,sha256,image_blob FROM pages
-        WHERE version_id=%s ORDER BY number LIMIT %s""",(edition['id'],MAX_PDF_PAGES)).fetchall()
+    records = db.execute("""SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,
+        p.geometry->'imageRegions' AS regions,u.receipt->>'imageSha256' AS image_sha,
+        u.receipt->>'textSha256' AS captured_sha
+        FROM pages p JOIN units u ON u.id=p.unit_id AND u.version_id=p.version_id
+        WHERE p.version_id=%s ORDER BY p.number LIMIT %s""",(edition['id'],MAX_PDF_PAGES)).fetchall()
     if not records:
         raise HTTPException(404,'coverage_pdf_capture_not_retained')
     if len(records)>=MAX_PDF_PAGES:
@@ -208,10 +218,14 @@ def pdf(db,edition):
     result = []
     for row in records:
         locator = {'page':row['number'],'pageId':str(row['id']),'expectedTextSha256':row['sha256']}
-        evidence = [{'kind':kind,**locator,'quote':None,'region':None}
-                    for kind in ('page-text','page-image') if kind=='page-text' or row['image_blob']]
+        image_bound = sha(row['image_blob']) and row['image_sha']==row['image_blob']
+        evidence = [{'kind':'page-text',**locator,'quote':None,'region':None}]
+        if image_bound:
+            evidence.append({'kind':'page-image',**locator,'quote':None,'region':None})
+        capture = {key:row[key] for key in ('blob','captured_sha','regions')}
         result.append(({'kind':'pdfPage','key':digest([str(edition['id']),RECIPE,locator]),'locator':locator,
-                        'status':'captured','imageStatus':'bound' if row['image_blob'] else 'capture_original_not_retained'},evidence))
+                        'status':'captured','imageStatus':'bound' if image_bound else 'capture_page_render_unverified',
+                        '_capture':capture},evidence))
     return result
 
 
