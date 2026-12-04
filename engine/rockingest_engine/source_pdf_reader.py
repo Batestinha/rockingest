@@ -5,6 +5,7 @@ import time
 from . import blobs, climb_assembly
 from .climb_pdf_resume import LegacyTimeoutBasis
 from .db import connect
+from .pdf_map_ocr import GuideMapOcrTimeout
 from .source_imports import submit
 
 
@@ -92,7 +93,7 @@ def read(row,args,path,out,*,reader_basis=None):
             submit(db,row['id'],'publication:numbered PDF',section='numbered PDF')
         return 'completed',{'readerStatus':'delivered','publication':'awaiting_comparison','artifacts':artifacts}
     error=result.get('error') or result.get('readbackError') or {}
-    if error.get('code')==climb_assembly.AssemblerTimeout.code:
+    if error.get('code')==climb_assembly.AssemblerTimeout.code or GuideMapOcrTimeout.recoverable(error):
         return 'waiting',{'reason':error['code'],'retryOn':'service_recovery','readerStatus':result['status'],
                           'errors':error,'artifacts':artifacts}
     if (error.get('type')=='OwnerUnavailable' or (error.get('reason')=='climb_identity_unavailable'

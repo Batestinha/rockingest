@@ -962,6 +962,16 @@ class SourceRecoveryTests(unittest.TestCase):
         from test_climb_pdf_resume import uploaded_restart_case
         uploaded_restart_case(self)
 
+    @unittest.skipUnless(which('tesseract'),'local Tesseract required')
+    def test_numbered_pdf_map_ocr_recovers_after_an_ambiguous_owner_ack(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self,fault='map_ocr_timeout')
+
+    @unittest.skipUnless(which('tesseract'),'local Tesseract required')
+    def test_numbered_pdf_map_ocr_exhaustion_keeps_the_same_edition_and_receipts(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self,fault='exhausted_map_ocr_timeout')
+
     @unittest.skipUnless(which('node'),'local Node assembler fixture required')
     def test_numbered_pdf_assembler_timeout_retries_after_receipt_lookup_is_certain(self):
         from test_climb_pdf_resume import uploaded_restart_case
