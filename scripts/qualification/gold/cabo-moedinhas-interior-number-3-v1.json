@@ -1,0 +1,740 @@
+{
+  "schema": "rockingest.qualification.interior-number-boulder.v1",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "subsector": "Moedinhas",
+  "sourceNumber": "3",
+  "name": "Relâmpago",
+  "grade": "8A+",
+  "measurement": "Native photograph pixels from the foot to the bare upper tip, through both printed integer 3 discs. The route and climb 1 share the numbered foot. The blue strokes of 4 and 3 cross close to that foot in both photographs. The second 8A+ belongs to the branch numbered 3.1. The camera angles separate the upper junctions differently.",
+  "toleranceAtWidth1000": 7,
+  "table": [
+    {
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(63)",
+        "stateSha256": "07c6ecd584c4e6f14017129b6903a18bd8827bfda0fe46f94812af0148eeb16e",
+        "stateRow": 2,
+        "block": "121",
+        "language": "en"
+      },
+      "fields": {
+        "#": "3",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "Relâmpago",
+        "Grade": "8A+",
+        "Quality": "3",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "Will Bosi",
+        "Date": "Dec. 2025",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "rowId": "41679040-31af-44cb-90a3-2eea230cd0f5"
+    },
+    {
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(63)",
+        "stateSha256": "07c6ecd584c4e6f14017129b6903a18bd8827bfda0fe46f94812af0148eeb16e",
+        "stateRow": 2,
+        "block": "121",
+        "language": "pt"
+      },
+      "fields": {
+        "#": "3",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "Relâmpago",
+        "Grade": "8A+",
+        "Quality": "3",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "Will Bosi",
+        "Date": "Dec. 2025",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "rowId": "41679040-31af-44cb-90a3-2eea230cd0f5"
+    }
+  ],
+  "captions": [
+    {
+      "slot": 9,
+      "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "24",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 10,
+      "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "25",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 11,
+      "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "26",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 9,
+      "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "24",
+        "language": "pt"
+      }
+    },
+    {
+      "slot": 10,
+      "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "25",
+        "language": "pt"
+      }
+    },
+    {
+      "slot": 11,
+      "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+      "label": "3",
+      "name": "Relâmpago",
+      "grade": "8A+",
+      "quote": "3\tRelâmpago 8A+",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "26",
+        "language": "pt"
+      }
+    }
+  ],
+  "plates": [
+    {
+      "slot": 9,
+      "pixels": [
+        2303,
+        1709
+      ],
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "visibility": "drawn",
+      "path": [
+        [
+          1113,
+          1391
+        ],
+        [
+          1113,
+          1365
+        ],
+        [
+          1108,
+          1347
+        ],
+        [
+          1099,
+          1331
+        ],
+        [
+          1086,
+          1315
+        ],
+        [
+          1069,
+          1297
+        ],
+        [
+          1045,
+          1274
+        ],
+        [
+          1020,
+          1253
+        ],
+        [
+          998,
+          1230
+        ],
+        [
+          980,
+          1211
+        ],
+        [
+          968,
+          1194
+        ],
+        [
+          964,
+          1184
+        ],
+        [
+          964,
+          1176
+        ],
+        [
+          970,
+          1167
+        ],
+        [
+          991,
+          1151
+        ],
+        [
+          1009,
+          1136
+        ],
+        [
+          1034,
+          1116
+        ],
+        [
+          1056,
+          1094
+        ],
+        [
+          1074,
+          1076
+        ],
+        [
+          1094,
+          1054
+        ],
+        [
+          1100,
+          1036
+        ],
+        [
+          1104,
+          1011
+        ],
+        [
+          1107,
+          987
+        ],
+        [
+          1109,
+          960
+        ],
+        [
+          1107,
+          935
+        ],
+        [
+          1104,
+          913
+        ],
+        [
+          1098,
+          891
+        ],
+        [
+          1091,
+          870
+        ],
+        [
+          1083,
+          847
+        ],
+        [
+          1074,
+          824
+        ],
+        [
+          1064,
+          800
+        ],
+        [
+          1056,
+          763
+        ],
+        [
+          1036,
+          736
+        ],
+        [
+          1024,
+          712
+        ],
+        [
+          1008,
+          681
+        ],
+        [
+          992,
+          651
+        ],
+        [
+          971,
+          613
+        ],
+        [
+          952,
+          581
+        ],
+        [
+          930,
+          548
+        ],
+        [
+          907,
+          518
+        ],
+        [
+          885,
+          493
+        ],
+        [
+          857,
+          462
+        ],
+        [
+          830,
+          434
+        ],
+        [
+          804,
+          408
+        ],
+        [
+          778,
+          382
+        ],
+        [
+          752,
+          356
+        ],
+        [
+          727,
+          332
+        ],
+        [
+          705,
+          315
+        ]
+      ],
+      "ownInteriorNumberCentres": [
+        [
+          1020,
+          1251
+        ],
+        [
+          1053,
+          765
+        ]
+      ],
+      "lowerSharedTerminal": {
+        "label": "1",
+        "point": [
+          1113,
+          1391
+        ]
+      },
+      "upperBareTip": [
+        705,
+        315
+      ],
+      "lowerCrossingOfOtherRoute": [
+        1085,
+        1315
+      ],
+      "ownUpperPrintedGrade": {
+        "text": "8A+",
+        "centre": [
+          1062,
+          680
+        ]
+      },
+      "decimalNeighbourGradeCentre": [
+        929,
+        920
+      ],
+      "excludedTerminalsAndDiscs": [
+        [
+          844,
+          1352
+        ],
+        [
+          961,
+          1332
+        ],
+        [
+          662,
+          1289
+        ],
+        [
+          995,
+          977
+        ],
+        [
+          1261,
+          922
+        ],
+        [
+          1287,
+          785
+        ],
+        [
+          623,
+          330
+        ],
+        [
+          1306,
+          440
+        ]
+      ],
+      "handTracedPigmentFractionWithinThreeDisplayPixels": 1.0
+    },
+    {
+      "slot": 10,
+      "pixels": [
+        2263,
+        1697
+      ],
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "visibility": "drawn",
+      "path": [
+        [
+          1090,
+          1381
+        ],
+        [
+          1063,
+          1370
+        ],
+        [
+          1026,
+          1355
+        ],
+        [
+          989,
+          1339
+        ],
+        [
+          960,
+          1326
+        ],
+        [
+          930,
+          1310
+        ],
+        [
+          897,
+          1293
+        ],
+        [
+          868,
+          1278
+        ],
+        [
+          845,
+          1263
+        ],
+        [
+          815,
+          1245
+        ],
+        [
+          787,
+          1227
+        ],
+        [
+          761,
+          1209
+        ],
+        [
+          735,
+          1187
+        ],
+        [
+          719,
+          1173
+        ],
+        [
+          706,
+          1159
+        ],
+        [
+          698,
+          1146
+        ],
+        [
+          695,
+          1135
+        ],
+        [
+          697,
+          1123
+        ],
+        [
+          705,
+          1110
+        ],
+        [
+          716,
+          1093
+        ],
+        [
+          733,
+          1077
+        ],
+        [
+          753,
+          1062
+        ],
+        [
+          775,
+          1046
+        ],
+        [
+          796,
+          1031
+        ],
+        [
+          818,
+          1016
+        ],
+        [
+          818,
+          1007
+        ],
+        [
+          812,
+          996
+        ],
+        [
+          800,
+          984
+        ],
+        [
+          785,
+          972
+        ],
+        [
+          766,
+          960
+        ],
+        [
+          746,
+          949
+        ],
+        [
+          723,
+          935
+        ],
+        [
+          702,
+          925
+        ],
+        [
+          683,
+          915
+        ],
+        [
+          673,
+          900
+        ],
+        [
+          664,
+          882
+        ],
+        [
+          654,
+          858
+        ],
+        [
+          645,
+          831
+        ],
+        [
+          635,
+          797
+        ],
+        [
+          624,
+          763
+        ],
+        [
+          615,
+          730
+        ],
+        [
+          604,
+          695
+        ],
+        [
+          594,
+          660
+        ],
+        [
+          582,
+          632
+        ],
+        [
+          567,
+          602
+        ],
+        [
+          550,
+          580
+        ],
+        [
+          530,
+          558
+        ],
+        [
+          511,
+          536
+        ],
+        [
+          492,
+          514
+        ],
+        [
+          475,
+          493
+        ],
+        [
+          453,
+          467
+        ],
+        [
+          432,
+          442
+        ],
+        [
+          413,
+          419
+        ],
+        [
+          394,
+          399
+        ]
+      ],
+      "ownInteriorNumberCentres": [
+        [
+          847,
+          1265
+        ],
+        [
+          583,
+          630
+        ]
+      ],
+      "lowerSharedTerminal": {
+        "label": "1",
+        "point": [
+          1090,
+          1381
+        ]
+      },
+      "upperBareTip": [
+        394,
+        399
+      ],
+      "lowerCrossingOfOtherRoute": [
+        989,
+        1339
+      ],
+      "ownUpperPrintedGrade": {
+        "text": "8A+",
+        "centre": [
+          588,
+          542
+        ]
+      },
+      "decimalNeighbourGradeCentre": [
+        530,
+        866
+      ],
+      "excludedTerminalsAndDiscs": [
+        [
+          737,
+          1396
+        ],
+        [
+          878,
+          1396
+        ],
+        [
+          396,
+          1071
+        ],
+        [
+          611,
+          890
+        ],
+        [
+          906,
+          877
+        ],
+        [
+          927,
+          630
+        ],
+        [
+          353,
+          421
+        ],
+        [
+          916,
+          314
+        ]
+      ],
+      "handTracedPigmentFractionWithinThreeDisplayPixels": 1.0
+    },
+    {
+      "slot": 11,
+      "pixels": [
+        2274,
+        1708
+      ],
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "visibility": "absent",
+      "evidence": "The original shows the right portion of the boulder, with 4, 4.1, 5, 6, 7, 8 and 9. It has neither of the integer 3 discs nor their left-face line, although the whole-group caption repeats 3."
+    }
+  ]
+}
