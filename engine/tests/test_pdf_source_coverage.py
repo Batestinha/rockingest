@@ -54,7 +54,9 @@ class CoverageTests(unittest.TestCase):
                               result({'input':{'entries':[entry]}})])
                 job={'version_id':'edition','input':{'sha256':'a'*64,'step':'pdf_publication'}}
                 self.assertIsNone(coverage.inventory(db,job))
-                with patch.object(coverage,'publication',return_value=None),+                     patch('rockingest_engine.source_readers.run',return_value=('waiting',{'reason':'receiver_publication_pending'})) as ordinary:
+                with (patch.object(coverage,'publication',return_value=None),
+                      patch('rockingest_engine.source_readers.run',
+                            return_value=('waiting',{'reason':'receiver_publication_pending'})) as ordinary):
                     self.assertEqual(source_imports.run(job)[0],'waiting')
                     ordinary.assert_called_once_with(job)
 
@@ -123,6 +125,18 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(previous,climb_pdf_resume.evidence_bases('old',candidate)[0])
         self.assertEqual(current,climb_pdf_resume.evidence_bases('new',candidate)[0])
         self.assertIsNone(climb_pdf_resume.evidence_bases(bundle,{**candidate,'_letteredTextOnly':{'sha256':'foreign'}})[1])
+
+    def test_archived_original_must_have_a_matching_edition_and_receipt_checksum(self):
+        body={'sourceDocumentId':VERSION['id'],'sha256':VERSION['sha256'],'sizeBytes':2500,
+              'objectKey':'source-copies/objects/'+VERSION['sha256']}
+        receipt={**body,'receiptSha256':coverage.digest(body)}
+        db=SimpleNamespace(execute=lambda *args:SimpleNamespace(fetchone=lambda:{'receipt':receipt}))
+        self.assertTrue(coverage.archived_original(db,VERSION))
+        receipt['sourceDocumentId']='old-edition'
+        self.assertFalse(coverage.archived_original(db,VERSION))
+        receipt['sourceDocumentId']=VERSION['id']
+        receipt['sizeBytes']=2501
+        self.assertFalse(coverage.archived_original(db,VERSION))
 
     @unittest.skipUnless(climb_assembly.BUNDLE.with_name('pdf-grade-projection.mjs').is_file(),
                          'build the PDF grade projection helper to exercise the pinned owner function')

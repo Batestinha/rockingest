@@ -37,7 +37,7 @@ ACCESS_CLUE = re.compile(
     r'acessos?|accesos?|aproxima(?:ç|c|ci)\w*|estacion\w*|parque|percursos?|senderos?|trilhos?|'
     r'caminh\w*|caminos?|puertas?|portões?|port[aã]o|entradas?|saídas?|estradas?|carreteras?)\b',re.I)
 TRAVEL_UNIT = (r'(?<![^\W\d_])(?:min(?:s?|utes?|utos?)|seconds?|segundos?|hours?|horas?|'
-               r'kilomet(?:re|er)s?|kil[oó]metros?|km|met(?:re|er|ro)s?|m|mi|miles?)\b')
+               r'kilomet(?:re|er)s?|(?:kil|quil)[oó]metros?|km|met(?:re|er|ro)s?|m|mi|miles?)\b')
 TRAVEL_ORIGIN = r'\b(?:from|away|outside|beyond|desde|de|dos?|das?|del|a partir de|até|hasta)\b'
 TRAVEL_CLUE = re.compile(rf'(?:{TRAVEL_UNIT}\.?\s+{TRAVEL_ORIGIN}|{TRAVEL_ORIGIN}.{{1,60}}{TRAVEL_UNIT})',re.I)
 QUALIFIED_HEADING = re.compile(r'\s+[-–—]\s+|[;:|()]')
