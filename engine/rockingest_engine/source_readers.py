@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 from zipfile import ZipFile
 
+from psycopg.types.json import Jsonb
+
 from . import blobs, capture, climb_assembly, operation_modes, source_appearances
 from .db import connect, foreground_unit
 from .delivery import source_copy
@@ -70,6 +72,110 @@ def companion(db, sha, manifest):
     return 'completed',{'attachedTo':[str(p['id']) for p in parents]}
 
 
+def sector_overview_companion(db, archive, sha, manifest, uploader):
+    from . import website_sector_overview as overview
+
+    source_sha = manifest.get('sourceArchiveSha256')
+    section = manifest.get('section')
+    if not overview.digest(source_sha) or not overview.https_url(section) or not uploader:
+        raise ValueError('sector_overview_supplement_identity_invalid')
+    parents = db.execute("""SELECT v.id,s.actor_id FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.sha256=%s AND v.original_blob=%s AND v.current AND v.media_type='application/zip'
+          AND s.retired_at IS NULL ORDER BY v.id LIMIT 2""", (source_sha, source_sha)).fetchall()
+    if not parents:
+        return 'blocked', {'reason':'companion_source_missing','sourceSha256':source_sha,'retryOn':'source_capture'}
+    if len(parents)!=1 or parents[0]['actor_id']!=uploader:
+        return 'blocked', {'reason':'sector_overview_parent_scope_unavailable','retryOn':'source_capture'}
+    version = parents[0]['id']
+    step = 'website:' + section
+    jobs = db.execute("""SELECT id,input,state,due_at FROM source_import_runs
+        WHERE version_id=%s AND input->>'step'=%s AND state<>'superseded'
+        ORDER BY updated_at DESC,id LIMIT 2""", (version, step)).fetchall()
+    if not jobs:
+        # Discovery can follow the detached upload. Never enqueue an invented sector.
+        with ZipFile(blobs.path(source_sha)) as original:
+            source = json_member(original,'manifest.json')
+            captured_sectors, _, _ = sections(original,source)
+        if section not in captured_sectors:
+            return 'blocked',{'reason':'sector_overview_sector_not_in_archive','retryOn':'source_capture'}
+        return 'waiting', {'reason':'sector_overview_awaiting_sector_discovery','retryOn':'service_recovery'}
+    if len(jobs)!=1:
+        return 'waiting', {'reason':'sector_overview_awaiting_unique_sector_work','retryOn':'service_recovery'}
+    job, = jobs
+    if job['input'].get('sha256')!=source_sha or job['input'].get('section')!=section:
+        raise ValueError('sector_overview_sector_job_identity_mismatch')
+    if job['input'].get('sectorOverviewSupplement') == sha:
+        return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':str(job['id'])}
+    if former := job['input'].get('sectorOverviewSupplement'):
+        return 'blocked', {'reason':'sector_overview_supplement_conflict','previousSha256':former,
+                           'submittedSha256':sha,'retryOn':'source_capture'}
+    if (job['state'] in ('ready','running','waiting') or job['state']=='blocked' and job['due_at']
+            or job['input'].get('readerApproval')):
+        return 'waiting', {'reason':'sector_overview_awaiting_sector_settlement','retryOn':'service_recovery'}
+    with ZipFile(blobs.path(source_sha)) as original:
+        source = json_member(original,'manifest.json')
+        if source.get('recipe')!=WEBSITE:
+            raise ValueError('sector_overview_parent_archive_unsupported')
+        captured_sectors, _, _ = sections(original,source)
+        urls = set(captured_sectors.get(section,()))
+        documents = [doc for doc in source['documents'] if doc['url'] in urls]
+        receipts = overview.read_supplement(archive, manifest, original, documents, source_sha, sha)
+        existing = [i for capture_row in source.get('sectorOverviews',[]) if capture_row.get('section')==section
+                    for i in capture_row.get('images',[])]
+        if existing:
+            if len(existing)!=1 or existing[0]['sha256']!=receipts[0]['sha256']:
+                return 'blocked', {'reason':'sector_overview_frozen_original_conflict',
+                                   'previousSha256':existing[0]['sha256'],'submittedSha256':receipts[0]['sha256'],
+                                   'retryOn':'source_capture'}
+            return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':str(job['id']),
+                                 'unchanged':True}
+    unit = foreground_unit(db,version,'source_sector_overview_companion',sha,
+                           {'section':section,'sourceArchiveSha256':source_sha,'supplementSha256':sha})
+    registered = {'sectorOverviewImages':receipts}
+    saved = db.execute("""UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND receipt IS NULL""",
+                       (Jsonb(registered),unit))
+    if not saved.rowcount and db.execute("SELECT receipt FROM units WHERE id=%s",(unit,)).fetchone()['receipt']!=registered:
+        raise ValueError('sector_overview_supplement_receipt_conflict')
+    inputs = {k:v for k,v in job['input'].items() if k not in ('step','reader','sha256')}
+    changed = submit(db,version,step,**inputs,sectorOverviewSupplement=sha)
+    return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':changed}
+
+
+def captured_sector_overview(row, data):
+    from . import website_sector_overview as overview
+
+    empty = ([], [])
+    section, sha = data['section'], row['sha256']
+    if supplement := data.get('sectorOverviewSupplement'):
+        with connect() as db:
+            record = db.execute("""SELECT receipt FROM units WHERE version_id=%s AND input_key=%s
+                AND kind='source_sector_overview_companion' AND input->>'section'=%s
+                AND input->>'sourceArchiveSha256'=%s""", (row['id'],supplement,section,sha)).fetchone()
+        items = ((record or {}).get('receipt') or {}).get('sectorOverviewImages')
+        if (not items or any((item.get('sourceArchiveSha256'),item.get('section'),item.get('supplementSha256'))
+                            != (sha,section,supplement) for item in items)):
+            raise ValueError('sector_overview_receipt_stale_or_missing')
+        for item in items:
+            if overview.image_metadata(blobs.read(item['sha256']))['sha256']!=item['sha256']:
+                raise ValueError('sector_overview_storage_digest_mismatch')
+        return items, []
+    if not data.get('sectorOverviewCaptured'):
+        return empty
+    with ZipFile(blobs.path(sha)) as source:
+        manifest = json_member(source,'manifest.json')
+        matching = [r for r in manifest.get('sectorOverviews',[]) if r.get('section') in (section,None)]
+        if len(matching)!=1:
+            raise ValueError('sector_overview_capture_scope_invalid')
+        record, = matching
+        if record.get('code'):
+            return [], [{**record,'section':section}]
+        urls = set(data['sectorOverviewPageUrls'])
+        documents = [doc for doc in manifest['documents'] if doc['url'] in urls]
+        placement = next((p for p in overview.placements(documents,
+            lambda key, limit: overview.retained_member(source,key,limit)) if p['section']==section), None)
+        return overview.verify(record.get('images'),placement,source,sha), record.get('captureAttempts',[])
+
+
 def section_companions(archive, manifest, urls, companions):
     """A gallery supplement has to match every named placement on one sector."""
     from rockingest_engine.web_gallery import media_slug
@@ -103,7 +209,7 @@ def section_companions(archive, manifest, urls, companions):
 
 def run(job):
     with connect() as db:
-        row=db.execute('''SELECT v.*,s.kind,s.url,s.scope FROM versions v JOIN sources s ON s.id=v.source_id
+        row=db.execute('''SELECT v.*,s.kind,s.url,s.scope,s.actor_id FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.id=%s AND v.current AND s.retired_at IS NULL''',(job['version_id'],)).fetchone()
         if not row:
             return 'blocked',{'reason':'edition_retired','retryOn':'new_edition'}
@@ -145,7 +251,11 @@ def run(job):
             return 'blocked',{'reason':'unsupported_source_format','mediaType':row['media_type'],'retryOn':'reader_change'}
         from .website_map_capture import frozen_companions
         with ZipFile(path) as archive:
+            from .website_sector_overview import SCHEMA as SECTOR_OVERVIEW
             manifest=json_member(archive,'manifest.json')
+            if manifest.get('schema') == SECTOR_OVERVIEW:
+                with connect() as db:
+                    return sector_overview_companion(db,archive,sha,manifest,row['actor_id'])
             if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1'):
                 with connect() as db:
                     return companion(db,sha,manifest)
@@ -153,6 +263,11 @@ def run(job):
                 return 'blocked',{'reason':'unsupported_archive_layout','retryOn':'reader_change'}
             sectors,overviews,catalogue=sections(archive,manifest)
             urls=sorted(sectors)
+            captured_overviews=manifest.get('sectorOverviews',[])
+            if not isinstance(captured_overviews,list) or any(
+                    not isinstance(item,dict) or item.get('section') not in {*urls,None} for item in captured_overviews):
+                raise ValueError('sector_overview_capture_scope_invalid')
+            overview_sectors={item.get('section') for item in captured_overviews}
             companions=section_companions(archive,manifest,urls,data.get('companions',[]))
             for section, frozen in frozen_companions(archive,manifest,sha,sectors).items():
                 hold = frozen.get('linkedMapHold')
@@ -168,7 +283,16 @@ def run(job):
             db.execute("""UPDATE source_import_runs SET state='ready',due_at=now(),attempts=0,updated_at=now()
                 WHERE state='blocked' AND outcome->>'reason'='companion_source_missing'
                 AND outcome->>'sourceSha256'=%s""",(sha,))
+            supplemental = db.execute("""SELECT input FROM units WHERE version_id=%s
+                AND kind='source_sector_overview_companion' ORDER BY input_key""",(row['id'],)).fetchall()
+            for item in supplemental:
+                proof = item['input']
+                if proof['section'] in companions:
+                    companions[proof['section']]['sectorOverviewSupplement'] = proof['supplementSha256']
             for url in sorted(urls,key=lambda url:(not companions[url],url)):
+                if url in overview_sectors or None in overview_sectors:
+                    companions[url]['sectorOverviewCaptured'] = True
+                    companions[url]['sectorOverviewPageUrls'] = sorted(sectors[url])
                 submit(db,row['id'],'website:'+url,section=url,overviews=overviews,**companions[url])
         return ('completed' if urls else 'blocked'),{'sections':urls,'overviews':overviews,
                 **({} if urls else {'reason':'unsupported_website_layout','retryOn':'reader_change'})}
@@ -199,8 +323,11 @@ def run(job):
         args.linked_map=blobs.path(data['linkedMap']) if data.get('linkedMap') else None
         args.linked_map_capture=data.get('linkedMapCapture')
         args.linked_map_hold=data.get('linkedMapHold')
+        args.sector_overview_images,args.sector_overview_holds=captured_sector_overview(row,data)
         args.source_settings=args.gallery_readings=args.photo_audit_dir=None
         result=website_reader(args)
+        overview = ({'sectorOverview':{'images':args.sector_overview_images,'holds':args.sector_overview_holds}}
+                    if args.sector_overview_images or args.sector_overview_holds else {})
         holds=[item for item in result['nativeAssemblies'] if item['errors']]
         refusals=result['outbox']['refusals']
         transient=any(f.get('retryOn')=='service_recovery' for f in refusals)
@@ -209,13 +336,13 @@ def run(job):
             if (not holds and not refusals and progress['identified'] and progress['identified']==progress['received']
                     and not progress['unresolvedSourceReadings']):
                 submit(db,row['id'],'publication:'+data['section'],section=data['section'],assemblyBasis=job['basis'])
-                return 'completed',{'received':progress['received'],'publication':'awaiting_comparison'}
+                return 'completed',{'received':progress['received'],'publication':'awaiting_comparison',**overview}
         disconnected=next((f['disconnectedPeer'] for f in refusals if f.get('disconnectedPeer')),None)
         map_hold=result.get('linkedMapHold')
         return ('waiting' if transient else 'blocked'),{'reason':'delivery_service_unavailable' if transient else
                 (map_hold['code'] if map_hold else 'source_requirements_outstanding'),
                 'identified':progress['identified'],'received':progress['received'],
-                'heldAssemblies':len(holds),'refusals':refusals,
+                'heldAssemblies':len(holds),'refusals':refusals,**overview,
                 **({'linkedMapHold':map_hold} if map_hold else {}),
                 **({'disconnectedPeer':disconnected} if disconnected else {}),
                 'retryOn':'service_recovery' if transient else 'source_or_reader_change'}

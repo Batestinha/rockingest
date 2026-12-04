@@ -306,6 +306,21 @@ def seal(version):
     total=sum(blobs.path(sha).stat().st_size for sha in hashes)
     if total>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
         return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
+    from . import website_sector_overview
+    doc_records = sorted(docs.values(),key=lambda d:(d['language'],d['url']))
+    selected_overviews = website_sector_overview.freeze(doc_records,vid,captured)
+    for record in selected_overviews:
+        if record.get('url'):
+            assets.discard(record['url'])
+        for image in record.get('images', []):
+            original = image['sha256']
+            assets.discard(image['url'])
+            originals[image['url']] = {'url':image['url'],'sha256':original,'original':original,'image':original}
+            if original not in hashes:
+                total += image['bytes']
+                hashes.add(original)
+    if total > capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
+        return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
     for target in sorted(assets):
         image=captured(vid,'deterministic_image',target,picture)
         if image.get('skipped'):
@@ -318,6 +333,10 @@ def seal(version):
         hashes.add(image['original'])
     manifest={'recipe':RECIPE,'documents':sorted(docs.values(),key=lambda d:(d['language'],d['url'])),
               'originals':sorted(originals.values(),key=lambda o:(o['url'],o['sha256'])),'discovery':discovery['discoveryRecords']}
+    if len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:
+        return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
+    if selected_overviews:
+        manifest['sectorOverviews'] = selected_overviews
     if submissions:
         manifest['submittedPages']=submissions
     linked, waiting = website_map_capture.freeze(manifest['documents'],vid,captured)

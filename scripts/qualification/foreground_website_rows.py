@@ -555,8 +555,12 @@ def run(args):
     identities,geometry,source_rocks={},{},{}
     from rockingest_engine.source_imports import reader_revision
     with args.linked_map.open("rb") if args.linked_map else nullcontext() as linked:
-        inventory_basis=digest([args.sha256,args.gallery_supplement_sha256,
-                                hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')])
+        basis=[args.sha256,args.gallery_supplement_sha256,
+               hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')]
+    sector_overviews = getattr(args,"sector_overview_images",())
+    if sector_overviews:
+        basis.append(sector_overviews)
+    inventory_basis=digest(basis)
     def save_inventory(db, stage):
         source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
                                      basis=inventory_basis,stage=stage,documentary_holds=documentary_holds)
