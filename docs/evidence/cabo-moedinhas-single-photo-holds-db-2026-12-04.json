@@ -1,0 +1,54 @@
+{
+  "scope": "Independent durable progress test for the two single-number Moedinhas photos. The isolated test registered a new URL and persisted the diagnosis using actual prior source evidence and the complete 23-entry Moedinhas inventory. It did not ingest the sector or publish climbs.",
+  "baseCommit": "626e762129632534945e5136f1a2e734eeef27dc",
+  "firstImplementation": "798f923fde7268d0da40a38550e3c3ec7589f014",
+  "implementation": "1c51d318e46491404104a56c9f5a600a570e1f9f",
+  "originalSourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "independentReferenceFileSha256": "cdee867cc44ea258dfcc74f2418788445eade576d66e4c5de7d0cd442f0f30c7",
+  "independentReferenceCanonicalJsonSha256": "f34d21f0ea1b177a093b462cfc1e761c210bc2e23978fecbbc51987025891f80",
+  "realReceiverAtInput": {
+    "guidebookReceipts": 81,
+    "publishedHeadsIncludingPitches": 97,
+    "immutableOwnerDeliveries": 678
+  },
+  "controls": {
+    "baseSpecificHolds": 0,
+    "firstRevisionSinglePhotoHolds": 2,
+    "firstRevisionComparisonRocksPerHold": 1,
+    "revisedSinglePhotoHolds": 2,
+    "revisedComparisonRocksPerHold": 2,
+    "existingPairedEdgeHolds": 2,
+    "namedComparisonRocks": [
+      {
+        "name": "Moedinhas",
+        "sourceSubjectId": "5db73ce8-4e60-5828-8b75-dca7b0d315ec",
+        "recordId": "78842955-419a-51aa-aab4-41d84b0a9fbd"
+      },
+      {
+        "name": "Moedinhas - bloco de aquecimento",
+        "sourceSubjectId": "b6b828ba-3160-581d-8a7f-5e40bfccc982",
+        "recordId": "649d7c0b-9a56-531a-a8b5-1add6d2b41d8"
+      }
+    ],
+    "sourceBindings": [
+      "Portuguese and English table and gallery entries",
+      "clean photo and verified numbered source trace",
+      "the 23-label map placemark shared by two already identified boulders"
+    ],
+    "identicalReplay": true,
+    "changedAttributionClearedOnlyTheResolvedHold": true,
+    "foreignPhotoDeclined": true,
+    "wrongMapExcluded": true,
+    "archivedOwnerRockExcluded": true,
+    "newOwnerDeliveries": 0
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-single-photo-physical-holds-db-2026-12-04.tar.gz",
+    "bytes": 1451209,
+    "sha256": "52f7f4881ca2289bc133e5fe41d8360825bb6635190143c8ed76e02381a51b7a",
+    "members": 22,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the Espinhaço source edition and diagnostic qualification results."
+  },
+  "earlierAttempt": "One initial test expected the comparison list for climb 11 to stay identical after assigning climb 10 to the principal boulder. The corrected test checks the surviving hold and its updated comparison photo. The archive retains that first failure."
+}

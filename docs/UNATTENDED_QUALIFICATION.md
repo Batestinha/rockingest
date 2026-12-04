@@ -341,6 +341,15 @@ edge. All four had verified source lines and awaited physical rock identity
 at 81 guidebook receipts.
 [Four source traces, map photographs and rock identity evidence](evidence/cabo-moedinhas-four-physical-identities-2026-12-04.json).
 
+On a fresh database the revised import report explained why Moedinhas 10
+and 11 lacked receipts. Each entry linked its verified line and cleaned
+photo to both language editions and showed the two known boulders covered
+by the map pin. Neither photo established which boulder carried its climb.
+Replaying the inventory preserved its revision. In a separate control,
+assigning climb 10 cleared its hold and updated the evidence shown for
+climb 11. The report test produced zero deliveries.
+[Database readback and original source inputs](evidence/cabo-moedinhas-single-photo-holds-db-2026-12-04.json).
+
 An independent field audit compared those 76 deliveries to the bilingual
 source tables. All 76 retained the printed quality and granite rock type.
 Twenty had the source style Adventure. Rockexplorer reported unknown
