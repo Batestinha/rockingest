@@ -10,7 +10,7 @@ from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
 from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
-ACCOUNTING_VERSION = 'guide-capture-source-scopes-v4'
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v5'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 FIELDS = {
@@ -499,7 +499,8 @@ def account(item,index,limited):
         disposition(item,'attachment' if item['kind']=='uncataloguedImage' else 'sourceCoverage','coverage_hold',
                     item['status'] if item['status']!='captured' else 'section_capture_has_no_exact_reading')]
     out = {k:v for k,v in item.items() if k!='_capture'} | {'accounting':result}
-    if item['kind']=='gallery' and (proof:=guide_review_source.documentary(item,index.get('review_galleries',({},{})))):
+    if item['kind']=='gallery' and 'review_galleries' in index and (
+            proof:=guide_review_source.documentary(item,index['review_galleries'])):
         out['reviewSource'] = proof
     if item['kind']=='tableRow' and (witness:=review_row(item,index)):
         out['reviewRow'] = witness

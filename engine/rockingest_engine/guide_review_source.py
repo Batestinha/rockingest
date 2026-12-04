@@ -1,63 +1,84 @@
-"""Use the existing literal documentary check on independently inventoried capture blocks."""
+"""Verify documentary captions against independently inventoried publisher rows."""
 from collections import defaultdict
+from hashlib import sha256
 import unicodedata
 
-from .db import digest
 from .guide_observer_evidence import sha
-from .guide_proposal_semantics import ACTION_TARGET, CREDIT, EXPLICIT_ROUTE, documentary_evidence
 
 
 def normalized(value):
     return ' '.join(unicodedata.normalize('NFC',value).casefold().split())
 
 
-def gallery_identity(item):
-    return item.get('slot'),item.get('slug'),digest(item['binding']) if item.get('binding') else None
-
-
 def index(items):
     galleries,names = defaultdict(list),defaultdict(list)
+    places,documents = set(),set()
     for item,_ in items:
-        if item['kind']=='gallery' and item.get('status')=='captured':
-            galleries[gallery_identity(item)].append(item)
-        if item['kind']=='tableRow' and item.get('publisherRecord') and item.get('name'):
-            names[normalized(item['name'])].append(item)
-    return galleries,names
+        if source := item.get('locator',{}).get('sourceUrl'):
+            if item['kind'] in ('tableRow','gallery','sectionText'):
+                documents.add(source)
+        if item['kind']=='gallery':
+            galleries[item.get('slot')].append(item)
+        elif item['kind']=='tableRow':
+            if item.get('name'):
+                names[normalized(item['name'])].append(item)
+            if item.get('place'):
+                places.add(normalized(item['place']))
+        elif item['kind']=='sectionText' and item.get('role')=='heading' and item.get('text'):
+            places.add(normalized(item['text']))
+    return galleries,names,places,documents
 
 
-def documentary(item, indexed):
-    groups,names = indexed
-    placement = gallery_identity(item)
-    caption = item.get('caption')
-    if not caption or not all(placement) or not sha(item.get('originalSha256')):
+def anchored_row(row):
+    publisher = row.get('publisherRecord') or {}
+    identity = tuple(publisher.get(key) for key in ('collection','sourceSectorId','sourceRowId'))
+    ds = publisher.get('datasetShas') or ()
+    if not (all(identity) and ds and all(sha(ref) for ref in ds) and row.get('place') and row.get('number')
+            and row.get('status')=='captured'):
+        return None,None
+    names = [c for c in row['cells'] if c['status']=='captured' and c['label'] in ('Name','Route Name')
+             and c['text']==row['name']]
+    if len(names)!=1:
+        return None,None
+    return (identity,normalized(row['place']),row['number'],normalized(row['name'])),{
+        'itemKey':row['key'],'role':'catalogue','part':f'column:{names[0]["column"]}','value':names[0]['text']}
+
+
+def documentary(item,indexed):
+    from website_documentary_photos import caption_target
+
+    galleries,names,places,documents = indexed
+    original = item.get('originalSha256')
+    if not sha(original) or not item.get('slot') or not item.get('slug') or not item.get('binding'):
         return None
-    candidates = set()
-    claim = caption[:credit.start()] if (credit:=CREDIT.search(caption)) else caption
-    for matcher in (EXPLICIT_ROUTE,ACTION_TARGET):
-        for match in matcher.finditer(claim):
-            name = normalized(match[1].strip().strip('"“”«»'))
-            candidates.update((name,name.removeprefix('via ')))
-    rows = [row for key in sorted(candidates) for row in names.get(key, ())]
-    galleries = groups.get(placement,())
-    if not rows or len(rows)>12 or not galleries or len(galleries)>4 or any(
-            peer.get('originalSha256')!=item['originalSha256'] for peer in galleries):
+    peers = galleries[item['slot']]
+    origins = {peer['locator']['sourceUrl'] for peer in peers}
+    if origins!=documents or len(origins)!=len(peers) or len(peers)>4:
         return None
-    records = [{'kind':'gallery','itemKey':peer['key'],'parts':[{'key':'caption','text':peer['caption']}],
-                'attributes':{'language':peer['locator']['language'],'slot':peer['slot'],
-                              'slug':peer['slug'],'binding':peer['binding']}} for peer in galleries]
-    for row in rows:
-        attrs = {key:row[key] for key in ('name','place','number')}
-        attrs['language'] = row['locator']['language']
-        parts = [{'key':f'column:{c["column"]}','label':c['label'],'text':c['text']} for c in row['cells']
-                 if c['status']=='captured']
-        records.append({'kind':'tableRow','itemKey':row['key'],'parts':parts,'attributes':attrs})
-    case = {'slot':item['slot'],'sourceLocation':{'captureItemKey':item['key'],
-              'companionItemKeys':[r['itemKey'] for r in records if r['itemKey']!=item['key']]}}
-    documentary_evidence(case,records)
-    supported = [r for r in records if 'documentaryWitness' in r['attributes']]
-    if not supported:
-        return None
-    catalogue = next(r for r in supported if r['kind']=='tableRow')
+    assertions = set()
+    checks,catalogue = [],{}
+    for peer in peers:
+        if (peer['status']!='captured' or peer.get('originalStatus')!='bound' or
+                (peer.get('slug'),peer.get('binding'),peer.get('originalSha256'))!=(item['slug'],item['binding'],original)
+                or (peer.get('originalProvenance') or {}).get('publisherTransform')):
+            return None
+        if not (reading:=caption_target(peer)):
+            return None
+        targets,explicit,_ = reading
+        rows = [row for target in targets if explicit or target not in places for row in names[target]]
+        if not rows or len(rows)>12 or len({row['locator']['sourceUrl'] for row in rows})!=len(rows):
+            return None
+        for row in rows:
+            identity,proof = anchored_row(row)
+            if not identity:
+                return None
+            assertions.add(identity)
+            catalogue[row['key']] = proof
+        if len(assertions)!=1:
+            return None
+        checks.append({'itemKey':peer['key'],'role':'caption','part':'caption','quote':peer['caption'],
+                       'captionSha256':sha256(peer['caption'].encode()).hexdigest()})
+    row = rows[0]
     return {'field':'documentaryPlacement',
-            'subject':{key:catalogue['attributes'][key] for key in ('place','number','name')},
-            'checks':[{'itemKey':r['itemKey'],**r['attributes']['documentaryWitness']} for r in supported]}
+            'subject':{key:row[key] for key in ('place','number','name')},
+            'checks':[*checks,*catalogue.values()]}

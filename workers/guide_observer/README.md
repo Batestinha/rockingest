@@ -160,6 +160,11 @@ the effective rating. A list of printed grades alone leaves pitch order and
 pitch count unverified. A disputed finding retains its earlier allegation,
 the current evidence for the dispute, and its original age.
 
+Documentary review uses the existing authored-caption check. All archived
+language placements must agree on the publisher row and original image
+digest. The review cites each language while creating one new finding per
+physical placement.
+
 A confirmed mismatch adds one `independentReview` hold to the ordinary
 engineering intake. It retains the cited source assertion, current record and
 revision, capture and output snapshots, checks and first-observed age. The

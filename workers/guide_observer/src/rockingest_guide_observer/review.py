@@ -119,6 +119,10 @@ def cite(item,kind):
     return refs[0] if len(refs)==1 else None
 
 
+def finding_key(row,item_key,field,placement):
+    return protocol.digest([CONTRACT,*scope(row),row['original_sha'],item_key,field,placement])
+
+
 def grade_assertion(data,expected):
     if 'printedGradeReadings' not in data:
         return None
@@ -249,7 +253,7 @@ def assessment(row,item,witness,*,field,placement,source_value,target=None,absen
         return None
     assertion,agrees = compared
     locator = item.get('locator') or {}
-    key = protocol.digest([CONTRACT,*scope(row),row['original_sha'],item['key'],field,placement])
+    key = finding_key(row,item['key'],field,placement)
     review = {'findingKey':key,'field':field,'identity':placement,'policy':POLICY,
               'captureSnapshot':row['capture_snapshot'],'outputSnapshot':row['output_snapshot'],
               'sourceAssertion':{'value':source_value,'locator':locator,'evidenceId':witness['id'],
@@ -373,7 +377,7 @@ def persist(db,row,found,now):
     db.execute('INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)',(key,now,event,observation))
 
 
-def receipt_assessments(row,receipt,items,targets,by_block,by_native):
+def receipt_assessments(row,receipt,items,targets):
     if receipt.get('status')!='literal_supported' or receipt.get('skippedEvidence') or receipt.get('checks',{}).get(
             'status')!='literal_supported':
         return
@@ -416,28 +420,6 @@ def receipt_assessments(row,receipt,items,targets,by_block,by_native):
         yield assessment(row,item,witness,field=mapped,placement=location['accountingKey'],
                          source_value=' '.join(value.split()) if field=='pdfDescription' else value,
                          target=matching[0],checks=('reopened_native_pdf_literal','same_record_source_locator',literal[0]))
-    elif field=='documentaryAttribution':
-        evidence = receipt['checks'].get('documentaryChecks',[])
-        verified = {(r['evidenceId'],r['role']) for r in evidence if r.get('completeSourceCited')}
-        exact = [r for r in confirmed if r['itemKey']==item['key'] and (r['evidenceId'],'caption') in verified]
-        catalogue = [items[r['itemKey']] for r in confirmed if (r['evidenceId'],'catalogue') in verified and
-                     items[r['itemKey']]['kind']=='tableRow' and clean(items[r['itemKey']].get('name'))==clean(value)]
-        target,binding = documentary_binding(catalogue,by_block,by_native)
-        original = item.get('originalSha256')
-        preview = cite(item,'source-preview')
-        witness = cite(item,'capture-block')
-        if (len(exact)!=1 or not target or not preview or not witness
-                or not protocol.checksum(original) or preview.get('originalSha256')!=original
-                or witness['id']!=exact[0]['evidenceId']):
-            return
-        placement = {'slot':item['slot'],'originalSha256':original}
-        appearance = {'key':protocol.digest([item['key'],placement]),**placement}
-        yield assessment(row,item,witness,field='documentaryPlacement',placement=placement,source_value=original,
-                         target=target,appearance=appearance,additional_evidence=(preview,),
-                         checks=('verified_action_caption_and_unique_catalogue_subject','exact_archived_photo_original',binding,
-                                 *[r for r in confirmed if r in exact or (r['evidenceId'],'catalogue') in verified]))
-
-
 def publisher_identity(item):
     proof = item.get('publisherRecord') or {}
     value = tuple(proof.get(k) for k in ('collection','sourceSectorId','sourceRowId'))
@@ -461,7 +443,7 @@ def pdf_assessments(row,item,targets):
                             {'quote':literal['quote'],'byteSpan':reading['byteSpan'],'line':reading['line']}))
 
 
-def gallery_assessments(row,item,items,by_block,by_native):
+def gallery_assessments(row,item,items,by_block,by_native,retained):
     proven = item.get('reviewSource')
     if not proven or proven['field']!='documentaryPlacement':
         return
@@ -469,21 +451,36 @@ def gallery_assessments(row,item,items,by_block,by_native):
     photo = cite(item,'source-preview')
     if not protocol.checksum(original) or not photo or photo.get('originalSha256')!=original:
         return
-    checks,anchors = [],[]
+    checks,anchors,captions = [],[],[]
     for check in proven['checks']:
         cited = items.get(check['itemKey'])
         if not cited or not (witness:=cite(cited,'capture-block')) or cited.get('editionSha256')!=row['original_sha']:
             return
         if check.get('role')=='catalogue' and cited['kind']=='tableRow':
             anchors.append(cited)
+        if check.get('role')=='caption' and cited['kind']=='gallery':
+            captions.append(cited)
         checks.append({**check,'evidenceId':witness['id'],'locator':cited['locator']})
-    target,binding = documentary_binding(anchors,by_block,by_native)
-    if not target:
-        yield {'field':'documentaryPlacement','reason':'catalogue_output_binding_unverified'}
+    if not captions:
         return
     placement = {'slot':item['slot'],'originalSha256':original}
+    field = 'documentaryPlacement'
+    # One physical placement can have two archived captions. Preserve any
+    # prior finding identity and otherwise start on the primary sector page.
+    previous = {peer['key'] for peer in captions if finding_key(row,peer['key'],field,placement) in retained}
+    if previous:
+        if item['key'] not in previous:
+            return
+    else:
+        representative = min(captions,key=lambda peer:(peer['locator']['sourceUrl']!=row['section'],peer['key']))
+        if item['key']!=representative['key']:
+            return
+    target,binding = documentary_binding(anchors,by_block,by_native)
+    if not target:
+        yield {'field':field,'reason':'catalogue_output_binding_unverified'}
+        return
     appearance = {'key':protocol.digest([item['key'],placement]),**placement}
-    yield assessment(row,item,cite(item,'capture-block'),field='documentaryPlacement',placement=placement,
+    yield assessment(row,item,cite(item,'capture-block'),field=field,placement=placement,
                      source_value=original,target=target,appearance=appearance,additional_evidence=(photo,),
                      checks=('verified_action_caption_and_unique_catalogue_subject','exact_archived_photo_original',binding,*checks))
 
@@ -514,6 +511,9 @@ def assess(db,row,now):
     findings = defaultdict(list)
     unverified = Counter()
     doubts = {}
+    retained = {r['key'] for r in db.execute("""SELECT h.key FROM holds h JOIN review_findings f USING(key)
+        WHERE (h.source,h.edition,h.section)=(?,?,?) AND json_extract(h.observation,'$.hold.detail.field')='documentaryPlacement'""",
+        scope(row))}
 
     def collect(assessments):
         for found in assessments:
@@ -537,12 +537,12 @@ def assess(db,row,now):
         if item['kind']=='pdfPage':
             collect(pdf_assessments(row,item,targets))
         elif item['kind']=='gallery':
-            collect(gallery_assessments(row,item,items,by_block,by_native))
+            collect(gallery_assessments(row,item,items,by_block,by_native,retained))
     for saved in db.execute("""SELECT r.record FROM proposal_results r JOIN proposal_targets t ON t.key=r.target_key
         WHERE (t.source,t.edition,t.section)=(?,?,?) AND json_extract(r.record,'$.status')='literal_supported'
-            AND json_extract(r.record,'$.case.field') IN ('pdfName','pdfGrade','pdfDescription','documentaryAttribution')
+            AND json_extract(r.record,'$.case.field') IN ('pdfName','pdfGrade','pdfDescription')
         ORDER BY r.rowid""",scope(row)):
-        collect(receipt_assessments(row,json.loads(saved['record']),items,targets,by_block,by_native))
+        collect(receipt_assessments(row,json.loads(saved['record']),items,targets))
 
     matched, mismatched = set(),set()
     for key, observations in findings.items():
@@ -597,7 +597,7 @@ def step(db,now):
               FROM proposal_targets t JOIN proposal_results r ON r.target_key=t.key
               WHERE (t.source,t.edition,t.section)=(s.source,s.edition,s.section)
                 AND json_extract(r.record,'$.status')='literal_supported'
-                AND json_extract(r.record,'$.case.field') IN ('pdfName','pdfGrade','pdfDescription','documentaryAttribution')),0) AS proposal_rowid
+                AND json_extract(r.record,'$.case.field') IN ('pdfName','pdfGrade','pdfDescription')),0) AS proposal_rowid
         FROM sections s JOIN capture_scans c USING(source,edition,section)
         JOIN review_item_scans i USING(source,edition,section)
         WHERE s.status='active' AND c.inventory=s.inventory AND i.inventory=s.inventory AND c.complete_snapshot IS NOT NULL
