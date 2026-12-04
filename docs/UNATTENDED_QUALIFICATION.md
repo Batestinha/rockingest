@@ -128,6 +128,17 @@ numbers and grades. It identified the missing photograph by URL. The
 sketch strokes and endpoints still required measurement before publication.
 [Original photos, historical key and paired ordinary uploads](evidence/cabo-espinhaco-perdido-cross-view-and-sketch-2026-12-04.json).
 
+An ordinary upload of the five neighboring gallery originals first produced
+zero wide Perdido lines. The close wall occupied too little of the wide
+frame for the reader to establish its location. On the same upload the
+revised reader located the wall, measured the wide photo’s own strokes and
+matched guide numbers 2, 3, 4 and 6 to printed numbers 35, 36, 37 and 39.
+All four belays were within 2.24 native pixels of the measurements. The
+source reader held the other nine wide lines and excluded the neighboring
+cliff’s unrelated 34. This comparison ended before delivery. Repeating the
+upload preserved all 198 trace requirements and 2,483 fact revisions.
+[Originals, measured paths, negative control and repeat upload](evidence/cabo-espinhaco-four-wide-perdido-lines-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.
@@ -235,6 +246,18 @@ paths, including the shared start on boulder 5 and three shared finishes on
 32b. The chapter still needs the remaining line measurements and an ordinary
 import against this reference.
 [Chapter tables, photographs, map and original-path measurements](evidence/heldout-albarracin-la-fuente-reference-2026-12-04.json).
+
+La Fuente Este contained 57 distinct lettered climbs on 15 mapped boulders.
+Boulder 13A appeared on two pages. Four measured paths included both of
+its photographs. [Originals and chapter reference](evidence/heldout-albarracin-la-fuente-este-reference-2026-12-04.json).
+
+The frozen PDF ended partway through Arrastradero on printed page 200. Its
+47 boulder tables contained 230 climbs and 19 separately graded starts. The
+main map showed 79 numbered rocks. The table called the rightmost 7B on
+boulder 40 E and its photo called it D. The reference preserved both labels,
+located the 79 pins and measured 15 full paths across four photographs.
+The remaining photo paths and the ordinary held-out import are still open.
+[Route tables, map pins, numbered photographs and scan measurements](evidence/heldout-albarracin-arrastradero-reference-2026-12-04.json).
 
 The campaign proceeds through these acceptance checks.
 

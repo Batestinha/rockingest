@@ -1,0 +1,39 @@
+{
+  "scope": "Frozen portion of Arrastradero on printed pages 178–200 of the 102-page Albarracín excerpt.",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "counts": {
+    "tableHeaders": 47,
+    "mapPins": 79,
+    "inExcerptNamedOrProjectClimbs": 230,
+    "tableRowsIncludingAlternateStarts": 249,
+    "perKind": {
+      "alternate start, separately graded": 19,
+      "letter-to-letter traverse": 1,
+      "lettered table row": 228,
+      "named unlettered linkup": 1
+    },
+    "withoutPrintedGrade": 4,
+    "blackCircuitDots": 11,
+    "manuallyMeasuredPanels": 4,
+    "independentlyMeasuredFullPaths": 15,
+    "captionedActionPhotos": 6
+  },
+  "sourceObservations": [
+    "Boulder 2 includes Jesusico de mi vida, a named unlettered linkup from C to E. Boulder 20 includes a named B-D traverse in addition to its five single-letter rows.",
+    "The Boulder 40 table labels Game of the feets E, while the rightmost 7B line on the photo is D. The reference keeps both literal labels.",
+    "Boulder 44 prints Every FA’s U. Etxebeste in the header across its two listed climbs.",
+    "Pages 178–200 form the portion of the chapter present in the frozen PDF. The main map includes boulders 48–79, and several named climbs with page references beyond 200. No table data for those rocks is inferred from map numbers."
+  ],
+  "remaining": "All route tables and all numbered pins on the main chapter map have been read. Fifteen source paths have been measured on four panels. The other photo panels, paths, detailed inset locations and the end-to-end cold intake still require an independent score.",
+  "referenceSha256": "0f8a977e96a43f0baf4db2127b1f8ee8666c6faa275dc2ded3b93f5ba1ca2874",
+  "archive": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-arrastradero-table-map-reference-2026-12-04.tar.gz",
+    "sha256": "cc1351c09ec7a63a46182404f7b6a410cab7c4a39cf7b9e4f9692088d94396a1",
+    "bytes": 53510496,
+    "members": 41,
+    "memberManifestSha256": "122f46255a705dc4aa3ff184e8400b164924f18d7cf2f9aeecb26b8764f1463c",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "formalGateEligible": false
+}

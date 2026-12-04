@@ -1,0 +1,100 @@
+{
+  "sourceEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "ordinaryUpload": "8ef6d16b6c98d71ac6017d6000458266ce4cbc39e1888dd07d8287b0f2a4a3ad",
+  "archiveBytes": 36559528,
+  "gallerySlots": [
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "previousReader": "f3e6334286ebdb96d77c2a2fc8037dd3f9c6f22d",
+  "candidateReader": "a45af6fc3a1511ea07e52958446911520c8168b4",
+  "previouslyStaged": 0,
+  "nowStaged": 4,
+  "independentlyChecked": 4,
+  "remainingOnWide": 9,
+  "separatelyHeldHistoricalSketchRoutes": 13,
+  "nativeFrame": [
+    6587,
+    4392
+  ],
+  "accuratePairs": [
+    {
+      "guideNumber": "2",
+      "wideNumber": "35",
+      "name": "Os três aleijadinhos",
+      "errorsInNativePixels": {
+        "start": 1.0,
+        "belay": 1.414,
+        "publishedToOriginalP95": 2.077,
+        "originalToPublishedP95": 3.947,
+        "largestNativeDistance": 11.865
+      }
+    },
+    {
+      "guideNumber": "3",
+      "wideNumber": "36",
+      "name": "Atração pelo grotesco",
+      "errorsInNativePixels": {
+        "start": 2.829,
+        "belay": 2.236,
+        "publishedToOriginalP95": 2.315,
+        "originalToPublishedP95": 2.376,
+        "largestNativeDistance": 4.379
+      }
+    },
+    {
+      "guideNumber": "4",
+      "wideNumber": "37",
+      "name": "Alá, que é cardoso!",
+      "errorsInNativePixels": {
+        "start": 1.0,
+        "belay": 1.414,
+        "publishedToOriginalP95": 1.311,
+        "originalToPublishedP95": 1.304,
+        "largestNativeDistance": 2.597
+      }
+    },
+    {
+      "guideNumber": "6",
+      "wideNumber": "39",
+      "name": "Meio grau… marca a diferença",
+      "errorsInNativePixels": {
+        "start": 1.0,
+        "belay": 1.414,
+        "publishedToOriginalP95": 1.174,
+        "originalToPublishedP95": 1.265,
+        "largestNativeDistance": 4.48
+      }
+    }
+  ],
+  "negativeControl": {
+    "name": "Notícia cómica",
+    "issues": [
+      "same_visible_number_belongs_to_another_wall"
+    ],
+    "verified": true
+  },
+  "sameSourceReplay": {
+    "activatedRuns": 0,
+    "stableTraceRequirements": 198,
+    "stableFactRevisions": 2483
+  },
+  "modelCalls": 0,
+  "receiverConfigured": false,
+  "guidebookReceiptsAdded": 0,
+  "formalGateEligible": false,
+  "scope": "Submitted the same two bilingual sector pages, datasets, and five real gallery photos through ordinary chunked upload into separate empty databases. The source-stage receiver accepted the archive. Climbing delivery was disabled for this comparison.",
+  "localSetup": "The first independent retest omitted the installed font and stopped at digit-template selection. The comparable upload mounted the same pinned font as the baseline. Both results are retained.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-four-wide-perdido-lines-2026-12-04.tar.gz",
+    "sha256": "e673bd90fcbe32574f26fc0996747242a6088e3fcd0c6130be7ef728ae07f3ba",
+    "bytes": 37242485,
+    "members": 24,
+    "memberManifestSha256": "73327de770c1a2e351a31a9f247167d6a5ce8dd5cd2605a517023c9192704d57",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
