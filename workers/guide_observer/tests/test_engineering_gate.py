@@ -65,6 +65,7 @@ class Fixture(unittest.TestCase):
         self.receipts=[{'climbId':'climb-one','revision':1,'payloadSha256':PAYLOAD,'idempotencyKey':'delivery-one',
                         'receipt':{'id':'receipt-one','climbId':'climb-one','revision':1,'revisionId':'rev-one',
                                    'payloadSha256':PAYLOAD,'idempotencyKey':'delivery-one','operation':'UPSERT'}}]
+        self.omission_checks={}
         self.ledgers={}
         for side in ('baseline','candidate'):
             rows=[]
@@ -133,7 +134,22 @@ class Fixture(unittest.TestCase):
                     versions[phase]=gate.digest([content,holds])
                 checks['targets']=[{**self.declared,'status':'pass','beforeSha256':versions['baseline'],
                                      'afterSha256':versions['candidate'],'evidence':self.evidence}]
+            if side in self.omission_checks:
+                checks['omissions']=self.omission_checks[side]
             self.scope[side]={**assets,'checks':self.artifact(f'{side}-checks.json',checks)}
+
+    def sibling_scope(self):
+        section='Second wall'
+        other={**self.scope,'id':'scope-b','section':section}
+        other['inventory']=self.artifact('second-inventory.json',{'bind':{
+            'scope':other['id'],'editionId':EDITION,'originalSha256':ORIGINAL},
+            'climbs':[{'row':['Second rock','4',None],'previouslyVerified':False,'views':[]}]})
+        for side in ('baseline','candidate'):
+            data=self.scope[side]
+            checks=json.loads((self.trusted/data['checks']['path']).read_bytes())
+            checks={'bind':{**checks['bind'],'scope':other['id'],'section':section}}
+            other[side]={**data,'checks':self.artifact(f'{side}-second-checks.json',checks)}
+        self.trust['sectors']=[self.scope,other]
 
     def run_gate(self,expected):
         trust=self.artifact('trust.json',self.trust)
@@ -180,6 +196,128 @@ class Fixture(unittest.TestCase):
         [scope]=self.run_gate(2)['comparison']
         self.assertEqual(scope['unmeasured']['dropped'][0]['row'],OTHER)
         self.assertEqual(scope['unmeasured']['unavailable'][0]['sides'],['candidate'])
+
+    def test_caption_key_crop_and_number_are_independent_view_changes(self):
+        for side,values in (
+            ('baseline',{'quote':'14 · Printed first name · 6c','number':'14',
+                         'legend':{'raw':'First line'},'crop':[10,20,90,95]}),
+            ('candidate',{'quote':'15 · Printed second name · 6b','number':'15',
+                          'legend':{'raw':'Second line'},'crop':[11,20,90,95]}),
+        ):
+            self.ledgers[side]['entries'][2]['appearances'][0].update(values)
+        self.stage()
+        [scope]=self.run_gate(2)['comparison']
+        [delta]=scope['unmeasured']['changed']
+        self.assertEqual(delta['changedMetadata'],['crop','legend','number','quote'])
+        observed=next(v for v in scope['views'] if v['row']==OTHER)
+        self.assertEqual(observed['before']['originalSha256'],observed['after']['originalSha256'])
+        self.assertEqual(observed['before']['trace'],observed['after']['trace'])
+        self.assertNotEqual(observed['before']['rawViewSha256'],observed['after']['rawViewSha256'])
+        self.trust['viewReviews']=self.artifact('caption-review.json',{'reviews':[
+            {**delta,'scope':'scope-a','status':'pass','evidence':self.evidence}]})
+        self.run_gate(0)
+        self.ledgers['candidate']['entries'][2]['appearances'][0]['crop'][0]=12
+        self.stage()
+        self.assertIn('unmeasured_view_change_uninspected',{i['code'] for i in self.run_gate(2)['missingEvidence']})
+
+    def test_new_missing_photograph_is_a_hold_even_without_pending_work(self):
+        entry=self.ledgers['candidate']['entries'][2]
+        entry['missing']=['photograph']
+        entry['sourceNameOmission']={'label':entry['number']}  # An unrelated publisher observation.
+        self.stage()
+        [failure]=self.run_gate(1)['failures']
+        self.assertEqual((failure['row'],failure['holdCode'],failure['count']),(OTHER,'pending_work:photograph',1))
+        entry['pendingWork']=[{'element':'photograph'}]
+        self.stage()
+        self.assertEqual(self.run_gate(1)['comparison'][0]['newHolds'],1)
+
+    def test_missing_can_be_source_confirmed_by_exact_current_omission(self):
+        claim={'element':'photograph','sourceDocumentId':EDITION,'sourceSha256':ORIGINAL,
+               'assessmentId':'approved-assessment','evidenceSha256':'d'*64,'reason':'The complete PDF is text only'}
+        self.records.append({'record':{'id':'climb-three','name':'Text only','kind':'PROBLEM',
+                                        'climb':{'omissions':[claim]}}})
+        self.owner['heads'].append({'climb_id':'climb-three','revision':1,'revision_id':'rev-three',
+                                    'operation':'UPSERT','context_ids':[]})
+        self.receipts.append({'climbId':'climb-three','revision':1,'payloadSha256':'e'*64,'idempotencyKey':'delivery-three',
+                              'receipt':{'id':'receipt-three','climbId':'climb-three','revision':1,'revisionId':'rev-three',
+                                         'payloadSha256':'e'*64,'idempotencyKey':'delivery-three','operation':'UPSERT'}})
+        for ledger in self.ledgers.values():
+            ledger['entries'][2].update(subjectId='cited-row-three',climbId='climb-three',appearances=[],
+                                         ownerReceipt={'revision':1,'payloadSha256':'e'*64})
+        inventory=json.loads((self.trusted/'inventory.json').read_bytes())
+        inventory['climbs'][2]['views']=[]
+        self.scope['inventory']=self.artifact('inventory.json',inventory)
+        candidate=self.ledgers['candidate']['entries'][2]
+        candidate.update(missing=['photograph'],sourceOmissions=[claim])
+        proof={'row':OTHER,'element':'photograph','subjectId':'cited-row-three','ownerOmissionSha256':gate.digest(claim),
+               'receiptPayloadSha256':'e'*64,'status':'pass','evidence':self.evidence}
+        self.omission_checks['candidate']=[proof]
+        self.stage()
+        self.assertEqual(self.run_gate(0)['comparison'][0]['newHolds'],0)
+        for field in ('receiptPayloadSha256','subjectId','ownerOmissionSha256'):
+            with self.subTest(field=field):
+                self.omission_checks['candidate']=[{**proof,field:'other'}]
+                self.stage()
+                self.assertIn('independent_source_omission_missing_or_unbound',
+                              {i['code'] for i in self.run_gate(1)['missingEvidence']})
+        self.omission_checks['candidate']=[proof]
+        candidate['pendingWork']=[{'element':'photograph'}]
+        self.stage()
+        self.assertIn('source_omission_conflicts_with_current_evidence',{i['code'] for i in self.run_gate(1)['failures']})
+        candidate['missing']=[]
+        candidate['pendingWork']=[]
+        self.omission_checks.clear()
+        self.stage()
+        self.assertIn('independent_source_omission_missing_or_unbound',
+                      {i['code'] for i in self.run_gate(2)['missingEvidence']})
+
+    def test_scalar_without_a_matching_edition_item_is_inconclusive(self):
+        self.ledgers['baseline']['unresolvedSourceReadings']=0
+        self.ledgers['candidate']['unresolvedSourceReadings']=1
+        self.stage()
+        result=self.run_gate(2)
+        self.assertIn('edition_unresolved_readings_count_unbound',{m['code'] for m in result['missingEvidence']})
+        [source]=result['sourceAccounting']
+        [candidate]=source['candidate']
+        self.assertEqual(candidate['accounting']['enumeratedUnresolvedSourceReadings'],0)
+
+    def test_full_multisection_edition_accounting_detects_sibling_drift(self):
+        for ledger in self.ledgers.values():
+            ledger['sections'].append({'section':'Second wall','unresolved':[{'code':'reader_hold','page':4}]})
+            ledger['unresolvedSourceReadings']=1
+            ledger['entries'].append({'section':'Second wall','place':'Second rock','number':'4',
+                                      'name':'Independent second wall route','appearances':[]})
+            ledger['totalEntries']=len(ledger['entries'])
+        self.stage()
+        self.sibling_scope()
+        result=self.run_gate(0)
+        [source]=result['sourceAccounting']
+        self.assertEqual(source['baseline'][0]['scopes'],['scope-a','scope-b'])
+        self.assertEqual(source['changedSections'],[])
+        self.ledgers['candidate']['sections'][1]['unresolved'].append({'code':'reader_hold','page':5})
+        self.ledgers['candidate']['unresolvedSourceReadings']=2
+        self.stage()
+        self.sibling_scope()
+        rejected=self.run_gate(1)
+        self.assertIn(('new_hold','scope-b'),{(m['code'],m.get('scope')) for m in rejected['failures']})
+        self.assertEqual(rejected['sourceAccounting'][0]['changedSections'],['Second wall'])
+        self.trust['sectors']=[self.scope]
+        result=self.run_gate(2)
+        self.assertIn('edition_section_census_unbound',{m['code'] for m in result['missingEvidence']})
+        self.assertEqual(result['sourceAccounting'][0]['changedSections'],['Second wall'])
+        self.ledgers['candidate']['sections'][1]['unresolved'].pop()
+        self.ledgers['candidate']['unresolvedSourceReadings']=1
+        self.stage()
+        self.sibling_scope()
+        candidate=self.trust['sectors'][1]['candidate']
+        projection=deepcopy(self.ledgers['candidate'])
+        projection['overviewPlacements']=1
+        candidate['ledger']=self.artifact('alternative-ledger.json',projection)
+        checks=json.loads((self.trusted/candidate['checks']['path']).read_bytes())
+        checks['bind']['ledgerSha256']=candidate['ledger']['sha256']
+        candidate['checks']=self.artifact('alternative-checks.json',checks)
+        self.assertIn('edition_accounting_disagrees_across_sector_runs',
+                      {m['code'] for m in self.run_gate(2)['missingEvidence']})
 
     def test_missing_trace_and_tampered_proof_are_detected(self):
         self.stage(drop_check=('candidate','3'))
@@ -230,6 +368,11 @@ class RetainedLedger(unittest.TestCase):
                                {'checkerId':'retained-negative-audit','runnerId':'prior-owner-readback',
                                 'reference':{'sha256':'0'*64}},report,'candidate')
         self.assertEqual(len(observed['rows']),102)
+        accounting=observed['sectionAccounting']
+        self.assertEqual(len(accounting['unresolved']),ledger['unresolvedSourceReadings'])
+        photographic_holds={row for row,_,code,_ in observed['holds'] if code=='pending_work:photograph' and row}
+        self.assertTrue({gate.ledger_row(r) for r in ledger['entries'] if 'photograph' in r.get('missing',[])}
+                        <=photographic_holds)
         self.assertGreater(sum(item['owner'] is not None for item in observed['rows'].values()),0)
         self.assertIn({'code':'runner_scope_artifact_missing','scope':'espinhaco','side':'candidate','artifact':'checks'},
                       report.missing)

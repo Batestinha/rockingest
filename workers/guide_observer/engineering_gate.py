@@ -288,7 +288,7 @@ def retain_holds(counter,row,view,values):
         counter[row,view,code,anchor]+=1
 
 
-def child_holds(entry):
+def child_holds(entry,absent):
     issues=list(entry.get('assemblyErrors',[]))
     for field in ('sourceHolds','reviewHolds','appearanceHolds','linkedPitchHolds'):
         issues.extend(entry.get(field,[]))
@@ -296,10 +296,65 @@ def child_holds(entry):
         key='pending_work:'+missing['element']
         if key not in issues:
             issues.append(key)
+    missing=entry.get('missing',[])
+    if not isinstance(missing,list) or any(not isinstance(e,str) or not MACHINE_CODE.fullmatch(e) for e in missing):
+        raise GateError('missing_element_inventory_invalid')
+    existing={hold_identity(issue)[0] for issue in issues}
+    for element in sorted(set(missing)-absent):
+        key='pending_work:'+element
+        if key not in existing:
+            issues.append(key)
     for photo in entry.get('documentaryPhotos',[]):
         if photo.get('status') in ('held','pending') and photo.get('statusReason'):
             issues.append({**photo,'code':photo['statusReason']})
     return issues
+
+
+def checked_omissions(files,scope,report,where,row,key,record,accepted,aspects,proofs):
+    """Only independent, current owner-bound absence settles a missing requirement."""
+    at={**where,'row':key}
+    owner=unique((record.get('climb') or {}).get('omissions',[]),lambda o:o['element'],
+                 'ambiguous_owner_source_omissions',MAX_ROWS)
+    declared=unique(row.get('sourceOmissions',[]),lambda o:o['element'],
+                    'ambiguous_ledger_source_omissions',MAX_ROWS)
+    if line:=row.get('verifiedLineOmission'):
+        if 'line' in declared and declared['line']!=line:
+            raise GateError('conflicting_ledger_source_omissions',**at)
+        declared['line']=line
+    needed=declared.keys() | proofs.keys()
+    needed|={element for mode,element in (('photos','photograph'),('lines','line'))
+             if aspects.get(mode)=='verified_absence'}
+    pending={issue['element'] for issue in row.get('pendingWork',[])}
+    positive={element for element in ('photograph','line') if any(
+        view.get('visibility')!='absent' or view.get('trace')=='verified' for view in row['appearances'])}
+    if row.get('documentaryPhotos'):
+        positive.add('photograph')
+    if record.get('name'):
+        positive.add('name')
+    verified=set()
+    for element in sorted(needed):
+        proof=proofs.get(element,{})
+        claim=owner.get(element)
+        subject=row.get('subjectId')
+        location={**at,'element':element}
+        if (not accepted or not token(subject) or not claim or
+                claim.get('sourceDocumentId')!=scope['editionId'] or claim.get('sourceSha256')!=scope['originalSha256'] or
+                not token(claim.get('assessmentId')) or not valid_sha(claim.get('evidenceSha256')) or
+                (element in declared and declared[element]!=claim) or proof.get('subjectId')!=subject or
+                proof.get('ownerOmissionSha256')!=digest(claim) or
+                proof.get('receiptPayloadSha256')!=accepted['receipt']['payloadSha256']):
+            report.need('independent_source_omission_missing_or_unbound',**location)
+        elif element in pending|positive:
+            report.fail('source_omission_conflicts_with_current_evidence',**location)
+        elif proof.get('status')=='fail':
+            report.fail('independent_source_omission_failed',**location)
+        elif proof.get('status')!='pass' or not retained(files,proof.get('evidence')):
+            report.need('independent_source_omission_evidence_missing',**location)
+        else:
+            verified.add(element)
+    current={element:digest(claim) for element,claim in owner.items() if accepted and
+             claim.get('sourceDocumentId')==scope['editionId'] and claim.get('sourceSha256')==scope['originalSha256']}
+    return verified,needed<=verified,current
 
 
 def revision(value):
@@ -350,7 +405,8 @@ def view_projection(view,proof):
     result={'originalSha256':original,'trace':trace,'visibility':visibility,
             'absenceSha256':digest(absent) if absent else None,'absenceChecked':view.get('absenceChecked') is True,
             'geometrySha256':None,'publicationCheck':view.get('publicationCheck'),
-            'cleanPhoto':view.get('cleanPhoto'),'sourceSha256':digest(view.get('source'))}
+            'cleanPhoto':view.get('cleanPhoto'),'sourceSha256':digest(view.get('source')),
+            'rawViewSha256':digest(view),'rawFieldSha256':{k:digest(value) for k,value in view.items()}}
     if not proof:
         return result,False
     if (proof.get('traceRequirementId')!=view.get('traceRequirementId') or proof.get('originalSha256')!=original or
@@ -373,6 +429,47 @@ def row_projection(row,owner):
     return {'contentSha256':digest(content),'fieldSha256':{k:digest(v) for k,v in content.items()},'owner':owner}
 
 
+def source_accounting(ledger,scope,trust,review,where):
+    """The ordinary edition ledger counts unresolved readings across all sections."""
+    def summary_key(value):
+        if not isinstance(value,dict) or not token(value.get('section')):
+            raise GateError('ledger_section_identity_invalid',**where)
+        return value['section']
+
+    sections=unique(ledger['sections'],summary_key,'ambiguous_source_sections',MAX_SCOPES)
+    expected={s['section'] for s in trust.get('sectors',[scope])
+              if (s['sourceId'],s['editionId'])==(scope['sourceId'],scope['editionId'])}
+    unknown=set(sections)-expected
+    missing=expected-sections.keys()
+    if missing or unknown:
+        review.need('edition_section_census_unbound',missing=sorted(missing),unregistered=sorted(unknown),**where)
+    counts=Counter(row['section'] for row in ledger['entries'])
+    if counts.keys()-sections.keys():
+        review.need('ledger_entry_section_summary_missing',sections=sorted(counts.keys()-sections.keys()),**where)
+    summaries=[]
+    for name,value in sorted(sections.items()):
+        summary={'section':name,'entries':counts[name]}
+        for field in ('unresolved','documentaryMediaHolds'):
+            items=value.get(field,[] if field=='documentaryMediaHolds' else None)
+            if not isinstance(items,list) or len(items)>MAX_VIEWS:
+                review.need('edition_section_hold_inventory_unavailable',section=name,field=field,**where)
+                summary[field]=None
+            else:
+                summary[field]=sorted([*hold_identity(item),digest(item)] for item in items)
+        summaries.append(summary)
+    total=sum(len(s['unresolved'] or ()) for s in summaries)
+    declared=ledger.get('unresolvedSourceReadings')
+    if 'unresolvedSourceReadings' in ledger and (type(declared) is not int or declared!=total or
+            any(s['unresolved'] is None for s in summaries)):
+        review.need('edition_unresolved_readings_count_unbound',declared=declared,enumerated=total,**where)
+    projection={'declaredUnresolvedSourceReadings':declared,'enumeratedUnresolvedSourceReadings':total,
+                'overviewPlacements':ledger.get('overviewPlacements'),'sections':summaries}
+    identity=(scope['sourceId'],scope['editionId'],where['side'])
+    observed=review.source_runs.setdefault(identity,{})
+    observed[scope['id']]=projection
+    return sections,projection
+
+
 def check_binding(check,expected):
     if check.get('bind')!=expected:
         raise GateError('independent_runner_binding_differs')
@@ -384,6 +481,7 @@ class Comparison:
         self.missing=[]
         self.diff=[]
         self.targets=[]
+        self.source_runs={}
 
     def fail(self,code,**where):
         self.failures.append({'code':code,**where})
@@ -428,8 +526,8 @@ def load_run(files,data,scope,git_side,trust,review,side):
     owner=owner or {'records':[],'heads':[]}
     if ledger['totalEntries']!=len(ledger['entries']):
         review.need('ledger_pagination_incomplete',**where)
-    sections=[section for section in ledger['sections'] if section['section']==scope['section']]
-    if len(sections)!=1:
+    sections,accounting=source_accounting(ledger,scope,trust,review,where)
+    if scope['section'] not in sections:
         review.need('ledger_section_missing_or_ambiguous',**where)
         return None
     rows=unique([row for row in ledger['entries'] if row['section']==scope['section']],ledger_row,'ambiguous_source_rows',MAX_ROWS)
@@ -441,23 +539,43 @@ def load_run(files,data,scope,git_side,trust,review,side):
     view_checks=unique(checks.get('views',[]),lambda c:(row_key(c['row']),view_key(c['view'])),
                        'ambiguous_independent_view_checks',MAX_VIEWS)
     target_checks=unique(checks.get('targets',[]),target_key,'ambiguous_independent_target_checks',MAX_ROWS)
+    def omission_key(check):
+        element=check.get('element')
+        if not isinstance(element,str) or not MACHINE_CODE.fullmatch(element):
+            raise GateError('independent_source_omission_element_invalid',**where)
+        return row_key(check['row']),element
+    omissions={}
+    for (row,element),check in unique(checks.get('omissions',[]),omission_key,
+                                      'ambiguous_independent_source_omission_checks',MAX_VIEWS).items():
+        if row not in rows:
+            review.need('independent_source_omission_row_missing',row=row,element=element,**where)
+        omissions.setdefault(row,{})[element]=check
     projected={}
     views={}
     verified={}
     claimed=set()
     unavailable=set()
     holds=Counter()
-    retain_holds(holds,None,None,sections[0].get('unresolved',[])+sections[0].get('documentaryMediaHolds',[]))
+    omission_states={}
+    section=sections[scope['section']]
+    for field in ('unresolved','documentaryMediaHolds'):
+        values=section.get(field)
+        if isinstance(values,list) and len(values)<=MAX_VIEWS:
+            retain_holds(holds,None,None,values)
     for key,row in rows.items():
-        retain_holds(holds,key,None,child_holds(row))
         accepted=owner_projection(row,heads,records,receipts,scope['id'])
+        independent=row_checks.get(key)
+        modes=(independent.get('aspects') or {}) if independent and independent.get('status')=='pass' else {}
+        absent,omissions_bound,owner_omissions=checked_omissions(
+            files,scope,review,where,row,key,records.get(row.get('climbId'),{}),
+            accepted,modes if isinstance(modes,dict) else {},omissions.get(key,{}))
+        omission_states[key]=owner_omissions,absent
+        retain_holds(holds,key,None,child_holds(row,absent))
         projected[key]=row_projection(row,accepted)
         if row.get('ownerReceipt') and not accepted:
             review.need('owner_receipt_evidence_missing',row=key,**where)
-        independent=row_checks.get(key)
         if independent and independent.get('status')=='pass':
-            modes=independent.get('aspects') or {}
-            if (not accepted or not isinstance(modes,dict) or set(modes)!=ASPECTS or
+            if (not accepted or not omissions_bound or not isinstance(modes,dict) or set(modes)!=ASPECTS or
                     any(value not in ('pass','verified_absence') for value in modes.values()) or
                     any(modes.get(k)!='pass' for k in ('fields','context')) or
                     independent.get('recordSha256')!=accepted['recordSha256'] or
@@ -480,7 +598,9 @@ def load_run(files,data,scope,git_side,trust,review,side):
     if len(views)>MAX_VIEWS:
         raise GateError('appearance_comparison_limit',**where)
     return {'rows':projected,'views':views,'holds':holds,'verified':verified,'claimed':claimed,'unavailable':unavailable,
-            'viewChecks':view_checks,'targetChecks':target_checks,'climbChecks':row_checks}
+            'viewChecks':view_checks,'targetChecks':target_checks,'climbChecks':row_checks,
+            'sectionAccounting':next(s for s in accounting['sections'] if s['section']==scope['section']),
+            'omissions':omission_states}
 
 
 def inventory(files,scope,report):
@@ -548,6 +668,39 @@ def asserted(view):
     return bool(view and (view['geometrySha256'] or view['visibility']=='absent'))
 
 
+def changed_view_fields(before,after):
+    a=(before or {}).get('rawFieldSha256',{})
+    b=(after or {}).get('rawFieldSha256',{})
+    return sorted(k for k in a.keys()|b.keys() if a.get(k)!=b.get(k))
+
+
+def compare_source_accounting(report):
+    changes=[]
+    population={(source,edition) for source,edition,_ in report.source_runs}
+    for source,edition in sorted(population):
+        where={'sourceId':source,'editionId':edition}
+        edition_diff={**where}
+        for side in ('baseline','candidate'):
+            subsets=report.source_runs.get((source,edition,side),{})
+            by_digest={}
+            for scope,projection in sorted(subsets.items()):
+                item=by_digest.setdefault(digest(projection),{'scopes':[],'accounting':projection})
+                item['scopes'].append(scope)
+            edition_diff[side]=list(by_digest.values())
+            if len(by_digest)>1:
+                report.need('edition_accounting_disagrees_across_sector_runs',side=side,**where)
+        if all(len(edition_diff[side])==1 for side in ('baseline','candidate')):
+            before,after=(edition_diff[side][0]['accounting'] for side in ('baseline','candidate'))
+            if (before['declaredUnresolvedSourceReadings'] is None)!=(after['declaredUnresolvedSourceReadings'] is None):
+                report.need('edition_unresolved_readings_count_missing_on_one_side',**where)
+            before_sections={row['section']:row for row in before['sections']}
+            after_sections={row['section']:row for row in after['sections']}
+            edition_diff['changedSections']=sorted(name for name in before_sections.keys()|after_sections.keys()
+                                                  if before_sections.get(name)!=after_sections.get(name))
+        changes.append(edition_diff)
+    return changes
+
+
 def publication_bound(view,climb):
     if view['visibility']=='absent':
         return view['absenceChecked'] and valid_sha(view['absenceSha256'])
@@ -580,6 +733,12 @@ def compare_scope(files,report,scope,baseline,candidate,expected,targets,inspect
                 if native[side] is not None:
                     native[side]['owner']=owned[side]
             row_changes.append({'row':key,**native,'ownerChangedFields':owned['changedFields']})
+        old_omissions,_=baseline['omissions'].get(key,({},set()))
+        new_omissions,confirmed=candidate['omissions'].get(key,({},set()))
+        for element,sha in sorted(new_omissions.items()):
+            if old_omissions.get(element)!=sha and element not in confirmed:
+                report.need('new_owner_source_omission_not_independently_verified',
+                            scope=scope_id,row=key,element=element,ownerOmissionSha256=sha)
     for key in sorted(reference_rows.keys()|baseline['verified'].keys(),key=canonical):
         if key not in baseline['verified']:
             if reference_rows[key]['previouslyVerified']:
@@ -626,7 +785,8 @@ def compare_scope(files,report,scope,baseline,candidate,expected,targets,inspect
             unmeasured['unavailable'].append({**location,'sides':missing_sides})
         if before==after:
             continue
-        change={'row':row,'view':at,'measured':measured,'before':before,'after':after,
+        metadata=changed_view_fields(before,after)
+        change={'row':row,'view':at,'measured':measured,'before':before,'after':after,'changedMetadata':metadata,
                 'beforeSha256':digest(before),'afterSha256':digest(after)}
         view_changes.append(change)
         if before is not None and after is not None and not missing_sides and row in baseline['verified']:
@@ -638,7 +798,8 @@ def compare_scope(files,report,scope,baseline,candidate,expected,targets,inspect
             elif asserted(after) and (not asserted(before) or after['visibility']=='absent' and
                                       before['visibility']!='absent'):
                 category='newlyAsserted'
-            unmeasured[category].append({**location,'beforeSha256':change['beforeSha256'],'afterSha256':change['afterSha256']})
+            unmeasured[category].append({**location,'changedMetadata':metadata,'beforeSha256':change['beforeSha256'],
+                                         'afterSha256':change['afterSha256']})
             inspected=inspections.get((scope_id,row,at))
             if (not inspected or
                     any(inspected.get(k)!=change[k] for k in ('beforeSha256','afterSha256'))):
@@ -675,7 +836,8 @@ def compare_scope(files,report,scope,baseline,candidate,expected,targets,inspect
                 report.need('independent_target_evidence_missing',**result)
         else:
             report.need('independent_target_outcome_unproven',**result)
-    if not affected and (row_changes or view_changes or new_holds or cleared_holds):
+    if not affected and (row_changes or view_changes or new_holds or cleared_holds or
+                         baseline['sectionAccounting']!=candidate['sectionAccounting']):
         report.fail('change_outside_affected_sector_set',scope=scope_id)
     report.diff.append({'scope':scope_id,'rows':row_changes,'views':view_changes,'unmeasured':unmeasured,
                         'comparedClimbs':len(baseline['rows'].keys()&candidate['rows'].keys()),
@@ -772,10 +934,12 @@ def evaluate(repo,request,trust,files,trust_sha):
         if all(running.values()):
             compare_scope(files,report,scope,running['baseline'],running['candidate'],expected,
                           [target for sector,target in targets if sector==key],inspected,key in affected)
+    source_changes=compare_source_accounting(report)
     decision='rejected' if report.failures else 'inconclusive' if report.missing else 'passed'
     return {'contract':CONTRACT,'decision':decision,'checkerId':trust['checkerId'],'runnerId':trust['runnerId'],
             'trustSha256':trust_sha,'baseline':request['baseline'],'candidate':request['candidate'],'git':changes,
-            'comparison':report.diff,'targets':report.targets,'failures':report.failures,'missingEvidence':report.missing}
+            'comparison':report.diff,'sourceAccounting':source_changes,'targets':report.targets,
+            'failures':report.failures,'missingEvidence':report.missing}
 
 
 def main(argv=None):

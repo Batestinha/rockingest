@@ -58,7 +58,7 @@ Each sector declares `id`, `format`, `sourceId`, `editionId`,
 
 | Key | Retained input |
 |---|---|
-| `ledger` | Complete ordinary import-progress export, containing all pages of results |
+| `ledger` | Complete edition-wide ordinary import-progress export, containing all pages and section summaries |
 | `owner` | Current Rockexplorer assembly snapshot with records, context and heads |
 | `receipts` | Producer receipt history with inner owner acknowledgements |
 | `checks` | Independent runner's per-climb, per-view and target checks |
@@ -69,17 +69,26 @@ The independent inventory contains `bind` with `scope`, `editionId`, and
 Each view specifies `view`, `originalSha256`, and `measured`. Use an empty
 view array for a source-confirmed climb without a numbered appearance.
 
+Declare every section in the edition in the independent sector census. Every
+sector run for that edition must carry the same edition-wide accounting.
+The gate compares the ordinary `unresolvedSourceReadings` count with the
+enumerated `sections[].unresolved` items. Documentary holds and overview
+placement counts are retained separately. A section-only ledger, a count
+without its enumerated items, or inconsistent sector snapshots leaves the
+comparison inconclusive. An older export with no scalar on either side can
+use the complete independently scoped section lists.
+
 On each side, `checks.bind` has the sector identity keys `scope`,
 `sourceId`, `editionId`, `originalSha256`, and `section`, the trusted
 `checkerId` and `runnerId`, the exact git `commit` and `tree`, and
 `referenceSha256`, `ledgerSha256`, `ownerSha256` and `receiptsSha256`.
-The three check arrays are as follows.
+The check arrays are as follows.
 
 - `climbs` contains `row`, `status`, `recordSha256`, `contextSha256`,
   `receiptPayloadSha256`, and `aspects` for any independently verified climb.
   The four aspects are `fields`, `context`, `photos`, and `lines`.
   The first two require `pass`. Photos and lines can use `verified_absence`
-  where the independent reference actually verifies absence. The record digest
+  with a current matching `omissions` check. The record digest
   covers the entire current owner record with its transport revision removed.
   The context digest covers the records indexed by the exact current owner
   head's context IDs with each record's transport revision removed.
@@ -96,6 +105,16 @@ The three check arrays are as follows.
   bindings when the target proof is missing. These identify what the checker
   independently inspected. A disappearance of the producer's hold is
   insufficient evidence by itself.
+- Optional `omissions` contains `row`, `element`, `subjectId`,
+  `ownerOmissionSha256`, `receiptPayloadSha256`, `status`, and an
+  `evidence` descriptor for a positive independent check. Use the exact
+  canonical digest of the omission on the current accepted owner record,
+  for the declared source edition and original. The evidence must support
+  absence on that complete source for the specific subject and element.
+  Supply a check for each explicit ledger omission, newly asserted owner
+  omission from the edition, or climb aspect declared `verified_absence`.
+  Unverified `entry.missing` elements remain holds, including when a
+  structured `pendingWork` item is absent.
 
 Canonical JSON uses UTF-8, direct Unicode, sorted keys, compact separators,
 and no non-finite numbers. The optional `viewReviews` artifact contains a
@@ -104,7 +123,10 @@ and no non-finite numbers. The optional `viewReviews` artifact contains a
 can explain a change to an unmeasured view when both observations exist.
 Missing before or after observations remain inconclusive. The diff lists
 changed, newly asserted, dropped, and unavailable unmeasured appearances
-separately.
+separately. Each changed view carries the full raw view fingerprint, its field
+fingerprints, and the changed field names. Caption, printed number, legend,
+crop and other metadata changes require the same exact independent review as
+an unmeasured trace change.
 
 The initial Git policy covers edits to existing named Python readers only.
 Changes to tests, verifiers, rule or gate code, configuration, workflows,
