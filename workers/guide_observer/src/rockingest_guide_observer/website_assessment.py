@@ -131,6 +131,9 @@ def audit(case, answer, manifest):
         reason = 'ai_absence_cannot_authorize_owner_mark'
     checks = {'status':'website_assessment_observed','ownerDisposition':'refused','ownerRefusal':reason,
               'scopeSha256':manifest['scopeSha256'],'questionKey':manifest['questionKey'],
+              'originalsOpened':[{key:spec[key] for key in ('id','kind','role','page','sha256','url','language',
+                                                             'inventorySha256','supplementSha256','mapSha256','pageUrls')
+                                     if key in spec} for ref,spec in expected.items() if ref in retained],
               'sourceProof':manifest.get('sourceProof'),'independentReviewRequired':True,
               'potentialPositiveEvidenceIds':[ref for ref,row in retained.items() if row['reading']==positive],
               'unresolvedEvidenceIds':[ref for ref,row in retained.items() if row['reading']=='unresolved' or
