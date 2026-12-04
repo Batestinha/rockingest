@@ -1,0 +1,393 @@
+{
+  "scope": "Separate read-only comparison on the prior 87-climb isolated receiver. The Rockexplorer store built its complete PUBLIC audience graph and used its normal item projection and photo-card selector. No browser session, import or accounting write ran.",
+  "receiverApplication": {
+    "ownerRevision": "3270e518099e029910932eb517e702a24d53438a",
+    "packageSha256": "97d799a13b75fd9e3f4ac4f954e34f4ac29b70c048f8446bbfbdbc846d12d123",
+    "modules": {
+      "package.json": "5e83a47052ea782940d98fde43d48e955bdccd6706b8e1dde6917f6d27322617",
+      "dist/model.js": "35c9e2f229151c1ef67c1e4e0c630f48574dec187660e0020f048aef663fbb4c",
+      "dist/climbing/published-media.js": "ec0e2df1115ddd4ad44a98053c93facbab301566fc793f1b512b055ad0d8c53c",
+      "dist/climbing/media-views.js": "b95f1a221391f29f21b4bba9b7715d787161f6614dc1043c630bc51feb18d7cf",
+      "dist/climbing/topo-publication.js": "602937a4626b5c2fcd5d6b07fb395a2c405aed6db35d12d38f7afe98967a8811"
+    },
+    "zodIntegrity": "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==",
+    "runtimeTar": "/home/sidecar/work/import-controls/rockingest/vendor/rockexplorer/rockexplorer-2.12.0-97d799a13b75fd9e.tgz"
+  },
+  "priorRun": "cabo-espinhaco-87-receipts-and-current-native-comparisons-2026-12-04.json",
+  "registeredSha256": "295d14ecc36970e56cb0dbe6452d4ddc7fdb1c541ddd9c0d524a56f44b6c89e9",
+  "receiptCount": 87,
+  "expectedGuidebookClimbs": 102,
+  "attachedWholeNumberedViewCount": 21,
+  "publicCardsSelected": 18,
+  "sourceGeometryRenderedInkAndNativePassed": 18,
+  "numberedClimbsBeforeStudy": {
+    "verifiedOnAllDueNumberedViews": 21,
+    "withOwnerReceipt": 87
+  },
+  "windowEligible": false,
+  "publicationSelection": {
+    "publicCardOnSlot6": {
+      "mediaId": "802ac59f-d6da-4482-88c6-7e50a07508f5",
+      "view": "9567df10-7bc6-450f-ba02-0075040199bd",
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "png": "101037dfac191b11c0c95a87881887b09cc51603fd0b2343a3b2087d3b805e3c",
+      "background": "e97eacc22ef042d0788f70bce67ce65c963f041c259357e1e416b21b4d2f2128",
+      "original": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+      "climbs": 48,
+      "marked": 46
+    },
+    "rejectedStoredCliffProjection": {
+      "contextId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "contextKind": "CLIFF",
+      "contextRevision": 587,
+      "cut": {
+        "mediaId": "a81b4bf4-22de-4bda-ac19-d78ddf02216a",
+        "view": "19a2b7e6-caa6-4557-bc65-2bb2bd43109c",
+        "revision": "fd48ff8a-7aa5-4e7b-b113-002582487a8a",
+        "png": "d4267b9bd1d61acaf70753035fef177a98c08fe8cfb30eaf2eac88edd00571b1",
+        "background": "e97eacc22ef042d0788f70bce67ce65c963f041c259357e1e416b21b4d2f2128",
+        "original": "e97eacc22ef042d0788f70bce67ce65c963f041c259357e1e416b21b4d2f2128",
+        "climbs": 41,
+        "marked": 40
+      },
+      "omittedCurrentClimbs": [
+        "351f531d-3659-57c8-a209-de893592ed6f",
+        "404d3c58-dbcd-5955-ac9b-e791b6e379f5",
+        "8ede460c-4d94-53c3-ae26-cae3d86926cb",
+        "a4aa1b54-f6c0-5205-a216-83c91fe82375",
+        "b9856831-d010-5697-a5b0-8a38d26d3ec3",
+        "df62df14-e924-543a-a7fd-25a1f79f0c85",
+        "f309e0fc-8415-5c5e-a7be-ace5869eda60"
+      ],
+      "passesPublicFilter": false
+    },
+    "reason": "The older stored projection omits seven received climbs drawn on this background. Rockexplorer excludes it before presenting the card. The predecessor observer scanned all stored media and treated it as a competing publication.",
+    "actualPublicAudienceRevision": "83761bc0116cddd33e07de2801064e9ddb5df366542835e891c0cdd1dfecc428"
+  },
+  "ownerReadback": {
+    "5": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 7,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 2.438,
+        "renderedInkErrorAtWidth1000": 4.064,
+        "nativeMaximumGuideToBrush": 4.01465,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 3,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 5.927,
+        "renderedInkErrorAtWidth1000": 5.392,
+        "nativeMaximumGuideToBrush": 5.36492,
+        "nativeMatched": true
+      }
+    ],
+    "12": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 38,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 1.451,
+        "renderedInkErrorAtWidth1000": 3.734,
+        "nativeMaximumGuideToBrush": 3.9019,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 35,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 2.75,
+        "renderedInkErrorAtWidth1000": 5.064,
+        "nativeMaximumGuideToBrush": 4.97056,
+        "nativeMatched": true
+      }
+    ],
+    "15.a": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 46,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 2.107,
+        "renderedInkErrorAtWidth1000": 4.213,
+        "nativeMaximumGuideToBrush": 4.19633,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 43,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 2.436,
+        "renderedInkErrorAtWidth1000": 5.242,
+        "nativeMaximumGuideToBrush": 5.27338,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 2,
+        "slot": 6,
+        "currentPublicDisplayNumber": 31,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 1.925,
+        "renderedInkErrorAtWidth1000": 2.065,
+        "nativeMaximumGuideToBrush": 3.93454,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 2,
+        "slot": 7,
+        "currentPublicDisplayNumber": 34,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 2.217,
+        "renderedInkErrorAtWidth1000": 0.629,
+        "nativeMaximumGuideToBrush": 4.94404,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 3,
+        "slot": 6,
+        "currentPublicDisplayNumber": 30,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 1.406,
+        "renderedInkErrorAtWidth1000": 2.324,
+        "nativeMaximumGuideToBrush": 2.99564,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 3,
+        "slot": 7,
+        "currentPublicDisplayNumber": 32,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 1.655,
+        "renderedInkErrorAtWidth1000": 2.14,
+        "nativeMaximumGuideToBrush": 4.83757,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 1,
+        "slot": 6,
+        "currentPublicDisplayNumber": 47,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 2.107,
+        "renderedInkErrorAtWidth1000": 4.213,
+        "nativeMaximumGuideToBrush": 4.19633,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 1,
+        "slot": 7,
+        "currentPublicDisplayNumber": 44,
+        "tolerance": 8,
+        "ownerTraceErrorAtWidth1000": 2.436,
+        "renderedInkErrorAtWidth1000": 5.242,
+        "nativeMaximumGuideToBrush": 5.27338,
+        "nativeMatched": true
+      }
+    ],
+    "23": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 12,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 1.401,
+        "renderedInkErrorAtWidth1000": 3.141,
+        "nativeMaximumGuideToBrush": 3.73069,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 8,
+        "tolerance": 7,
+        "ownerTraceErrorAtWidth1000": 3.825,
+        "renderedInkErrorAtWidth1000": 1.131,
+        "nativeMaximumGuideToBrush": 4.74591,
+        "nativeMatched": true
+      }
+    ],
+    "24": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 20,
+        "tolerance": 9,
+        "ownerTraceErrorAtWidth1000": 2.111,
+        "renderedInkErrorAtWidth1000": 3.71,
+        "nativeMaximumGuideToBrush": 3.88357,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 14,
+        "tolerance": 9,
+        "ownerTraceErrorAtWidth1000": 2.899,
+        "renderedInkErrorAtWidth1000": 5.388,
+        "nativeMaximumGuideToBrush": 5.28085,
+        "nativeMatched": true
+      }
+    ],
+    "25": [
+      {
+        "ordinal": 0,
+        "slot": 6,
+        "currentPublicDisplayNumber": 16,
+        "tolerance": 9,
+        "ownerTraceErrorAtWidth1000": 2.341,
+        "renderedInkErrorAtWidth1000": 3.522,
+        "nativeMaximumGuideToBrush": 3.59477,
+        "nativeMatched": true
+      },
+      {
+        "ordinal": 0,
+        "slot": 7,
+        "currentPublicDisplayNumber": 18,
+        "tolerance": 9,
+        "ownerTraceErrorAtWidth1000": 3.853,
+        "renderedInkErrorAtWidth1000": 4.755,
+        "nativeMaximumGuideToBrush": 5.00701,
+        "nativeMatched": true
+      }
+    ]
+  },
+  "fiveParentMarkingControls": {
+    "6:5": {
+      "sourceGradePixels": 11,
+      "passed": true,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.1818
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "6:12": {
+      "sourceGradePixels": 19,
+      "passed": false,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.4737
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "6:23": {
+      "unmeasurable": "Frozen printed grade has insufficient distinguishable ink"
+    },
+    "6:24": {
+      "sourceGradePixels": 12,
+      "passed": true,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.0
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "6:25": {
+      "sourceGradePixels": 14,
+      "passed": false,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.5
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "7:5": {
+      "sourceGradePixels": 49,
+      "passed": false,
+      "remainingGradeFraction": {
+        "clean": 0.6327,
+        "published": 0.6939
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "7:12": {
+      "sourceGradePixels": 67,
+      "passed": true,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.0746
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "7:23": {
+      "sourceGradePixels": 42,
+      "passed": false,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.2857
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "7:24": {
+      "sourceGradePixels": 53,
+      "passed": true,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.0377
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    },
+    "7:25": {
+      "sourceGradePixels": 49,
+      "passed": true,
+      "remainingGradeFraction": {
+        "clean": 0.0,
+        "published": 0.0204
+      },
+      "sourcePaintRemoved": true,
+      "exteriorRockPreserved": true
+    }
+  },
+  "pixelReview": {
+    "passedAtWidth1000": 5,
+    "required": 10,
+    "bothPassing": "24",
+    "cleanedPhotoDefect": "Photo 7, Tomatada (guide 5). The original white b in 7b survives cleaning and is visible in the published drawing.",
+    "renderedForeground": [
+      "Photo 6, guide 12",
+      "Photo 6, guide 25",
+      "Photo 7, guide 23"
+    ],
+    "renderedForegroundFinding": "On those three the authenticated cleaned photo contains no remaining grade contrast at the reference pixels. Magnified published images show Rockexplorer’s own route labels or stroke outlines at that position. The present verifier counts their light pixels as residual printed grade.",
+    "scaleLimit": "The 7c+ of guide 23 on photo 6 is legible at source scale. The 1000-pixel comparison could not isolate the minimum eight white glyph pixels."
+  },
+  "work": {
+    "authenticatedDistinctMedia": 6,
+    "authenticatedMediaBytes": 24207844,
+    "unchangedReceiverCounts": {
+      "version": 3,
+      "owner": 801,
+      "native": 421,
+      "jobs": 464
+    },
+    "providerAttempts": 0,
+    "elapsedSeconds": 92.925,
+    "allocatedGrowthBytes": 409600,
+    "privatePeersClosed": 6,
+    "retainedPgControlSha256": "4327ea16e554a4b7daf13ff85d9a140b8610bcc0f66869c1c11c3a3bc7038664"
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-public-cards-and-eighteen-native-lines-2026-12-04.tar.gz",
+    "sha256": "78c7f07731462b88516835c8c16c638899be0e5ce0a7ea006555b4ca4339e888",
+    "bytes": 33095507,
+    "members": 47,
+    "memberManifestSha256": "742b9e82394d0cde7e585f42e1db2b244c3ff76ceb8aa6fcd9a36c0c508c0e7c",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

@@ -181,6 +181,25 @@ matched the current publication, leaving 21 climbs checked on every
 numbered view. The isolated receiver was then stopped and retained.
 [Receiver records, original failed checks, independent native reads and replay](evidence/cabo-espinhaco-87-receipts-and-current-native-comparisons-2026-12-04.json).
 
+A read of Rockexplorer's public cards corrected the earlier interpretation of
+photo 6. The receiver stored both drawings. Its public card excluded the older
+cliff drawing because it omits seven climbs and used label 46 on the sector
+drawing. With that selection, Cuba livre (variante) passed all eight ordered
+line comparisons, covering the whole route and its three pitches on both
+panoramas. Five previously delivered routes also passed on both panoramas.
+All 18 matched their source paths, published pixels and native stroke
+recordings. The six read-only peers produced no new deliveries or proof
+attachments.
+
+Removing the original markings still needs work. Five of ten comparisons on
+the five earlier routes passed at a width of 1,000 pixels. Part of Tomatada's
+printed 7b survived on photo 7. On three other views the cleaned background
+passed, and the published photo contained a new Rockexplorer label or outline
+over the former grade. One original grade was too small to measure at that
+resolution. The last unattended run recorded 87 deliveries and 21 climbs
+checked on every numbered view.
+[Public-card selection, all 18 drawings and the ten marking comparisons](evidence/cabo-espinhaco-current-public-cards-and-eighteen-lines-2026-12-04.json).
+
 Two independently constructed PDF guides used lettered rows, different grade
 systems and different column orders. The earlier reader recognized zero rows.
 On fresh multipart uploads the candidate identified all eight climbs on their
@@ -191,6 +210,18 @@ and lines for every climb. Neither received an owner receipt. A separate
 source check on the original Baía PDF reproduced the preceding reader's
 output exactly, including its 64 photographs and 142 line appearances.
 [Source originals, field decisions, remaining holds and Baía control](evidence/ordinary-lettered-pdf-tables-2026-12-04.json).
+
+On fresh uploads of the same two text-only guides, the next reader preserved
+the eight climbs and 49 approved fields. PDFium examined the objects on all
+three pages of each guide. Poppler independently checked the text and layout.
+The reader recorded that neither guide supplied photographs, coordinates or
+maps, and linked each absent route drawing to its photograph assessment.
+All eight climbs stopped at the outstanding sector parking and approach
+requirement. Adding a vector drawing to the title page or a parking coordinate
+to a climb note prevented the reader from claiming those absences. A repeated
+upload preserved every recorded decision in all five cases. The original Baía
+control retained its two maps, 64 photographs and 142 appearances.
+[Source originals, omission receipts, counterexamples and duplicate intakes](evidence/ordinary-lettered-pdf-source-omissions-2026-12-04.json).
 
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its

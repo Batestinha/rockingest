@@ -1,0 +1,350 @@
+{
+  "scope": "Parent-designed native PDF fixtures, ten ordinary multipart intakes with isolated fresh databases and ten exact repeats. A byte-verifying source-copy peer and an edition-bound fixture identity issuer were used. The captured source results are the basis for the comparisons.",
+  "base": "a7e189d4399c239c39d99ee31fcc798eaefaae51",
+  "candidate": "7897b272684487346c15fe82eed87c57458c8b24",
+  "cases": {
+    "quarry": {
+      "sha256": "8922a3d0be08f4d0e2c6abca32b2d0b87e1539dceceae0f37a5cb3a65ae59747",
+      "nativePageObjects": [
+        {
+          "1": 1
+        },
+        {
+          "1": 1
+        },
+        {
+          "1": 30
+        }
+      ],
+      "base": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 2,
+        "pendingOrObservedAppearances": 5,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      },
+      "candidate": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 0,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 12,
+        "independentVerifications": 12,
+        "sourceOmissions": {
+          "line": 5,
+          "photograph": 5,
+          "location": 5,
+          "guidebook_map": 2
+        },
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "sector_access_incomplete"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      }
+    },
+    "terrace": {
+      "sha256": "343872cf04118d432b00bbd43f321401c3ea122f615914949605095784a69ec8",
+      "nativePageObjects": [
+        {
+          "1": 1
+        },
+        {
+          "1": 1
+        },
+        {
+          "1": 13
+        }
+      ],
+      "base": {
+        "identifiedClimbs": 3,
+        "boulders": 1,
+        "approvedSourceFields": 17,
+        "photosRead": 0,
+        "mapsRead": 2,
+        "pendingOrObservedAppearances": 3,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      },
+      "candidate": {
+        "identifiedClimbs": 3,
+        "boulders": 1,
+        "approvedSourceFields": 17,
+        "photosRead": 0,
+        "mapsRead": 0,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 8,
+        "independentVerifications": 8,
+        "sourceOmissions": {
+          "line": 3,
+          "location": 3,
+          "guidebook_map": 2,
+          "photograph": 3
+        },
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "sector_access_incomplete"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      }
+    },
+    "legend": {
+      "sha256": "65266954f2200241e9e8efee8e0671d330a42559a34c0a558b1c35d1c0a38664",
+      "nativePageObjects": [
+        {
+          "1": 1
+        },
+        {
+          "1": 1
+        },
+        {
+          "1": 11
+        }
+      ],
+      "base": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedSourceFields": 0,
+        "photosRead": 0,
+        "mapsRead": 2,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      },
+      "candidate": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedSourceFields": 0,
+        "photosRead": 0,
+        "mapsRead": 0,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      }
+    },
+    "access-note": {
+      "sha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8",
+      "nativePageObjects": [
+        {
+          "1": 1
+        },
+        {
+          "1": 1
+        },
+        {
+          "1": 30
+        }
+      ],
+      "base": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 2,
+        "pendingOrObservedAppearances": 5,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      },
+      "candidate": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 0,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [
+          {
+            "page": 3,
+            "code": "lettered_text_scope_unexamined_page_objects"
+          }
+        ],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      }
+    },
+    "drawn-title": {
+      "sha256": "132f3032e0dc1e4fa564ed4c08d28d7b3da23ddb416f462a0ece7a66694d8f20",
+      "nativePageObjects": [
+        {
+          "1": 1,
+          "2": 1
+        },
+        {
+          "1": 1
+        },
+        {
+          "1": 30
+        }
+      ],
+      "base": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 2,
+        "pendingOrObservedAppearances": 5,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      },
+      "candidate": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedSourceFields": 32,
+        "photosRead": 0,
+        "mapsRead": 0,
+        "pendingOrObservedAppearances": 0,
+        "assessments": 0,
+        "independentVerifications": 0,
+        "sourceOmissions": {},
+        "editionBoundSourceIssues": [
+          {
+            "page": 1,
+            "code": "lettered_text_scope_unexamined_page_objects"
+          }
+        ],
+        "remainingAssemblyHolds": [
+          "printed_appearance_verification_outstanding",
+          "printed_rock_location_verification_outstanding",
+          "printed_topo_line_verification_outstanding",
+          "source_photograph_preparation_outstanding"
+        ],
+        "ownerReceipts": 0,
+        "modelAttempts": 0,
+        "repeatIdentical": true
+      }
+    }
+  },
+  "baiaOriginalSourceControl": {
+    "arm": "candidate",
+    "original": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "citedPageCount": 20,
+    "maps": [
+      {
+        "page": 2,
+        "title": "BIKINI & ENDOMORFISMO"
+      },
+      {
+        "page": 13,
+        "title": "PORCO VOADOR & PRETO E BRANCO"
+      }
+    ],
+    "recognizedUniqueNumbered": 140,
+    "oracleUniqueNumbered": 140,
+    "inlineVariants": [
+      [
+        "O",
+        "7",
+        "Americanóide",
+        "7b+"
+      ]
+    ],
+    "panels": 64,
+    "sourceAppearances": 142,
+    "expectedAppearances": 142,
+    "missing": [],
+    "unexpected": [],
+    "readerIssues": [],
+    "hashes": {
+      "source": "ec2c39f7903b669f8f2878ad0d013c6ab8b38e862a0499ae4a7ac0afefbf230c",
+      "facts": "993e21620e6a5193844476010d908cf6b25be41694cc9d17434a5847f5aa6fc4",
+      "photosAndLines": "9729d8bda5233acf20bd6602ab0ff02ef8a10d3cb8abb78f0b8fb80aeb44aca3",
+      "perPageText": "0a2757e263bfc10da8a8744c283087c7a35b44a731006bb4ea5e781887e7a442"
+    }
+  },
+  "qualificationWindowEligible": false,
+  "targetedTests": {
+    "passed": 19,
+    "skipped": 1,
+    "reason": "The repository database test requires its own PDF fixture environment and fresh PostgreSQL. Separate parent ordinary-upload comparisons used real PostgreSQL in every arm."
+  },
+  "limitations": [
+    "The access control still requires an approach, parking location and connecting walk; none were supplied in the two source-only examples. No owner delivery occurred.",
+    "The affirmative access note and drawn title produce the same broad unexamined-page issue, with a precise page but without classifying the textual access cue.",
+    "The first vector negative lost both title pages during fixture construction; its zero-row result is retained but excluded. Both arms reran the corrected three-page original. The first sandbox preflight failed before any upload.",
+    "Baía is a source-reader regression control in this comparison. The scanned held-out guide is not covered. The replayable harness substitutes locally generated credentials for the disposable fixture tokens."
+  ],
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-lettered-pdf-source-omissions-2026-12-04.tar.gz",
+    "sha256": "64c5c54a5e13d610d310c270b04b08048dcd4efac2bd085b8f0022b7ef906b80",
+    "bytes": 299648,
+    "members": 92,
+    "memberManifestSha256": "ae4a6fe23386aeb54cc7bc47b2748e139c6d8c169107b72057c1422d802f16fc",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
