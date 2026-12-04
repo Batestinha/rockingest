@@ -212,3 +212,30 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(json.loads(result.stdout)['records'],[])
         self.assertEqual(self.path.stat().st_mtime_ns,before)
+
+    def test_invalid_structured_attempt_is_exported_and_retried_across_restart(self):
+        from uuid import UUID
+        self.store('A',page('A',A,[entry(HOLD1,'grade_unresolved')]))
+        self.capture('A',coverage([capture_row('a','7')]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+        attempts=[]
+        predecessor=str(UUID(int=81))
+        class Broker:
+            def propose(the,case,refs,retry_of=None):
+                key=protocol.proposal_key(case,refs)
+                attempts.append(retry_of)
+                if retry_of is None:
+                    return {'key':key,'status':'provider_structured_output_invalid','checks':{'retryable':True,
+                            'validationReason':'proposal_citation_needs_exactly_one_location'},
+                            'provider':{'attemptId':predecessor}}
+                return {'key':key,'status':'literal_supported','checks':{},'provider':{'attemptId':str(UUID(int=82))}}
+        proposals.run_one(self.db,Broker(),120,30)
+        self.assertIsNone(self.db.execute('SELECT result_key FROM proposal_targets').fetchone()[0])
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        proposals.run_one(self.db,Broker(),181,30)
+        proposals.run_one(self.db,Broker(),242,30)
+        self.assertEqual(attempts,[None,predecessor])
+        self.assertEqual([r['status'] for r in proposals.export(self.db,0,10)['records']],
+                         ['provider_structured_output_invalid','literal_supported'])

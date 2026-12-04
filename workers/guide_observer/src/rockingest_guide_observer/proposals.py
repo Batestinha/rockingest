@@ -46,6 +46,13 @@ CREATE TABLE IF NOT EXISTS selected_samples(
 def proposal_db(path):
     db = database(path)
     db.executescript(SCHEMA)
+    with db:
+        # Legacy malformed receipts were terminal without a validation reason.
+        # Allow their one explicitly linked follow-up without discarding history.
+        db.execute("""UPDATE proposal_targets SET result_key=NULL,next_at=0
+            WHERE evidence_state='provider_structured_output_invalid' AND runs<3 AND result_key IN (
+              SELECT key FROM proposal_results WHERE json_extract(record,'$.provider.attemptId') IS NOT NULL
+              AND json_type(record,'$.checks.retryable') IS NULL)""")
     return db
 
 
@@ -390,8 +397,11 @@ def selection(db,row,case):
 
 class Broker(Feed):
     """Fixed sole-purpose transport with no redirects or proxy inheritance."""
-    def propose(self,case,refs):
-        data = protocol.canonical({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+    def propose(self,case,refs,retry_of=None):
+        body = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+        if retry_of:
+            body['retryOf'] = retry_of
+        data = protocol.canonical(body)
         request = Request(self.origin+protocol.BROKER_PATH,data=data,
                           headers={'X-Guide-Proposal-Token':self.header['X-Guide-Observer-Token'],
                                    'Content-Type':'application/json'},method='POST')
@@ -438,19 +448,29 @@ def run_one(db,broker,now,interval):
         if row['kind']=='held':
             db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
                        (now,now+max(60,interval),row['key']))
+    previous = db.execute("""SELECT record FROM proposal_results
+        WHERE target_key=? ORDER BY rowid DESC LIMIT 1""",(row['key'],)).fetchone()
+    last = json.loads(previous['record']) if previous else {}
+    retry = ((last.get('provider') or {}).get('attemptId') if last.get('status')=='provider_structured_output_invalid'
+             and last.get('checks',{}).get('retryable',True) and last['key']==protocol.proposal_key(case,refs) else None)
     try:
-        receipt = broker.propose(case,refs)
+        receipt = broker.propose(case,refs,retry_of=retry) if retry else broker.propose(case,refs)
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason = error.reason if isinstance(error,FeedError) else 'proposal_receipt_invalid'
         with db:
             db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
         return
     recorded = {**receipt,'case':case}
+    malformed = receipt['status']=='provider_structured_output_invalid'
+    attempt = (receipt.get('provider') or {}).get('attemptId')
+    attempt_key = protocol.digest([receipt['key'],attempt]) if malformed else receipt['key']
+    due = (malformed and row['runs']<2 and receipt.get('checks',{}).get('retryable') is True and attempt
+           and retry!=attempt)
     with db:
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
-                   (receipt['key'],row['key'],int(time.time()),packed(recorded)))
+                   (attempt_key,row['key'],int(time.time()),packed(recorded)))
         db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
-                   (receipt['key'],receipt['status'],row['key']))
+                   (None if due else attempt_key,receipt['status'],row['key']))
 
 
 def export(db,after,limit):

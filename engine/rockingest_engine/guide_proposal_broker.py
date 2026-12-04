@@ -36,6 +36,7 @@ WIRE = '2026-10-06.1'
 CANARY_VERSION = 'guide-proposal-native-vision-1'
 MAX_BODY = 48_000
 MAX_ROUTE_TRIES = 3
+MAX_STRUCTURED_ATTEMPTS = 2
 CANARY_SECONDS = 7 * 86400
 KNOWN = frozenset(('openai','anthropic','xai'))
 SAFE_MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}\Z')
@@ -247,7 +248,7 @@ def native(route,prompt,schema,images,config,identifier):
         with inference_capture.observe(observe):
             content,consumed = subscription(route['credential'],route['model'],request,partial(openai_subscription,tool_free=True))
     usage.update(consumed or {})
-    return strict_json(content),usage
+    return content,usage
 
 
 def call(db,config,job,route,prompt,schema,images,kind):
@@ -279,7 +280,8 @@ def call(db,config,job,route,prompt,schema,images,kind):
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+min(3600,max(60,getattr(error,'retry_after_seconds',0) or 0))))
         raise Refusal(503,code) from None
-    meta.update(usage=public_usage(usage),costMicrousd=None,costBasis='subscription_no_api_charge',
+    meta.update(nativeResponseSha256=sha256(answer.encode()).hexdigest(),
+                usage=public_usage(usage),costMicrousd=None,costBasis='subscription_no_api_charge',
                 elapsedSeconds=round(monotonic()-start,3))
     with db:
         db.execute('UPDATE calls SET spend=?,receipt=? WHERE id=?',
@@ -299,7 +301,11 @@ def canary(db,config,key,route):
         fixture = raw.getvalue()
     answer,receipt = call(db,config,key,route,'Read the six-digit code in the attached image. Return the code as JSON.',
                           CANARY_SCHEMA,[('image/png',fixture)],'canary')
-    if answer!={'code':expected}:
+    try:
+        recognized = strict_json(answer)
+    except (AgentError,ValueError,TypeError):
+        recognized = None
+    if recognized!={'code':expected}:
         with db:
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+3600))
@@ -311,23 +317,102 @@ def canary(db,config,key,route):
     return receipt['attemptId']
 
 
-def run_proposal(config,case,refs):
+VALIDATION_REASONS = frozenset((
+    'proposal_response_invalid','proposal_response_json_invalid','proposal_value_invalid','proposal_text_invalid',
+    'agent_invalid_json','agent_duplicate_json_key','agent_output_too_large',
+    'proposal_value_missing','proposal_abstention_has_value','proposal_citation_invalid',
+    'proposal_citation_repeated','proposal_citation_quote_invalid','proposal_citation_box_invalid',
+    'proposal_citation_needs_exactly_one_location',
+))
+SENSITIVE_EXCERPT = re.compile(r'(?i)\b(?:password|bearer|authorization|credential|secret|token|cookie)\b|[A-Za-z0-9_-]{18,}\.[a-f0-9]{64}')
+
+
+def rejected_output(raw,records,reason,retryable):
+    """Expose the submitted shape and bounded source-attested text only."""
+    parts = [part['text'] for record in records for part in record['parts']]
+    allowed_refs = {record['evidenceId'] for record in records}
+    excerpt = {}
+
+    def text_projection(value):
+        if not isinstance(value,str):
+            return {'type':type(value).__name__} if value is not None else None
+        shape = {'type':'string','characters':len(value),'sha256':sha256(value.encode(errors='replace')).hexdigest()}
+        if (len(value)<=240 and value and not protocol.protected(value) and not SENSITIVE_EXCERPT.search(value)
+                and (re.fullmatch(r'[0-9][0-9A-Ca-c.,+? /-]{0,20}',value) or any(value in text for text in parts))):
+            shape['text'] = value
+        return shape
+
+    if isinstance(raw,dict):
+        if raw.get('decision') in ('propose','partial','abstain'):
+            excerpt['decision'] = raw['decision']
+        if 'value' in raw:
+            excerpt['value'] = text_projection(raw['value'])
+        if 'reason' in raw:
+            excerpt['reason'] = text_projection(raw['reason'])
+        if isinstance(raw.get('citations'),list):
+            citations = []
+            for cite in raw['citations'][:protocol.MAX_REFERENCES]:
+                if not isinstance(cite,dict):
+                    citations.append({'type':type(cite).__name__})
+                    continue
+                sample = {'quote':text_projection(cite['quote'])} if 'quote' in cite else {}
+                if isinstance(cite.get('evidenceId'),str) and cite['evidenceId'] in allowed_refs:
+                    sample['evidenceId'] = cite['evidenceId']
+                if 'box' in cite:
+                    box = cite['box']
+                    sample['box'] = (box if isinstance(box,list) and len(box)<=4 and all(
+                         type(v) in (float,int) and -10000<=v<=10000 for v in box) else
+                         {'type':type(box).__name__} if box is not None else None)
+                citations.append(sample)
+            excerpt.update(citations=citations,citationCount=len(raw['citations']))
+        excerpt['unexpectedFieldCount'] = len(set(raw)-set(protocol.SCHEMA['required']))
+    return {'status':'provider_structured_output_invalid','validationReason':reason,
+            'retryable':retryable,'submitted':{'type':type(raw).__name__,**excerpt}}
+
+
+def validated_answer(content,records,structured_attempt):
+    try:
+        raw = strict_json(content)
+    except (AgentError,ValueError,TypeError) as error:
+        code = getattr(error,'error_code',None)
+        reason = code if code in VALIDATION_REASONS else 'proposal_response_json_invalid'
+        return None,rejected_output(None,records,reason,
+                                  reason!='agent_output_too_large' and structured_attempt<MAX_STRUCTURED_ATTEMPTS)
+    try:
+        answer = protocol.parsed(raw)
+    except (ValueError,TypeError,KeyError,AttributeError) as error:
+        reason = str(error) if str(error) in VALIDATION_REASONS else 'proposal_response_invalid'
+        return None,rejected_output(raw,records,reason,structured_attempt<MAX_STRUCTURED_ATTEMPTS)
+    return {**answer,'reason':protocol.sanitized(answer['reason'])},None
+
+
+def run_proposal(config,case,refs,retry_of=None):
     key = protocol.proposal_key(case,refs)
     if not _WORK.acquire(blocking=False):
         raise Refusal(429,'proposal_broker_busy')
     try:
         with closing(db_state(config)) as db:
             prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+            structured_attempt = 1
             if prior:
-                if prior['receipt']:
-                    saved = json.loads(prior['receipt'])
-                    if saved.get('evidence'):
-                        reopened,_,skips = acquire_evidence(config,case,refs)
-                        if evidence_identity(reopened)!=evidence_identity(saved['evidence']):
-                            return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips}
+                if prior['status']=='running' or not prior['receipt']:
+                    raise Refusal(409,'proposal_native_attempt_unconfirmed')
+                saved = json.loads(prior['receipt'])
+                if saved.get('evidence'):
+                    reopened,_,skips = acquire_evidence(config,case,refs)
+                    if evidence_identity(reopened)!=evidence_identity(saved['evidence']):
+                        return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips}
+                prior_attempt = (saved.get('provider') or {}).get('attemptId')
+                prior_number = saved.get('structuredAttempt',1)
+                if (saved['status']!='provider_structured_output_invalid' or not retry_of or retry_of!=prior_attempt or
+                        prior_number>=MAX_STRUCTURED_ATTEMPTS or not saved.get('checks',{}).get('retryable',True)):
                     return saved
-                raise Refusal(409,'proposal_native_attempt_unconfirmed')
+                structured_attempt = prior_number+1
+            elif retry_of:
+                raise Refusal(409,'proposal_retry_predecessor_unavailable')
             records,images,skips = acquire_evidence(config,case,refs)
+            if structured_attempt>1 and evidence_identity(records)!=evidence_identity(saved['evidence']):
+                return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips}
             if not records or case['field'] in protocol.VISUAL and not images:
                 return {'key':key,'status':'evidence_unavailable','skippedEvidence':skips,'provider':None}
             context = protocol.prompt_context(case,records)
@@ -340,7 +425,8 @@ def run_proposal(config,case,refs):
                 raise Refusal(503,'proposal_commissioned_route_unavailable')
             input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
             with db:
-                db.execute("INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')",(key,now,input_sha))
+                db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
+                              ON CONFLICT(key) DO UPDATE SET status='running'""",(key,now,input_sha))
             failures,receipt = [],None
             for route in available:
                 try:
@@ -349,22 +435,22 @@ def run_proposal(config,case,refs):
                 except Refusal as error:
                     failures.append({'route':route['route'],'reason':error.reason})
                     continue
-                try:
-                    answer = protocol.parsed(raw)
-                    answer['reason'] = protocol.sanitized(answer['reason'])
-                    checks = protocol.check(case,answer,records)
-                    # Ensure every consumed selector still refers to the same
-                    # bytes and owner/import cut before returning the result.
+                answer,checks = validated_answer(raw,records,structured_attempt)
+                if checks:
+                    meta.update(outcome=checks['status'],validationReason=checks['validationReason'],
+                                rejectedReading=checks['submitted'],structuredAttempt=structured_attempt)
+                    with db:
+                        db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
+                else:
+                    # Check the durable bytes and owner/import cut again after inference.
                     reopened,_,fresh_skips = acquire_evidence(config,case,refs)
                     if evidence_identity(reopened)!=evidence_identity(records):
-                        checks = {**checks,'status':'evidence_changed_before_audit'}
+                        checks = {'status':'evidence_changed_before_audit'}
                         skips.extend(fresh_skips)
                     else:
                         checks = protocol.check(case,answer,reopened)
-                except (ValueError,TypeError,KeyError,AttributeError):
-                    answer = None
-                    checks = {'status':'provider_structured_output_invalid'}
                 receipt = {'key':key,'status':checks['status'],'output':answer,'checks':checks,'inputSha256':input_sha,
+                           'structuredAttempt':structured_attempt,
                            'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation','readFrame') if k in r}
                                         for r in records],'skippedEvidence':skips,'provider':{**meta,'canaryId':canary_id}}
                 break
@@ -405,12 +491,13 @@ async def propose(request: Request):
                     raise Refusal(413,'proposal_request_size_limit')
         if len(body)!=length:
             raise Refusal(400,'proposal_request_incomplete')
-        case,refs = protocol.request(strict_json(body.decode()))
-        result = await anyio.to_thread.run_sync(run_proposal,config,case,refs)
+        submitted = strict_json(body.decode())
+        case,refs = protocol.request(submitted)
+        result = await anyio.to_thread.run_sync(run_proposal,config,case,refs,protocol.retry_of(submitted))
         return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
     except Refusal as error:
         return JSONResponse({'error':error.reason},error.status)
-    except (ValueError,TypeError,KeyError,AttributeError,TimeoutError):
+    except (AgentError,ValueError,TypeError,KeyError,AttributeError,TimeoutError):
         return JSONResponse({'error':'proposal_request_invalid'},400)
     except (OSError,sqlite3.Error):
         return JSONResponse({'error':'proposal_broker_unavailable'},503)

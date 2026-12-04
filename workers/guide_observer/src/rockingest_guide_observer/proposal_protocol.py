@@ -53,6 +53,10 @@ def identifier(value):
 def text(value,max_length):
     if not isinstance(value,str) or len(value)>max_length:
         raise ValueError('proposal_text_invalid')
+    try:
+        value.encode()
+    except UnicodeEncodeError as error:
+        raise ValueError('proposal_text_invalid') from error
     return value
 
 
@@ -73,9 +77,20 @@ def slot(value):
     return type(value) is int and 0<value<=10000
 
 
+def retry_of(value):
+    if 'retryOf' not in value:
+        return None
+    attempt = value['retryOf']
+    if not isinstance(attempt,str) or identifier(attempt)!=attempt:
+        raise ValueError('proposal_retry_identity_invalid')
+    return attempt
+
+
 def request(value):
-    if not isinstance(value,dict) or set(value)!={'contract','case','evidence'} or value['contract']!=CONTRACT:
+    if (not isinstance(value,dict) or not {'contract','case','evidence'}<=value.keys() or
+            not value.keys()<={'contract','case','evidence','retryOf'} or value['contract']!=CONTRACT):
         raise ValueError('proposal_request_invalid')
+    retry_of(value)
     item = value['case']
     required = {'sourceId','editionId','editionSha256','inventoryId','section','place','number','name','page',
                 'slot','panelId','kind','field','holdCode','targetKey'}
@@ -268,9 +283,12 @@ def check(case,output,extracted):
                 findings.append({**origin,'check':'box_in_read_frame_only','box':cite['box'],'subject':target})
             continue
         quote = cite['quote']
-        matches = [(p,p['text'].find(quote)) for p in observed['parts'] if p['text'].count(quote)==1]
+        parts = [p for p in observed['parts'] if observed['kind']!='tableRow' or not column or p['key']==f'column:{column}']
+        matches = [(p,p['text'].find(quote)) for p in parts if p['text'].count(quote)==1]
         if len(matches)!=1:
-            findings.append({**origin,'check':'quote_not_unique_in_reopened_bytes'})
+            wrong_column = (column and observed['kind']=='tableRow' and not matches and
+                            any(p['key']!=f'column:{column}' and p['text']==quote for p in observed['parts']))
+            findings.append({**origin,'check':'field_binding_mismatch' if wrong_column else 'quote_not_unique_in_reopened_bytes'})
             continue
         part,start = matches[0]
         stop = start+len(quote)
