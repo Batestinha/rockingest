@@ -108,6 +108,16 @@ action photographs. The complete held-out guide still needs further line
 measurements and an ordinary intake.
 [Entreaguas source inventory and original scans](evidence/heldout-albarracin-entreaguas-reference-2026-12-04.json).
 
+La Fuente printed 222 entries. Its tables contained 208 lettered rows, two
+unlettered climbs and twelve alternatives. Boulder 31 used D for two named
+climbs. Its photograph showed a direction marker D and a drawn route E.
+The reference kept those identities open. It located all 40 numbered rocks
+on the main map, inventoried 43 topo photographs and measured twelve full
+paths, including the shared start on boulder 5 and three shared finishes on
+32b. The chapter still needs the remaining line measurements and an ordinary
+import against this reference.
+[Chapter tables, photographs, map and original-path measurements](evidence/heldout-albarracin-la-fuente-reference-2026-12-04.json).
+
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.

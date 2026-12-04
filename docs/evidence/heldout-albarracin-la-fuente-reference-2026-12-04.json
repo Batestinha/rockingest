@@ -1,0 +1,48 @@
+{
+  "source": {
+    "name": "99-200.pdf",
+    "sourceId": "39ebb173-ad0c-4164-a89e-ff5e1b06895a",
+    "versionId": "abd8f663-544f-4148-ab13-715ce9b2245c",
+    "originalSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+    "heldOut": true
+  },
+  "scope": "Independent transcription of pages 148–167, the entire La Fuente chapter of the held-out Albarracín guide. Every scanned page is bound to the original JPEG in the 234,990,961-byte PDF. The bundle includes 20 readback images, frozen table and photo inventories, twelve measured paths and the source extraction and checking scripts.",
+  "counts": {
+    "tableHeadings": 42,
+    "printedRowOccurrences": 222,
+    "letteredNamedOrProjectRows": 208,
+    "distinctBoulderLetterKeys": 207,
+    "unletteredNamedClimbs": 2,
+    "printedAlternatives": 12,
+    "redCircuitDots": 25,
+    "mainMapLabels": 40,
+    "topoPhotoPanels": 43,
+    "picturedLetterOccurrences": 208,
+    "directionOnlyOccurrences": 14,
+    "routeVideoBadges": 67,
+    "decodedRouteVideoBadges": 2,
+    "namedActionPhotos": 4,
+    "independentlyMeasuredFullPaths": 12
+  },
+  "sourceDifferences": [
+    "The printed total and four histogram bins both yield 222. The tables have 208 lettered row occurrences, two unlettered names and twelve printed alternatives. The second D under boulder 31 names a different climb.",
+    "The page 163 table uses 31D twice for Lämppäkeisari 6c and Txapela buruan 7a. The photo shows D as a directional mark and E as a separate 7A drawing. Catalogue bindings for those two marks remain unresolved. The QR in this two-boulder panel is printed A and both boulders have an A.",
+    "Page 152 lists 6J as Project with an empty grade. The next page prints a J and 7B+. Its 6L table row has 7c and a 7c+ alternative; the photograph prints 8A and 7C at separate places on that branch.",
+    "On page 154 route 8A has a 6b table grade and a letter on the photograph without a printed grade. 8D is 7a+ in the table and 7A on the photo.",
+    "Page 159 prints the named unlettered Pilas hacendado as a separate row. The B and B′ video badges are individually visible on the first photograph. A badge alone does not resolve its intended catalogue climb.",
+    "Robotics Jr. is individually named, graded and described in the table without its own letter. Page 149 names it in the action photograph and page 162 has a separately graded 7B+ finish.",
+    "Page 167 captions the photographed climb Scissor’s sister; the table uses the plural Scissor's sisters for 38D.",
+    "The boulder 12 image has a height of 2.5 m and no visible compass. The 6b and 30-side images have compass symbols but no separate height bracket."
+  ],
+  "coverageRemaining": "The other drawn paths, QR payloads that did not decode, an end-to-end importer comparison and the whole-guide check remain outstanding.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-la-fuente-reference-2026-12-04.tar.gz",
+    "bytes": 7869714,
+    "sha256": "fe52d9062c25a80f0e5b61c5ea8a0e4400d76042c1fb01f117e54761162ea422",
+    "members": 51,
+    "memberManifestSha256": "b9f0d9c69f2f67da18125210fd7f520db1858c4191eeaea286ef05fadef6bad9",
+    "referenceSha256": "8ba9d859d6085dadad5bd5e1855f7bf81451862a6736b92a0eccbef2a97f9e39",
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Keep with this frozen Albarracín source edition and all dependent scores."
+  }
+}
