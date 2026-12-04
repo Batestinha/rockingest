@@ -53,3 +53,61 @@ with a current observer hold and binds the relevant work ID and original.
 A submitted candidate is unreviewed. The response retains both commits, the
 exact gate request digest, and the deterministic branch name. Repeating the
 same response returns the existing submission.
+
+## Independent result and review branch
+
+Import the reported commit into a checker-controlled Git object repository
+without checking out or executing candidate code. Retain the output from
+`submit` as `candidate.json`. The independent runner owns the protected
+manifest and the separate work that produces the before and after evidence.
+Run the trusted wrapper from the independently pinned checkout.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_review.py \
+  --git-dir /checker/reader.git --baseline "$BASELINE_COMMIT" \
+  --candidate-file /incoming/candidate.json \
+  --trust /checker/manifest/trust.json --trust-sha256 "$CHECKER_MANIFEST_SHA256" \
+  --review-directory /checker/results
+```
+
+The wrapper requires one commit directly on the pinned baseline and matches
+each declared source, edition, original, sector and format with the separate
+census. The existing gate remains responsible for the reader path policy and
+the independent regression checks. Each result gets an immutable review ID
+binding the submission, exact gate request, manifest and gate output. Preserve
+inconclusive and rejected receipts as well as passes. Give the engineer no
+write access to the manifest, checkout or receipts. Expose checker results to
+the publisher through a group-readable directory owned by the checker UID.
+
+The optional publisher is a separate trusted process. Its API token is scoped
+to creating review pull requests on the one configured repository. Supply a
+dedicated Git credential helper authorized for the isolated branch namespace.
+Ensure branch protection reserves the base and the reader engineering
+namespace for the intended identities. Put its state and lock in a stable
+private directory shared by all retries of that publisher. It requires the
+same explicit enable and pause switch as the coordinator.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_publish.py \
+  --enable --pause-file /publisher/pause --state-directory /publisher/state \
+  --review-directory /checker/results --review-id "$REVIEW_ID" \
+  --checker-id "$CHECKER_ID" --reviewer-uid "$CHECKER_UID" \
+  --git-dir /publisher/reader.git --baseline "$BASELINE_COMMIT" \
+  --git-config /publisher/gitconfig --git-remote "https://github.com/$REPOSITORY.git" \
+  --base-branch "$REVIEW_BASE_BRANCH" --api-origin https://api.github.com \
+  --repository "$REPOSITORY" --api-token-file /publisher/token
+```
+
+Only a `passed` receipt owned by the configured checker can publish. The
+publisher verifies both Git trees and the reader-only diff, then uses a
+create-only push to the deterministic review branch on the pinned base. It
+looks for an existing pull request across all states before creating a draft.
+The local journal records the intent before that outbound call. If its reply
+is lost, further calls reconcile by the same branch and never post a duplicate.
+An unresolved `pull_request_creation_unconfirmed` needs inspection of the
+peer's request history before authorizing a second submission. For isolated
+tests use an absolute path to a private bare remote and an unauthenticated
+GitHub-shaped peer on `http://127.0.0.1:PORT`.
+
+Keep promotion disabled throughout qualification. This workflow ends with an
+independently reviewed candidate and a draft pull request.

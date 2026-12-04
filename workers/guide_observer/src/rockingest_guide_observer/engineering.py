@@ -236,7 +236,8 @@ def declared_targets(db, ledger, work_id, declaration, affected):
         selectors.add(selector)
         ids.add(item_id)
         scope_formats[scope_id] = format_name
-        observed.append({**selected,'observation':seen})
+        observed.append({**selected,**{key:seen[key] for key in (
+            'holdKey','itemKey','sourceId','editionId','originalSha256','section')}})
     if work_id not in ids or set(scope_formats)!=set(sectors) or set(scope_formats.values())!=set(formats):
         raise EngineeringError('reader_affected_set_incomplete')
     return observed
