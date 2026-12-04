@@ -180,9 +180,13 @@ def request(value):
     return item,refs
 
 
-def proposal_key(item, refs):
+def proposal_key(item, refs, *, legacy_historical=False):
     stable = {key:value for key,value in item.items() if key!='inventoryId'}
-    return digest([CONTRACT,stable,sorted((ref['itemKey'],ref['evidenceId']) for ref in refs)])
+    identity = [CONTRACT,stable,sorted((ref['itemKey'],ref['evidenceId']) for ref in refs)]
+    if not legacy_historical and item['field'] in historical_protocol.FIELDS:
+        from . import historical_native
+        identity.append(historical_native.CONTRACT)
+    return digest(identity)
 
 
 def parsed(value):

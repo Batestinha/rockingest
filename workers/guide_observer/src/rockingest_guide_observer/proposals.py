@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, review, supervision
+from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
@@ -495,6 +495,8 @@ def fair_target(db,now):
         LEFT JOIN capture_scans c USING(source,edition,section)
         LEFT JOIN holds h ON h.key=p.key
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
+          AND NOT (json_extract(p.case_json,'$.field') IN ('panelHeadingForNumber','legendRowForNumber')
+                   AND p.evidence_state IS 'provider_structured_output_invalid')
           AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS(
              SELECT 1 FROM proposal_admission d WHERE d.target_key=p.key AND d.state='eligible'
                AND d.inventory=s.inventory AND d.capture_snapshot=c.complete_snapshot
@@ -596,9 +598,93 @@ def recheck_one(db,broker,now,interval,retain_marked):
     return True
 
 
+def historical_upgrade_one(db,broker,now,interval):
+    # This is an exact retained request with a new native strategy, not an
+    # ordinary malformed-output retry. Keep the old result selected until a
+    # new receipt tied to its exact attempt is durable.
+    row=db.execute("""SELECT p.*,a.case_json AS current_case,r.key AS previous_key,r.record,x.attempts AS rechecks
+        FROM proposal_targets p JOIN sections s USING(source,edition,section)
+        JOIN capture_scans c USING(source,edition,section)
+        JOIN proposal_admission a ON a.target_key=p.key AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+        JOIN proposal_results r ON r.key=coalesce(p.result_key,
+            CASE WHEN p.evidence_state='provider_structured_output_invalid' THEN
+              (SELECT recent.key FROM proposal_results recent WHERE recent.target_key=p.key ORDER BY recent.rowid DESC LIMIT 1)
+            END)
+        LEFT JOIN proposal_source_rechecks x ON x.result_key=r.key AND x.policy=?
+        WHERE json_extract(r.record,'$.status')='provider_structured_output_invalid'
+          AND json_extract(r.record,'$.checks.validationReason')=?
+          AND json_type(r.record,'$.historicalStrategy') IS NULL
+          AND json_extract(r.record,'$.case.field') IN ('panelHeadingForNumber','legendRowForNumber')
+          AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
+          AND a.state IN ('eligible','completed')
+          AND (x.state IS NULL AND p.next_at<=? OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+        ORDER BY p.first_seen,p.key LIMIT 1""",(historical_native.CONTRACT,historical_native.LEGACY_ERROR,
+                                   now,historical_native.MAX_UPGRADE_CHECKS,now)).fetchone()
+    if not row:
+        return None
+    prior=json.loads(row['record'])
+    old_case=prior.pop('case')
+    case=json.loads(row['current_case'])
+    identity=(row['previous_key'],historical_native.CONTRACT,row['key'])
+    attempts=row['rechecks'] or 0
+
+    def save(state,reason=None,next_at=None):
+        db.execute("""INSERT INTO proposal_source_rechecks(result_key,policy,target_key,attempts,next_at,state,reason)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(result_key,policy) DO UPDATE SET
+            attempts=excluded.attempts,next_at=excluded.next_at,state=excluded.state,reason=excluded.reason""",
+            (*identity,attempts,next_at,state,reason))
+
+    attempt=historical_native.predecessor(prior)
+    if (not attempt or {k:v for k,v in old_case.items() if k!='inventoryId'}!=
+            {k:v for k,v in case.items() if k!='inventoryId'}):
+        with db:
+            save('held','proposal_historical_legacy_scope_unverified')
+        return 'proposal_historical_legacy_scope_unverified'
+    refs,reason=selection(db,row,case)
+    if reason or protocol.proposal_key(case,refs,legacy_historical=True)!=prior['key']:
+        reason=reason or 'proposal_historical_legacy_evidence_changed'
+        with db:
+            save('held',reason)
+        return reason
+    attempts+=1
+    next_at=now+min(3600,max(60,interval)*2**(attempts-1))
+    with db:
+        save('retrying',next_at=next_at)
+    try:
+        receipt=broker.propose(case,refs,retry_of=attempt)
+    except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
+        reason=error.reason if isinstance(error,FeedError) else 'proposal_historical_receipt_invalid'
+        delay=next_at if isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT else None
+    else:
+        expected={'previousJobKey':prior['key'],'previousAttemptId':attempt,
+                  'previousReceiptSha256':protocol.digest(prior)}
+        if (receipt.get('key')==protocol.proposal_key(case,refs) and
+                receipt.get('historicalStrategy')==historical_native.CONTRACT and receipt.get('historicalUpgrade')==expected
+                and receipt.get('status')!='evidence_changed_before_replay'):
+            with db:
+                result=receipt['key']
+                db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',
+                           (result,row['key'],now,packed({**receipt,'case':case})))
+                db.execute("""UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=? AND result_key IS ?""",
+                           (result,receipt['status'],row['key'],row['result_key']))
+                save('upgraded')
+            return receipt['status']
+        reason=receipt.get('status') if receipt.get('status')=='numbered_visual_original_or_scope_unavailable' else (
+            'proposal_historical_legacy_receipt_unverified')
+        delay=next_at if reason=='numbered_visual_original_or_scope_unavailable' else None
+    if reason=='proposal_broker_paused':
+        attempts-=1
+    retry=delay is not None and attempts<historical_native.MAX_UPGRADE_CHECKS
+    with db:
+        save('retrying' if retry else 'held',reason,delay if retry else None)
+    return reason
+
+
 def run_one(db,broker,now,interval,*,retain_marked=False):
     if recheck_one(db,broker,now,interval,retain_marked):
         return 'retained_attempt_rechecked'
+    if result:=historical_upgrade_one(db,broker,now,interval):
+        return result
     row = fair_target(db,now)
     if not row:
         return
