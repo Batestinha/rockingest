@@ -185,6 +185,24 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=(),
     return result
 
 
+def pitch_name_evidence(proof, scope_manifest, supplied):
+    scope = {page['id']:page for page in scope_manifest}
+    if (len({citation['language'] for citation in proof['tableCitations']})<2 or not supplied or
+            any(page['sha256'] not in proof['originals'] for page in scope.values()) or
+            any(page['id'] not in scope or scope[page['id']]['sha256']!=page['sha256'] for page in supplied)):
+        return []
+    pdf_pages = proof.get('linkedNumberedPages', [])
+    for source in pdf_pages:
+        page = scope.get(source['id'],{})
+        if (page.get('sha256'),page.get('textSha256'))!=(source['sha256'],source['textSha256']):
+            return []
+    pdf_ids = {source['id'] for source in pdf_pages}
+    pdf_digests = {source['sha256'] for source in pdf_pages}
+    if any(page['sha256'] in pdf_digests and page['id'] not in pdf_ids for page in scope.values()):
+        return []
+    return list(dict.fromkeys(page['id'] for page in supplied))
+
+
 def check_names(version, candidates, readings, tried):
     by_id = {c["id"]:proof for c in candidates if (proof:=readings.get(c["subjectId"])) and
              "name" in c["missing"] and (proof.get("catalogueRoster") or "boulder" in proof or c["missing"]==["name"])}
@@ -204,16 +222,16 @@ def check_names(version, candidates, readings, tried):
             if "pitch" in proof:
                 if climb.get("kind")!="PITCH" or not proof["routeName"] or not proof["views"]:
                     continue
-                source_pages={p["sha256"] for p in data["scopeManifest"]}
-                evidence={p["sha256"]:p["id"] for p in data["evidence"]}
-                table_languages={r["language"] for r in proof["tableCitations"]}
-                if len(table_languages)<2 or not evidence or not source_pages<=set(proof["originals"]) or not evidence.keys()<=source_pages:
+                page_ids = pitch_name_evidence(proof,data['scopeManifest'],data['evidence'])
+                if not page_ids:
                     continue
                 secondary=unit["kind"]=="climb_verify_absence"
                 basis="numbered photo legend and the station-to-station drawing" if secondary else "bilingual route table and its pitch-grade cell"
+                if proof.get('linkedNumberedPages'):
+                    basis += ", with the separately numbered publisher PDF paragraph"
                 reason=f"The {basis} identifies pitch {proof['pitch']} of {proof['routeName']} by position and grade {proof['grade']}, without a separate pitch name."
                 answer={"method":"numbered-stations" if secondary else "publisher-pitch-list","sourceEvidence":proof,
-                        "assessments":[{"element":"name","status":"ABSENT","reason":reason,"pageIds":list(dict.fromkeys(evidence.values()))}]}
+                        "assessments":[{"element":"name","status":"ABSENT","reason":reason,"pageIds":page_ids}]}
                 climb_assessment.commit(db,unit,answer,dispatch=False)
                 tried[key]={"climbId":climb["id"],"check":unit["kind"],"sourceEvidence":proof}
                 done=True

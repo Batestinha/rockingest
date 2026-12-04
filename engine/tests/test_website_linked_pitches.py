@@ -1,3 +1,4 @@
+from collections import Counter
 from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
@@ -7,15 +8,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import urldefrag
+from uuid import uuid4
 from zipfile import ZipFile
 
 import httpx
 
 from read_sector_website import captured
-from rockingest_engine import blobs, capture, source_web_capture, website_pitch_capture
+from rockingest_engine import blobs, capture, climb_assembly, source_web_capture, website_pitch_capture
+from rockingest_engine.db import stable_id
+from rockingest_engine.fact_revisions import wire_digest
 from rockingest_engine.web_sector_reading import read_sector
 from website_entry_inventory import inventory_rows, record_traces
-from website_linked_pitches import bind_document, chapters, read_linked_pitches
+from website_linked_pitches import bind_document, chapters, ordinal_without_name, read_linked_pitches, source_relationships
+import website_pitch_records
+from website_unnamed import pitch_name_evidence
 
 
 def archive_with(data):
@@ -26,6 +33,33 @@ def archive_with(data):
 
 
 class BindingTests(unittest.TestCase):
+    def test_explicit_relation_requires_unique_route_and_does_not_convert_advice_or_hypothesis(self):
+        peer = {'label':'37','name':'Moon Wall','table':[{'citation':{'sourceUrl':'https://publisher.test/wall'}}]}
+        for prose in ['Might join with Moon Wall P3.', 'Does not join with Moon Wall P3.',
+                      'Joins with Moon Wall P3, if dry.', 'Same start with the unidentified route.']:
+            with self.subTest(prose=prose):
+                self.assertEqual(source_relationships(prose,[peer]),[])
+        text = 'Climb a groove before joining P3 of Moon Wall.'
+        self.assertEqual(source_relationships(text,[]),[])
+        self.assertEqual(source_relationships(text,[peer,{**peer,'label':'96'}]),[])
+        relation, = source_relationships(text,[peer])
+        self.assertEqual((relation['kind'],relation['targets'][0]['pitchOrdinal']),('joins_pitch',3))
+        advice, = source_relationships('Set a belay making use of the first bolt of the second pitch of Moon Wall.',[peer])
+        self.assertEqual((advice['kind'],advice['sourcePosition'],advice['targets'][0]['boltOrdinal']),('uses_bolt','belay',1))
+
+    def test_numbered_pdf_page_cannot_be_substituted_in_name_question(self):
+        source = {'id':'printed-pdf','sha256':'exact-pdf','textSha256':wire_digest('P4. 6a - Climb the crack.')}
+        photo = {'id':'photo','sha256':'one-photo'}
+        proof = {'tableCitations':[{'language':'pt'},{'language':'en'}],
+                 'originals':['one-photo','exact-pdf'],'linkedNumberedPages':[source]}
+        self.assertEqual(pitch_name_evidence(proof,[source,photo],[source,photo]),['printed-pdf','photo'])
+        for scope in [[photo],[{**source,'id':'other-page'},photo],[{**source,'textSha256':'changed-text'},photo],
+                      [source,{**source,'id':'unexpected-extra-page'},photo]]:
+            self.assertEqual(pitch_name_evidence(proof,scope,[photo]),[])
+        self.assertTrue(ordinal_without_name({'text':'Climb the crack.'}))
+        self.assertFalse(ordinal_without_name({'grade':'6a','text':'The Blue Rose. Climb the crack.'}))
+        self.assertFalse(ordinal_without_name({'text':'Climb the crack. This pitch is named The Blue Rose.'}))
+
     def test_publisher_file_limit_and_transient_response_use_the_existing_capture_contract(self):
         url = 'https://publisher.test/listed.pdf'
         class NoRead(httpx.SyncByteStream):
@@ -216,3 +250,156 @@ class ArchivedPitchTests(unittest.TestCase):
         exits, = variant['pitches'][2]['relationships']
         self.assertEqual({row['number'] for row in exits['targets']},{'16','28','29'})
         return rows
+
+    def test_exact_publisher_relationships_and_native_compiler_payload(self):
+        source = Path(environ['ROCKINGEST_LINKED_PITCH_SOURCE'])/'parent-linked-pitch-guide.s5gOyHu1'
+        if not (bundle := environ.get('ROCKINGEST_ASSEMBLY_TEST_BUNDLE')):
+            self.skipTest('requires the pinned climb assembler')
+        with TemporaryDirectory(prefix='linked-website-pitch-details-') as scratch, patch.dict(environ, {'ENGINE_EVIDENCE_DIR': scratch}):
+            with ZipFile(source/'ordinary-linked-guide.zip') as archive:
+                manifest = json.loads(archive.read('manifest.json'))
+                documents = [captured(archive,item) for item in manifest['documents']]
+                entries = read_sector(documents)['tableClimbs']
+                layouts = {}
+                read_linked_pitches(archive,manifest,documents,entries,layouts=layouts)
+            catalogue = {item['label']:item for item in entries if item['place']=='Espinhaço'}
+            def relations(number,ordinal):
+                chapter, = catalogue[number]['linkedPitchReadings']
+                pitch, = [pitch for pitch in chapter['pitches'] if pitch['ordinal']==ordinal]
+                return [(item['kind'],[(target['number'],target.get('pitchOrdinal'),target.get('printedGrade'))
+                                      for target in item['targets']]) for item in pitch['relationships']]
+
+            self.assertEqual(relations('1',2),[('joins_at_pitch_end',[('5',1,None)]),('shared_belay',[('5',None,None)])])
+            self.assertTrue(catalogue['1']['linkedPitchReadings'][0]['pitches'][1]['relationships'][0]['sharedSection'])
+            self.assertEqual(relations('2',1),[('shared_start',[('20',None,None)])])
+            self.assertEqual(relations('2',2),[('joins_pitch',[('1',1,None)])])
+            self.assertEqual(relations('2',3),[('joins_pitch',[('4',4,None)])])
+            self.assertEqual(relations('3',1),[('shared_belay',[('4',1,None)])])
+            self.assertEqual(relations('6',1),[('uses_bolt',[('3',2,None)])])
+            self.assertEqual(relations('6',2),[('shared_part_with_exception',[('3',None,None)])])
+            self.assertEqual(relations('6',3),[('joins_after_pitch',[('8',None,None)])])
+            self.assertEqual(relations('15.a',2),[('finishes_at_belay',[('16',2,None)])])
+            self.assertEqual(relations('15.a',3),[('exit_alternatives',[('16',None,'V+'),('29',None,'6b'),('28',None,'7b')])])
+            group, = catalogue['5']['linkedPitchReadings'][0]['jointPitches']
+            common, = group['relationships']
+            self.assertEqual((common['sourcePitchOrdinals'],common['targets'][0]['number']),([1,2],'4'))
+            self.assertNotIn('pitchOrdinal',common['targets'][0])
+            for existing_count in (2,3):
+                self.assertEqual(website_pitch_records.linked_pitch_itinerary(catalogue['5'],existing_count),(None,{}))
+            entry = catalogue['12']
+            itinerary, _ = website_pitch_records.linked_pitch_itinerary(entry,2)
+            self.assertIsNotNone(itinerary)
+            self.assertEqual(website_pitch_records.linked_pitch_itinerary({**entry,'place':'Elsewhere'},2),(None,{}))
+            duplicate = {**itinerary,'printedPitchOrdinals':[1,1,2]}
+            self.assertEqual(website_pitch_records.linked_pitch_itinerary({**entry,'linkedPitchReadings':[duplicate]},2),(None,{}))
+            baseline, staged = self.stage_retained_pitch(source,entry,layouts)
+            self.assertEqual([r for r in staged if r[2]!='source_description'],baseline)
+            self.assertEqual(sum(r[2]=='source_description' for r in staged),2)
+            with patch.object(climb_assembly,'BUNDLE',Path(bundle)):
+                self.check_compiler_payload(baseline,staged,itinerary)
+
+    def stage_retained_pitch(self,source,entry,layouts):
+        drawings = [row for row in json.loads((source/'results-candidate/staged-geometry.json').read_bytes())
+                    if row['citation']['locator'].get('printedLabel')=='12']
+        wide = [row for row in drawings if row['citation']['locator'].get('pitchOrdinal') is None]
+        subjects = {row['subject'] for row in wide}
+        route, = subjects
+        version = {'id':wide[0]['citation']['sourceDocumentId']}
+        entity = {'key':route,'name':entry['name'],'kind':'route','path':['cliff','route'],
+                  'citation':wide[0]['citation']}
+        options = []
+        for photo in wide:
+            cite = photo['citation']
+            slot = cite['locator']['gallerySlot']
+            segments = sorted((row for row in drawings if row not in wide and row['citation']['locator']['gallerySlot']==slot),
+                              key=lambda row:row['citation']['locator']['pitchOrdinal'])
+            self.assertEqual(len(segments),2)
+            proof = cite['locator']['repeatedPitchProof']
+            line = {'label':'12','repeatedPitchProof':proof,'printedPitchGrades':proof['captionPitchGrades'],
+                    'pitchSegments':[[(p['x'],p['y']) for p in row['value']['geometry']['points']] for row in segments]}
+            options.append(('photo',cite,{'topo_line':photo['value'],'rock_photo':photo['value']['imageSha256']},line))
+
+        pages = {}
+        def db_execute(query, params):
+            if query.startswith('INSERT INTO pages'):
+                key,edition,unit,number,title,text,url,blob,sha = params
+                pages.setdefault(key,{'id':key,'version_id':edition,'unit_id':unit,'number':number,
+                                      'title':title,'text':text,'url':url,'blob':blob,'sha256':sha})
+            if query.startswith('SELECT * FROM pages'):
+                return Mock(fetchone=lambda:pages[params[0]])
+        db = Mock(execute=db_execute)
+        document = entry['linkedPitchReadings'][0]['document']
+        outputs = []
+        for layout in ({},layouts,layouts):
+            writes = []
+            def keep(db,version,unit,entity,subject,cite,values,counts,*,placement=None):
+                writes.extend((subject,entity['kind'],field,value,cite,placement) for field,value in values.items())
+            with patch.object(website_pitch_records,'register_entities',side_effect=lambda db,graph,version:
+                              {item['key']:item['key'] for item in graph['entities']}):
+                children,absence = website_pitch_records.stage(db,version,'web',{route:(entity,entry)},{route:options},
+                    Counter(),keep,linked_layouts=layout,linked_documents=[(document['sha256'],urldefrag(document['finalUrl'])[0])])
+            self.assertEqual(len(children),2)
+            self.assertEqual({bool(proof.get('linkedNumberedPages')) for proof in absence.values()},{bool(layout)})
+            outputs.append(writes)
+        self.assertEqual(outputs[1],outputs[2])
+        self.assertEqual(len(pages),1)
+        for subject,kind,field,value,cite,placement in outputs[1]:
+            if field=='source_description':
+                locator = cite['locator']
+                self.assertEqual(value,'\n'.join(line['text'] for line in locator['pdfTextLines']))
+                self.assertEqual(cite['sourceText'],value)
+                self.assertEqual(locator['sourceSha256'],document['sha256'])
+                self.assertEqual(locator['catalogueRoute']['sourceRowId'],entry['table'][0]['publisherRecord']['sourceRowId'])
+                self.assertEqual(len(locator['pdfRegionPoints']),4)
+        return outputs[:2]
+
+    def check_compiler_payload(self,baseline,staged,itinerary):
+        source,rock,sector = (str(uuid4()) for _ in range(3))
+        route,_,_,_,anchor,_ = baseline[-1]
+        edition = anchor['sourceDocumentId']
+        def compiled(writes):
+            rows,photos = [],[]
+            additions = [(route,'route','name',itinerary['routeIdentity']['name'],anchor,None),
+                         (rock,'cliff','name','Fixture Rock',anchor,None),
+                         (sector,'sector','name','Fixture Sector',anchor,None)]
+            for subject,kind,parent in [(route,'route',rock),(rock,'cliff',sector)]:
+                additions.append((subject,kind,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1',
+                                  'relation':'parent','targetSourceSubjectId':parent},anchor,None))
+            for subject,kind,field,value,cite,_ in [*additions,*writes]:
+                revision = stable_id(subject,field,value,cite)
+                rows.append({'sequence':len(rows)+1,'receivedAt':'2026-12-01T10:00:00Z','fact':{
+                    'sourceSubjectId':subject,'subjectKind':kind,'observationId':revision,'revisionId':revision,
+                    'revision':1,'previousRevisionId':None,'sourceVersionId':edition,'operation':'upsert',
+                    'field':field,'value':value,'retractionReason':None,'visibility':'PUBLIC','uncertain':False,
+                    'verificationNote':None,'citation':cite,'approval':{'kind':'fact_decision'},
+                    'derivation':{'origin':'SOURCE','recipe':'fixture','inputs':[],'scannerDerived':False}}})
+                if field=='topo_line':
+                    sha = value['imageSha256']
+                    asset = stable_id('fixture-photo',sha)
+                    photos.append({'subjectId':subject,'media':{'id':asset,'assetId':asset,'kind':'PHOTO','status':'READY',
+                        'provider':'CATALOG','sha256':sha,'byteSize':100,'mimeType':'image/jpeg','revision':1,'problemIds':[]},
+                        'drawing':{'photoId':asset,'photoSha256':sha,'points':value['geometry']['points']}})
+            snapshot = {'sourceId':source,'aliases':[],'records':[],'heads':[],'imports':[],'boundaryRecords':[]}
+            children = [row[0] for row in writes if row[2]=='pitch_order']
+            data = {'sourceId':source,'rows':rows,'snapshot':snapshot,'photos':photos,
+                    'settledSubjectIds':[route,rock,sector,*children],'pendingMediaSubjects':[]}
+            def assemble(subject):
+                output = climb_assembly.compiler('assembleClimb',{**data,'climbSubjectId':subject})
+                self.assertTrue(output['records'],output['errors'])
+                return output['records']
+            for nest in assemble(route):
+                snapshot['aliases'].extend([[alias,nest['id']] for alias in nest['aliases']])
+                snapshot['records'].append({'record':{**nest['fields'],'id':nest['id'],'revision':1},
+                    'independent':False,'createdByHuman':False,'contributions':[],'corrections':{}})
+            return [assemble(subject)[0] for subject in children],rows
+        before,_ = compiled(baseline)
+        after,rows = compiled(staged)
+        for ordinal,(prior,current) in enumerate(zip(before,after,strict=True),1):
+            old,new = prior['fields'],current['fields']
+            item, = [row['fact'] for row in rows if row['fact']['field']=='source_description' and
+                     row['fact']['citation']['locator']['pitchOrdinal']==ordinal]
+            self.assertEqual(old['description'],'')
+            self.assertEqual(new['description'],'Description: '+item['value'])
+            self.assertEqual(new['grade'],old['grade'])
+            self.assertEqual(new['climb']['drawings'],old['climb']['drawings'])
+            self.assertIn(item['revisionId'],current['evidenceIds'])

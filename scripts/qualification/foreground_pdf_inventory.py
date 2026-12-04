@@ -9,7 +9,12 @@ def verified_rocks(fields):
     boulders,parents={},{}
     for cell in fields:
         subject=cell['subjectId']
-        if cell['number'] is None and not cell.get('mainNumber') and cell['field']=='name':
+        if cell.get('subjectKind')=='boulder' and cell['field'] in ('name','source_label'):
+            rock=boulders.setdefault(subject,dict(sourceSubjectId=subject,kind='boulder',
+                citation={'page':cell['page'],'pageId':cell['pageId'],'printedLabel':cell['rock']}))
+            if cell['field']=='name':
+                rock['name']=cell['value']
+        elif not cell.get('layout') and cell['number'] is None and not cell.get('mainNumber') and cell['field']=='name':
             boulders.setdefault(subject,dict(sourceSubjectId=subject,name=cell['value'],kind='boulder',
                                             citation={'page':cell['page'],'printedLabel':cell['rock']}))
         elif cell['field']=='subject_relation' and cell['value']['relation']=='parent':
@@ -20,11 +25,13 @@ def verified_rocks(fields):
 
 def register_inventory(version, source, fields=(), verified=(), holds=(), stage=0):
     entries,panels,subjects,variants={},{},{},{}
+    table_placements={}
     rocks=verified_rocks(fields)
     for cell in fields:
         rock=cell['rock'].translate(PRIMES)
         if cell['field']=='source_label' and cell['number']:
-            subjects[rock,cell['number'].translate(PRIMES)]=cell['subjectId']
+            key=cell.get('sector'),rock,cell['number'].translate(PRIMES),cell.get('name') if cell.get('sector') else None
+            subjects[key]=cell['subjectId']
         elif cell.get('mainNumber') and cell['field']=='name':
             variants[rock,cell['mainNumber'].translate(PRIMES),cell['value']]=cell['subjectId']
     assemblies={row['subjectId']:row for row in holds}
@@ -34,21 +41,31 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
     for printed in source['problems']:
         rock,label=printed['rock'],printed['number']
         position=(printed['page'],printed['panel'])
-        row=entries.setdefault((rock,label,None),dict(place=rock,number=label,name=printed['name'],
-             source={'page':position[0],'panel':position[1]},subjectId=subjects.get((rock,label)),appearances={}))
+        table=printed.get('sourceTable')
+        sector=printed['sector'] if table else None
+        key=sector,rock,label,printed['name'] if table else None
+        row=entries.setdefault(key,dict(place=rock,number=label,name=printed['name'],
+             source={'page':position[0],'panel':position[1]},subjectId=subjects.get(key),appearances={}))
+        if table:
+            row['sourceRowKey']=digest(key)
+            row['source'].setdefault('table',table)
+            row['source']['sector']=sector
+            row.setdefault('sourceHolds',[]).extend(printed['sourceHolds'])
+            row['missing']=sorted({'photograph','line','location',*(('grade',) if not printed['grade'] else ())})
+            table_placements[key,position]=table,printed['sourceHolds']
         row['appearances'][position]=None
         for variant in printed['variants']:
             name=variant['name']
-            entries[(rock,label,name)]=dict(place=rock,number=label,name=name,source={'page':position[0],'panel':position[1],
+            entries[(None,rock,label,name)]=dict(place=rock,number=label,name=name,source={'page':position[0],'panel':position[1],
                 'quote':variant['quote']},subjectId=variants.get((rock,label,name)),appearances={},namedVariant=True)
     for pos,panel in panels.items():
         for line in panel['lines']:
-            row=entries.get((panel['rock'],line['number'],None))
+            row=entries.get((None,panel['rock'],line['number'],None))
             if row:
                 row['appearances'][pos]=line
     with connect() as db:
         media=climb_assets.photos(db,version['id'])[0] if stage>=2 else []
-        for row in entries.values():
+        for key,row in entries.items():
             native=assemblies.get(row['subjectId'])
             if rock:=rocks.get(row['subjectId']):
                 row['rock']=dict(rock)
@@ -56,14 +73,28 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                     row['rock']['recordId']=native['parentRecordId']
             if native:
                 row.update(climbId=native['climbId'],assemblyErrors=native['errors'],missing=native['missing'])
+                if key[0]:
+                    row['missing']=sorted(set(row['missing'])|{'photograph','line','location'}|
+                        ({'grade'} if any(h['code']=='lettered_table_grade_unverified' for h in row['sourceHolds']) else set()))
                 if native.get('pendingWork'):
                     row['pendingWork']=native['pendingWork']
             views=[]
             for (page,index),line in sorted(row['appearances'].items()):
-                photo=panels.get((page,index),{})
+                placement=table_placements.get((key,(page,index)))
+                photo={} if placement else panels.get((page,index),{})
                 sha=photo.get('originalPhotoSha256')
                 view=dict(slot=index,page=page,number=row['number'],originalSha256=sha,trace='awaiting_reader')
-                if stage:
+                if placement:
+                    table,source_holds=placement
+                    issues=[item for item in source_holds if item['code'] in
+                            ('lettered_table_source_photo_unverified','lettered_table_source_line_unverified')]
+                    evidence=dict(originalSha256=None,page=page,panel=index,subjectId=row['subjectId'],
+                                  sourceTable=table,number=row['number'],reader=reader_revision('application/pdf'))
+                    view.update(trace='blocked',issues=issues)
+                    if stage:
+                        view['traceRequirementId']=source_appearances.trace(db,version['id'],
+                            digest([key,page,index]),evidence,None,issues)
+                elif stage:
                     accepted=line and (row['subjectId'],page,index,row['number']) in valid
                     issues=[] if accepted else [{'code':'numbered_panel_trace_unverified','page':page,'panel':index}]
                     evidence=dict(originalSha256=sha,page=page,panel=index,frame=photo.get('frame'),
