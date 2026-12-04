@@ -9,7 +9,7 @@ from test_observer import A, B, EDITION, NEXT_A, ORIGINAL, SOURCE, FeedQueue, ca
 from test_proposals import capture_row, coverage, signed
 
 
-def published_row(number='7', *, style='Adventure', grade='6a, 6b', name='Moon'):
+def published_row(number='7', *, style='Adventure', grade='2 pitches: P1 6a; P2 6b', name='Moon'):
     row = capture_row(f'publisher-{number}',number,name=name)
     row.update(locator={'language':'en','sourceUrl':'https://example.test/sector',
                         'block':f'row-{number}','sourceSha256':'5'*64},
@@ -31,7 +31,9 @@ def published_output(row, **projection):
     observed.update(source=row['locator'],number=row['number'],name=row['name'],holds=[],sourceSubjectId='known-subject')
     observed['reviewOutput'] = {'recordId':'known-climb','revisionId':'revision','revision':1,'payloadSha256':'9'*64,
         'name':row['name'],'classifications':[{'kind':'STYLE','text':'Adventure'},{'kind':'TYPE','text':'Multipitch'}],
-        'pitchCount':2,'pitches':[{'recordId':'known-pitch-1','grade':'6a'},{'recordId':'known-pitch-2','grade':'6b'}],
+        'printedGradeReadings':[],'grade':None,'pitchCount':2,
+        'pitches':[{'recordId':'known-pitch-1','grade':'6a','printedGradeReadings':[]},
+                   {'recordId':'known-pitch-2','grade':'6b','printedGradeReadings':[]}],
         **projection}
     return observed
 
@@ -68,11 +70,25 @@ class ReviewState(unittest.TestCase):
         rows = self.db.execute('SELECT * FROM holds WHERE key IN (SELECT key FROM review_findings)').fetchall()
         return {json.loads(row['observation'])['hold']['detail']['field']:row for row in rows}
 
+    def retain_old_grade_allegation(self,item,receipt,field,expected,now=80):
+        state = self.db.execute("SELECT * FROM sections WHERE section='A'").fetchone()
+        observed_scope = {**dict(state),'original_sha':ORIGINAL,'capture_snapshot':'f'*64,'output_snapshot':'b'*64}
+        source = {**item,'editionSha256':ORIGINAL}
+        target = {**receipt,'editionSha256':ORIGINAL}
+        evidence = {k:v for k,v in item['evidence'][0].items() if k!='capability'}
+        found = review.assessment(observed_scope,source,evidence,field=field,placement=5,source_value=expected,
+                                  target=target,checks=('legacy_grade_inference',))
+        found[1]['hold']['detail']['policy'] = 'sector-output-comparison-v3'
+        with self.db:
+            review.persist(self.db,observed_scope,found,now)
+        return found[0]
+
     def test_exact_missing_style_and_pitch_values_independently_open_and_alarm(self):
         row = published_row()
         self.capture([row])
         self.output([published_output(row,classifications=[{'kind':'TYPE','text':'Multipitch'}],pitchCount=None,
-                                     pitches=[{'grade':'6a'},{'grade':'6c'}])])
+                                     pitches=[{'grade':'6a','printedGradeReadings':[]},
+                                              {'grade':'6c','printedGradeReadings':[]}])])
         findings = self.reconcile()
         self.assertEqual(set(findings),{'style','pitchCount','pitchGrade:2'})
         style = findings['style']
@@ -159,6 +175,65 @@ class ReviewState(unittest.TestCase):
             proposals.store_capture_page(self.db,other,pending,100,10)
         self.assertEqual(set(self.reconcile()),{'pitchCount'})
         self.assertIsNone(self.db.execute("SELECT summary FROM review_plans WHERE section='B'").fetchone())
+
+    def test_retained_printed_grade_resolves_old_effective_rating_allegation(self):
+        row = published_row('4',grade='7a+')
+        row['cells'][2]['text'] = 'Single'
+        common = [{'kind':'STYLE','text':'Adventure'},{'kind':'TYPE','text':'Single'}]
+        old = published_output(row,classifications=common)
+        self.capture([row])
+        self.output([old])
+        key = self.retain_old_grade_allegation(row,old,'grade','7a+')
+        printed = [{'kind':kind,'text':'7a+','sourceId':SOURCE,'evidenceIds':[ev]} for kind,ev in
+                   (('TABLE','table-fact'),('PHOTO_CAPTION','caption-fact'))]
+        current = published_output(row,classifications=common,printedGradeReadings=printed,effectiveGrade=None)
+        self.output([current],snapshot='2'*64,now=130)
+        grade = self.reconcile(130)['grade']
+        self.assertEqual((grade['key'],grade['first_seen'],grade['state']),(key,80,'resolved'))
+        proof = json.loads(grade['observation'])['hold']['detail']
+        self.assertEqual(proof['currentAssertion']['printedGradeReadings'],printed)
+        self.assertEqual(proof['currentAssertion']['printedGradeCheck'],'matches_archived_literal')
+        self.assertEqual(proof['currentAssertion']['effectiveGradeCheck'],'effective_rating_unstated')
+        self.assertEqual([x['event'] for x in review.export(self.db,0,20)['events']],['observed','resolved'])
+
+    def test_unordered_grade_list_and_joint_pitch_conflict_dispute_old_assumptions(self):
+        printed = '7a+, 6c'
+        row = published_row('5',grade=printed)
+        old = published_output(row,pitchCount=3)
+        self.capture([row])
+        self.output([old])
+        count_key = self.retain_old_grade_allegation(row,old,'pitchCount',2)
+        grade_key = self.retain_old_grade_allegation(row,old,'pitchGrade:2','6c')
+        conflict = '6b, 7a+, 6c'
+        linked = [{'originalSha256':'6'*64,'printedOrdinals':[1,2,3],'jointlyDescribedOrdinals':[[1,2]],
+                   'quotedGradeSummaries':[{'page':5,'quote':conflict}]}]
+        revised = published_output(row,pitchCount=3,printedGradeReadings=[
+            {'kind':'TABLE','text':printed,'sourceId':SOURCE,'evidenceIds':['table-fact']}],
+            linkedPitchContext=linked,gradeFindings=[
+                {'kind':'unclear','printed':conflict,'page':5,'entryGrade':printed},
+                {'kind':'unclear','printed':printed,'page':5,'entryGrade':conflict}])
+        self.output([revised],snapshot='2'*64,now=130)
+        held = self.reconcile(130)
+        self.assertEqual(set(held),{'pitchCount','pitchGrade:2'})
+        for field,key in (('pitchCount',count_key),('pitchGrade:2',grade_key)):
+            self.assertEqual((held[field]['key'],held[field]['first_seen'],held[field]['state']),(key,80,'review_pending'))
+            dispute = json.loads(held[field]['observation'])['currentReview']
+            self.assertEqual(dispute['reason'],'conflicting_source_pitch_readings')
+            self.assertEqual(dispute['evidence']['source']['quote'],printed)
+            self.assertEqual(dispute['evidence']['current']['linkedPitchContext'],linked)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM holds WHERE state='open'").fetchone()[0],0)
+        changes = self.db.total_changes
+        self.reconcile(140)
+        self.assertEqual(self.db.total_changes,changes)
+
+    def test_ordinal_pitch_grades_do_not_imply_a_stated_total(self):
+        row = published_row('5',grade='L1: 6a; L2: 6c')
+        self.capture([row])
+        self.output([published_output(row,pitchCount=3)])
+        findings = self.reconcile()
+        self.assertEqual(set(findings),{'pitchGrade:2'})
+        summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
+        self.assertIn({'field':'pitchCount','reason':'exact_total_pitch_count_unstated','count':1},summary['unverified'])
 
     def test_exact_native_publisher_binding_survives_reader_block_regeneration(self):
         row = published_row('2')

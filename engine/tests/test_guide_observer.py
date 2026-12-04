@@ -160,6 +160,32 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertNotEqual(changed['snapshot'],result['snapshot'])
         self.assertFalse(any('reviewOutput' in i for i in changed['items']))
 
+    def test_receipted_source_grade_and_effective_rating_have_separate_evidence(self):
+        source = self.source['entries'][0]
+        table,photo,unreferenced = (uid(i) for i in (84,85,86))
+        grade = '7a+'
+        source['linkedPitchReadings'] = [{'document':{'sha256':'5'*64},
+            'printedPitchOrdinals':[1,2,3],'jointPitches':[{'ordinals':[1,2]}],
+            'summaryGradeLines':[{'page':5,'text':'6b, 7a+, 6c'}]}]
+        readings = [{'id':f'grade-{i}','kind':kind,'text':reading,'sourceId':owner,'evidenceIds':[ev]}
+                    for i,(kind,reading,owner,ev) in enumerate((
+                        ('TABLE',grade,SOURCE,table),('PHOTO_CAPTION',grade,SOURCE,photo),
+                        ('TABLE','6a',SOURCE,unreferenced),('TABLE','7c',FOREIGN,table)))]
+        findings = [{'kind':'unclear','printed':'6b, 7a+, 6c','page':5,'entryGrade':'7a+, 6c'}]
+        self.review_record = {'climb_id':source['climbId'],'revision':3,'payload_sha256':'e'*64,'revision_id':uid(89),
+                              'operation':'UPSERT','root':{'evidenceIds':[table,photo],'fields':{'name':'Corner','grade':None,
+            'sources':[{'sourceId':SOURCE,'subjectId':source['subjectId']}],
+            'information':{'gradeReadings':readings},'sourceGradeFindings':findings}}}
+        item = next(i for i in self.get(self.items).json()['items'] if i.get('climbId')==source['climbId'])
+        output = item['reviewOutput']
+        self.assertIsNone(output['effectiveGrade'])
+        self.assertEqual([(r['kind'],r['text'],r['evidenceIds']) for r in output['printedGradeReadings']],
+                         [('TABLE',grade,[table]),('PHOTO_CAPTION',grade,[photo])])
+        self.assertTrue(output['gradeReadingsUnverified'])
+        self.assertEqual(output['gradeFindings'],findings)
+        self.assertEqual(output['linkedPitchContext'],[{'originalSha256':'5'*64,'printedOrdinals':[1,2,3],
+                        'quotedGradeSummaries':[{'page':5,'quote':'6b, 7a+, 6c'}],'jointlyDescribedOrdinals':[[1,2]]}])
+
     def test_documentary_witness_requires_the_original_and_unique_authored_subject(self):
         row = {'key':'a'*64,'kind':'tableRow','name':'Far Ridge','number':'7','place':'Spur','publisherRecord':{'id':7},
                'locator':{'language':'en'},'cells':[{'label':'Name','text':'Far Ridge','column':2,'status':'captured'}]}

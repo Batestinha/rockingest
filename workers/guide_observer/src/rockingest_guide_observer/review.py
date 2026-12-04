@@ -9,8 +9,12 @@ from .__main__ import packed, scope
 KIND = 'independentReview'
 CODE = 'independent_review_mismatch'
 CONTRACT = 'rockingest.guide-sector-findings.v1'
-POLICY = 'sector-output-comparison-v3'
-GRADE = re.compile(r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)', re.I)
+POLICY = 'sector-output-comparison-v4'
+GRADE_TEXT = r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)'
+GRADE = re.compile(GRADE_TEXT,re.I)
+PITCH_NUMBER = r'(?:100|[1-9][0-9]?)'
+PITCH_TOTAL = re.compile(rf'(?P<count>{PITCH_NUMBER})\s+(?:pitch(?:es)?|enfiadas?)(?:\s*:\s*(?P<grades>.+))?',re.I)
+PITCH_GRADE = re.compile(rf'(?:P(?:itch)?|L)\s*(?P<ordinal>{PITCH_NUMBER})(?:\s*[:=]\s*|\s+)(?P<grade>{GRADE_TEXT})',re.I)
 PLACEHOLDER = re.compile(r'(?:[-–—?]+|unknown|unnamed|sem nome|x{2,})', re.I)
 
 SCHEMA = """
@@ -115,6 +119,83 @@ def cite(item,kind):
     return refs[0] if len(refs)==1 else None
 
 
+def grade_assertion(data,expected):
+    if 'printedGradeReadings' not in data:
+        return None
+    printed = data['printedGradeReadings']
+    effective = data.get('grade')
+    converted = data.get('sourceGrade')
+    printed_match = any(clean(r['text'])==clean(expected) for r in printed)
+    conversion_match = bool(converted and clean(converted)==clean(expected))
+    effective_match = bool(effective and clean(effective)==clean(expected))
+    result = {'value':list(dict.fromkeys([*[r['text'] for r in printed],*(v for v in (converted,effective) if v)])),
+              'printedGradeReadings':printed,'effectiveGrade':data.get('effectiveGrade'),
+              'gradeConversionSource':converted,'gradeFindings':data.get('gradeFindings',[]),
+              'printedGradeCheck':('matches_archived_literal' if printed_match else
+                                   'reading_evidence_unverified' if data.get('gradeReadingsUnverified') else
+                                   'different_retained_literals' if printed else 'no_retained_printed_literal'),
+              'effectiveGradeCheck':('converted_from_archived_literal' if conversion_match else
+                                     'matches_archived_literal' if effective_match else
+                                     'different_effective_value' if effective else 'effective_rating_unstated')}
+    if printed_match or conversion_match or effective_match:
+        return result,True
+    if result['gradeFindings'] or data.get('gradeReadingsUnverified') or not GRADE.fullmatch(expected):
+        return None
+    # A recorded conversion or another rating scale cannot prove a wrong
+    # literal unless its printed source value itself can be compared.
+    reported = converted or effective
+    if reported and (not GRADE.fullmatch(reported) or expected[0].isdigit()!=reported[0].isdigit()):
+        return None
+    return result,False
+
+
+def explicit_pitch_evidence(value):
+    raw = value.strip()
+    declared = PITCH_TOTAL.fullmatch(raw)
+    total = int(declared['count']) if declared else None
+    text = (declared['grades'] or '') if declared else raw
+    parts = re.split(r'[,;]',text)
+    labelled = [PITCH_GRADE.fullmatch(part.strip()) for part in parts] if text else []
+    ordinals = [int(m['ordinal']) for m in labelled if m]
+    if total is not None and any(i>total for i in ordinals):
+        return None,[]
+    if len(labelled)!=len(ordinals) or len(set(ordinals))!=len(ordinals) or ordinals!=sorted(ordinals):
+        return total,[]
+    return total,[(int(m['ordinal']),m['grade']) for m in labelled]
+
+
+def grade_doubt(item,ref,column,value,target,field,reason):
+    observed = (target or {}).get('reviewOutput') or {}
+    return {'field':field,'reason':reason,'scope':{'itemKey':item['key'],'column':column},
+            'evidence':{'source':{'quote':value,'locator':item['locator'],'evidenceId':ref['id'] if ref else None},
+                        'current':{k:observed[k] for k in ('recordId','revisionId','revision','payloadSha256','pitchCount',
+                                    'effectiveGrade','printedGradeReadings','gradeFindings','linkedPitchContext') if k in observed}}}
+
+
+def pitch_assessments(row,item,ref,column,printed,target,checks):
+    total,assignments = explicit_pitch_evidence(printed)
+    observed = (target or {}).get('reviewOutput') or {}
+    conflicts = bool(observed.get('gradeFindings'))
+    if total is not None:
+        conflicts = conflicts or any(pitch>total for w in observed.get('linkedPitchContext',[])
+                                     for pitch in w.get('printedOrdinals',[]))
+    for field,offered in (('pitchCount',total),('pitchGrade',assignments)):
+        if conflicts:
+            yield grade_doubt(item,ref,column,printed,target,field,'conflicting_source_pitch_readings')
+        elif not offered:
+            reason = 'exact_total_pitch_count_unstated' if field=='pitchCount' else 'printed_grades_lack_exact_pitch_ordinals'
+            yield grade_doubt(item,ref,column,printed,target,field,reason)
+        elif not target or 'printedGradeReadings' not in observed:
+            yield grade_doubt(item,ref,column,printed,target,field,'current_pitch_context_unverified')
+        else:
+            claims = [(field,total)] if field=='pitchCount' else [(f'pitchGrade:{ordinal}',grade) for ordinal,grade in assignments]
+            for identity,expected in claims:
+                scope_check = 'source_explicitly_states_total_pitch_count' if field=='pitchCount' else 'source_assigns_grade_to_explicit_pitch'
+                yield assessment(row,item,ref,field=identity,placement=column,source_value=expected,target=target,
+                                 checks=(*checks,scope_check)) or grade_doubt(
+                                     item,ref,column,printed,target,identity,'current_output_pitch_value_unverified')
+
+
 def current(target,field,expected):
     """Only fields advertised by the current record projection can be compared."""
     data = target.get('reviewOutput') or {}
@@ -124,11 +205,9 @@ def current(target,field,expected):
     if field in ('style','type') and isinstance(data.get('classifications'),list):
         actual = [v['text'] for v in data['classifications'] if v.get('kind')==field.upper()]
         agrees = any(clean(value)==clean(expected) for value in actual)
-    elif field=='grade' and 'grade' in data:
-        actual = [data[k] for k in ('grade','sourceGrade') if data.get(k)]
-        if not actual and data.get('gradeDisputed'):
-            return None
-        agrees = any(clean(value)==clean(expected) for value in actual)
+    elif field=='grade':
+        grade = grade_assertion(data,expected)
+        return ({**witness,**grade[0]},grade[1]) if grade else None
     elif field=='pitchCount' and 'pitchCount' in data:
         actual = data['pitchCount']
         agrees = actual==expected
@@ -137,11 +216,9 @@ def current(target,field,expected):
         if ordinal>len(data['pitches']):
             return None
         pitch = data['pitches'][ordinal-1]
-        if 'grade' not in pitch:
-            return None
-        actual = [pitch[k] for k in ('grade','sourceGrade') if pitch.get(k)]
+        grade = grade_assertion(pitch,expected)
         witness['pitch'] = {k:pitch[k] for k in ('recordId','revision','revisionId','payloadSha256') if k in pitch}
-        agrees = any(clean(value)==clean(expected) for value in actual)
+        return ({**witness,**grade[0]},grade[1]) if grade else None
     elif field=='documentaryPlacement' and isinstance(data.get('documentaryOriginals'),list):
         actual = data['documentaryOriginals']
         agrees = expected in actual
@@ -231,35 +308,38 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
         reading = by_column.get(column,{})
         source_reason = reading.get('reason')
         if reading.get('status')=='parked' or source_reason=='reading_row_subject_ambiguous':
-            yield {'field':field,'reason':source_reason or 'reported_current_field_hold'}
+            reason = source_reason or 'reported_current_field_hold'
+            if field=='grade':
+                for possible in ('grade','pitchCount','pitchGrade'):
+                    yield grade_doubt(item,witness,column,value,target,possible,reason)
+            else:
+                yield {'field':field,'reason':reason}
             continue
         if field in parked:
-            yield {'field':field,'reason':'reported_current_field_hold'}
+            if field=='grade':
+                for possible in ('grade','pitchCount','pitchGrade'):
+                    yield grade_doubt(item,witness,column,value,target,possible,'reported_current_field_hold')
+            else:
+                yield {'field':field,'reason':'reported_current_field_hold'}
             continue
         if field not in ('name','style','type','grade'):
             yield {'field':field,'reason':'output_comparison_unsupported'}
             continue
-        if label!='Grade':
-            expected = [(field,value)]
+        checks=('exact_archived_cell',binding,'acknowledged_output',{'column':column,'label':label,'quote':value})
+        if label=='Grade' and clean(by_label.get('Type'))=='multipitch':
+            yield from pitch_assessments(row,item,witness,column,value,target if valid_row else None,checks)
+        if not valid_row or not target:
+            yield {'field':field,'reason':binding if isinstance(binding,str) else 'captured_row_unverified'}
+            continue
+        found = assessment(row,item,witness,field=field,placement=column,source_value=value,target=target,checks=checks)
+        if found:
+            yield found
+        elif field=='grade':
+            observed = target.get('reviewOutput') or {}
+            reason = 'conflicting_published_grade_readings' if observed.get('gradeFindings') else 'published_grade_comparison_unverified'
+            yield grade_doubt(item,witness,column,value,target,field,reason)
         else:
-            parts = [part.strip() for part in re.split('[,;]',value)]
-            multipitch = clean(by_label.get('Type'))=='multipitch'
-            if multipitch and 2<=len(parts)<=12 and all(GRADE.fullmatch(p) for p in parts):
-                expected = [('pitchCount',len(parts)),*((f'pitchGrade:{i}',grade) for i,grade in enumerate(parts,1))]
-            elif not multipitch and GRADE.fullmatch(value):
-                expected = [('grade',value)]
-            else:
-                yield {'field':'grade','reason':'printed_grade_comparison_unsupported'}
-                continue
-        for field,source_value in expected:
-            if not valid_row or not target:
-                yield {'field':field,'reason':binding if isinstance(binding,str) else 'captured_row_unverified'}
-                continue
-            checks=('exact_archived_cell',binding,'acknowledged_output',{'column':column,'label':label,'quote':value})
-            if field.startswith('pitch'):
-                checks = (*checks,'explicit_multipitch_ordered_grade_sequence')
-            yield assessment(row,item,witness,field=field,placement=column,source_value=source_value,target=target,checks=checks) or {
-                'field':field,'reason':'current_output_field_unverified'}
+            yield {'field':field,'reason':'current_output_field_unverified'}
 
 
 def persist(db,row,found,now):
@@ -433,11 +513,14 @@ def assess(db,row,now):
     row = {**dict(row),'received':any(doc.get('reviewOutput') for doc in docs)}
     findings = defaultdict(list)
     unverified = Counter()
+    doubts = {}
 
     def collect(assessments):
         for found in assessments:
             if isinstance(found,dict):
                 unverified[found['field'],found['reason']] += 1
+                if where:=found.get('scope'):
+                    doubts[where['itemKey'],where['column'],found['field']] = found
             elif found:
                 findings[found[0]].append(found)
             else:
@@ -473,14 +556,27 @@ def assess(db,row,now):
         else:
             matched.add(key)
         persist(db,row,found,now)
-    disputed = db.execute("""SELECT h.key,h.observation FROM holds h JOIN review_findings f USING(key)
-        WHERE (h.source,h.edition,h.section)=(?,?,?) AND h.state='open'""",scope(row)).fetchall()
+    disputed = db.execute("""SELECT h.key,h.state,h.observation FROM holds h JOIN review_findings f USING(key)
+        WHERE (h.source,h.edition,h.section)=(?,?,?) AND h.state IN ('open','review_pending')""",scope(row)).fetchall()
     for hold in disputed:
         if hold['key'] in mismatched:
             continue
         document = json.loads(hold['observation'])
+        detail = document['hold']['detail']
+        placement = document['itemKey'],detail['identity']
+        field = detail['field']
+        doubt = None
+        if type(placement[1]) is int:
+            doubt = doubts.get((*placement,field)) or doubts.get((*placement,field.split(':')[0]))
+        readback = document.get('currentReview',{})
+        if hold['state']=='review_pending' and (not doubt or (readback.get('reason'),readback.get('evidence'))==(
+                doubt['reason'],doubt['evidence'])):
+            continue
         document['currentReview'] = {'inventoryId':row['inventory'],'captureSnapshot':row['capture_snapshot'],
-                                     'outputSnapshot':row['output_snapshot'],'reason':'no_current_positive_comparison'}
+                                     'outputSnapshot':row['output_snapshot'],
+                                     'reason':doubt['reason'] if doubt else 'no_current_positive_comparison'}
+        if doubt:
+            document['currentReview']['evidence'] = doubt['evidence']
         db.execute("UPDATE holds SET state='review_pending',observation=? WHERE key=?",(packed(document),hold['key']))
         db.execute("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'disputed',?)",
                    (hold['key'],now,packed(document)))

@@ -86,8 +86,8 @@ ledger so it can refresh the output inventory. For comparison without a broker
 or marked-delivery credentials, run the proposal module with `--review-only`,
 `--state`, `--feed-origin` and `--feed-token-file`.
 
-The comparison supports exact archived catalogue fields, explicit multipitch
-grade lists, independently inventoried catalogue rows, uniquely bound native
+The comparison supports exact archived catalogue fields, explicitly numbered
+pitch grades and explicitly stated pitch totals, independently inventoried catalogue rows, uniquely bound native
 PDF literals and documentary placements backed by a retained photo and a unique
 authored caption reference. Matching uses the scoped, acknowledged producer
 record. Website rows with regenerated block numbers can use the same archived
@@ -95,6 +95,11 @@ page digest, exact DOM location and dataset row with a verified publisher identi
 A missing comparison or rejected model proposal leaves the relevant
 reading unverified. A sector can make progress after both of its own snapshots
 complete while other sectors are pending.
+
+Acknowledged printed grade readings carry their source evidence separately from
+the effective rating. A list of printed grades alone leaves pitch order and
+pitch count unverified. A disputed finding retains its earlier allegation,
+the current evidence for the dispute, and its original age.
 
 A confirmed mismatch adds one `independentReview` hold to the ordinary
 engineering intake. It retains the cited source assertion, current record and
