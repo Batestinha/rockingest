@@ -30,7 +30,7 @@ SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_app
     'rockingest_engine.climb_assessment','rockingest_engine.climb_omission_evidence','rockingest_engine.climb_preparation',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
 PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
-    'shared_route_sections','numbered_guide_map','foreground_context','foreground_pdf_inventory','source_route_graph')
+    'shared_route_sections','numbered_guide_map','rockingest_engine.pdf_map_ocr','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources','website_composite_panels',
     'website_pitch_topo','website_repeated_pitches','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
     'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
@@ -218,6 +218,7 @@ def transport_restored(peer,source_id):
 
 def once(execute=None):
     from .climb_assembly import AssemblerTimeout
+    from .pdf_map_ocr import GuideMapOcrTimeout
     from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
         check_lane(guard)
@@ -277,19 +278,23 @@ def once(execute=None):
             logging.getLogger(__name__).exception('Source reader %s for %s',state,row['id'])
         retry_on=outcome.get('retryOn')
         errors=outcome.get('errors')
-        assembler_timeout=(row['input']['step']=='numbered_pdf' and state=='waiting' and retry_on=='service_recovery'
-                           and not outcome.get('advanced') and isinstance(errors,dict) and errors.get('code')==AssemblerTimeout.code)
+        pdf_failure=(row['input']['step']=='numbered_pdf' and state=='waiting' and retry_on=='service_recovery'
+                     and not outcome.get('advanced') and isinstance(errors,dict))
+        assembler_timeout=pdf_failure and errors.get('code')==AssemblerTimeout.code
+        map_ocr_timeout=pdf_failure and GuideMapOcrTimeout.recoverable(errors)
         failed=(state=='waiting' and retry_on=='service_recovery' and not outcome.get('advanced')
                 or state=='blocked' and retry_on not in ('publication_comparison','operation_mode_change','new_edition'))
         observed=failure_observation(outcome,attempts,exception_type) if failed else None
         if assembler_timeout:
             observed.update(operation=errors['operation'],timeoutSeconds=errors['timeoutSeconds'])
+        if map_ocr_timeout:
+            observed.update(optical=errors['optical'],mapImage=errors['mapImage'])
         outcome=keep_failures(previous,outcome,observed,resolved=state=='completed')
         publication_watch=(row['input']['step']=='pdf_publication' and outcome.get('reason')=='receiver_publication_pending')
         if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch:
             state='blocked'
             outcome={**outcome,'retryBudgetExhausted':True}
-            if assembler_timeout:
+            if assembler_timeout or map_ocr_timeout:
                 outcome['retryOn']='source_or_reader_change'
         probe_later=state=='blocked' and bool(outcome.get('disconnectedPeer'))
         with connect() as db:
@@ -300,10 +305,12 @@ def once(execute=None):
                 WHERE id=%s AND state='running'""",
                 (state,Jsonb(outcome),bool(outcome.get('advanced')),state,
                  max(min(300,10*2**min(attempts,5)),min(86400,outcome.get('retryAfterSeconds',0))),probe_later,row['id']))
-            if assembler_timeout and saved.rowcount:
+            if (assembler_timeout or map_ocr_timeout) and saved.rowcount:
                 # The current outcome is replaced when the retry succeeds.
                 # Keep the timed-out attempt and its sealed report address.
-                audit(db,None,'source_import.assembler_timeout',row['id'],{
+                action='source_import.assembler_timeout' if assembler_timeout else 'source_import.guide_map_ocr_timeout'
+                audit(db,None,action,row['id'],{
+                    **({'sourceId':str(row['source_id']),'originalSha256':row['input']['sha256']} if map_ocr_timeout else {}),
                     **observed,'state':state,'retryOn':outcome['retryOn'],'versionId':str(row['version_id'])})
         return True
 

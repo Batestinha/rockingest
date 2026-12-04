@@ -23,6 +23,7 @@ from rockingest_engine import blobs, capture, climb_assembly, operation_modes, s
 from rockingest_engine.climb_publication import verified_omissions
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused, source_copy
+from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout, MAP_CONTEXT_PHASE
 from rockingest_engine.source_topos import _image_bytes
 from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entity, lines, read_panels, shared_sections, structure
 from numbered_photo_lines import trace
@@ -458,7 +459,7 @@ def run(args):
         media_checks,report["photoChecks"]=read_ink(args.pdf,version,observations,checked)
         register_inventory(version,observations,checked,media_checks,stage=1)
         save(args.output/"checked-appearances.json",media_checks)
-        phase = "verify guide context"
+        phase = MAP_CONTEXT_PHASE
         report["context"]=prepare_context(args.pdf,version,observations)
         phase = "prepare original and cleaned assets at RockDB"
         report["media"]=prepare_assets(args.version_id)
@@ -484,8 +485,11 @@ def run(args):
     except climb_assembly.AssemblerTimeout as error:
         report["error"] = error.evidence(phase)
     except Exception as error:
-        report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350],
-                           "detail":getattr(error,"detail",None)}
+        if isinstance(error,GuideMapOcrTimeout) and phase==MAP_CONTEXT_PHASE and error.image:
+            report["error"] = error.evidence()
+        else:
+            report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350],
+                               "detail":getattr(error,"detail",None)}
     finally:
         try:
             census = report.get("sourceReading", {})
