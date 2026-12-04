@@ -187,7 +187,7 @@ class ScannedLetteredPDFTests(unittest.TestCase):
                     self.assertIn(('85','A','lettered_table_sector_context_unverified'),negative)
 
 
-def fading_guide(*, assigned=False):
+def fading_guide(*, assigned=False, repeat=1):
     panels = [(29,201,[('A','Moonshell','6a'),('B','Reed House','7b+'),('C','Plow Handle','5+')]),
               (57,345,[('A','Tide Basket','6c'),('B','Pocket Train',None),('C','Aster Bowl X','4+')])]
     words = [same(61,74,20,'LOW BANK CHAPTER')]
@@ -203,7 +203,7 @@ def fading_guide(*, assigned=False):
                   (45,532,18,'Compass',None,'white'),(49,568,17,'N   Bearings   6c',None),
                   (49,587,17,'E   Northing   8b',None),(75,720,12,None,'The embedded scan text is disordered and incomplete.')])
     def paint(draw,index):
-        if assigned and index!=2:
+        if assigned and index<2:
             return
         def band(x,y,w,h,body):
             for col in range(w*SCALE):
@@ -220,7 +220,7 @@ def fading_guide(*, assigned=False):
         # A visible unlettered emblem occupies one grade cell.
         cx,cy=251*SCALE,410*SCALE
         draw.polygon([(cx-8,cy),(cx+15,cy-7),(cx+25,cy+2),(cx+2,cy+7)],fill='#32754a')
-    sheets = [(words,None)]
+    sheets = [(words,None)]*repeat
     if assigned:
         sheets[:0] = [([same(52,88,24,'AREA Copper Fields')],None),([same(51,110,24,'Sector: Mallow Basin')],None)]
     return scan_pdf(sheets,0,paint=paint),[(str(rock),label,name,grade) for rock,_,rows in panels for label,name,grade in rows]
