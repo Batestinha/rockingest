@@ -133,3 +133,42 @@ class ReviewServiceTests(unittest.TestCase):
         self.assertEqual(result['status'],'rejected')
         self.assertEqual(list(self.paths['reviews'].iterdir()),[])
         self.assertEqual(self.invoke('publish')['status'],'disabled')
+
+    def test_arriving_independent_pin_reconciles_binding_without_manufacturing_evidence(self):
+        candidate = self.handoff()
+        pair_sha = '1'*64
+        # Test the pin transport only. No raw reading, attestation, or gate
+        # result is manufactured by this test.
+        with patch.object(service,'raw_pair',return_value=pair_sha), patch.object(service.review,'review') as decision:
+            waiting = self.invoke('review','--enable')
+            self.assertEqual(waiting['reason'],'independent_gate_pin_pending')
+            pin = {'contract':service.PIN,'jobId':waiting['jobId'],'pairSha256':'2'*64,'baseline':self.baseline,
+                   'candidate':self.candidate,'gateRequestSha256':candidate['gateRequestSha256'],
+                   'trust':{'path':'not-yet-available.json','sha256':'3'*64}}
+            path = self.paths['pins']/(waiting['jobId']+'.json')
+            path.write_text(json.dumps(pin))
+            self.assertEqual(self.invoke('review','--enable',now=131)['reason'],'independent_pin_binds_different_measurements')
+            path.write_text(json.dumps({**pin,'pairSha256':pair_sha}))
+            self.assertEqual(self.invoke('review','--enable',now=220)['reason'],'independent_gate_manifest_unavailable')
+            decision.assert_not_called()
+        self.assertEqual(list(self.paths['reviews'].iterdir()),[])
+
+    def test_publisher_waits_for_receipt_even_if_journal_claims_it_passed(self):
+        review_state = self.paths['state']/'review-supervisor.sqlite'
+        with closing(service.database(review_state,service.WORK)) as db,db:
+            db.execute("INSERT INTO history(job_id,at,status,details) VALUES(?,0,'checked',?)",('a'*64,json.dumps({
+                'decision':'passed','reviewId':'e'*64,'baseline':self.baseline,'checkerId':'fixture-reviewer'})))
+        publish_state = self.root/'publishing'
+        publish_state.mkdir()
+        self.config = self.root/'publication.json'
+        self.config.write_text(json.dumps({'contract':service.CONTRACT,'stateDirectory':str(publish_state),
+            'control':str(self.paths['control']),'reviewDirectory':str(self.paths['reviews']),'baseline':self.baseline,
+            'checkerId':'fixture-reviewer','reviewState':str(review_state),'reviewerUid':os.geteuid(),
+            'gitDir':str(self.checker),'gitRemote':str(self.staging),'gitConfig':None,'apiTokenFile':None,
+            'baseBranch':'baseline','apiOrigin':'http://127.0.0.1:1','repository':'fixture/isolated'}))
+        result = self.invoke('publish','--enable')
+        self.assertEqual(result['status'],'pending')
+        self.assertEqual(result['publication']['reason'],'independent_publisher_unavailable')
+        self.assertFalse((publish_state/'publication.sqlite').exists())
+        self.assertEqual(self.invoke('publication-status')['records'][0]['receipt'],{
+            'reviewId':result['reviewId'],'status':result['status'],'publication':result['publication']})

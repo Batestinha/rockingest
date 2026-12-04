@@ -315,7 +315,9 @@ def raw_pair(settings,job,submission,request,scope):
     if pair_path.exists():
         raw = gate.file_bytes(pair_path,review.MAX_REPORT)
         value = gate.json_bytes(raw)
-        if (value.get('jobId')!=job['id'] or value.get('gateRequestSha256')!=submission['gateRequestSha256'] or
+        if (value.get('jobId')!=job['id'] or value.get('workId')!=submission['workId'] or
+                value.get('submissionSha256')!=submission['submissionSha256'] or value.get('gateRequest')!=request or
+                value.get('gateRequestSha256')!=submission['gateRequestSha256'] or
                 value.get('scope')!=scope or value.get('archiveSha256')!=scope['originalSha256'] or
                 value.get('readerFontsSha256')!=settings['qualification']['fonts']['sha256'] or
                 value['baseline']['commit']!=request['baseline'] or
@@ -332,7 +334,8 @@ def raw_pair(settings,job,submission,request,scope):
         plan = settings['qualification']
         raw = website.pair(gate,settings['checkerGit'],request,scope,plan['archive'],plan['fonts'],
                            plan['sitePackages'],plan['seconds'],scratch)
-        value = {**raw,'jobId':job['id'],'gateRequestSha256':submission['gateRequestSha256']}
+        value = {**raw,'jobId':job['id'],'workId':submission['workId'],'submissionSha256':submission['submissionSha256'],
+                 'gateRequest':request,'gateRequestSha256':submission['gateRequestSha256']}
         review.immutable_file(root,job['id'],value)
         return gate.digest(value)
     finally:

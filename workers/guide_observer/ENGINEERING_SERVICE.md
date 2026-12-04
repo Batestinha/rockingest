@@ -234,8 +234,8 @@ including marks, traces and holds wherever the existing readers produce them.
 It excludes checker references and credentials from the namespace. A PDF
 candidate or an unregistered sector stays in an explicit prerequisite hold.
 
-The paired record lives in `stateDirectory/paired/JOB_ID.json` and binds the
-exact commits, trees, request and original bytes. An independent checker can
+The paired record lives in `stateDirectory/paired/JOB_ID.json` and contains the
+exact commits, trees, gate request, work ID and original digests. An independent checker can
 produce the existing gate's complete edition accounting, owner receipts,
 checks and view inspections, using that paired record as part of its input.
 The gate still requires the separate verification of affected holds and
