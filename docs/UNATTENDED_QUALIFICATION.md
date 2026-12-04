@@ -155,6 +155,43 @@ belays survived only in the quoted descriptions. The comparison ended at
 source reading, before Rockexplorer delivery.
 [Linked PDF, original panoramas, source citations and ordinary uploads](evidence/cabo-espinhaco-publisher-pitch-paragraphs-2026-12-04.json).
 
+On the next ordinary upload, Rockingest recovered Tomatada’s joint P1/P2
+paragraph and distinguished 14 relationships, including sharing a belay,
+using another pitch’s bolt and joining after a pitch. Twenty descriptions
+on seven routes reached automatic approval with their PDF pages, exact
+words and text bounds. All 20 matched the independent copy. The partial
+archive still produced zero owner deliveries. An additional compiler test
+assembled both Radicais Livres descriptions against a retained receiver
+snapshot.
+[Paired uploads, approved field digests and source quotations](evidence/cabo-espinhaco-pitch-prose-and-ordinary-approvals-2026-12-04.json).
+
+The next Espinhaço URL trial reached **87 of 102 guidebook climbs** and
+23 separate pitch records. Cuba livre (variante) passed all three pitch
+drawings on both panoramas. The full route passed on one. On photo 6,
+Rockexplorer exposed a sector drawing with 48 climbs and a cliff drawing
+with 41. Their labels for the variant were 46 and 40. The independent
+check retained both revisions and left that appearance open. All four
+new Sector Perdido wide views passed their source, PNG and native checks.
+
+The ordinary URL replay preserved 801 owner envelopes, 421 verified
+drawing revisions and 464 jobs. One shared cleaned photo changed on 49
+existing records. Four earlier climbs gained a drawing. All existing
+line geometries survived. Five earlier comparison receipts no longer
+matched the current publication, leaving 21 climbs checked on every
+numbered view. The isolated receiver was then stopped and retained.
+[Receiver records, original failed checks, independent native reads and replay](evidence/cabo-espinhaco-87-receipts-and-current-native-comparisons-2026-12-04.json).
+
+Two independently constructed PDF guides used lettered rows, different grade
+systems and different column orders. The earlier reader recognized zero rows.
+On fresh multipart uploads the candidate identified all eight climbs on their
+three boulders and approved 49 fields. It rejected a separate compass legend.
+Repeating each submission preserved its records. Both guides contained only
+text, yet the reader counted their title pages as maps and requested pictures
+and lines for every climb. Neither received an owner receipt. A separate
+source check on the original Baía PDF reproduced the preceding reader's
+output exactly, including its 64 photographs and 142 line appearances.
+[Source originals, field decisions, remaining holds and Baía control](evidence/ordinary-lettered-pdf-tables-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.

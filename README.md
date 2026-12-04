@@ -23,6 +23,15 @@ inference workers from the production service. Automatic imports stopped.
 The read-only workspace retained the original captures, review history, and
 delivery receipts.
 
+On 4 December, the replacement imported Baía from a fresh PDF upload,
+recovered from two deliberate process crashes and passed all 141 climbs
+without intervention. A separate Espinhaço URL trial on the retained private
+receiver reached 87 of 102 guidebook climbs. At the end, 21 had a current
+comparison for every numbered appearance. The three-source qualification
+window had yet to start. Production automatic imports stayed retired.
+[Baía recovery test](docs/evidence/baia-cold-unattended-pdf-recovery-2026-12-04.json)
+and [Espinhaço receiver and replay](docs/evidence/cabo-espinhaco-87-receipts-and-current-native-comparisons-2026-12-04.json).
+
 On 2 December, isolated imports of the frozen Cabo website raised Espinhaço
 from **44 to 51 of 102 guidebook climbs**, plus 14 separately counted pitch
 records. Bloco Superior 2–3 and Baieta 1–5 passed on a receiver with earlier

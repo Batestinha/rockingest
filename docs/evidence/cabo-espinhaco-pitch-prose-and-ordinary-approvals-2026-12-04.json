@@ -1,0 +1,264 @@
+{
+  "scope": "Ordinary multipart uploads into two fresh databases with separate edition-bound approval and byte-verifying source peers. The original PDF statements and coordinates were compared to a separately retained original. Empty owner snapshots left the owning route unavailable.",
+  "sourceArchive": "b563674fb2bfa80cc86bd856879434829da6a45760373dd9f94e11aac975d12d",
+  "publisherPdfSha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+  "previous": "a962c11415a3d967b0e3ed539504154041f65e0a",
+  "candidate": "6c562a440c9645cffb9701c1dcfddaff8aede725",
+  "measurements": {
+    "base": {
+      "independentlyBoundChapters": 21,
+      "individualParagraphs": 69,
+      "jointParagraphs": 0,
+      "typedSourceRelationships": 3,
+      "checkedOriginalTextLines": 181,
+      "registeredPdfPages": 0,
+      "approvedPitchDescriptions": 0,
+      "fixtureIssuerRequests": 8,
+      "identified": 102,
+      "delivered": 0,
+      "stableRepeat": {
+        "entities": true,
+        "spatialFacts": true,
+        "requirements": true,
+        "assemblies": true,
+        "outbox": true,
+        "factRevisions": true
+      }
+    },
+    "candidate": {
+      "independentlyBoundChapters": 21,
+      "individualParagraphs": 70,
+      "jointParagraphs": 1,
+      "typedSourceRelationships": 14,
+      "checkedOriginalTextLines": 187,
+      "registeredPdfPages": 4,
+      "approvedPitchDescriptions": 20,
+      "fixtureIssuerRequests": 8,
+      "identified": 102,
+      "delivered": 0,
+      "stableRepeat": {
+        "entities": true,
+        "spatialFacts": true,
+        "requirements": true,
+        "assemblies": true,
+        "outbox": true,
+        "factRevisions": true
+      }
+    }
+  },
+  "matchingApprovedDescriptions": [
+    {
+      "number": "12",
+      "ordinal": 1,
+      "pdfPage": 3,
+      "quote": "P1. Starts by climbing a small overhanging face, followed by a dihedral not so steep and a little irregular.",
+      "factSha256": "71282d6f3f58ed99c4d4a760c6f5e6a90b8a5fc7e63c2a04ab87eb223ec3d68f",
+      "approvedEvidence": "625f4ac7aee0c677a424e0e47eb5ed079b75074062976e01228262c6638f4fd6",
+      "printedPdfGrade": null,
+      "publishedTableGrade": "6b+"
+    },
+    {
+      "number": "12",
+      "ordinal": 2,
+      "pdfPage": 3,
+      "quote": "P2. 6c+ - This pitch crosses Lunática at the end of its P1, then it goes through the dyke in between Normal and Lunática second pitches and\nstraight up a vertical face, with some crimps, aiming to a vertical crack and flake of Lunática's P2, finishing at the belay of Via da Direitas second\npitch. Bellow the dyke you can, optionally, climb to and pass near the second anchor of Normal (via variant 10.a) cross the dyke to get to the\nvertical face and from there climb as described on the last sentence.\nTo get to the top of the wall, climb the last pitch of Via da Direita.",
+      "factSha256": "9eebea48a884f8f54c5724e20f7242075f55bef45b4737b5eb490270a05a51a9",
+      "approvedEvidence": "3095f633e1e7f9c1dd41a5915831c459dbf7e90c02f6a60adc61bd975eba777b",
+      "printedPdfGrade": "6c+",
+      "publishedTableGrade": "6c+"
+    },
+    {
+      "number": "13",
+      "ordinal": 1,
+      "pdfPage": 3,
+      "quote": "P1. 6b+ - First move on a awkward small dihedral to get to a stance on the right at Via da Direita, a couple of bolt protect this hard start.\nAfter recomposing yourself start going left, a few bolts guide you through this vertical face. You will find a succession of technical demanding\nsections followed by some rests, all together building some fatigue on the forearms.",
+      "factSha256": "bac310b63056c8cb62e501605e7a8dd380f7bbb9ace13335e579d4480bb0fb2b",
+      "approvedEvidence": "41b9e94e2e5734e5db32468a76ecdc57d5ec49159b7805051583a28478bf1be1",
+      "printedPdfGrade": "6b+",
+      "publishedTableGrade": "6b+"
+    },
+    {
+      "number": "13",
+      "ordinal": 2,
+      "pdfPage": 3,
+      "quote": "P2. The route joins Via da Direita.",
+      "factSha256": "0e758376c29ab19b0120f3d19fb594da1b77976038fea714c10104d03b519da7",
+      "approvedEvidence": "c01aca07f5caf248b64e3e63191622af2a7a4299f911685ff95e4af5a695299f",
+      "printedPdfGrade": null,
+      "publishedTableGrade": "A0 (7a)"
+    },
+    {
+      "number": "13",
+      "ordinal": 3,
+      "pdfPage": 3,
+      "quote": "P3. From the belay climb up the face and exit via the left facing Dihedral on the left side of the face. Bolts were removed, as the pitch is easily\nprotected.",
+      "factSha256": "7eaed36d5d696dae1a2a3f5fcd74f77fd9635acf6fdbd578505377c7a58b738f",
+      "approvedEvidence": "bd44318d4252fd3636f8b63d0edc2109e4363a3e1f220d4cea89a9030c915a39",
+      "printedPdfGrade": null,
+      "publishedTableGrade": "6a+"
+    },
+    {
+      "number": "14",
+      "ordinal": 1,
+      "pdfPage": 3,
+      "quote": "P1. 6a+ - This pitch climbing the most striking",
+      "factSha256": "212812bb2fc6b6b56aca466db60a3fbe97d6a608616704218a13ecf0f0a42bc1",
+      "approvedEvidence": "c77daf54d5cf754a7def341b30d6b1a8b9bc43ac24d12e4ec93bc01673b7d1b1",
+      "printedPdfGrade": "6a+",
+      "publishedTableGrade": "6a+"
+    },
+    {
+      "number": "14",
+      "ordinal": 2,
+      "pdfPage": 3,
+      "quote": "P2. A0 (7a) - Move left out of the belay and across\ncrack seen from the talus bellow at the base of the dyke, climbing the bolted dihedral, belay hidden the wall. Begin by climbing on top of an obvious\nat a good platform on the left. jammed boulder/flake in order to get to the mention crack, that runs along a dihedral.",
+      "factSha256": "3fb712f752cd30a25face61e851ef067f78651f19ac37094f4b110f6af0936b1",
+      "approvedEvidence": "3f4eeaa3814c5e6857d1e15477c7333347d4a197db8484ce3b74a9c8ebb0aaf2",
+      "printedPdfGrade": "A0 (7a)",
+      "publishedTableGrade": "A0 (7a)"
+    },
+    {
+      "number": "14",
+      "ordinal": 3,
+      "pdfPage": 3,
+      "quote": "P3. 6a+ - Through the middle of the face and across a few horizontal cracks.",
+      "factSha256": "2a3d9adf5f42902733b042a3d6d2db98fa17538c1dcf5a45131463efdde2574d",
+      "approvedEvidence": "b513ce666891f33b2dd970dfedde8f7d88d91ad169b1c3d176b6e65e2e420874",
+      "printedPdfGrade": "6a+",
+      "publishedTableGrade": "6a+"
+    },
+    {
+      "number": "15.a",
+      "ordinal": 1,
+      "pdfPage": 4,
+      "quote": "P1. 7b+ - Climbs a thin crack at the right of Longlife, thus avoiding the bolts of this route, then follow above and at the right of the aid line of Cuba\nLivre on much easier terrain.",
+      "factSha256": "644c9be34002f6f55bca221964597bf10fc8c2eee03acf63df47314c160be006",
+      "approvedEvidence": "6816847c733ade5c8df09c6610b718b5978fe0de1ac3865441719edac19edb5e",
+      "printedPdfGrade": "7b+",
+      "publishedTableGrade": "7a+"
+    },
+    {
+      "number": "15.a",
+      "ordinal": 2,
+      "pdfPage": 4,
+      "quote": "P2. 7c - A rack with RP's, Micro-cams (doubles of equivalent to blue alien and cams up to 0.75 to free climb, in a run-out and exposed style, the\nblank face above P1 belay of Via da Direita, finishing at Miradouro's P2 belay.",
+      "factSha256": "6db509b4e24762fb58e232492b4e2fa0648d044409a83f6bdc0475e6904f9580",
+      "approvedEvidence": "7a7c23c13c030fb7040c78432760e2439b1f1540abbac4bdb7dde3ab553d9309",
+      "printedPdfGrade": "7c",
+      "publishedTableGrade": "7c"
+    },
+    {
+      "number": "15.a",
+      "ordinal": 3,
+      "pdfPage": 4,
+      "quote": "P3. You can exit the wall via Miradouro (V+),\nEspuma Branca (6b) or Telefuncken (7b).",
+      "factSha256": "9fe08ce685848a5d47b651856d0098e3565c8bb1d8afccf5fb6adafab9a5d71e",
+      "approvedEvidence": "3d6c89bdf1a7dc319354680b76e24db3c92f3bfb2a3c6351716d1e04d2ebecda",
+      "printedPdfGrade": null,
+      "publishedTableGrade": "7b"
+    },
+    {
+      "number": "24",
+      "ordinal": 1,
+      "pdfPage": 5,
+      "quote": "P1. 6a+/A1 - Starts on the second belay station of Via Normal. Climbing up and slight to the left to get to two rusty old pitons placed in two\nhorizontal cracks, that you use to set the belay.\nBe prepared to replaced these pitons (the ones in place are universal type).",
+      "factSha256": "10d0816e2b6b54e8b94715dd7457e50813734c011660cad4c69ba15d11014666",
+      "approvedEvidence": "a342621bc95b7cd6c5198568b9ba330f722bb16b50aed13cfb766a491729b4bc",
+      "printedPdfGrade": "6a+/A1",
+      "publishedTableGrade": "6a+/A2"
+    },
+    {
+      "number": "24",
+      "ordinal": 2,
+      "pdfPage": 5,
+      "quote": "P2. A2 - An obvious long vertical crack that has a small roof on its base. After it crosses Via Normal end at a belay located 2 m on the left of the last\nbelay of Via da Direita.",
+      "factSha256": "e6b07f2e46a79a78e57d33e3a76571c44e3fe831c511ff35dce2ea33fb90a29d",
+      "approvedEvidence": "d9e1f2a25356ac703ba6d6b13362ba62c827f37e4dc19d98d072b3f606a6d9ad",
+      "printedPdfGrade": "A2",
+      "publishedTableGrade": "A3 (8C+?)"
+    },
+    {
+      "number": "25",
+      "ordinal": 1,
+      "pdfPage": 5,
+      "quote": "P1. 6a+/A2 - From the first anchors of Normal, climbing straight up and set the belay under the overhang, on a lose flake.",
+      "factSha256": "cb924a45c148ac553c34914a59c53923c189ba6a8a9d30f896f9b0848c5dcd72",
+      "approvedEvidence": "740430359f76324dabcef52b12edd2576c330c5303978ca2585fe8861d8acb66",
+      "printedPdfGrade": "6a+/A2",
+      "publishedTableGrade": "6a+/A1"
+    },
+    {
+      "number": "25",
+      "ordinal": 2,
+      "pdfPage": 5,
+      "quote": "P2. A3 (8c+?) - Second pitch follows a very thin crack on the left of Paralelismos, that crosses a stance with a a small roof and finishes at the last\nbelay of Via Normal.\nLeopoldo Faria and also Nicolas Favresse (in different attempts) have both try to free this line, but it still hasn't had a free ascent.",
+      "factSha256": "4f58db8e7bba355a3f75de3f17acfa3cef71189260d76391e46d41203728417a",
+      "approvedEvidence": "fd155c0e57a96bfb94c3736b8e097a22bc0089f2323880fbf50dd21cd53df5be",
+      "printedPdfGrade": "A3 (8c+?)",
+      "publishedTableGrade": "A2"
+    },
+    {
+      "number": "7",
+      "ordinal": 1,
+      "pdfPage": 2,
+      "quote": "P1. 6b - A long pitch that wanders between Tás-me Cegando and Mancha Branca. One bolt on the middle of the fist part of this pitch.",
+      "factSha256": "2d39039399928c328241df84f5d80403aede6097977f7c5f1ed864197a526277",
+      "approvedEvidence": "4c82f7c35ded8dfe7f9ee2c760cbe51cf3f927ebb992330fb83bc895a2de7be9",
+      "printedPdfGrade": "6b",
+      "publishedTableGrade": "6b"
+    },
+    {
+      "number": "7",
+      "ordinal": 2,
+      "pdfPage": 2,
+      "quote": "P2. 6b+/A0 - A harder pitch than the previous one, some moves are aided by pulling on bolts.",
+      "factSha256": "3b91a1a58d844dcbc6ab7a3dc9b71d86db72fa9cf42d48238083122b39ffe317",
+      "approvedEvidence": "e985313d2157bb14c33b3ac372e337e4d82603dc4c91e52115a32f6245cdab18",
+      "printedPdfGrade": "6b+/A0",
+      "publishedTableGrade": "6b+/A0"
+    },
+    {
+      "number": "7",
+      "ordinal": 3,
+      "pdfPage": 2,
+      "quote": "P3. V/A1 - An overhang with some bolts that is aid climbed. Then joins the big dihedral of Mancha Branca for the end of this pitch.",
+      "factSha256": "643d852f05c68cf21db42f4386b573800e24d619df215c9451ce55b138bfeff0",
+      "approvedEvidence": "57dc4a12cee2184926563d46d2eb09738d884df2eac6774d3a2f076b95a45455",
+      "printedPdfGrade": "V/A1",
+      "publishedTableGrade": "V/A1"
+    },
+    {
+      "number": "7",
+      "ordinal": 4,
+      "pdfPage": 2,
+      "quote": "P4. 6a/A1 - First meters are in common with Mancha Branca exit variant, then it goes to the right.",
+      "factSha256": "1e6fc12793441a738d3b3b81a2043533001d6c0ef36ba6d0e56d758bc20dc024",
+      "approvedEvidence": "da79ca5563699697a11b347f341f908e5f087e376d78e90f88cb1e9b68702856",
+      "printedPdfGrade": "6a/A1",
+      "publishedTableGrade": "6a/A1"
+    },
+    {
+      "number": "7",
+      "ordinal": 5,
+      "pdfPage": 2,
+      "quote": "P5. V - The easy and obvious big dihedral.",
+      "factSha256": "85d7fdd7bcd5d5e65ac4a3e72af85216e034d9d2094c4e825b8cb1560936d6e7",
+      "approvedEvidence": "0b151113cec8e3b58f6f08a95d43012c1bba081cb817ccdfdbe867c3c94a77c5",
+      "printedPdfGrade": "V",
+      "publishedTableGrade": "V"
+    }
+  ],
+  "separateCompilerControl": "Ten regressions passed, including compiling both Radicais Livres pitch descriptions and their evidence IDs with a retained receiver snapshot and the second assembler binary. The partial-archive intake produced zero owner receipts.",
+  "rootAssemblerSha256": "482d349418eb238e3d9ac058128a3ba2f914580f6f78a6d48e5c0e967a80e831",
+  "retainedCompilerControlSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+  "gateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-pitch-prose-and-ordinary-approvals-2026-12-04.tar.gz",
+    "sha256": "44f17894abeb1eb1ea4cac7bb483c5c6c169c1e463f7f34e06b4cdbe28be6c0a",
+    "bytes": 23519858,
+    "members": 25,
+    "memberManifestSha256": "e027c108262a040d45e882ea3caed928254f14ebf144ed9d13f0dd1fabb58a98",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

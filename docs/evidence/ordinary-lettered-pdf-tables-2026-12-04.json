@@ -1,0 +1,128 @@
+{
+  "scope": "Parent-designed, independent synthetic source-format controls. Six ordinary multipart submissions plus six exact duplicates, with fresh databases, a byte-verifying source-copy peer and an isolated edition-bound identity issuer. The test owner supplied an empty snapshot. No held-out guide pages were used.",
+  "base": "6c562a440c9645cffb9701c1dcfddaff8aede725",
+  "candidate": "4b7504160ae2ca4ae7da632f72c208efd148f0a2",
+  "cases": {
+    "quarry": {
+      "base": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedFields": 0,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "unsupported_numbered_pdf_layout",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 0
+      },
+      "candidate": {
+        "identifiedClimbs": 5,
+        "boulders": 2,
+        "approvedFields": 32,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "source_requirements_outstanding",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 1
+      }
+    },
+    "terrace": {
+      "base": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedFields": 0,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "unsupported_numbered_pdf_layout",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 0
+      },
+      "candidate": {
+        "identifiedClimbs": 3,
+        "boulders": 1,
+        "approvedFields": 17,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "source_requirements_outstanding",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 1
+      }
+    },
+    "legend": {
+      "base": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedFields": 0,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "unsupported_numbered_pdf_layout",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 0
+      },
+      "candidate": {
+        "identifiedClimbs": 0,
+        "boulders": 0,
+        "approvedFields": 0,
+        "ownerReceipts": 0,
+        "reportedMaps": 2,
+        "photoObjectsInSource": 0,
+        "capturedImages": 0,
+        "reportedReaderState": "blocked",
+        "hold": "unsupported_numbered_pdf_layout",
+        "modelCalls": 0,
+        "repeatIdentical": true,
+        "issuerGrants": 0
+      }
+    }
+  },
+  "knownLimitation": "All three PDFs contain exclusively text objects and no annotations, pictures, route drawings or map. The reader counted their two title pages as maps. For the two recognized guides it attached a pending photo/line requirement even though neither contains an image. The test does not qualify photo omission or complete import.",
+  "gateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-lettered-pdf-tables-2026-12-04.tar.gz",
+    "sha256": "7f44f94bc4ca1f8e248c4c1ffa2256f1a20831fc8a6961bbe86e9f68915492e3",
+    "bytes": 86280,
+    "members": 44,
+    "memberManifestSha256": "d7544be10dd595e0103305e8e18e109e108c36db8b6e84436d02453a779adba0",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "realNumberedPhotoControl": {
+    "scope": "Offline source reader with ordinary capture.render_page over the original PDF and native geometry. The database read of already captured pages was replaced by those same in-memory page records. No receiver, publisher or outbox ran.",
+    "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "numberedClimbs": 140,
+    "namedInlineVariants": 1,
+    "photoPanels": 64,
+    "lineAppearances": 142,
+    "maps": 2,
+    "rawSourceReadingIdentical": true,
+    "sourceReadingSha256": "ec2c39f7903b669f8f2878ad0d013c6ab8b38e862a0499ae4a7ac0afefbf230c",
+    "evidence": {
+      "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-numbered-baia-source-lettered-reader-control-2026-12-04.tar.gz",
+      "sha256": "6cf18332dbaa22a35535cfaff8e8fe2d5e0b1975ea50677009f90d531477759d",
+      "bytes": 3363,
+      "members": 6,
+      "memberManifestSha256": "20bd657d9215a7f4cbe19313829142f084b4ef388d1919d4dbcf2a0c7b4fea4f",
+      "owner": "Rockingest engineering qualification",
+      "retention": "Keep with this source edition and all dependent references and qualification scores."
+    }
+  }
+}

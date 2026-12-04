@@ -1,0 +1,351 @@
+{
+  "stage": "Engineering comparison on a retained edition and an existing owner database through ordinary URL registration. The 48-hour whole-source gate has not started.",
+  "revision": "a45af6fc3a1511ea07e52958446911520c8168b4",
+  "reader": "2f27c24206f2ca13b123cc2fa8d81e2ee4c9a9c9930b3c853c11cc192492ecd7",
+  "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "registeredAt": "2026-12-04T09:25:20.411249+00:00",
+  "finishedAt": "2026-12-04T09:58:13.484248+00:00",
+  "guidebookClimbs": 102,
+  "previousGuideReceipts": 86,
+  "currentGuideReceipts": 87,
+  "guideRowsWithoutReceipts": [
+    {
+      "place": "Espinhaço",
+      "number": "1",
+      "name": "Cavalgar o tigre",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "holds": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "2",
+      "name": "Já não há heróis",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "3",
+      "name": "Kamikaze",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "10",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "11",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2.1",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.1",
+      "name": "Tornado",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.2",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "4.1",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "5",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "6",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    }
+  ],
+  "pitchChildren": 23,
+  "earlierAllNumberedViews": 26,
+  "currentAllNumberedViews": 21,
+  "currentComparisonMissingOnPreviouslyChecked": [
+    {
+      "name": "Em busca dos radicais Livres",
+      "number": "12",
+      "verifiedSourceTraceSlots": [
+        6,
+        7
+      ]
+    },
+    {
+      "name": "Esta via não é para velhos",
+      "number": "23",
+      "verifiedSourceTraceSlots": [
+        6,
+        7
+      ]
+    },
+    {
+      "name": "Heróis da BD",
+      "number": "24",
+      "verifiedSourceTraceSlots": [
+        6,
+        7
+      ]
+    },
+    {
+      "name": "Paralelismos",
+      "number": "25",
+      "verifiedSourceTraceSlots": [
+        6,
+        7
+      ]
+    },
+    {
+      "name": "Tomatada",
+      "number": "5",
+      "verifiedSourceTraceSlots": [
+        6,
+        7
+      ]
+    }
+  ],
+  "earlierReceiptsRetained": 743,
+  "allOwnerReceipts": 801,
+  "repeat": {
+    "seconds": 71.27651778800646,
+    "identical": {
+      "version": true,
+      "owner": true,
+      "native": true,
+      "jobs": true,
+      "providerAttempts": true
+    },
+    "verifiedNativeRevisions": 421,
+    "jobs": 464,
+    "editionRows": 3,
+    "providerCalls": 0
+  },
+  "receiverWork": {
+    "baselineHeads": 106,
+    "currentHeads": 110,
+    "newHeads": 4,
+    "priorOwnerEnvelopes": 743,
+    "currentOwnerEnvelopes": 801,
+    "emitted": 58,
+    "distinctHeadsTouched": 57,
+    "existingHeadsTouched": 53,
+    "existingHeadsWithAddedDrawing": 4,
+    "existingHeadsWithRemovedDrawing": 0,
+    "existingHeadsWithExistingGeometryOrStyleChange": 0,
+    "existingHeadsWithChangedCleanedBitmap": 49,
+    "existingHeadsWithPreparationMetadataChanged": 45,
+    "publishedCleanedPhotoTransitions": [
+      {
+        "projectedOriginal": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "before": "21c186f3bd357e29022fee2a7b53849b6faef84f54fbf7c76b479582152f6e36",
+        "after": "9337b8d0c8ffb6c015fd696f6e5fdda7b5c99ea12d322d2deaed8e9470c42704",
+        "affectedHeads": 49
+      }
+    ]
+  },
+  "variant": {
+    "name": "Cuba livre (variante)",
+    "parentId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+    "ownerAndPitchFields": {
+      "name": true,
+      "cliff": true,
+      "sector": true,
+      "mapPoint": true,
+      "Style": true,
+      "Type": true,
+      "rockMaterial": true,
+      "quality": true,
+      "Opened by": true,
+      "Date": true,
+      "Rebolted": true,
+      "Bolt Conditions": true,
+      "literalTableGrade": true,
+      "literalCaptionGrade": true,
+      "pitchCount": true,
+      "pitchParentage": true,
+      "tableSaysUnknownDate": true,
+      "catalogueFreeGrades": true
+    },
+    "guideReceiptAndAdditionalChildren": 4,
+    "passedModernViews": 7,
+    "expectedModernViews": 8,
+    "sourceOriginals": [
+      "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c"
+    ],
+    "remaining": {
+      "slot": 6,
+      "ordinal": 0,
+      "centrelineErrorAtWidth1000": 2.107,
+      "cleanedSha256": "e97eacc22ef042d0788f70bce67ce65c963f041c259357e1e416b21b4d2f2128",
+      "twoCurrentAncestorPublications": {
+        "cliff": {
+          "ownerId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+          "name": "Espinhaço",
+          "photoView": "19a2b7e6-caa6-4557-bc65-2bb2bd43109c",
+          "revision": "fd48ff8a-7aa5-4e7b-b113-002582487a8a",
+          "png": "d4267b9bd1d61acaf70753035fef177a98c08fe8cfb30eaf2eac88edd00571b1",
+          "expectedClimbs": 41,
+          "label": 40,
+          "capturedAt": "2026-11-30T09:54:19.992Z"
+        },
+        "sector": {
+          "ownerId": "fa3b69b6-0e27-58f4-a3a6-a7ab2c0d5e72",
+          "name": "Espinhaço",
+          "photoView": "9567df10-7bc6-450f-ba02-0075040199bd",
+          "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+          "png": "101037dfac191b11c0c95a87881887b09cc51603fd0b2343a3b2087d3b805e3c",
+          "expectedClimbs": 48,
+          "label": 46,
+          "capturedAt": "2026-12-04T09:37:23.439Z"
+        }
+      }
+    }
+  },
+  "widePhotograph": {
+    "sourceOriginal": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+    "passed": 4,
+    "observations": [
+      {
+        "guideNumber": "2",
+        "printed": "35",
+        "maxSourceErrorAtWidth1000": 1.813,
+        "inkErrorAtWidth1000": 3.866,
+        "nativeBrush": true
+      },
+      {
+        "guideNumber": "3",
+        "printed": "36",
+        "maxSourceErrorAtWidth1000": 1.401,
+        "inkErrorAtWidth1000": 3.808,
+        "nativeBrush": true
+      },
+      {
+        "guideNumber": "4",
+        "printed": "37",
+        "maxSourceErrorAtWidth1000": 1.453,
+        "inkErrorAtWidth1000": 3.53,
+        "nativeBrush": true
+      },
+      {
+        "guideNumber": "6",
+        "printed": "39",
+        "maxSourceErrorAtWidth1000": 1.354,
+        "inkErrorAtWidth1000": 3.823,
+        "nativeBrush": true
+      }
+    ]
+  },
+  "documentaryPhotos": {
+    "documented": 12,
+    "supplied": 12,
+    "received": 12,
+    "pending": 0,
+    "sourceUnresolved": 1,
+    "holds": 1
+  },
+  "historicalSketch": {
+    "rows": 13,
+    "unverifiedStrokes": 13
+  },
+  "firstObserverResults": {
+    "variant": 1,
+    "registered-wall": 1,
+    "media": 0,
+    "panorama-keys": 0,
+    "panorama-score": 0,
+    "panorama-attach": 0,
+    "appearance": 0,
+    "appearance-replay": 0
+  },
+  "separateReadback": "Both registered verifiers stopped when comparing a string head revision to an integer receipt revision. After checking matching receipt and payload IDs, the independent reader compared their canonical revision values. Its first variant probe also expected an optional information object on pitch records. The new readback recorded that omission. All thresholds and registered source geometry stayed fixed. The separate comparisons did not write into the importer ledger.",
+  "cleanup": {
+    "closedPrivateContainers": 16,
+    "closedNetwork": "4baf0aafa8425500a0d88b7696b9155df24eb0b63d62dff0e3245fdd4c5460fa",
+    "stoppedReceiverBytes": 1970245632,
+    "stoppedReceiver": "/srv/topomare-hot/staging/rk-esp-l8rxta9w-graded/private-pg-upper.ext4"
+  },
+  "formalGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-87-receipts-and-current-native-comparisons-2026-12-04.tar.gz",
+    "sha256": "4262c056eb6fa2b3351d223dadc47b50a309ee86f758ab53b585efde13dae313",
+    "bytes": 2319970,
+    "members": 91,
+    "memberManifestSha256": "5c2672e770c91647338dc395ea8b3fb45672dd7e58780083ad48674577b79201",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
