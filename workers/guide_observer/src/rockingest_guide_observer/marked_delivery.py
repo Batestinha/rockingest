@@ -17,9 +17,18 @@ MAX_DELAY=1800
 STATUS_WINDOW=48*3600
 MAX_CHECKS=96
 WARN_AFTER=3600
+RECEIPT_RECOVERY_POLICY='guide_marked_receipt_recovery_v1'
+RECEIPT_RECOVERY_WINDOW=15*60
+RECEIPT_RECOVERY_CHECKS=4
+ASSEMBLY_HELD='guide_marked_ordinary_assembly_held'
 TRANSIENT=frozenset((0,408,425,429,500,502,503,504))
 UNCHANGED=frozenset(('guide_marked_already_verified','guide_marked_owner_already_has_value'))
 ACTIVE=frozenset(('ready','running','waiting'))
+PUBLICATIONS=frozenset(('unconfirmed','pending_human_review','accepted_not_displayed','displayed_marked',
+                        'displayed_unmarked','displayed_other_mark','replaced','withdrawn'))
+DISPLAY=frozenset(('offer_value','different_value','empty','unconfirmed'))
+WATCH=frozenset(('awaiting_submission','queued','running','waiting','retrying','owner_acknowledged',
+                 'pending_human_review','accepted_not_displayed','displayed_marked','displayed_other_mark','displayed_unmarked'))
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS marked_offers(
  key TEXT PRIMARY KEY, body TEXT NOT NULL, next_at INTEGER NOT NULL,
@@ -62,7 +71,7 @@ def start(db,key,target,retained_at,initial,checks=0,now=None):
         # A failed old transport may have lost the acknowledgement. Replay
         # the same offer under a new bounded observation window.
         state=result['state']='retrying'
-    next_at=now if state in ('awaiting_submission','queued','running','waiting','retrying') else None
+    next_at=now if state in WATCH else None
     db.execute("""INSERT OR IGNORE INTO marked_delivery_checks
         (key,first_seen,age_basis,retained_at,deadline,next_at,checks,state,result) VALUES(?,?,?,?,?,?,?,?,?)""",
         (key,since,basis,retained_at,now+STATUS_WINDOW,next_at,min(checks,MAX_CHECKS-1),state,packed(result)))
@@ -77,6 +86,33 @@ def resume_legacy(db,now):
         retained_at=min(now,prior['observed_at'] if prior else row['next_at'])
         start(db,row['key'],prior['target_key'] if prior else None,retained_at,
               json.loads(row['receipt']) if row['receipt'] else None,row['runs'],now)
+    # Earlier observer builds used delivered for a receipt alone. Retain the
+    # acceptance and start one observation window for its owner publication.
+    db.execute("""UPDATE marked_delivery_checks SET state='owner_acknowledged',next_at=?,deadline=?,
+        checks=0,result=json_set(result,'$.state','owner_acknowledged','$.ownerAcknowledged',json('true'))
+        WHERE state='delivered' AND json_type(result,'$.receipt')='object'""",(now,now+STATUS_WINDOW))
+    for row in db.execute("""SELECT * FROM marked_delivery_checks WHERE state='blocked' AND next_at IS NULL
+        AND json_extract(result,'$.reason')=? AND json_type(result,'$.receiptRecovery') IS NULL""",
+        (ASSEMBLY_HELD,)).fetchall():
+        result=json.loads(row['result'])
+        if recoverable_block(result):
+            begin_receipt_recovery(db,row,result,now,now,row['checks'])
+
+
+def recoverable_block(result):
+    """The producer's old empty assembly hold can hide an exact lost acknowledgement."""
+    return (result.get('state')=='blocked' and result.get('jobState')=='blocked' and
+            result.get('reason')==ASSEMBLY_HELD and offer_id(result.get('jobId')) and
+            result.get('ordinaryErrors')==[] and result.get('additionalOrdinaryErrors',0)==0 and
+            not result.get('receipt') and not result.get('retryBudgetExhausted'))
+
+
+def begin_receipt_recovery(db,row,result,now,next_at,checks):
+    recovery={'policy':RECEIPT_RECOVERY_POLICY,'state':'checking','startedAt':now,'deadline':now+RECEIPT_RECOVERY_WINDOW,
+              'previousChecks':checks,'previousDeadline':row['deadline'],'previousReason':result['reason'],
+              'previousCheckedAt':now if row['checks']<checks else row['checked_at']}
+    db.execute('UPDATE marked_delivery_checks SET state=?,deadline=?,next_at=?,result=? WHERE key=?',
+               (result['state'],now+STATUS_WINDOW,next_at,packed({**result,'receiptRecovery':recovery}),row['key']))
 
 
 def retain(db,signed,case,record,now):
@@ -105,6 +141,45 @@ def offer_id(value):
 
 def invalid():
     return FeedError(409,'guide_marked_producer_receipt_invalid')
+
+
+def publication_status(raw):
+    observed=raw.get('ownerPublication')
+    if observed is None:
+        return {'state':'unconfirmed','effectiveDescription':'unconfirmed'}
+    if (not isinstance(observed,dict) or observed.get('state') not in PUBLICATIONS or
+            observed.get('effectiveDescription') not in DISPLAY):
+        raise invalid()
+    state=observed['state']
+    effective=observed['effectiveDescription']
+    if state.startswith('displayed_') and effective!='offer_value':
+        raise invalid()
+    result={'state':state,'effectiveDescription':effective}
+    for key in ('currentOwnerRevisionId','pendingRequestId'):
+        if key in observed:
+            if not offer_id(observed[key]):
+                raise invalid()
+            result[key]=observed[key]
+    if state=='pending_human_review' and ('pendingRequestId' not in result or 'currentOwnerRevisionId' not in result):
+        raise invalid()
+    return result
+
+
+def reader_status(raw):
+    observed=raw.get('readerReconciliation')
+    if observed is None:
+        return None
+    if not isinstance(observed,dict) or observed.get('state') not in ('pending','agreed','disagreed','replaced'):
+        raise invalid()
+    result={'state':observed['state']}
+    for key in ('readerRevisionId','engineeringItemId'):
+        if key in observed:
+            if not offer_id(observed[key]):
+                raise invalid()
+            result[key]=observed[key]
+    if result['state']!='pending' and 'readerRevisionId' not in result:
+        raise invalid()
+    return result
 
 
 def interpret(key,raw,previous):
@@ -145,10 +220,27 @@ def interpret(key,raw,previous):
     if not isinstance(receipt,dict):
         raise invalid()
     if receipt:
-        fields=('deliveryId','revisionId','factRevisionId')
-        if not all(offer_id(receipt.get(k)) for k in fields) or not protocol.checksum(receipt.get('payloadSha256')):
+        fields=('deliveryId','revisionId','factRevisionId','payloadSha256')
+        if not all(offer_id(receipt.get(k)) for k in fields[:3]) or not protocol.checksum(receipt.get('payloadSha256')):
             raise invalid()
-        result.update(state='delivered',receipt={k:receipt[k] for k in (*fields,'payloadSha256')})
+        retained=previous.get('receipt')
+        if retained and any(retained.get(k)!=receipt[k] for k in fields):
+            raise invalid()
+        held={k:receipt[k] for k in fields}
+        receipt_id=receipt.get('receiptId')
+        if receipt_id is not None and (not offer_id(receipt_id) or retained and retained.get('receiptId',receipt_id)!=receipt_id):
+            raise invalid()
+        if receipt_id is not None or (retained or {}).get('receiptId'):
+            held['receiptId']=receipt_id or retained['receiptId']
+        publication=publication_status(raw)
+        reader=reader_status(raw)
+        state=publication['state'] if publication['state']!='unconfirmed' else 'owner_acknowledged'
+        result.update(state=state,receipt=held,ownerAcknowledged=True,ownerPublication=publication,
+                      audiencePublication='not_observed')
+        if reader:
+            result['readerReconciliation']=reader
+    elif previous.get('receipt'):
+        raise invalid()
     elif job_status=='completed':
         result['state']='unchanged' if reason in UNCHANGED else 'status_unconfirmed'
         if result['state']=='status_unconfirmed':
@@ -187,26 +279,57 @@ def step(db,submitter,now):
     if not row:
         return
     previous=json.loads(row['result'])
-    if now>=row['deadline'] or row['checks']>=MAX_CHECKS:
-        save(db,row['key'],{**previous,'state':'status_unconfirmed','lastError':{
+    recovery=previous.get('receiptRecovery')
+    checking=bool(recovery and recovery['state']=='checking')
+    checks=row['checks']-(recovery['previousChecks'] if recovery else 0)
+    if checking and (now>=recovery['deadline'] or checks>=RECEIPT_RECOVERY_CHECKS):
+        save(db,row['key'],{**previous,'receiptRecovery':{**recovery,'state':'exhausted'},
+                           'lastError':{'reason':'guide_marked_receipt_recovery_exhausted'}},None)
+        return
+    if now>=row['deadline'] or checks>=MAX_CHECKS:
+        save(db,row['key'],{**previous,'state':previous['state'] if previous.get('receipt') else 'status_unconfirmed','lastError':{
             'reason':'guide_marked_status_budget_exhausted'}},None)
         return
-    delay=min(MAX_DELAY,MIN_DELAY*2**min(6,row['checks']))
-    scheduled=min(row['deadline'],now+delay)
+    deadline=recovery['deadline'] if checking else row['deadline']
+    delay=min(MAX_DELAY,MIN_DELAY*2**min(6,checks))
+    scheduled=min(deadline,now+delay)
     # Reserve the next slot before sending. A killed process leaves an exact
     # pending replay and its backoff on disk, even if the owner committed.
     with db:
         db.execute('UPDATE marked_delivery_checks SET next_at=?,checked_at=?,checks=checks+1 WHERE key=?',
                    (scheduled,now,row['key']))
+    failed=False
     try:
         result=interpret(row['key'],submitter.submit(row['key'],row['body']),previous)
     except (FeedError,ValueError,TypeError) as error:
+        failed=True
         status=error.status if isinstance(error,FeedError) else 422
         reason=status_code(error.reason) if isinstance(error,FeedError) else None
-        terminal='status_unconfirmed' if previous.get('jobId') else 'submission_failed'
-        result={**previous,'state':'retrying' if status in TRANSIENT else terminal,
+        terminal=previous['state'] if previous.get('receipt') else (
+            'status_unconfirmed' if previous.get('jobId') else 'submission_failed')
+        result={**previous,'state':'retrying' if status in TRANSIENT and not previous.get('receipt') else terminal,
                 'lastError':{'httpStatus':status,'reason':reason or 'guide_marked_producer_receipt_invalid'}}
-    if result['state'] in ('queued','running','waiting','retrying'):
+        if checking:
+            result['state']=previous['state']
+        if status not in TRANSIENT:
+            if checking:
+                result['receiptRecovery']={**recovery,'state':'stopped'}
+            save(db,row['key'],result,None)
+            return
+    if checking:
+        if failed or recoverable_block(result):
+            save(db,row['key'],{**result,'receiptRecovery':recovery},scheduled)
+            return
+        outcome='receipt_observed' if result.get('receipt') else 'producer_status_changed'
+        recovery={**recovery,'state':outcome}
+        scheduled=min(row['deadline'],now+delay)
+    elif not recovery and recoverable_block(result):
+        with db:
+            begin_receipt_recovery(db,row,result,now,now+MIN_DELAY,row['checks']+1)
+        return
+    if recovery:
+        result['receiptRecovery']=recovery
+    if result['state'] in WATCH:
         wake=result.get('jobDueAt') or scheduled
         next_at=min(row['deadline'],now+MAX_DELAY,max(wake,scheduled))
     else:
@@ -236,7 +359,8 @@ def details(row,now=None):
 def alarm(db,now,overdue):
     if not exists(db):
         return {'overdueCount':0,'offers':[]}
-    where="FROM marked_delivery_checks WHERE state NOT IN ('delivered','unchanged') AND first_seen<=?"
+    where="""FROM marked_delivery_checks
+        WHERE state NOT IN ('displayed_unmarked','unchanged','withdrawn','replaced') AND first_seen<=?"""
     limit=now-overdue
     count=db.execute('SELECT count(*) '+where,(limit,)).fetchone()[0]
     return {'overdueCount':count,'offers':[details(row) for row in db.execute(

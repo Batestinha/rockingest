@@ -469,8 +469,16 @@ class CaptureCases(unittest.TestCase):
                     # The producer committed to the owner, but this observer
                     # died before it could retain the replay response.
                     raise SystemExit(137)
-                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
-                        'jobReason':'guide_marked_owner_acknowledged','receipt':receipt}
+                if len(calls)==3:
+                    return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
+                            'jobReason':'guide_marked_owner_acknowledged','receipt':receipt,
+                            'ownerPublication':{'state':'pending_human_review','effectiveDescription':'empty',
+                                                'currentOwnerRevisionId':receipt['revisionId'],
+                                                'pendingRequestId':str(UUID(int=23))}}
+                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed','receipt':receipt,
+                        'ownerPublication':{'state':'replaced','effectiveDescription':'offer_value',
+                                            'currentOwnerRevisionId':str(UUID(int=24))},
+                        'readerReconciliation':{'state':'agreed','readerRevisionId':str(UUID(int=25))}}
         producer=Producer()
         marked_delivery.step(self.db,producer,120)
         marked_delivery.step(self.db,producer,121)
@@ -482,11 +490,18 @@ class CaptureCases(unittest.TestCase):
         marked_delivery.step(self.db,producer,1001)
         self.assertEqual(len(calls),2)
         marked_delivery.step(self.db,producer,4000)
+        [pending]=proposals.export(self.db,0,20)['markedDelivery']['offers']
+        self.assertEqual((pending['state'],pending['ownerPublication']['effectiveDescription']),
+                         ('pending_human_review','empty'))
+        self.assertEqual(pending['receipt'],receipt)
+        self.assertTrue(pending['ownerAcknowledged'])
         marked_delivery.step(self.db,producer,5000)
-        self.assertEqual(calls,[calls[0]]*3)
+        marked_delivery.step(self.db,producer,6000)
+        self.assertEqual(calls,[calls[0]]*4)
         exported=proposals.export(self.db,0,20)
         [result]=exported['markedDelivery']['offers']
-        self.assertEqual((result['state'],result['firstSeen'],result['receipt']),('delivered',120,receipt))
+        self.assertEqual((result['state'],result['firstSeen'],result['receipt']),('replaced',120,receipt))
+        self.assertEqual(result['readerReconciliation']['state'],'agreed')
         self.assertNotIn(signed_offer['signature'],json.dumps(exported))
 
     def test_scoped_delivery_reports_blocked_work_and_uses_original_hold_age(self):
@@ -559,6 +574,111 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT receipt FROM marked_offers WHERE key=?',(key,)).fetchone()[0],saved)
         self.assertNotIn('receipt',row)
 
+    def test_persisted_empty_assembly_hold_reconciles_exact_offer_and_pending_review(self):
+        key='1'*64
+        job=str(UUID(int=19))
+        target='2'*64
+        body=observer.packed({'offer':{'jobKey':'3'*64},'signature':'4'*64})
+        blocked={'offerKey':key,'state':'queued','jobId':job,'jobState':'blocked',
+                 'jobReason':'guide_marked_ordinary_assembly_held','ordinaryErrors':[]}
+        receipt={'deliveryId':str(UUID(int=20)),'revisionId':str(UUID(int=21)),
+                 'factRevisionId':str(UUID(int=22)),'receiptId':str(UUID(int=23)),'payloadSha256':'8'*64}
+        with self.db:
+            proposals.target(self.db,{'sourceId':SOURCE,'editionId':EDITION,'section':'A','kind':'held','targetKey':target},45)
+            self.db.execute('INSERT INTO marked_offers VALUES(?,?,?,?,?)',(key,body,60,2,None))
+            marked_delivery.start(self.db,key,target,60,blocked,2)
+            self.db.execute('UPDATE marked_delivery_checks SET checked_at=110 WHERE key=?',(key,))
+        self.db.close()
+        start=200_000
+        with patch.object(proposals.time,'time',return_value=start):
+            self.db=proposals.proposal_db(self.path)
+        calls=[]
+        class Producer:
+            def submit(the,remote_key,remote_body):
+                calls.append((remote_key,remote_body))
+                if len(calls)==1:
+                    raise SystemExit(137)
+                if len(calls)==2:
+                    return {**blocked,'jobState':'completed','jobReason':'guide_marked_owner_acknowledged','receipt':receipt,
+                            'readerReconciliation':{'state':'pending'},
+                            'ownerPublication':{'state':'pending_human_review','effectiveDescription':'empty',
+                                                'currentOwnerRevisionId':receipt['revisionId'],
+                                                'pendingRequestId':str(UUID(int=24))}}
+                return {**blocked,'jobState':'completed','jobReason':'guide_marked_owner_acknowledged','receipt':receipt,
+                        'readerReconciliation':{'state':'agreed','readerRevisionId':str(UUID(int=25))},
+                        'ownerPublication':{'state':'replaced','effectiveDescription':'offer_value',
+                                            'currentOwnerRevisionId':str(UUID(int=26))}}
+        producer=Producer()
+        with self.assertRaises(SystemExit):
+            marked_delivery.step(self.db,producer,start)
+        self.db.close()
+        with patch.object(proposals.time,'time',return_value=start+1):
+            self.db=proposals.proposal_db(self.path)
+        marked_delivery.step(self.db,producer,start+1)
+        self.assertEqual(len(calls),1)
+        marked_delivery.step(self.db,producer,start+60)
+        [held]=marked_delivery.export(self.db,start+60,20,0)['markedDelivery']['offers']
+        self.assertEqual((held['state'],held['ownerPublication']['effectiveDescription'],held['receipt']),
+                         ('pending_human_review','empty',receipt))
+        self.assertEqual(held['audiencePublication'],'not_observed')
+        self.assertEqual((held['firstSeen'],held['offerRetainedAt'],held['checks']),(45,60,4))
+        history=held['receiptRecovery']
+        self.assertEqual((history['state'],history['previousChecks'],history['previousCheckedAt']),
+                         ('receipt_observed',2,110))
+        marked_delivery.step(self.db,producer,start+179)
+        self.assertEqual(len(calls),2)
+        marked_delivery.step(self.db,producer,start+180)
+        [effective]=marked_delivery.export(self.db,start+180,20,0)['markedDelivery']['offers']
+        self.assertEqual((effective['state'],effective['ownerPublication']['effectiveDescription'],
+                          effective['readerReconciliation']['state']),('replaced','offer_value','agreed'))
+        self.assertEqual(effective['receipt'],receipt)
+        self.assertEqual(effective['receiptRecovery'],history)
+        self.assertEqual(effective['audiencePublication'],'not_observed')
+        self.assertEqual(effective['firstSeen'],45)
+        self.assertIsNone(effective['nextCheckAt'])
+        self.assertEqual(calls,[(key,body)]*3)
+
+    def test_empty_assembly_hold_gets_one_bounded_recovery_and_other_blocks_stay_terminal(self):
+        key='1'*64
+        job=str(UUID(int=19))
+        blocked={'state':'queued','jobId':job,'jobState':'blocked',
+                 'jobReason':'guide_marked_ordinary_assembly_held','ordinaryErrors':[]}
+        with self.db:
+            self.db.execute('INSERT INTO marked_offers VALUES(?,?,?,?,?)',(key,'{}',60,0,None))
+            marked_delivery.start(self.db,key,None,60,None)
+            for other,change in (('2'*64,{'ordinaryErrors':['pending_work:line']}),
+                                 ('3'*64,{'additionalOrdinaryErrors':1}),
+                                 ('4'*64,{'retryBudgetExhausted':True}),
+                                 ('5'*64,{'jobReason':'guide_marked_owner_value_conflict'})):
+                self.db.execute('INSERT INTO marked_offers VALUES(?,?,?,?,?)',(other,'{}',60,1,None))
+                marked_delivery.start(self.db,other,None,60,{'offerKey':other,**blocked,**change},1)
+        calls=[]
+        class Producer:
+            def submit(the,remote_key,body):
+                self.assertEqual(remote_key,key)
+                calls.append(remote_key)
+                if len(calls)==2:
+                    raise observer.FeedError(503,'guide_marked_delivery_unavailable')
+                return {'offerKey':key,**blocked}
+        producer=Producer()
+        marked_delivery.resume_legacy(self.db,60)
+        marked_delivery.step(self.db,producer,60)
+        for now in (119,120,121,180,300,540,960,90_000):
+            marked_delivery.step(self.db,producer,now)
+        self.assertEqual(len(calls),1+marked_delivery.RECEIPT_RECOVERY_CHECKS)
+        self.db.close()
+        with patch.object(proposals.time,'time',return_value=200_000):
+            self.db=proposals.proposal_db(self.path)
+        before=self.db.total_changes
+        marked_delivery.step(self.db,producer,200_000)
+        self.assertEqual(self.db.total_changes,before)
+        offers=marked_delivery.export(self.db,200_000,20,0)['markedDelivery']['offers']
+        recovered=next(row for row in offers if row['offerKey']==key)
+        self.assertEqual((recovered['state'],recovered['receiptRecovery']['state'],recovered['nextCheckAt']),
+                         ('blocked','exhausted',None))
+        self.assertEqual(recovered['lastError']['reason'],'guide_marked_receipt_recovery_exhausted')
+        self.assertTrue(all('receiptRecovery' not in row for row in offers if row is not recovered))
+
     def test_missing_owner_proof_and_accepted_job_rebinding_stay_unconfirmed(self):
         key='1'*64
         job=str(UUID(int=31))
@@ -577,6 +697,21 @@ class CaptureCases(unittest.TestCase):
         [row]=marked_delivery.export(self.db,200_000,20,0)['markedDelivery']['offers']
         self.assertEqual((row['state'],row['jobId']),('status_unconfirmed',job))
         self.assertEqual(row['lastError']['reason'],'guide_marked_status_budget_exhausted')
+
+    def test_receipt_alone_never_confirms_publication_and_malformed_replay_cannot_replace_it(self):
+        key='1'*64
+        job=str(UUID(int=31))
+        receipt={'deliveryId':str(UUID(int=32)),'revisionId':str(UUID(int=33)),
+                 'factRevisionId':str(UUID(int=34)),'receiptId':str(UUID(int=35)),'payloadSha256':'8'*64}
+        payload={'offerKey':key,'state':'queued','jobId':job,'jobState':'completed','receipt':receipt}
+        result=marked_delivery.interpret(key,payload,{})
+        self.assertEqual((result['state'],result['ownerPublication']['effectiveDescription']),
+                         ('owner_acknowledged','unconfirmed'))
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**payload,'ownerPublication':{'state':'displayed_marked',
+                                                                         'effectiveDescription':'empty'}},result)
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**payload,'receipt':{**receipt,'payloadSha256':'7'*64}},result)
 
     def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
         self.store('A',page('A',A,[]))

@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from rockingest_engine import api, blobs, guide_capture_accounting, guide_proposal_semantics, pending_delivery
 from rockingest_engine import guide_literal_offer as wire, guide_marked_delivery as marked
+from rockingest_engine import guide_marked_publication as publication
 from rockingest_engine.db import digest
 
 
@@ -166,6 +167,77 @@ class LiteralTests(unittest.TestCase):
 
 
 class MarkTests(unittest.TestCase):
+    def test_pending_owner_receipt_and_effective_projection_are_distinct(self):
+        source,climb,head,assembly,fact=(uid(i) for i in range(90,95))
+        target={'climbId':climb}
+        value='Start at the ledge.'
+        mark={'field':'description','reason':'DOUBTFUL','note':wire.NOTE}
+        record={'id':climb,'revision':4,'fields':{'description':value},'evidenceIds':[fact],'unverified':[mark]}
+        payload={'sourceId':source,'revisionId':head,'revision':2,'records':[record],
+                 'assembly':{'id':assembly,'humanReview':'REQUIRED'}}
+        claim={'key':f'rocksuite:{source}:{climb}','revision':4,'withdrawn':False,
+               'fields':record['fields'],'claimIds':[fact],'unverified':[{**mark,'since':'2026-12-04T15:00:00Z'}]}
+        holder={'record':{'id':climb,'description':''},'contributions':[],
+                'pendingUpdate':{'requestId':assembly,'contribution':claim}}
+        snapshot={'sourceId':source,'records':[holder],
+                  'heads':[{'climb_id':climb,'revision':'2','revision_id':head,'operation':'UPSERT'}]}
+        self.assertEqual(publication.outcome(snapshot,target,value,payload),
+                         dict(state='pending_human_review',effectiveDescription='empty',
+                              currentOwnerRevisionId=head,pendingRequestId=assembly))
+        self.assertEqual(marked.owner_description(snapshot,target,value),
+                         ('blocked','guide_marked_owner_description_pending'))
+        different=deepcopy(snapshot)
+        different['records'][0]['pendingUpdate']['contribution']['claimIds']=[uid(99)]
+        self.assertEqual(publication.outcome(different,target,value,payload)['state'],'unconfirmed')
+        holder.pop('pendingUpdate')
+        holder['contributions']=[claim]
+        holder['record']={'id':climb,'description':value,'verification':{
+            'unverified':[{**mark,'sourceIds':[source]}]}}
+        self.assertEqual(publication.outcome(snapshot,target,value,payload)['state'],'displayed_marked')
+        holder['record'].pop('verification')
+        self.assertEqual(publication.outcome(snapshot,target,value,payload)['state'],'displayed_unmarked')
+        snapshot['heads'][0]['revision_id']=uid(99)
+        self.assertEqual(publication.outcome(snapshot,target,value,payload)['state'],'replaced')
+
+    def test_lost_reply_uses_only_exact_pending_receipt_lookup(self):
+        import foreground_delivery
+
+        source,climb,head,fact=(uid(i) for i in range(90,94))
+        row={'id':uid(94),'source_id':source}
+        target={'climbId':climb}
+        result=('completed',{'reason':'guide_marked_owner_acknowledged','revisionId':head})
+        own={'heads':[{'climb_id':climb,'revision_id':head,'operation':'UPSERT'}]}
+        other={'heads':[{'climb_id':climb,'revision_id':uid(97),'operation':'UPSERT'}]}
+        @contextmanager
+        def db():
+            yield None
+        with (patch.object(marked,'connect',db),patch.object(marked,'pending_delivery',return_value={'revisionId':head}),
+              patch.object(marked,'recorded',side_effect=[None,None,result]),
+              patch.object(foreground_delivery,'deliver') as read):
+            self.assertIsNone(marked.recover_pending(row,target,fact,{},owner=other))
+            read.assert_not_called()
+            self.assertEqual(marked.recover_pending(row,target,fact,{},owner=own),result)
+            read.assert_called_once_with(row['id'],climb_id=climb,receipt_heads={climb:head})
+
+    def test_pending_candidate_must_bind_the_exact_offer_fact_and_mark(self):
+        source,climb,head,evidence,delivery=(uid(i) for i in range(90,95))
+        value='Start at the ledge.'
+        record={'id':climb,'fields':{'kind':'PROBLEM','description':value},'evidenceIds':[evidence],
+                'unverified':[{'field':'description','reason':'DOUBTFUL','note':wire.NOTE}]}
+        payload={'idempotencyKey':delivery,'revisionId':head,'records':[record],
+                 'assembly':{'id':uid(95),'humanReview':'REQUIRED'}}
+
+        def db_for(body):
+            result={'id':delivery,'payload':body,'payload_sha256':digest(body)}
+            return SimpleNamespace(execute=lambda sql,args:SimpleNamespace(
+                fetchone=lambda:{'delivery_revision_id':evidence,'value':value},fetchall=lambda:[result]))
+        row={'source_id':source,'id':uid(96)}
+        target={'climbId':climb}
+        self.assertEqual(marked.pending_delivery(db_for(payload),row,target,uid(97)),payload)
+        changed={**payload,'records':[{**record,'evidenceIds':[uid(99)]}]}
+        self.assertIsNone(marked.pending_delivery(db_for(changed),row,target,uid(97)))
+        self.assertIsNone(marked.pending_delivery(db_for({**payload,'assembly':{'id':uid(95)}}),row,target,uid(97)))
+
     def test_owner_projection_same_description_is_unchanged_only_when_unmarked(self):
         source,climb=uid(90),uid(91)
         target={'climbId':climb}
@@ -238,6 +310,31 @@ class MarkTests(unittest.TestCase):
             held=make(root)
             pending_delivery.apply(db,version,held,[{'payload':payload}])
             self.assertEqual(held['errors'],['awaiting_unverified_marking'])
+
+
+@unittest.skipUnless(os.environ.get('ROCKINGEST_MARKED_PENDING_SNAPSHOT_DIR'),'requires the retained private receiver snapshot')
+class RetainedOwnerPublication(unittest.TestCase):
+    def test_exact_owner_pending_update_does_not_make_description_effective(self):
+        source=Path(os.environ['ROCKINGEST_MARKED_PENDING_SNAPSHOT_DIR'])
+        observation=json.loads((source/'marked-after-first.json').read_bytes())
+        readback=json.loads((source/'receiver-app-views.json').read_bytes())
+        [state]=observation['ownerStates']
+        pending=state['pendingUpdate']
+        claim=pending['contribution']
+        climb=observation['target']['climbId']
+        receipt=readback['ownerDeliveries'][-1]['receipt']
+        self.assertEqual((receipt['climbId'],receipt['revisionId']),
+                         (climb,observation['ownerHeads'][climb]))
+        value=observation['sidecarOffers'][0]['value']
+        # Reconstruct only fields used to bind the owner projection from its
+        # immutable request ID, contribution and independently read receipt.
+        payload={'sourceId':observation['source'],'revisionId':receipt['revisionId'],'revision':receipt['revision'],
+                 'assembly':{'id':pending['requestId'],'humanReview':'REQUIRED'},
+                 'records':[{'id':climb,'revision':claim['revision'],'evidenceIds':claim['claimIds']}]}
+        owner={'sourceId':observation['source'],'records':[state],
+               'heads':[{'climb_id':climb,'revision_id':receipt['revisionId'],'revision':receipt['revision'],'operation':'UPSERT'}]}
+        result=publication.outcome(owner,{'climbId':climb},value,payload)
+        self.assertEqual((result['state'],result['effectiveDescription']),('pending_human_review','empty'))
 
 
 @unittest.skipUnless(os.environ.get('ROCKINGEST_MARKED_TEST_DSN'),'requires an empty private PostgreSQL database')
