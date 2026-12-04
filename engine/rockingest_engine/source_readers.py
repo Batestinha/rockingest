@@ -169,7 +169,8 @@ def run(job):
                 WHERE state='blocked' AND outcome->>'reason'='companion_source_missing'
                 AND outcome->>'sourceSha256'=%s""",(sha,))
             for url in sorted(urls,key=lambda url:(not companions[url],url)):
-                submit(db,row['id'],'website:'+url,section=url,overviews=overviews,**companions[url])
+                submit(db,row['id'],'website:'+url,section=url,sectorPages=sorted(sectors[url]),
+                       overviews=overviews,**companions[url])
         return ('completed' if urls else 'blocked'),{'sections':urls,'overviews':overviews,
                 **({} if urls else {'reason':'unsupported_website_layout','retryOn':'reader_change'})}
     map_hold=data.get('linkedMapHold')
@@ -193,6 +194,7 @@ def run(job):
         args.copy_receipt.write_text(json.dumps(receipt))
         args.output=out/'result.json'
         args.sector_url=data['section']
+        args.sector_page_urls=data.get('sectorPages')
         args.overview_path=data['overviews']
         args.gallery_supplement_sha256=data.get('gallery')
         args.gallery_supplement=blobs.path(data['gallery']) if data.get('gallery') else None

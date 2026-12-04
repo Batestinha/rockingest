@@ -21,11 +21,14 @@ def absent(db,version,resource,evidence):
     return str(row['id'])
 
 
-def inventory(db, version, section, entries, unresolved, *, basis, stage, documentary_holds=()):
+def inventory(db, version, section, entries, unresolved, *, basis, stage, documentary_holds=(),
+              capture_scope=None, sector_subject_id=None):
     """Replace the current pointer atomically. Keep previous readings and proofs addressable."""
     data = {'section':section, 'entries':entries, 'unresolved':unresolved, 'basis':basis, 'stage':stage}
     if documentary_holds:
         data['documentaryMediaHolds'] = list(documentary_holds)
+    if capture_scope:
+        data.update(captureScope=capture_scope,sectorSubjectId=sector_subject_id)
     key = digest(data)
     identifier = foreground_unit(db, version, 'source_entry_inventory', key, data)
     db.execute('''INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,%s,%s)
@@ -117,6 +120,8 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
         summaries.append({'section':s['input']['section'],'lastChange':s['updated_at'],'unresolved':remaining})
         if holds := s['input'].get('documentaryMediaHolds'):
             summaries[-1]['documentaryMediaHolds'] = holds
+        if capture_scope := s['input'].get('captureScope'):
+            summaries[-1]['captureScope'] = capture_scope
     jobs=db.execute("""SELECT input->>'step' step,state,attempts,due_at,outcome,updated_at FROM source_import_runs
         WHERE version_id=%s AND state<>'superseded' ORDER BY updated_at""",(version,)).fetchall()
     photos = [photo for row in documentary for photo in row['documentaryPhotos']]

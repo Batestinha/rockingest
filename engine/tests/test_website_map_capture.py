@@ -237,7 +237,8 @@ class FrozenWebsiteMapTests(unittest.TestCase):
                                copy_receipt=receipt,source_settings=None,overview_path=[],
                                linked_map=blobs.path(handoff['linkedMap']),linked_map_capture=handoff['linkedMapCapture'],
                                gallery_supplement=None,gallery_supplement_sha256=None,gallery_readings=None,photo_audit_dir=None)
-        with (patch.object(foreground_website_rows,'version_record',return_value={'id':VERSION,'sha256':source_sha}),
+        version = {'id':VERSION,'sha256':source_sha,'capture_closed':True}
+        with (patch.object(foreground_website_rows,'version_record',return_value=version),
               patch.object(foreground_website_rows,'connect'),
               patch.object(source_imports,'reader_revision',return_value='revision'),
               patch.object(foreground_website_rows.source_appearances,'inventory') as save,

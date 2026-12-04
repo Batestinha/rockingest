@@ -292,7 +292,7 @@ def position_signals(evidence, identity=None):
                 for marker in link['map']['markers']:
                     if marker['kind'] != 'parking':
                         signals.append({'page': original['id'], 'kind': 'my_map', 'text': marker['name'],
-                                        'attributable': attributable(marker['name'], identity)})
+                                        'attributable': link.get('targetScope') != 'sector' and attributable(marker['name'], identity)})
         for line in (original.get('text') or '').splitlines():
             if PRINTED_PAIR.search(line):
                 signals.append({'page': original['id'], 'kind': 'printed', 'text': line.strip()[:200],
