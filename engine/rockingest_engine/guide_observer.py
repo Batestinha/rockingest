@@ -31,6 +31,11 @@ MAX_PAGE_BYTES = 512 * 1024
 MAX_ITEM_BYTES = 96 * 1024
 MAX_CAPABILITY = 7000
 WEBSITE_CAPABILITY_WINDOW = 4 * 60 * 60
+READER_JOB_STAGE = 'numbered_pdf'
+READER_LAYOUT_REASONS = frozenset(('unsupported_numbered_pdf_layout','unrecognized_pdf_route_panel',
+                                   'lettered_table_rows_unverified'))
+READER_JOB_SCOPE = 'edition-numbered-pdf'
+MAX_READER_PAGES = 4
 router = APIRouter(prefix=PREFIX)
 
 
@@ -103,7 +108,10 @@ def identity(source, edition):
 EDITION_COLUMNS = """SELECT v.id,v.source_id,v.current,v.sha256,v.original_blob,v.capture_closed,v.media_type,
     s.retired_at,s.actor_id,s.parent_id, EXISTS(SELECT 1 FROM source_import_sections i
       JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
-      WHERE i.version_id=v.id AND u.input->>'section'=i.section) AS inventoried
+      WHERE i.version_id=v.id AND u.input->>'section'=i.section) AS inventoried,
+    (v.media_type='application/pdf' AND EXISTS(SELECT 1 FROM source_copy_receipts c WHERE c.version_id=v.id
+      AND c.receipt->>'sourceDocumentId'=v.id::text AND c.receipt->>'sha256'=v.sha256
+      AND c.receipt->>'receiptSha256' ~ '^[0-9a-f]{64}$')) AS archived_pdf
     FROM versions v JOIN sources s ON s.id=v.source_id """
 
 
@@ -120,7 +128,7 @@ def edition_state(row):
     if not sha(row['sha256']) or row['sha256'] != row['original_blob']:
         return 'edition_not_sealed'
     if not row['capture_closed']:
-        if not row['inventoried']:
+        if not (row['inventoried'] or row.get('archived_pdf')):
             return 'edition_not_sealed'
         return 'partial' if blobs.path(row['original_blob']).is_file() else 'edition_original_not_retained'
     return 'ready' if row['inventoried'] else 'awaiting_inventory'
@@ -172,12 +180,14 @@ def editions(request: Request, offset: int = Query(0, ge=0, le=MAX_GRANTS+MAX_DI
 
 @router.get('/editions/{source}/{edition}/sections')
 def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(0, ge=0, le=4096),
-             limit: int = Query(16, ge=1, le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
+             limit: int = Query(16, ge=1, le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$'),
+             includeReaderStatus: bool = False):
     with reading() as db:
         row = current(db,request,source,edition)
         found = db.execute("""SELECT i.section,i.inventory_id,i.updated_at FROM source_import_sections i
             JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
             WHERE i.version_id=%s AND u.input->>'section'=i.section ORDER BY i.section LIMIT 513""",(edition,)).fetchall()
+        status = reader_status(db,row) if includeReaderStatus and not offset and row['media_type']=='application/pdf' else None
     if len(found)>512:
         raise HTTPException(422,'guide_observer_section_limit')
     summaries = [{'section':r['section'],'inventoryId':str(r['inventory_id']),
@@ -185,9 +195,95 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
     basis = digest(summaries)
     if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
         raise HTTPException(409,'guide_observer_catalog_changed')
-    return {**identity(source,edition),'originalSha256':row['sha256'],
+    result = {**identity(source,edition),'originalSha256':row['sha256'],
             'captureClosed':row['capture_closed'],
             **window(summaries,offset,limit),'snapshot':basis}
+    if status:
+        if status['state']=='held':
+            status['item'] = signed_item(request,row,READER_JOB_SCOPE,status['snapshot'],status['item'])
+        result['readerStatus'] = status
+    return result
+
+
+def reader_status(db, row):
+    """Project a source reading that can fail before it has a section or rows."""
+    item_key = digest([READER_JOB_SCOPE,str(row['source_id']),str(row['id']),row['sha256']])
+    core = {'stage':READER_JOB_STAGE,'scope':'edition','itemKey':item_key}
+    if not row.get('archived_pdf') or not blobs.path(row['original_blob']).is_file():
+        return {**core,'state':'unavailable','reason':'reader_original_not_retained'}
+    jobs = db.execute("""SELECT id,state,basis,input->>'reader' AS reader,
+          outcome->>'reason' AS reason,outcome->'errors'->>'phase' AS phase,
+          outcome->'artifacts'->>'source-reading.json' AS reading
+        FROM source_import_runs WHERE version_id=%s AND input->>'step'=%s
+          AND input->>'sha256'=%s AND state<>'superseded' ORDER BY id LIMIT 2""",
+        (row['id'],READER_JOB_STAGE,row['sha256'])).fetchall()
+    if len(jobs)!=1 or not sha(jobs[0]['basis']) or not sha(jobs[0]['reader']):
+        return {**core,'state':'unavailable',
+                'reason':'reader_job_not_started' if not jobs else 'reader_job_identity_unverified'}
+    job, = jobs
+    core.update(jobId=str(job['id']),readerBasis=job['basis'])
+    if job['state'] not in ('blocked','completed'):
+        return {**core,'state':'in_progress','jobState':job['state']}
+    held = job['state']=='blocked' and job['reason'] in READER_LAYOUT_REASONS and job['phase']=='read original'
+    found = db.execute("""SELECT s.inventory_id,u.input->'entries'->0 IS NOT NULL AS has_entries,
+          coalesce(u.input->'unresolved' @> jsonb_build_array(jsonb_build_object('code',%s::text)),false) AS represented
+        FROM source_import_sections s
+        JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id AND u.kind='source_entry_inventory'
+        WHERE s.version_id=%s AND s.section='numbered PDF' AND u.input->>'section'=s.section
+          AND u.input->>'basis'=%s""",(job['reason'],row['id'],digest([row['sha256'],job['reader']]))).fetchone()
+    if held and not (found and found['represented']):
+        return reader_layout_hold(db,row,core,job)
+    # A formerly held reader has progressed only if its own current inventory
+    # contains at least one source entry. Terminal downstream failures alone
+    # cannot prove progress. A matching section hold remains unresolved there.
+    if not found or not (held or (found['has_entries'] and sha(job['reading']) and job['reason'] not in READER_LAYOUT_REASONS)):
+        return {**core,'state':'unavailable','reason':'reader_progress_unproven'}
+    proof = {**core,'state':'represented_in_inventory' if held else 'layout_read','inventoryId':str(found['inventory_id'])}
+    return {**proof,'snapshot':digest(proof)}
+
+
+def reader_layout_hold(db, row, core, job):
+    # Capture units are the bounded native page projections already retained by
+    # the ordinary PDF reader. A blank text layer remains an observable fact.
+    pages = db.execute("""WITH chosen AS (
+           SELECT p.id,row_number() OVER (ORDER BY p.number,p.id)-1 AS i,count(*) OVER () AS total
+           FROM (SELECT id,number,unit_id,version_id FROM pages WHERE version_id=%s AND number>0
+                 ORDER BY number,id LIMIT 201) p
+           JOIN units u ON u.id=p.unit_id AND u.version_id=p.version_id AND u.kind='foreground_capture'
+        )
+        SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,c.total,
+           u.receipt->>'imageSha256' AS image_sha,u.receipt->>'textSha256' AS captured_sha,
+           p.text !~ '[^[:space:]]' AS empty_text
+        FROM chosen c JOIN pages p USING(id) JOIN units u ON u.id=p.unit_id
+        WHERE c.i IN (0,(c.total-1)/3,(c.total-1)*2/3,c.total-1)
+        ORDER BY p.number,p.id LIMIT %s""",(row['id'],MAX_READER_PAGES)).fetchall()
+    declared, specs = [], []
+    for page in pages:
+        loc = {'page':page['number'],'pageId':str(page['id'])}
+        text = page['sha256']
+        text_bound = sha(text) and text==page['blob']==page['captured_sha']
+        text_retained = text_bound and blobs.path(text).is_file()
+        image = page['image_blob']
+        image_retained = sha(image) and image==page['image_sha'] and blobs.path(image).is_file()
+        text_state = 'unbound' if not text_bound else 'missing' if not text_retained else 'empty' if page['empty_text'] else 'retained'
+        declared.append({**loc,'textLayer':text_state,'image':'retained' if image_retained else 'unavailable'})
+        common = {**loc,'appearanceKey':None,'expectedTextSha256':text if text_bound else None,'quote':None,'region':None}
+        if text_state=='retained':
+            specs.append({**common,'kind':'page-text','sourceSha256':text})
+        if image_retained:
+            specs.append({**common,'kind':'page-image','sourceSha256':image,
+                          'representation':{'frame':'full-original-page'}})
+    key = core['itemKey']
+    hold = {'key':digest([key,'layout']),'kind':'readerJob','code':job['reason'],
+            'locator':{'scope':'edition','stage':READER_JOB_STAGE},
+            'detail':{'phase':job['phase'],'pages':declared,'additionalPages':bool(pages and pages[0]['total']>len(pages)),
+                      'evidenceState':'available' if specs else 'captured_page_evidence_unavailable'}}
+    if sha(job['reading']):
+        hold['detail']['sourceReadingSha256'] = job['reading']
+    item = {'key':key,'kind':'readerJob','holds':[hold],
+            'evidence':[{'id':digest([key,spec]),**spec} for spec in specs]}
+    semantic = {**core,'state':'held','item':item}
+    return {**semantic,'snapshot':digest(semantic)}
 
 
 def bound_inventory(db, edition, inventory):
@@ -482,6 +578,31 @@ def visible(db, request, source, edition, inventory, expected):
 
 
 ITEMS = '/editions/{source}/{edition}/sections/{inventory}'
+READER_EVIDENCE = '/editions/{source}/{edition}/reader-evidence/{evidence_id}'
+
+
+@router.get(READER_EVIDENCE)
+def reader_evidence(request: Request, source: UUID, edition: UUID, evidence_id: str,
+                    item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
+    with reading() as db:
+        row = current(db,request,source,edition)
+        value = open_capability(request)
+        if row['media_type']!='application/pdf' or value.get('scope')!=evidence_scope(
+                row,READER_JOB_SCOPE,item,evidence_id,snapshot):
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        status = reader_status(db,row)
+        if status['state']!='held' or status['snapshot']!=snapshot or status['itemKey']!=item:
+            raise HTTPException(409,'guide_observer_reader_evidence_stale')
+        spec = next((e for e in status['item']['evidence'] if e['id']==evidence_id),None)
+        if not spec or spec!=value.get('evidence'):
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        data,mime,source_digest = evidence_bytes(db,row,spec)
+        if source_digest!=spec['sourceSha256']:
+            raise HTTPException(409,'evidence_page_digest_mismatch')
+    return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
+        'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
+        'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
+        'X-Evidence-Page':str(spec['page'])})
 
 
 @router.get(ITEMS + '/items')

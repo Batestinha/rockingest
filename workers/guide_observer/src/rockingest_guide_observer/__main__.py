@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,8 @@ class Feed:
 
     def page(self,base,offset,snapshot,limit):
         args = {'offset':offset,'limit':limit}
+        if not offset and base.endswith('/sections'):
+            args['includeReaderStatus'] = 'true'
         if snapshot:
             args['snapshot'] = snapshot
         raw,_ = self.request(base,args,MAX_BODY)
@@ -105,10 +108,11 @@ class Feed:
             raise FeedError(422,'feed_page_invalid') from None
 
     def evidence(self,source,edition,inventory,item,evidence,snapshot,capability):
-        from hashlib import sha256
         if not all(SHA.fullmatch(value) for value in (item,evidence,snapshot)):
             raise ValueError('invalid_evidence_identity')
-        url = f'/editions/{UUID(source)}/{UUID(edition)}/sections/{UUID(inventory)}/evidence/{evidence}'
+        root = f'/editions/{UUID(source)}/{UUID(edition)}'
+        url = (root+f'/sections/{UUID(inventory)}/evidence/{evidence}' if inventory is not None
+               else root+f'/reader-evidence/{evidence}')
         raw,headers = self.request(url,{'item':item,'snapshot':snapshot},MAX_EVIDENCE,capability=capability)
         if (headers.get('X-Evidence-Id')!=evidence or headers.get('X-Evidence-Sha256')!=sha256(raw).hexdigest()
                 or not SHA.fullmatch(headers.get('X-Evidence-Source-Sha256','')) or
@@ -171,7 +175,7 @@ def scope(row):
 
 
 def observation_fields(value):
-    return {key:field for key,field in value.items() if key not in ('inventoryId','readerBasis')}
+    return {key:field for key,field in value.items() if key not in ('inventoryId','readerBasis','readerJobId')}
 
 
 def due(db,table,now):
@@ -179,6 +183,54 @@ def due(db,table,now):
         raise ValueError('invalid_poll_scope')
     return db.execute(f"""SELECT * FROM {table} WHERE status='active' AND next_at<=?
         ORDER BY last_scan,next_at,{('source,edition,section' if table=='sections' else 'key')} LIMIT 1""",(now,)).fetchone()
+
+
+def observe_evidence(db,scope_key,item,basis):
+    evidence = []
+    for spec in item['evidence']:
+        evidence_id = spec['id']
+        capability = spec['capability']
+        if not SHA.fullmatch(evidence_id) or not isinstance(capability,str) or not 1<=len(capability)<=7000:
+            raise FeedError(422,'feed_evidence_identity_invalid')
+        locator = {name:value for name,value in spec.items() if name!='capability'}
+        evidence.append(locator)
+        db.execute("""INSERT INTO observed_evidence(source,edition,section,item_key,id,item_kind,snapshot,locator,capability)
+          VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,edition,section,item_key,id) DO UPDATE SET
+           snapshot=excluded.snapshot,locator=excluded.locator,capability=excluded.capability,item_kind=excluded.item_kind
+          WHERE (observed_evidence.snapshot,observed_evidence.locator,observed_evidence.capability)
+               IS NOT (excluded.snapshot,excluded.locator,excluded.capability)""",
+          (*scope_key,item['key'],evidence_id,item['kind'],basis,packed(locator),capability))
+    return evidence
+
+
+def observe_holds(db,scope_key,basis,known,now):
+    for key,observation in known.items():
+        previous = db.execute('SELECT * FROM holds WHERE key=?',(key,)).fetchone()
+        if previous is not None and scope(previous)!=scope_key:
+            raise FeedError(422,'feed_hold_scope_conflict')
+        disposition = None
+        if previous is None:
+            db.execute("""INSERT INTO holds(key,source,edition,section,first_seen,last_progress,next_eligible,
+                state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,'open',?,?)""",
+                (key,*scope_key,now,now,now,observation,basis))
+            disposition = 'observed'
+        elif previous['state']!='open' or previous['observation']!=observation:
+            prior = json.loads(previous['observation'])
+            current = json.loads(observation)
+            unchanged = observation_fields(prior)==observation_fields(current)
+            db.execute("""UPDATE holds SET state='open',observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
+                       (observation,basis,previous['last_progress'] if unchanged and previous['state']=='open' else now,key))
+            if previous['state']!='open':
+                disposition = 'reopened'
+            elif not unchanged:
+                disposition = 'changed'
+            elif (prior['inventoryId'],prior['readerBasis'])!=(current['inventoryId'],current['readerBasis']):
+                disposition = 'reobserved'
+        elif previous['seen_snapshot']!=basis:
+            db.execute('UPDATE holds SET seen_snapshot=? WHERE key=?',(basis,key))
+        if disposition:
+            db.execute('INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)',
+                       (key,now,disposition,observation))
 
 
 def section_updates(db,row,page,now):
@@ -205,20 +257,7 @@ def section_updates(db,row,page,now):
             WHERE (observed_items.snapshot,observed_items.document) IS NOT (excluded.snapshot,excluded.document)""",
             (*scope(row),key,basis,row['inventory'],item['kind'],packed({**context,'openIssues':open_issues,
             'allViewsChecked':bool(item.get('allViewsChecked')),'source':item.get('source'),**projected})))
-        evidence = []
-        for spec in item['evidence']:
-            evidence_id = spec['id']
-            capability = spec['capability']
-            if not SHA.fullmatch(evidence_id) or not isinstance(capability,str) or not 1<=len(capability)<=7000:
-                raise FeedError(422,'feed_evidence_identity_invalid')
-            locator = {name:value for name,value in spec.items() if name!='capability'}
-            evidence.append(locator)
-            db.execute("""INSERT INTO observed_evidence(source,edition,section,item_key,id,item_kind,snapshot,locator,capability)
-              VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,edition,section,item_key,id) DO UPDATE SET
-               snapshot=excluded.snapshot,locator=excluded.locator,capability=excluded.capability,item_kind=excluded.item_kind
-              WHERE (observed_evidence.snapshot,observed_evidence.locator,observed_evidence.capability)
-                   IS NOT (excluded.snapshot,excluded.locator,excluded.capability)""",
-              (*scope(row),key,evidence_id,item['kind'],basis,packed(locator),capability))
+        evidence = observe_evidence(db,scope(row),item,basis)
         for view in [None,*item.get('appearances',[])]:
             appearance = {key:value for key,value in view.items() if key not in ('holds','publicationCheck')} if view else None
             evidence_for = [spec for spec in evidence if not view or spec.get('appearanceKey') in (None,view['key'])]
@@ -231,33 +270,7 @@ def section_updates(db,row,page,now):
                     raise FeedError(422,'feed_hold_identity_conflict')
                 known[key] = record
     order = (*scope(row),basis)
-    for key,observation in known.items():
-        previous = db.execute('SELECT * FROM holds WHERE key=?',(key,)).fetchone()
-        if previous is not None and scope(previous)!=scope(row):
-            raise FeedError(422,'feed_hold_scope_conflict')
-        disposition = None
-        if previous is None:
-            db.execute("""INSERT INTO holds(key,source,edition,section,first_seen,last_progress,next_eligible,
-                state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,'open',?,?)""",
-                (key,*scope(row),now,now,now,observation,basis))
-            disposition = 'observed'
-        elif previous['state']!='open' or previous['observation']!=observation:
-            prior = json.loads(previous['observation'])
-            current = json.loads(observation)
-            unchanged = observation_fields(prior)==observation_fields(current)
-            db.execute("""UPDATE holds SET state='open',observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
-                       (observation,basis,previous['last_progress'] if unchanged and previous['state']=='open' else now,key))
-            if previous['state']!='open':
-                disposition = 'reopened'
-            elif not unchanged:
-                disposition = 'changed'
-            elif (prior['inventoryId'],prior['readerBasis'])!=(current['inventoryId'],current['readerBasis']):
-                disposition = 'reobserved'
-        elif previous['seen_snapshot']!=basis:
-            db.execute('UPDATE holds SET seen_snapshot=? WHERE key=?',(basis,key))
-        if disposition:
-            db.execute('INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)',
-                       (key,now,disposition,observation))
+    observe_holds(db,scope(row),basis,known,now)
     if page['nextOffset'] is None:
         # Positive observations are durable page by page. Absence is recorded
         # only after the next stable, complete inventory has been traversed.
@@ -322,6 +335,60 @@ def discover_sections(db,row,results):
             AND status='active'""",(row['source'],row['edition'],results['snapshot']))
 
 
+def observe_reader_status(db,row,page,now):
+    status = page.get('readerStatus')
+    if status is None:
+        return  # Producers predating the optional extension.
+    state = status['state']
+    if state in ('unavailable','in_progress'):
+        return  # Preserve an outstanding earlier hold during a retry or evidence gap.
+    original = page['originalSha256']
+    scope_key = row['source'],row['edition'],''  # No section exists at this scope.
+    catalog = db.execute('SELECT original_sha256,media_type FROM observed_editions WHERE (source,edition)=(?,?)',
+                         scope_key[:2]).fetchone()
+    if (catalog is None or tuple(catalog)!=(original,'application/pdf') or not SHA.fullmatch(original) or
+            status['scope']!='edition' or status['stage']!='numbered_pdf' or
+            not SHA.fullmatch(status['snapshot']) or not SHA.fullmatch(status['readerBasis'])):
+        raise FeedError(422,'feed_reader_status_invalid')
+    job = str(UUID(status['jobId']))
+    item_key = sha256(packed(['edition-numbered-pdf',*scope_key[:2],original]).encode()).hexdigest()
+    key = sha256(packed([item_key,'layout']).encode()).hexdigest()
+    if status['itemKey']!=item_key:
+        raise FeedError(422,'feed_reader_identity_changed')
+    semantic = {field:value for field,value in status.items() if field!='snapshot'}
+    if state=='held':
+        item = status['item']
+        hold, = item['holds']
+        if (item['kind']!='readerJob' or item['key']!=item_key or hold['kind']!='readerJob' or hold['key']!=key or
+                not NAME.fullmatch(hold['code']) or not isinstance(item['evidence'],list) or len(item['evidence'])>8 or
+                any(ref['kind'] not in ('page-image','page-text') or not SHA.fullmatch(ref['sourceSha256']) or
+                    type(ref['page']) is not int or ref['page']<1 or str(UUID(ref['pageId']))!=ref['pageId']
+                    for ref in item['evidence'])):
+            raise FeedError(422,'feed_reader_status_invalid')
+        semantic['item'] = {**item,'evidence':[{field:value for field,value in spec.items() if field!='capability'}
+                                              for spec in item['evidence']]}
+    if sha256(packed(semantic).encode()).hexdigest()!=status['snapshot']:
+        raise FeedError(422,'feed_reader_snapshot_invalid')
+    if state=='held':
+        evidence = observe_evidence(db,scope_key,item,status['snapshot'])
+        context = {'itemKey':item_key,'kind':'readerJob','inventoryId':None,'editionSha256':original,
+                   'readerBasis':status['readerBasis'],'readerJobId':job,'appearance':None,'hold':hold,'evidence':evidence}
+        observe_holds(db,scope_key,status['snapshot'],{key:packed(context)},now)
+    elif state in ('layout_read','represented_in_inventory'):
+        prior = db.execute("""SELECT observation FROM holds WHERE key=? AND (source,edition,section)=(?,?,?)
+                            AND state='open'""",(key,*scope_key)).fetchone()
+        if prior:
+            proof = {'jobId':job,'inventoryId':str(UUID(status['inventoryId'])),'readerBasis':status['readerBasis'],
+                     'snapshot':status['snapshot']}
+            event = 'reader_layout_read' if state=='layout_read' else 'reader_hold_represented_in_inventory'
+            db.execute('UPDATE holds SET state=?,last_progress=? WHERE key=?',
+                       ('resolved' if state=='layout_read' else 'represented_in_inventory',now,key))
+            db.execute('INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)',
+                       (key,now,event,packed({**json.loads(prior['observation']),'readerTransition':proof})))
+    else:
+        raise FeedError(422,'feed_reader_status_invalid')
+
+
 def cursor_after(page,now,interval):
     following = page['nextOffset']
     if following is None:
@@ -335,13 +402,24 @@ def catalog_step(db,feed,row,now,interval):
     try:
         page = feed.page(path,row['cursor'],row['snapshot'],16)
         with db:
+            reader_error = None
             if source:
                 discover_sections(db,row,page)
+                # Section discovery remains usable if an optional extension from
+                # an independently upgraded peer cannot be understood.
+                db.execute('SAVEPOINT edition_reader')
+                try:
+                    observe_reader_status(db,row,page,now)
+                except (FeedError,ValueError,TypeError,KeyError,AttributeError):
+                    db.execute('ROLLBACK TO edition_reader')
+                    reader_error = 'feed_reader_status_invalid'
+                finally:
+                    db.execute('RELEASE edition_reader')
             else:
                 discover_editions(db,page,now)
-            db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=NULL WHERE key=?""",
-                       (*cursor_after(page,now,interval),now,row['key']))
-        return 'feed_page_observed'
+            db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=? WHERE key=?""",
+                       (*cursor_after(page,now,interval),now,reader_error,row['key']))
+        return reader_error or 'feed_page_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_catalog_invalid')
         with db:
@@ -384,9 +462,12 @@ def report(db,now,overdue):
     totals = [dict(row) for row in db.execute('SELECT state,count(*) AS count FROM holds GROUP BY state ORDER BY state')]
     opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND first_seen<=?",(now-overdue,)).fetchone()[0]
     stalled = db.execute("SELECT count(*) FROM holds WHERE state='open' AND last_progress<=?",(now-overdue,)).fetchone()[0]
-    overdue_holds = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,h.section,h.first_seen,h.last_progress,
-          h.last_attempt,h.next_eligible,s.status AS section_status,json_extract(h.observation,'$.hold.code') AS code
+    overdue_holds = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,NULLIF(h.section,'') AS section,
+          h.first_seen,h.last_progress,h.last_attempt,h.next_eligible,coalesce(s.status,d.status) AS section_status,
+          json_extract(h.observation,'$.hold.code') AS code,
+          json_extract(h.observation,'$.hold.locator.stage') AS reader_stage
         FROM holds h LEFT JOIN sections s ON (s.source,s.edition,s.section)=(h.source,h.edition,h.section)
+        LEFT JOIN discovery d ON d.key=h.source||'/'||h.edition AND h.section=''
         WHERE h.state='open' AND h.first_seen<=? ORDER BY h.first_seen,h.key LIMIT 100""",(now-overdue,))]
     scopes = [dict(row) for row in db.execute("""SELECT source,edition,section,failures,error,status,last_success FROM sections
         WHERE error IS NOT NULL OR status<>'active' ORDER BY last_success LIMIT 100""")]
@@ -394,8 +475,15 @@ def report(db,now,overdue):
         WHERE error IS NOT NULL OR status<>'active' ORDER BY last_scan LIMIT 100""")]
     coverage = dict(db.execute("""SELECT count(*) AS knownSections,count(last_complete) AS observedSections,
         coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
+    reader_jobs = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,h.state,h.first_seen,
+          d.status AS scope_status,json_extract(h.observation,'$.hold.code') AS code,
+          json_extract(h.observation,'$.hold.locator.stage') AS stage,
+          json_extract(h.observation,'$.hold.detail.evidenceState') AS evidence_state
+        FROM holds h LEFT JOIN discovery d ON d.key=h.source||'/'||h.edition
+        WHERE h.section='' AND h.state='open' ORDER BY h.first_seen,h.key LIMIT 100""")]
     return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
-            'feedIssues':scopes,'catalogIssues':catalogs,'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
+            'feedIssues':scopes,'catalogIssues':catalogs,'editionReaderHolds':reader_jobs,
+            'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
             'independentReviewAlarm':review.alarm(db,now,overdue)}
 
 
@@ -497,8 +585,15 @@ def main():
         if not selected:
             parser.error('evidence handle is stale')
         try:
-            raw,_ = feed.evidence(row['source'],row['edition'],data['inventoryId'],data['itemKey'],evidence_id,
-                                  row['seen_snapshot'],selected['capability'])
+            raw,headers = feed.evidence(row['source'],row['edition'],data['inventoryId'],data['itemKey'],evidence_id,
+                                        row['seen_snapshot'],selected['capability'])
+            if data['kind']=='readerJob':
+                spec = next(spec for spec in data['evidence'] if spec['id']==evidence_id)
+                if (headers.get('X-Evidence-Edition-Sha256')!=data['editionSha256'] or
+                        headers.get('X-Evidence-Source-Sha256')!=spec['sourceSha256'] or
+                        headers.get('X-Evidence-Representation')!=spec['kind'] or
+                        headers.get('X-Evidence-Page')!=str(spec['page'])):
+                    raise FeedError(409,'feed_reader_page_changed')
         except FeedError as error:
             parser.error(f'evidence read rejected ({error.reason})')
         sys.stdout.buffer.write(raw)
