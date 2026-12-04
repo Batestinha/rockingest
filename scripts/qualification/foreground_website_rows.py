@@ -4,12 +4,12 @@ import hashlib
 import io
 import json
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 import httpx
@@ -45,6 +45,7 @@ from website_boulder_exits import recover_common_exits
 from website_repeated_boulders import recover_repeated_boulders
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_station_spans import register_station_spans
+from website_documentary_photos import documentary_captions, record_documentary_receipts, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
@@ -486,6 +487,7 @@ def run(args):
     if map_hold:
         readings["unresolvedLegends"].append(map_hold)
     inventory=inventory_rows(readings,args.sector_url)
+    documentary_holds = []
     identities,geometry,source_rocks={},{},{}
     from rockingest_engine.source_imports import reader_revision
     with args.linked_map.open("rb") if args.linked_map else nullcontext() as linked:
@@ -493,13 +495,19 @@ def run(args):
                                 hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')])
     def save_inventory(db, stage):
         source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
-                                     basis=inventory_basis,stage=stage)
+                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds)
     with connect() as db:
         save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
     checked = [e for e in readings["tableClimbs"] if not e.get("identityHold") and len(e["table"]) == len(docs) and
                all(r.get("publisherRecord") for r in e["table"]) and
                len({(r["publisherRecord"]["sourceRowId"], digest(r["fields"])) for r in e["table"]}) == 1]
+    documentary,caption_holds = documentary_captions([doc for _,doc in docs],readings["tableClimbs"],checked)
+    documentary_holds.extend(caption_holds)
+    documentary_errors = {photo["slot"]:None for photo in documentary}
+    documentary_by_row = defaultdict(list)
+    for photo in documentary:
+        documentary_by_row[photo["key"]].append(photo)
     counts, subjects, gallery_subjects = Counter(), [], []
     cross_listings, table_grades = [], {}
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
@@ -513,7 +521,12 @@ def run(args):
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         gallery_plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                         primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                        source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id)
+                                        source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id,
+                                        documentary_errors=documentary_errors)
+        documentary_sources = defaultdict(set)
+        for photo in documentary:
+            if plate:=gallery_plates.get(photo["slot"]):
+                documentary_sources[plate["original"]["original"]].add(photo["key"])
         composite_plates = {slot: plate for slot, plate in gallery_plates.items() if plate["reading"].get("compositePanels")}
         plates = {slot: plate for slot, plate in gallery_plates.items() if slot not in composite_plates}
         def original_rgb(slot):
@@ -557,7 +570,13 @@ def run(args):
             if not all(any(b.get("galleryItem", {}).get("index") == slot - 1 and
                            b["galleryItem"]["slug"] == plate["gallery"]["slug"] for b in d["blocks"]) for _, d in docs):
                 raise ValueError("Supplemental original is missing from a published language placement")
-            staged, _ = register_photo(db, version, supplement, plate)
+            try:
+                staged, _ = register_photo(db, version, supplement, plate)
+            except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError) as error:
+                if slot not in documentary_errors:
+                    raise
+                documentary_errors[slot] = str(error)
+                continue
             supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
         photographed = marked_faces(linked_map, photo_archive, args.sha256, primary[1], checked, plates)
@@ -599,6 +618,8 @@ def run(args):
                     plates[r["slot"]]["renumbered"] = True
         languages = {doc["language"] for _, doc in docs}
         evidence_by_slot = {}
+        inventory_by_key = {(row["place"],row["number"],row["name"]):row for row in inventory
+                            if not row.get("sourceRowKey")}
         for entry in checked:
             reading = next(r for r in entry["table"] if r["citation"]["sourceUrl"] == args.sector_url)
             views = matched_views(entry, plates, args.sector_url, languages)
@@ -607,6 +628,27 @@ def run(args):
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            key = (entry["place"],entry["label"],entry["name"])
+            for photo in documentary_by_row.get(key,()):
+                slot = photo["slot"]
+                plate = gallery_plates.get(slot)
+                try:
+                    if issue:=documentary_errors[slot]:
+                        raise ValueError(issue)
+                    if not plate:
+                        raise ValueError("The cited original is missing from the frozen source")
+                    if len(documentary_sources[plate["original"]["original"]])!=1:
+                        raise ValueError("The same original names distinct climbs in separate placements")
+                    if plate["reading"]["reading"]!="no_numbered_text_legend":
+                        raise ValueError("The cited original has a marked or composite reading")
+                    supplied = stage_documentary(db,version,e,subject,photo,plate,photo_archive(plate),
+                                                manifest["originals"],archive_pages,args.sector_url,counts,fields_for)
+                except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError) as error:
+                    hold = {**photo,"code":"documentary_original_unavailable","reason":str(error)}
+                    documentary_holds.append(hold)
+                    inventory_by_key[key].setdefault("documentaryPhotos",[]).append({**hold,"status":"held"})
+                else:
+                    inventory_by_key[key].setdefault("documentaryPhotos",[]).append(supplied)
             for ref in entry["legends"]:
                 stage_printed_caption_grade(db, version, e, subject, ref, archive_pages, counts)
                 row=ref.get("embeddedKey")
@@ -882,6 +924,7 @@ def run(args):
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
+        documentary_received = record_documentary_receipts(inventory,after)
         save_inventory(db,3)
         climb_assembly.reconcile_inventory(db,version,after)
         provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
@@ -896,6 +939,9 @@ def run(args):
                                          if p["reading"].get("sourceHolds")],
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
+              "documentaryMedia":{"documented":len(documentary),"supplied":counts[climb_assets.DOCUMENTARY_PHOTO],
+                                  "received":documentary_received,
+                                  "holds":documentary_holds},
               "nameChecks": name_checks,
               "locationChecks": location_checks,
               "corroboratedTableSubjects": len(set(subjects)), "legendOnlyCandidates": len(readings["legendOnlyReadings"]),

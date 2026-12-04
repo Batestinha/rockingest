@@ -4,12 +4,14 @@ import io
 import json
 import math
 from pathlib import Path
+from zipfile import BadZipFile
 
 import numpy as np
 from PIL import Image
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, semantics
+from rockingest_engine.capture import MAX_IMAGE
 from rockingest_engine.db import canonical, connect, digest, foreground_unit, stable_id
 from rockingest_engine.web_gallery import media_slug
 from read_website_photos import body, inspect_original, photo_holds
@@ -49,12 +51,14 @@ def supplement_images(archive, source_sha, evidence_sha):
 
 
 def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
-                   audit_directory=None, entries=(), version=None):
+                   audit_directory=None, entries=(), version=None, documentary_errors=None):
     manifest_sha, records = manifest
     originals = {}
+    original_urls = {}
     for i,o in enumerate(records["originals"],1):
         if o.get("image"):
             originals.setdefault(media_slug(o["url"]),[]).append((i,o))
+            original_urls.setdefault(o["url"],[]).append((i,o))
     extra = supplement_images(supplement, source_sha, supplement_sha)
     result = {}
     type_specimens = {}
@@ -94,29 +98,43 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         reading = {"slot":slot,"slug":g["slug"],"title":g["title"],"caption":g["caption"],
                    "sourceUrl":document["url"],"frozenManifestSha256":manifest_sha}
         provenance = None
-        if members := originals.get(g["slug"]):
-            index, original = next((pair for pair in members if pair[1]["url"] == g["assetUrl"]),members[0])
-            raw = body(archive,original["original"])
-            source = "frozen"
-        elif item := extra.pop(slot,None):
-            if (item["slug"],item["title"]) != (g["slug"],g["title"]):
-                raise ValueError("Supplemental photo does not match its published gallery placement")
-            raw = body(supplement, item["sha256"])
-            if len(raw) != item["bytes"] or media_slug(item["url"]) != g["slug"]:
-                raise ValueError("Supplemental photo differs from the capture receipt")
-            index = len(records["originals"]) + slot
-            original = {"url": item["url"], "original": item["sha256"], "image": item["sha256"]}
-            provenance = {"supplementSha256": supplement_sha, "fetchedAtUtc": item["fetchedAtUtc"],
-                          "gallerySlot": slot, "sectorUrl": document["url"]}
-            source = "supplement"
-        else:
+        try:
+            optional = documentary_errors is not None and slot in documentary_errors
+            if members := original_urls.get(g.get("assetUrl")) or originals.get(g["slug"]):
+                index, original = members[0]
+                if optional and (item := extra.pop(slot,None)) and (
+                        item["slug"],item["title"],item["sha256"])!=(g["slug"],g["title"],original["original"]):
+                    raise ValueError("Frozen and supplemental originals disagree for the cited photograph")
+                if optional and not 0<archive.getinfo("sha256/"+original["original"]).file_size<=MAX_IMAGE:
+                    raise ValueError("Documentary original exceeds its byte limit")
+                raw = body(archive,original["original"])
+                source = "frozen"
+            elif item := extra.pop(slot,None):
+                if (item["slug"],item["title"]) != (g["slug"],g["title"]):
+                    raise ValueError("Supplemental photo does not match its published gallery placement")
+                if optional and not 0<item["bytes"]<=MAX_IMAGE:
+                    raise ValueError("Documentary original exceeds its byte limit")
+                raw = body(supplement, item["sha256"])
+                if len(raw) != item["bytes"] or media_slug(item["url"]) != g["slug"]:
+                    raise ValueError("Supplemental photo differs from the capture receipt")
+                index = len(records["originals"]) + slot
+                original = {"url": item["url"], "original": item["sha256"], "image": item["sha256"]}
+                provenance = {"supplementSha256": supplement_sha, "fetchedAtUtc": item["fetchedAtUtc"],
+                              "gallerySlot": slot, "sectorUrl": document["url"]}
+                source = "supplement"
+            else:
+                continue
+        except (KeyError,ValueError,OSError,BadZipFile) as error:
+            if not optional:
+                raise
+            documentary_errors[slot] = str(error)
             continue
         reading.update(evidenceSource=source, imageUrl=original["url"],originalSha256=original["original"])
         if directory:
             previous = json.loads((Path(directory) / f"slot-{slot:02d}.json").read_bytes())
             if any(previous.get(k) != v for k,v in reading.items()):
                 raise ValueError("Photo reading does not cite its source gallery placement")
-        saved=cached[str(slot)] if cached is not None else None
+        saved=cached.get(str(slot)) if cached is not None else None
         if saved is None and version:
             photo_basis={'reader':photo_reader,'original':original['original'],'caption':g['caption'],'slug':g['slug'],
                          'title':g['title'],
@@ -126,8 +144,14 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 saved={**reading,**visual}
         if saved is None:
             metadata=set(reading)
-            reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens,
-                                            single_pitch_labels=single_by_slot.get(slot,())))
+            try:
+                reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens,
+                                                single_pitch_labels=single_by_slot.get(slot,())))
+            except (ValueError,OSError,Image.DecompressionBombError) as error:
+                if not optional:
+                    raise
+                documentary_errors[slot] = str(error)
+                continue
             if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
                 from website_single_pitch import verify_paths
                 with Image.open(io.BytesIO(raw)) as photo:

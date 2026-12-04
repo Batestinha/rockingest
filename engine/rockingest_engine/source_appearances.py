@@ -21,9 +21,11 @@ def absent(db,version,resource,evidence):
     return str(row['id'])
 
 
-def inventory(db, version, section, entries, unresolved, *, basis, stage):
+def inventory(db, version, section, entries, unresolved, *, basis, stage, documentary_holds=()):
     """Replace the current pointer atomically. Keep previous readings and proofs addressable."""
     data = {'section':section, 'entries':entries, 'unresolved':unresolved, 'basis':basis, 'stage':stage}
+    if documentary_holds:
+        data['documentaryMediaHolds'] = list(documentary_holds)
     key = digest(data)
     identifier = foreground_unit(db, version, 'source_entry_inventory', key, data)
     db.execute('''INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,%s,%s)
@@ -98,9 +100,16 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
                     continue
             remaining.append(item)
         summaries.append({'section':s['input']['section'],'lastChange':s['updated_at'],'unresolved':remaining})
+        if holds := s['input'].get('documentaryMediaHolds'):
+            summaries[-1]['documentaryMediaHolds'] = holds
     jobs=db.execute("""SELECT input->>'step' step,state,attempts,due_at,outcome,updated_at FROM source_import_runs
         WHERE version_id=%s AND state<>'superseded' ORDER BY updated_at""",(version,)).fetchall()
+    documentary = [photo for row in rows for photo in row.get('documentaryPhotos',())]
+    media_holds = sum(len(s.get('documentaryMediaHolds',())) for s in summaries)
     return {'versionId':str(version),'identified':len(groups),'received':sum(any(r['ownerReceipt'] for r in g) for g in groups.values()),
             'allViewsChecked':sum(all(r['allViewsChecked'] for r in g) for g in groups.values()),'runs':jobs,
             'unresolvedSourceReadings':sum(len(s['unresolved']) for s in summaries),'overviewPlacements':overview_count,
-            'entries':rows[offset:offset+limit],'totalEntries':len(rows),'sections':summaries}
+            'entries':rows[offset:offset+limit],'totalEntries':len(rows),'sections':summaries,
+            **({'documentaryMedia':{'documented':len(documentary),'supplied':sum(bool(p.get('assetId')) for p in documentary),
+                                     'received':sum(p['status']=='received' for p in documentary),
+                                     'holds':media_holds}} if documentary or media_holds else {})}

@@ -15,6 +15,9 @@ from .delivery import checked_json, token
 from .fact_revisions import wire_digest
 
 
+DOCUMENTARY_PHOTO = 'source_documentary_photo'
+
+
 def asset_id(sha):
     return stable_id('rocksuite-image', sha)
 
@@ -86,6 +89,7 @@ def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
     result = {};rendered={}
+    documentary = {}
     detected = {}
     active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
     photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
@@ -113,6 +117,16 @@ def attachments(db, version_id, plan=False, *, subjects=None):
     for fact in active:
         try:
             value=fact['value']
+            if fact['field']==DOCUMENTARY_PHOTO:
+                # The foreground reader has cited this exact projected original.
+                # It contributes only ordinary photographic media.
+                if (fact['subjectKind'] in ('route','problem','pitch') and isinstance(value,dict) and
+                        isinstance(value.get('assetSha256'),str) and len(value['assetSha256'])==64 and
+                        value.get('assetId')==asset_id(value['assetSha256']) and isinstance(value.get('attribution'),str)):
+                    key = (fact['sourceSubjectId'],value['assetId'])
+                    documentary.setdefault(key,{'subjectId':key[0],'assetId':key[1],'assetSha256':value['assetSha256'],
+                        'attribution':value['attribution'],'kind':'PHOTO','documentary':True,'photographEstablished':True})
+                continue
             if fact['field'] not in ('rock_photo','topo_line','topo_reference') or not isinstance(value,dict):continue
             established=fact['field']=='rock_photo';reference=fact['field']=='topo_reference'
             photo=associated_photo(fact,photos,parents,kinds)
@@ -237,6 +251,8 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 'drawing':None,'unavailable':True,'revisionId':fact['revisionId'],'errorCode':type(error).__name__+':'+str(error)[:160]}
     for value in map_attachments(db,version_id,subjects,plan):
         result[(value['subjectId'],value['id'])]=value
+    for key,value in documentary.items():
+        result.setdefault(key,value)
     return list(result.values())
 
 
@@ -346,7 +362,7 @@ def bind_requirements(db, version_id, job, values):
         requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
             {'assetId':asset,'lines':group['lines'],'displayPolicy':DISPLAY_POLICY},[],
             {'preparation':proof['preparation']} if proof else None, blocking=False)
-    staged={v['assetId'] for v in values if not v.get('unavailable')}
+    staged={v['assetId'] for v in values if not (v.get('unavailable') or v.get('documentary'))}
     staged.update(p['assetId'] for p in ready.values())
     for asset in sorted(staged):
         row=db.execute('SELECT sha256,receipt FROM climb_media_assets WHERE asset_id=%s',(asset,)).fetchone()
@@ -477,21 +493,28 @@ def photos(db,version_id, *, subjects=None, selections=None):
     topoes=prepared(db,version_id,values) if selections is None else prepared(db,version_id,values,selections=selections)
     def append(value, kind, asset_id, *, preparation=None, drawings=None, original=None, processing='PENDING'):
         asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(asset_id,)).fetchone()
+        plain = value.get('documentary')
         if not asset or not asset['receipt']:
-            pending.add(value['subjectId']);return None
+            if not plain: pending.add(value['subjectId'])
+            return None
         receipt=asset['receipt']
+        if plain and (receipt['sha256']!=value['assetSha256'] or receipt['mimeType']!='image/jpeg'):
+            return None
         for drawing in drawings or [None]:
             result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
                 'id':value['id'] if kind=='SOURCE_MAP' else asset_id,'kind':kind,'assetId':asset_id,'revision':1,'problemIds':[],
                 'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
                 'status':'READY','attribution':value['attribution'],
-                **({} if kind=='SOURCE_MAP' else {'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
+                **({} if kind=='SOURCE_MAP' or plain else {'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
                     'originalSha256':original or receipt['sha256'],'processing':processing}}),
                 **({'preparation':preparation} if preparation else {}),
                 **({'source':value['source']} if 'source' in value else {})}})
         return receipt
     map_pending = set()
     for value in values:
+        if value.get('documentary'):
+            append(value,'PHOTO',value['assetId'])
+            continue
         if value.get('kind')=='SOURCE_MAP':
             if value.get('unavailable') or not append(value, 'SOURCE_MAP', value['assetId']):
                 map_pending.add(value['subjectId'])
