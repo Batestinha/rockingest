@@ -1,0 +1,245 @@
+{
+  "scope": "Paralelismos, Espinhaço 25. Fresh read of two frozen original panoramas with the receiver fonts, real previously published original JPEG projections, and a local PostgreSQL registration and source staging comparison. The receiver rendition belonged to another climb on the same plate.",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "candidate": "31a282cb2df3512cd4d377e6d70944dd4c299736",
+  "readerBase": "ec6d9d75e818b929e7100c82206bf91bb8f80d9c",
+  "integratedOnCampaign": "548e3f3e43b54d1c12f897bb2f15842748710476",
+  "sourceReferences": {
+    "reference/cabo-espinhaco-paralelismos-v1.json": "614409298691a5170936b9536fd114cd02502c22b658cdcb075794dcb5e38023",
+    "reference/cabo-espinhaco-paralelismos-optical-v2.json": "38275e3a1c287810246173e38b21c237a53c07f0ba1183db32f40102e5b9a581",
+    "reference/cabo-espinhaco-22-originals-v1.json": "f4c6250776f5711f9e719001726ce1fa1a97c879733f37b477c0b5ae0f4a5133"
+  },
+  "views": [
+    {
+      "slot": 6,
+      "source": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "formerTargetTrace": "held",
+      "parentPath": {
+        "ordered": 2.32,
+        "bothDirections": 2.056,
+        "endpointErrors": [
+          0.418,
+          1.079
+        ]
+      },
+      "pitchPaths": [
+        {
+          "ordered": 1.3,
+          "bothDirections": 0.915,
+          "endpointErrors": [
+            0.418,
+            0.25
+          ]
+        },
+        {
+          "ordered": 2.32,
+          "bothDirections": 2.056,
+          "endpointErrors": [
+            0.25,
+            1.079
+          ]
+        }
+      ],
+      "stableOtherNumberedLines": 14,
+      "stationErrorsAtWidth1000": [
+        0.418,
+        0.25,
+        1.079
+      ],
+      "closestUnrelatedStationAtWidth1000": 14.285,
+      "actualPhotoCheck": {
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "pixels": {
+          "sourceLetterPixels": 69,
+          "remainingOriginalLetterFraction": 0.0,
+          "exteriorMeanRgbErrors": [
+            0.7007,
+            0.6871,
+            0.6803,
+            0.7279,
+            0.7959
+          ],
+          "orangeSourcePixelsNearHandTrace": 510,
+          "remainingOrangeFraction": 0.0,
+          "passed": true
+        },
+        "upperPrintedInSource": "A2",
+        "databasePhotoReadings": [],
+        "gradePass": false
+      }
+    },
+    {
+      "slot": 7,
+      "source": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "formerTargetTrace": "held",
+      "parentPath": {
+        "ordered": 3.82,
+        "bothDirections": 3.692,
+        "endpointErrors": [
+          2.745,
+          0.24
+        ]
+      },
+      "pitchPaths": [
+        {
+          "ordered": 3.82,
+          "bothDirections": 3.692,
+          "endpointErrors": [
+            2.745,
+            0.366
+          ]
+        },
+        {
+          "ordered": 2.95,
+          "bothDirections": 2.709,
+          "endpointErrors": [
+            0.366,
+            0.24
+          ]
+        }
+      ],
+      "stableOtherNumberedLines": 20,
+      "stationErrorsAtWidth1000": [
+        2.745,
+        0.366,
+        0.24
+      ],
+      "closestUnrelatedStationAtWidth1000": 9.76,
+      "actualPhotoCheck": {
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "pixels": {
+          "sourceLetterPixels": 302,
+          "remainingOriginalLetterFraction": 0.0,
+          "exteriorMeanRgbErrors": [
+            0.6667,
+            0.4898,
+            0.6735,
+            0.449,
+            0.3129
+          ],
+          "orangeSourcePixelsNearHandTrace": 1894,
+          "remainingOrangeFraction": 0.0,
+          "passed": true
+        },
+        "upperPrintedInSource": "A2",
+        "databasePhotoReadings": [
+          {
+            "value": "A2",
+            "errorAt1000": 0.331
+          }
+        ],
+        "gradePass": true
+      }
+    }
+  ],
+  "localDatabase": {
+    "baselineFacts": {
+      "facts": 12,
+      "revisions": 12
+    },
+    "candidateFacts": {
+      "facts": 35,
+      "revisions": 35
+    },
+    "baselineParentTraces": 0,
+    "candidateParentTraces": 2,
+    "orderedPitchChildren": 2,
+    "candidatePitchFacts": {
+      "topo_line": 4,
+      "subject_relation": 2,
+      "location_description": 2,
+      "grade": 1,
+      "pitch_order": 2,
+      "rock_photo": 4,
+      "aid_grade": 2,
+      "source_photo_grade": 1,
+      "grade_system": 1
+    },
+    "upperOpticalGradeReadings": 1,
+    "upperGradePrintedOn": 2,
+    "repeatIdentical": true,
+    "newOwnerReceipts": 0
+  },
+  "counterfactuals": {
+    "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+    "intact": {
+      "ownGrade": {
+        "grade": "A2",
+        "box": [
+          0.4258024176740308,
+          0.33159947984395316,
+          0.44185077115464777,
+          0.34434330299089727
+        ]
+      },
+      "measuredFractions": [
+        0.96552,
+        0.96296
+      ]
+    },
+    "paintRemoval": {
+      "encodedLosslessCounterfactualSha256": "9e2bce392a14319593e322b6376d43d2f54c242761ca4778bfcfde67326764a8",
+      "pixelBox": [
+        1905,
+        776,
+        1941,
+        863
+      ],
+      "sourceOfReplacement": [
+        1977,
+        776,
+        2013,
+        863
+      ],
+      "differingPixels": 3132,
+      "hold": "aid_station_upper_itinerary_unresolved",
+      "completeGeometry": false,
+      "originalNumeralAndGradeObservationsRetained": true
+    },
+    "removedEntireTextObservation": {
+      "geometryWithinOriginalTolerance": true,
+      "hausdorffChangeAt1000": 1.637,
+      "hold": null,
+      "boundWord": null
+    },
+    "withheldOwnOpticalWord": {
+      "word": {
+        "grade": "A2",
+        "box": [
+          0.4258024176740308,
+          0.33159947984395316,
+          0.44185077115464777,
+          0.34434330299089727
+        ]
+      },
+      "otherA2OnOriginal": [
+        [
+          0.4243434764485202,
+          0.4457737321196359,
+          0.4406002501042101,
+          0.45851755526658
+        ]
+      ],
+      "intactGeometry": true,
+      "assignedPhotoGrade": null
+    }
+  },
+  "failedControl": "The first comparison failed its 7×7 preservation check at two positions on gallery 6. Enlarged originals also showed smoothing next to overlays on gallery 7. The independent optical supplement keeps the first result and uses ten previously frozen exterior rock samples on these exact photos. Their largest mean RGB change was 0.796. All measured orange and upper A2 pigment in the assessed patches was removed from the local prepared images.",
+  "remainingFailure": "Gallery 6 clearly prints A2 on the orange upper pitch. Native page OCR merges it with nearby V+/A1 into an unreadable word. Only gallery 7 carries the source photo grade into eligible facts. Parent and pitch geometry are accepted for this engineering comparison; the complete per-view source-grade check failed.",
+  "ordinaryIntake": {
+    "priorGuideReceipts": 81,
+    "expected": 102,
+    "sourceGuideReceiptForThisClimbAtCut": false,
+    "completeQualificationSources": 0
+  },
+  "tests": "19 integrated focused tests, no skips. Source/receiver registration and independent photo counterfactuals are additional.",
+  "evidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-paralelismos-paired-aid-2026-12-04.tar.gz",
+    "sha256": "b02751d1f133c0a8a2c67d8ac5d0db8008a8e22ee66456d8d9f4bae4d462ad17",
+    "bytes": 18395673,
+    "members": 54,
+    "memberManifestSha256": "f556f25a9931c3f1c5ab401703f75f3f2cd98c114cbcd827240e7aa7de51c7d4",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this frozen source edition and all scores against these measurements."
+  }
+}

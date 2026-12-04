@@ -325,6 +325,15 @@ revisions for the changes. The ordinary URL trial still had to deliver the
 photographs to Rockexplorer.
 [Receipt comparisons and durable worker transitions](evidence/cabo-espinhaco-documentary-publication-gate-2026-12-04.json).
 
+For Paralelismos, Espinhaço 25, the source reader followed both orange pitches
+on two original photographs. The largest two-way deviation from the independent
+pitch paths was 3.69 pixels at a width of 1,000. PostgreSQL staged two route
+drawings and four pitch drawings. A second pass preserved all 35 fact revisions.
+The upper pitch prints A2 in both views. The reader cited it on gallery 7 and
+merged it with the neighbouring route's text on gallery 6. The per-photo grade
+check passed one of two. This comparison produced no new owner receipt.
+[Geometry, optical counterexample and database replay](evidence/cabo-espinhaco-paralelismos-paired-aid-2026-12-04.json).
+
 The first automatic website verifier accepted a damaged version of the
 Força na Verga 1 photograph. Restoring its printed 6b+ changed a 56 by
 28 pixel area and left the stored line, rendered line and native recording
