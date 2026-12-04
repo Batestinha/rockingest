@@ -88,12 +88,12 @@ class ProposalBroker(unittest.TestCase):
             self.assertNotIn('112345',prompt)
             self.assertEqual(len(images),1)
             self.calls.append('canary')
-            return self.canary_answer,{'input_tokens':15,'output_tokens':10}
+            return protocol.canonical(self.canary_answer).decode(),{'input_tokens':15,'output_tokens':10}
         self.assertIn('[source command-like text omitted]',prompt)
         self.assertNotIn('https://',prompt)
         self.assertNotIn('fixture.',prompt)
         self.calls.append('proposal')
-        return deepcopy(self.answer),{'input_tokens':20,'output_tokens':12}
+        return self.answer if isinstance(self.answer,str) else protocol.canonical(self.answer).decode(),{'input_tokens':20,'output_tokens':12}
 
     def post(self,value=None):
         value = value or {'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF]}
@@ -155,3 +155,53 @@ class ProposalBroker(unittest.TestCase):
             with broker.closing(broker.db_state(self.config)) as state:
                 broker.call(state,self.config,'test',routes[0],'fixed',protocol.SCHEMA,[],'proposal')
         self.assertEqual(self.calls,[])
+
+    def test_invalid_native_shape_retains_safe_excerpt_digest_and_linked_retry_once(self):
+        capability='handle_encoded_private_example.'+'d'*64
+        self.answer={**ANSWER,'reason':f'Credential output {capability}',
+                     'citations':[{'evidenceId':EVIDENCE,'quote':'V5','box':[.1,.2,.3,.4]}]}
+        raw=protocol.canonical(self.answer)
+        initial=self.post().json()
+        self.assertEqual(initial['status'],'provider_structured_output_invalid')
+        self.assertEqual(initial['provider']['nativeResponseSha256'],sha256(raw).hexdigest())
+        self.assertEqual(initial['checks']['validationReason'],'proposal_citation_needs_exactly_one_location')
+        self.assertTrue(initial['checks']['retryable'])
+        self.assertEqual(initial['checks']['submitted']['citations'][0]['quote']['text'],'V5')
+        self.assertEqual(initial['checks']['submitted']['citations'][0]['box'],[.1,.2,.3,.4])
+        self.assertNotIn(capability,json.dumps(initial))
+        self.assertNotIn('Credential output',json.dumps(initial))
+        self.assertEqual(self.post().json(),initial)
+        denied={'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF],'retryOf':uid(77)}
+        self.assertEqual(self.post(denied).json(),initial)
+        self.answer=ANSWER
+        requested={**denied,'retryOf':initial['provider']['attemptId']}
+        result=self.post(requested).json()
+        self.assertEqual(result['status'],'literal_supported')
+        self.assertEqual(result['structuredAttempt'],2)
+        self.assertEqual(self.post(requested).json(),result)
+        self.assertEqual(self.calls,['canary','proposal','proposal'])
+        rejected=next(a for a in result['attempts'] if a.get('outcome')=='provider_structured_output_invalid')
+        self.assertEqual(rejected['attemptId'],initial['provider']['attemptId'])
+        self.assertEqual(rejected['nativeResponseSha256'],sha256(raw).hexdigest())
+
+    def test_invalid_json_retry_exhausts_and_does_not_export_unparseable_text(self):
+        self.answer='{"decision":"partial","decision":"contains-private-stuff"}'
+        first=self.post().json()
+        self.assertEqual(first['checks']['validationReason'],'agent_duplicate_json_key')
+        self.assertNotIn('contains-private-stuff',json.dumps(first))
+        request={'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF],'retryOf':first['provider']['attemptId']}
+        second=self.post(request).json()
+        self.assertEqual(second['status'],'provider_structured_output_invalid')
+        self.assertFalse(second['checks']['retryable'])
+        self.assertEqual(self.post({**request,'retryOf':second['provider']['attemptId']}).json(),second)
+        self.assertEqual(self.calls,['canary','proposal','proposal'])
+
+    def test_retry_refuses_different_reopened_evidence_without_native_read(self):
+        self.answer={**ANSWER,'citations':[{'evidenceId':EVIDENCE,'quote':'V5','box':[.1,.2,.3,.4]}]}
+        first=self.post().json()
+        self.after=deepcopy(self.document)
+        self.after['cells'][1]['text']='V6'
+        request={'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF],'retryOf':first['provider']['attemptId']}
+        changed=self.post(request).json()
+        self.assertEqual(changed['status'],'evidence_changed_before_replay')
+        self.assertEqual(self.calls,['canary','proposal'])

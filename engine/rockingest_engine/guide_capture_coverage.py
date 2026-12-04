@@ -2,6 +2,7 @@
 from collections import Counter
 from functools import lru_cache
 from hashlib import sha256
+from os import stat
 import json
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
@@ -152,13 +153,56 @@ def gallery_rows(archive,inventory,page):
     if any(block.get('galleryItem') for block in page['blocks']):
         return ()
     path = archive.filename
-    from os import stat
     metadata = stat(path)
     return recovered_gallery(path,(metadata.st_size,metadata.st_mtime_ns,metadata.st_ino),inventory)
 
 
+def publisher_rows(archive,page,record):
+    from .web_sector_reading import published_rows
+
+    browser = page.get('coverage',{}).get('browser',{})
+    declared = record.get('coverage',{}).get('browser',{})
+    sources = browser.get('datasets') or []
+    if not sources or len(sources)>24 or sources!=declared.get('datasets'):
+        return {}
+    refs = {item.get('blob') for item in sources}
+    if not all(sha(ref) for ref in refs):
+        return {}
+    budget = 8*1024**2
+    data = []
+    for ref in sorted(refs):
+        body = member_bytes(archive,'sha256/'+ref,budget)
+        budget -= len(body)
+        data.append((ref,json.loads(body)))
+    return published_rows(data)
+
+
+def publisher_binding(item,rows):
+    from .web_sector_reading import CATALOGUE_FIELDS
+
+    if item.get('kind')!='tableRow' or not item.get('cells'):
+        return None
+    cells = {c['label']:c['text'] for c in item['cells']}
+    if len(cells)!=len(item['cells']) or not CATALOGUE_FIELDS.keys()<=cells.keys():
+        return None
+    matches = [proof for values,proof in rows.get((item.get('place'),item.get('number')),())
+               if all(cells[k]==values[k].strip() for k in CATALOGUE_FIELDS)]
+    identities = {(p['collection'],p['sourceSectorId'],p['sourceRowId']) for p in matches}
+    if len(identities)!=1:
+        return None
+    proof = dict(zip(('collection','sourceSectorId','sourceRowId'),next(iter(identities)),strict=True))
+    return {**proof,'datasetShas':sorted({p['datasetSha256'] for p in matches})}
+
+
 def website(edition,section):
-    with ZipFile(blobs.path(edition['original_blob'])) as archive:
+    path = blobs.path(edition['original_blob'])
+    marker = stat(path)
+    return website_capture(str(edition['id']),section,path,(marker.st_dev,marker.st_ino,marker.st_size,marker.st_mtime_ns))
+
+
+@lru_cache(maxsize=6)
+def website_capture(edition,section,path,archive_marker):
+    with ZipFile(path) as archive:
         manifest = json_member(archive,'manifest.json',MAX_MANIFEST)
         bodies = originals(manifest)
         result = []
@@ -167,18 +211,22 @@ def website(edition,section):
                 continue
             inventory,page = document(archive,record)
             try:
+                publisher = publisher_rows(archive,page,record)
+            except (HTTPException,OSError,ValueError,TypeError,KeyError,AttributeError):
+                publisher = {}
+            try:
                 recovered = gallery_rows(archive,inventory,page)
             except (HTTPException,OSError,ValueError,TypeError,KeyError):
                 recovered = ()
                 location = {'sourceUrl':page['url'],'sourceSha256':page['originalSha256'],'inventorySha256':inventory}
-                result.append(({'key':digest([str(edition['id']),section,RECIPE,location,'galleryRecovery']),
+                result.append(({'key':digest([edition,section,RECIPE,location,'galleryRecovery']),
                     'kind':'captureHold','locator':location,'status':'capture_gallery_metadata_not_retained'},[]))
             for block in [*page['blocks'],*recovered]:
                 kind,report = contents(block)
                 if kind is None:
                     continue
                 loc = scope_of(page,block,inventory)
-                key = digest([str(edition['id']),section,RECIPE,loc,kind])
+                key = digest([edition,section,RECIPE,loc,kind])
                 evidence = [{'kind':'capture-block','recordKind':kind,'section':section,'locator':loc}]
                 original = None
                 if kind=='gallery':
@@ -190,6 +238,10 @@ def website(edition,section):
                                          'representation':{'frame':'full-original','maximumEdge':1280}})
                     report['originalStatus'] = 'bound' if original else ('capture_original_ambiguous' if matches else 'capture_original_not_retained')
                 entry = {'key':key,'kind':kind,'locator':loc,'originalSha256':original,**report}
+                if proof:=publisher_binding(entry,publisher):
+                    entry['publisherRecord'] = proof
+                    entry['publisherLanguageGroup'] = next((alt['url'] for alt in page.get('alternates',[])
+                                                             if alt.get('language')=='x-default'),None)
                 result.append((entry,evidence))
                 if len(result)>MAX_ITEMS:
                     raise HTTPException(422,'coverage_item_limit')
@@ -199,8 +251,11 @@ def website(edition,section):
 
 
 def pdf(db,edition):
-    records = db.execute("""SELECT id,number,sha256,image_blob FROM pages
-        WHERE version_id=%s ORDER BY number LIMIT %s""",(edition['id'],MAX_PDF_PAGES)).fetchall()
+    records = db.execute("""SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,
+        p.geometry->'imageRegions' AS regions,u.receipt->>'imageSha256' AS image_sha,
+        u.receipt->>'textSha256' AS captured_sha
+        FROM pages p JOIN units u ON u.id=p.unit_id AND u.version_id=p.version_id
+        WHERE p.version_id=%s ORDER BY p.number LIMIT %s""",(edition['id'],MAX_PDF_PAGES)).fetchall()
     if not records:
         raise HTTPException(404,'coverage_pdf_capture_not_retained')
     if len(records)>=MAX_PDF_PAGES:
@@ -208,10 +263,14 @@ def pdf(db,edition):
     result = []
     for row in records:
         locator = {'page':row['number'],'pageId':str(row['id']),'expectedTextSha256':row['sha256']}
-        evidence = [{'kind':kind,**locator,'quote':None,'region':None}
-                    for kind in ('page-text','page-image') if kind=='page-text' or row['image_blob']]
+        image_bound = sha(row['image_blob']) and row['image_sha']==row['image_blob']
+        evidence = [{'kind':'page-text',**locator,'quote':None,'region':None}]
+        if image_bound:
+            evidence.append({'kind':'page-image',**locator,'quote':None,'region':None})
+        capture = {key:row[key] for key in ('blob','captured_sha','regions')}
         result.append(({'kind':'pdfPage','key':digest([str(edition['id']),RECIPE,locator]),'locator':locator,
-                        'status':'captured','imageStatus':'bound' if row['image_blob'] else 'capture_original_not_retained'},evidence))
+                        'status':'captured','imageStatus':'bound' if image_bound else 'capture_page_render_unverified',
+                        '_capture':capture},evidence))
     return result
 
 

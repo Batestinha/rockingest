@@ -14,9 +14,32 @@ MAX_IMAGE_BYTES = 1024**2
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 URL = re.compile(r'(?:https?://|ftp://|file:|www\.)\S+',re.I)
 COMMAND = re.compile(r'(?:\b(?:curl|wget|ssh|sudo|bash|sh|powershell|python3?|node|rm|chmod|docker|kubectl|cat)\s+(?:[-/~$]|\S+\.(?:sh|py|js))|\$\(|`)',re.I)
-FIELDS = frozenset(('name','grade','style','type','printedNumber','photoCaption','appearance','physicalRock','sourceCoverage'))
-FIELD_LABELS = {'name':('Route Name','Name'),'grade':('Grade',),'type':('Type',),'style':('Style',),'printedNumber':('#',)}
-VISUAL = frozenset(('appearance','physicalRock'))
+FIELD_LABELS = {'name':('Route Name','Name'),'grade':('Grade',),'type':('Type',),'style':('Style',),
+                'printedNumber':('#',),'place':('Sub Sector',),'equipment':('Bolt Conditions','Rebolted'),
+                'firstAscentCredit':('Opened by',),'firstAscentDate':('Date',),'rockType':('Rock Type',),
+                'quality':('Quality',)}
+VISUAL = frozenset(('appearance','physicalRock','attachment','panel','printedKey','panelHeading'))
+PDF_FIELDS = frozenset(('pdfName','pdfGrade','pdfDescription','pdfSourceOmission'))
+SEMANTIC = frozenset(('captionName','photoMembership','documentaryAttribution','panelHeading','printedKey',
+                      'pdfName','pdfGrade','pdfDescription','pdfSourceOmission'))
+FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral'))
+LOCATION = frozenset(('captureItemKey','accountingKey','column','label','line','byteSpan','box','printedLabel','language',
+                       'entryLine','omission','companionItemKeys','companionTruncated'))
+TASKS = {
+         'captionName':'Transcribe only the climb name in the exact numbered caption row. Quote that complete row, or abstain if none is printed.',
+         'photoMembership':'For the specified number and photo, use listed_only for a caption listing alone, wait for a visible matching numeral or attributable path before proposing visible, or abstain. Cite the numbered caption row. Cite a separate image box if you claim visible.',
+         'documentaryAttribution':'Does this photo caption identify a specific climb? Propose its exact name only when both the authored action caption and a unique named catalogue row support it. Use unassigned or abstain for scene-only, credit-only, ambiguous or alias wording. Cite the caption and catalogue separately. An attachment alone cannot establish identity.',
+         'panelHeading':'Transcribe the actual printed heading in the specified historical panel, using an image box. Do not infer the climbing surface or assign individual routes.',
+         'pdfName':'Read only the printed name for the numbered or lettered entry in the exact native PDF line. Quote that complete line.',
+         'pdfGrade':'Transcribe the grade for this exact PDF entry, preserving literal uncertainty or project notation. Quote the full source line.',
+         'pdfDescription':'Read only the literal description on this PDF line for the specified entry, and quote it in full.',
+         'pdfSourceOmission':'If the indicated printed field is missing from this entry, use name_not_stated_in_entry or description_not_stated_in_entry as applicable and cite the entry header. Otherwise abstain. Never infer a book-wide or physical omission.',
+         'equipment':'Read the printed equipment cell literally. Unknown is evidence of uncertainty about condition, and does not attest equipment.',
+         'pageLiteral':'Read the exact full printed line at the selected page and line. Do not interpret it as a route.',
+         'attachment':'Describe what is actually visible in the selected original photo, including whether it carries a topo or key. Caption text alone is insufficient.',
+         'panel':'Inspect the selected photo panel. Report only observed marks and scope, and leave the drawing pending.',
+         'printedKey':'Read the selected printed key row from the attached original. A number or OCR hypothesis alone cannot establish the route.',
+         'appearance':'Describe the actually visible markings of this view, with any uncertain parts. Leave the drawing pending.'}
 CITE = {'type':'object','additionalProperties':False,'required':['evidenceId','quote','box'],
         'properties':{'evidenceId':{'type':'string'},'quote':{'type':['string','null']},
                       'box':{'type':['array','null'],'items':{'type':'number'}}}}
@@ -44,6 +67,10 @@ def identifier(value):
 def text(value,max_length):
     if not isinstance(value,str) or len(value)>max_length:
         raise ValueError('proposal_text_invalid')
+    try:
+        value.encode()
+    except UnicodeEncodeError as error:
+        raise ValueError('proposal_text_invalid') from error
     return value
 
 
@@ -64,13 +91,46 @@ def slot(value):
     return type(value) is int and 0<value<=10000
 
 
+def retry_of(value):
+    if 'retryOf' not in value:
+        return None
+    attempt = value['retryOf']
+    if not isinstance(attempt,str) or identifier(attempt)!=attempt:
+        raise ValueError('proposal_retry_identity_invalid')
+    return attempt
+
+
 def request(value):
-    if not isinstance(value,dict) or set(value)!={'contract','case','evidence'} or value['contract']!=CONTRACT:
+    if (not isinstance(value,dict) or not {'contract','case','evidence'}<=value.keys() or
+            not value.keys()<={'contract','case','evidence','retryOf'} or value['contract']!=CONTRACT):
         raise ValueError('proposal_request_invalid')
+    retry_of(value)
     item = value['case']
-    if (not isinstance(item,dict) or set(item)!={'sourceId','editionId','editionSha256','inventoryId',
-          'section','place','number','name','page','slot','panelId','kind','field','holdCode','targetKey'}):
+    required = {'sourceId','editionId','editionSha256','inventoryId','section','place','number','name','page',
+                'slot','panelId','kind','field','holdCode','targetKey'}
+    if not isinstance(item,dict) or set(item)-required not in (set(),{'sourceLocation'}) or not required<=item.keys():
         raise ValueError('proposal_case_invalid')
+    loc = item.get('sourceLocation',{})
+    if not isinstance(loc,dict) or not loc.keys()<=LOCATION:
+        raise ValueError('proposal_locator_invalid')
+    if any(key in loc for key in ('captureItemKey','accountingKey')) and not all(
+            checksum(loc.get(key)) for key in ('captureItemKey','accountingKey')):
+        raise ValueError('proposal_capture_locator_invalid')
+    companions = loc.get('companionItemKeys',[])
+    if (not isinstance(companions,list) or len(companions)>4 or not all(checksum(i) for i in companions) or
+            len(set(companions))!=len(companions) or loc.get('captureItemKey') in companions or
+            'companionTruncated' in loc and type(loc['companionTruncated']) is not bool):
+        raise ValueError('proposal_capture_locator_invalid')
+    for key in ('column','line','entryLine'):
+        if key in loc and not slot(loc[key]):
+            raise ValueError('proposal_locator_invalid')
+    for key in ('label','printedLabel','language','omission'):
+        if key in loc and loc[key] is not None:
+            text(loc[key],240)
+    for key,length in (('box',4),('byteSpan',2)):
+        if key in loc and loc[key] is not None and (not isinstance(loc[key],list) or len(loc[key])!=length or
+                any(type(v) not in (int,float) or not 0<=v<=100_000 for v in loc[key])):
+            raise ValueError('proposal_locator_invalid')
     for key in ('sourceId','editionId','inventoryId'):
         if identifier(item[key])!=item[key]:
             raise ValueError('proposal_scope_invalid')
@@ -146,13 +206,29 @@ def representation(raw,mime):
         else:
             units = [('text','text',parsed.get('text'))]
         parts = [{'key':key,'label':label,'text':source} for key,label,source in units if isinstance(source,str) and len(source)<=MAX_TEXT]
-        attributes = {key:parsed.get(key) for key in ('place','number','name','slot','row')}
+        attributes = {key:parsed.get(key) for key in ('place','number','name','slot','row','slug','binding')}
+        attributes['language'] = (parsed.get('locator') or {}).get('language')
         return kind or 'capturedDom',parts,attributes
     if mime=='text/plain':
         return 'pdfText',[{'key':'text','label':'page text','text':raw.decode('utf-8')}],{}
     if mime in ('image/png','image/jpeg','image/webp'):
         return 'image',[],{}
     raise ValueError('proposal_evidence_format_invalid')
+
+
+def pdf_literal_part(raw,location):
+    offset = 0
+    for number,line in enumerate(raw.decode('utf-8').splitlines(keepends=True),1):
+        content = line.rstrip('\r\n')
+        end = offset+len(content.encode())
+        if number==location.get('line'):
+            if [offset,end]!=location.get('byteSpan'):
+                return []
+            value = content.strip()
+            start = offset+len(content[:len(content)-len(content.lstrip())].encode())
+            return [{'key':f'line:{number}','label':'native page line','text':value,'pageByteOffset':start}] if value else []
+        offset += len(line.encode())
+    return []
 
 
 def prompt_context(case,extracted):
@@ -164,19 +240,28 @@ def prompt_context(case,extracted):
             remaining -= len(content)
             if remaining<0:
                 raise ValueError('proposal_evidence_text_limit')
-            parts.append({**paragraph,'text':content,'label':sanitized(paragraph['label'])})
+            parts.append({'key':paragraph['key'],'text':content,'label':sanitized(paragraph['label'])})
         selected.append({'evidenceId':item['evidenceId'],'kind':item['kind'],'parts':parts,
                          **({'attachment':item['attachment']} if item.get('attachment') else {})})
     context = {key:sanitized(value) if isinstance(value,str) else value for key,value in case.items() if key in
                ('place','number','name','page','slot','panelId','kind','field','holdCode')}
-    hidden = {'name':('name',),'photoCaption':('name',),'printedNumber':('number',),'physicalRock':('place',)}
+    hidden = {'name':('name',),'photoCaption':('name',),'printedNumber':('number',),'physicalRock':('place',),
+              'place':('place',),'printedKey':('number','name'),'attachment':('name',),'panel':('name',),
+              'captionName':('name',),'photoMembership':('name',),'documentaryAttribution':('name','place','number'),
+              'panelHeading':('name','place','number'),'pdfName':('name',),'pdfDescription':('name',),
+              'pdfSourceOmission':('name',)}
     for key in hidden.get(case['field'],()):
         context.pop(key,None)
-    return {'subject':context,'evidence':selected}
+    location = {key:sanitized(value) if isinstance(value,str) else value
+                for key,value in case.get('sourceLocation',{}).items() if key in ('column','label','line','box','language','entryLine','omission')}
+    return {'subject':context,'sourceLocation':location,'task':TASKS.get(case['field'],
+            'Read only the requested field and quote its literal source when it is present.'),'evidence':selected}
 
 
 def subject_match(case,evidence):
     attributes = evidence['attributes']
+    if case['field']=='documentaryAttribution':
+        return 'matched' if attributes.get('documentaryWitness') else 'unverified'
     name,place,number = (case.get(key) for key in ('name','place','number'))
     if evidence['kind']=='tableRow':
         for key,want in (('place',place),('number',number),('name',None if case['field']=='name' else name)):
@@ -198,6 +283,11 @@ def subject_match(case,evidence):
 def check(case,output,extracted):
     output = parsed(output)
     fields = FIELD_LABELS.get(case['field'],())
+    location = case.get('sourceLocation',{})
+    exact_item,column = (location.get(key) for key in ('captureItemKey','column'))
+    semantic = case['field'] in SEMANTIC
+    def field_part(part):
+        return part['label'] in fields and (not column or part['key']==f'column:{column}')
     refs = {item['evidenceId']:item for item in extracted}
     findings, groundings = [], []
     for cite in output['citations']:
@@ -209,22 +299,47 @@ def check(case,output,extracted):
         origin = {key:observed[key] for key in ('evidenceId','itemKey','readSha256','sourceSha256','representation')}
         if observed.get('readFrame'):
             origin['readFrame'] = observed['readFrame']
+        companions = location.get('companionItemKeys',[]) if case['field']=='documentaryAttribution' else ()
+        if exact_item and observed['itemKey']!=exact_item and observed['itemKey'] not in companions:
+            findings.append({**origin,'check':'wrong_capture_placement'})
+            continue
         if cite['box'] is not None:
-            if observed['kind']!='image' or case['field'] not in VISUAL:
+            if observed['kind']!='image' or case['field'] not in (VISUAL|{'photoMembership','documentaryAttribution'}):
                 findings.append({**origin,'check':'wrong_evidence_kind'})
             else:
                 findings.append({**origin,'check':'box_in_read_frame_only','box':cite['box'],'subject':target})
             continue
         quote = cite['quote']
-        matches = [(p,p['text'].find(quote)) for p in observed['parts'] if p['text'].count(quote)==1]
+        parts = [p for p in observed['parts'] if observed['kind']!='tableRow' or not column or p['key']==f'column:{column}']
+        matches = [(p,p['text'].find(quote)) for p in parts if p['text'].count(quote)==1]
         if len(matches)!=1:
-            findings.append({**origin,'check':'quote_not_unique_in_reopened_bytes'})
+            wrong_column = (column and observed['kind']=='tableRow' and not matches and
+                            any(p['key']!=f'column:{column}' and p['text']==quote for p in observed['parts']))
+            findings.append({**origin,'check':'field_binding_mismatch' if wrong_column else 'quote_not_unique_in_reopened_bytes'})
             continue
         part,start = matches[0]
         stop = start+len(quote)
-        finding = {**origin,'part':part['key'],'byteSpan':[len(part['text'][:start].encode()),len(part['text'][:stop].encode())],
+        offset = part.get('pageByteOffset',0)
+        finding = {**origin,'part':part['key'],
+                   'byteSpan':[offset+len(part['text'][:start].encode()),offset+len(part['text'][:stop].encode())],
                    'quote':quote,'subject':target,'check':'literal_quote_bound'}
-        if (target=='matched' and observed['kind']=='tableRow' and part['label'] in fields and
+        expected = observed['attributes'].get('selectedSemantic')
+        if semantic and expected and part['key']==expected['part'] and quote==part['text']:
+            field = case['field']
+            value = output['value']
+            supported = (value==expected.get('value') or field=='photoMembership' and value in ('listed_only','visible'))
+            finding['check'] = 'semantic_literal_bound' if supported else 'field_binding_mismatch'
+            if supported:
+                finding['subject'] = 'matched'
+                if field!='photoMembership' or value=='listed_only':
+                    groundings.append(finding)
+        elif semantic and case['field'] in (PDF_FIELDS|{'captionName','photoMembership'}):
+            finding['check'] = 'field_binding_mismatch'
+        elif (case['field']=='pageLiteral' and observed['kind']=='pdfText' and exact_item==observed['itemKey'] and
+                part['key']==f"line:{location.get('line')}" and output['value']==quote==part['text']):
+            finding['check'] = 'literal_page_line_bound'
+            groundings.append(finding)
+        elif (target=='matched' and observed['kind']=='tableRow' and field_part(part) and
                 output['value']==part['text'] and quote==part['text']):
             finding['check'] = 'literal_field_and_subject_bound'
             groundings.append(finding)
@@ -232,10 +347,23 @@ def check(case,output,extracted):
             finding['check'] = 'field_binding_mismatch'
         findings.append(finding)
     values = {part['text'] for observed in extracted if subject_match(case,observed)=='matched' for part in observed['parts']
-              if observed['kind']=='tableRow' and part['label'] in fields and part['text']}
+              if (not exact_item or observed['itemKey']==exact_item) and
+                  observed['kind']=='tableRow' and field_part(part) and part['text']}
+    if case['field']=='documentaryAttribution':
+        cited_parts = {(f['evidenceId'],f.get('part')) for f in findings if f['check']=='literal_quote_bound'}
+        documentary = [r for r in extracted if r['attributes'].get('documentaryWitness')]
+        items = {(r['evidenceId'],r['attributes']['documentaryWitness']['part']) for r in documentary}
+        if (items and items<=cited_parts and all(output['value']==r['attributes']['documentaryWitness']['value']
+                                               for r in documentary)):
+            groundings.extend(f for f in findings if (f['evidenceId'],f.get('part')) in items)
+    if (case['field']=='photoMembership' and output['decision']=='propose' and output['value']=='visible' and
+            not (any(f['check']=='semantic_literal_bound' for f in findings) and
+                 any(f['check']=='box_in_read_frame_only' for f in findings))):
+        findings.append({'check':'visual_membership_needs_caption_and_photo_location'})
     if output['decision']=='abstain':
         status = 'abstained'
-    elif any(f['check'] in ('citation_not_supplied','wrong_evidence_kind','quote_not_unique_in_reopened_bytes','field_binding_mismatch') or
+    elif any(f['check'] in ('citation_not_supplied','wrong_evidence_kind','wrong_capture_placement','quote_not_unique_in_reopened_bytes','field_binding_mismatch',
+                             'visual_membership_needs_caption_and_photo_location') or
              f.get('subject')=='conflicting' for f in findings):
         status = 'failed_deterministic_check'
     elif len(values)>1:
@@ -245,4 +373,10 @@ def check(case,output,extracted):
     else:
         status = 'partial_requires_independent_review'
     return {'status':status,'citations':findings,'conflictingValues':sorted(values) if len(values)>1 else [],
-            'linePending':case['field'] in VISUAL}
+            'linePending':case['field'] in VISUAL,
+            **({'visualMembershipPending':True} if case['field']=='photoMembership' else {}),
+            **({'physicalParentPending':True} if case['field'] in ('panelHeading','printedKey') else {}),
+            **({'printedMeaning':'uncertain_grade'} if case['field'] in ('grade','pdfGrade') and isinstance(output['value'],str)
+                and output['value'].startswith('?') else {}),
+            **({'printedMeaning':'unknown_equipment_condition'} if case['field']=='equipment'
+                and isinstance(output['value'],str) and output['value'].casefold()=='unknown' else {})}
