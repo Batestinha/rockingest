@@ -8,7 +8,7 @@ import re
 from . import line_protocol, proposal_protocol as protocol
 from .__main__ import packed, scope
 
-POLICY = 'guide-model-admission-v1'
+POLICY = 'guide-model-admission-v2'
 REUSABLE_FIELDS = frozenset(('captionName','photoMembership','photoCaption',line_protocol.FIELD))
 VISUAL = protocol.VISUAL | {line_protocol.FIELD,'photoMembership'}
 IMAGE_KINDS = frozenset(('source-preview','source-crop','page-image'))
@@ -16,6 +16,12 @@ USABLE_RESULTS = frozenset(('literal_supported','partial_requires_independent_re
                             'full_line_proposed_pending_verification','partial_line_proposed_pending_verification',
                             'no_defensible_line_proposed'))
 DIRECT_REUSE = REUSABLE_FIELDS|protocol.PDF_FIELDS|protocol.FIELD_LABELS.keys()|{'pageLiteral'}
+UNAVAILABLE_RESULTS = frozenset(('evidence_unavailable','visual_membership_original_unavailable',
+                                 'line_full_frame_or_caption_evidence_unavailable',
+                                 'numbered_visual_original_or_scope_unavailable'))
+REFRESHABLE_EVIDENCE = frozenset(('inventory_superseded','guide_observer_snapshot_changed',
+                                 'feed_transport_error','feed_response_deadline'))
+MAX_TARGET_ATTEMPTS = 3
 
 
 SCHEMA = """
@@ -102,6 +108,9 @@ def evidence_gap(placement):
         return 'no_place_scoped_field_observation'
     if field=='pageLiteral' and not placement.location.get('line'):
         return 'native_pdf_line_locator_unavailable'
+    if item['kind']=='pdfPage' and field in protocol.PDF_FIELDS|{'pageLiteral'} and not any(
+            r.get('kind')=='page-text' for r in item.get('evidence',[])):
+        return 'native_pdf_page_text_not_retained'
     if field=='photoMembership' and len(original_previews(item))!=1:
         return 'visual_membership_original_not_retained'
     if field in ('captionName','photoMembership',line_protocol.FIELD) and isinstance(item.get('caption'),str):
@@ -197,6 +206,42 @@ def empty_legacy_caption(row,placement):
                                                for issue in result.get('skippedEvidence',[])))
 
 
+def unread_evidence(result):
+    """Keep the original skip codes when the broker opened no usable evidence and paid for no model."""
+    skips=result.get('skippedEvidence')
+    if (result.get('status') not in UNAVAILABLE_RESULTS or result.get('provider') or result.get('attempts') or
+            result.get('output') or not isinstance(skips,list) or not skips):
+        return set()
+    reasons=set()
+    for skip in skips:
+        reason=skip.get('reason') if isinstance(skip,dict) else None
+        if not isinstance(reason,str) or not re.fullmatch(r'[a-z0-9_]{1,120}',reason):
+            reason='proposal_evidence_reason_unavailable'
+        reasons.add(reason)
+    return reasons
+
+
+def retry_unpaid(terminal,case,snapshot):
+    if not terminal or not terminal['record'] or terminal['runs']>=MAX_TARGET_ATTEMPTS:
+        return False
+    result=json.loads(terminal['record'])
+    failures=unread_evidence(result)
+    if not failures or not failures<=REFRESHABLE_EVIDENCE or not protocol.checksum(snapshot):
+        return False
+    prior=result.get('case') or {}
+    if not prior.get('inventoryId') or ({k:v for k,v in prior.items() if k!='inventoryId'}!=
+                                        {k:v for k,v in case.items() if k!='inventoryId'}):
+        return False
+    old_snapshot=(result.get('readScope') or {}).get('captureSnapshot')
+    # Old receipts retain their inventory. They cannot prove an earlier same-inventory snapshot.
+    return (prior['inventoryId']!=case['inventoryId'] or
+            protocol.checksum(old_snapshot) and old_snapshot!=snapshot)
+
+
+def unread_reason(result,failures):
+    return next(iter(failures)) if len(failures)==1 else result['status']
+
+
 def ranked(placements,seed):
     return sorted(placements,key=lambda p:protocol.digest([seed,p.identity]))
 
@@ -231,7 +276,7 @@ def refill(db,now,budget,enqueue):
         WHERE (source,edition,section,inventory,capture_snapshot)=(?,?,?,?,?) AND state='held_not_selected'
         ORDER BY first_seen,key LIMIT ?""",(*scope(row),row['inventory'],row['complete_snapshot'],max(1,budget))).fetchall()
     for placement in ready:
-        enqueue(db,json.loads(placement['case_json']),now)
+        enqueue(db,json.loads(placement['case_json']),now,capture_snapshot=row['complete_snapshot'])
         db.execute("""UPDATE proposal_admission SET state='eligible',reason='held_with_source_evidence'
                       WHERE key=?""",(placement['key'],))
 
@@ -282,8 +327,13 @@ def plan(db,row,placements,now,seed,samples,enqueue):
         if terminal and empty_legacy_caption(terminal,p):
             reopen[p.identity]=terminal['result_key']
             unfinished.append(p)
+        elif retry_unpaid(terminal,p.case,row['complete_snapshot']):
+            unfinished.append(p)
         elif terminal:
-            states[p.identity]=('completed','retained_model_result')
+            result=json.loads(terminal['record']) if terminal['record'] else {}
+            failures=unread_evidence(result)
+            states[p.identity]=('held_without_evidence',unread_reason(result,failures)) if failures else (
+                'completed','retained_model_result')
         elif p.field in DIRECT_REUSE and not p.location.get('companionItemKeys') and (key:=reused_result(p,rows)):
             references[p.identity]=key
             states[p.identity]=('prior_observation','same_placement_prior_result')
@@ -298,7 +348,7 @@ def plan(db,row,placements,now,seed,samples,enqueue):
     for p in unfinished:
         if p.identity in selected or p.identity in held:
             states[p.identity]=('eligible','sampled_supported_field' if p.kind=='sample' else 'held_with_source_evidence')
-            enqueue(db,p.case,now)
+            enqueue(db,p.case,now,capture_snapshot=row['complete_snapshot'])
             if result:=reopen.get(p.identity):
                 db.execute("""UPDATE proposal_targets SET result_key=NULL,runs=max(0,runs-1),last_attempt=NULL,
                               evidence_state=NULL,next_at=? WHERE key=? AND result_key=?""",(now,p.target,result))

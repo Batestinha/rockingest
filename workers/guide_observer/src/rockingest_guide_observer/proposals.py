@@ -189,12 +189,19 @@ def candidate(case,source,edition,section,*,kind,field,key,inventory):
     return found
 
 
-def target(db,case,now):
+def target(db,case,now,*,capture_snapshot=None):
     db.execute("""INSERT INTO proposal_targets(key,source,edition,section,kind,case_json,first_seen,next_at)
        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET case_json=excluded.case_json,
        next_at=CASE WHEN proposal_targets.result_key IS NULL THEN excluded.next_at ELSE proposal_targets.next_at END
        WHERE proposal_targets.case_json<>excluded.case_json""",
        (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),now,now))
+    if capture_snapshot:
+        old=db.execute("""SELECT p.result_key,p.runs,p.next_at,r.record FROM proposal_targets p
+            JOIN proposal_results r ON r.key=p.result_key
+            WHERE p.key=?""",(case['targetKey'],)).fetchone()
+        if admission.retry_unpaid(old,case,capture_snapshot):
+            db.execute("""UPDATE proposal_targets SET result_key=NULL,last_attempt=NULL,evidence_state=NULL,next_at=?
+                WHERE key=? AND result_key=?""",(max(now,old['next_at']),case['targetKey'],old['result_key']))
 
 
 def choose_targets(db,now,seed,samples):
@@ -420,7 +427,8 @@ def selection(db,row,case):
         sparse.sort(key=lambda ref:ref['kind'] in ('source-image','source-preview','source-crop','page-image'))
     output, chosen, images = [],set(),set()
     for ref in sparse:
-        if ref['evidenceId'] in chosen or ref['kind'] in ('unavailable','source-image'):
+        if (ref['evidenceId'] in chosen or ref['kind'] in ('unavailable','source-image') or
+                capture_key and ref['snapshot']!=active['complete_snapshot']):
             continue
         if ref['kind'] in ('source-preview','source-crop','page-image'):
             visual = ref['visualIdentity'] if any(ref['visualIdentity']) else ref['evidenceId']
@@ -476,7 +484,8 @@ def fair_target(db,now):
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
           AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS(
              SELECT 1 FROM proposal_admission d WHERE d.target_key=p.key AND d.state='eligible'
-               AND d.inventory=s.inventory AND d.capture_snapshot=c.complete_snapshot))
+               AND d.inventory=s.inventory AND d.capture_snapshot=c.complete_snapshot
+               AND json_extract(p.case_json,'$.inventoryId')=s.inventory))
           AND NOT EXISTS(SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
                        AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)
         ORDER BY (p.last_attempt IS NULL AND p.evidence_state IS NOT NULL),
@@ -525,8 +534,9 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         with db:
             db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
         return
+    failures=admission.unread_evidence(receipt)
     if (case['field']=='photoMembership' and receipt['status']=='visual_membership_original_unavailable'
-            and not receipt.get('provider')):
+            and not receipt.get('provider') and not receipt.get('attempts') and not failures):
         # The broker reopened the scoped frame before inference. A failed
         # evidence read is not a native attempt, even if it recovers on replay.
         with db:
@@ -539,7 +549,10 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     malformed = receipt['status']=='provider_structured_output_invalid'
     attempt = (receipt.get('provider') or {}).get('attemptId')
     attempt_key=receipt['key']
-    if malformed:
+    if failures:
+        recorded['readScope']={'inventoryId':case['inventoryId'],'captureSnapshot':row['complete_snapshot']}
+        attempt_key=protocol.digest([receipt['key'],'unpaid-evidence-read-v1',recorded['readScope']])
+    elif malformed:
         attempt_key=protocol.digest([receipt['key'],attempt])
     else:
         retained=db.execute('SELECT record FROM proposal_results WHERE key=?',(attempt_key,)).fetchone()
@@ -552,8 +565,13 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
             marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
                    (attempt_key,row['key'],int(time.time()),packed(recorded)))
+        condition=admission.unread_reason(receipt,failures) if failures else receipt['status']
         db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
-                   (None if due else attempt_key,receipt['status'],row['key']))
+                   (None if due else attempt_key,condition,row['key']))
+        if failures:
+            db.execute("""UPDATE proposal_admission SET state='held_without_evidence',reason=?
+                WHERE target_key=? AND inventory=? AND capture_snapshot=? AND state='eligible'""",
+                (condition,row['key'],case['inventoryId'],row['complete_snapshot']))
 
 
 def export(db,after,limit,admission_after=0,marked_after=0):

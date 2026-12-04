@@ -884,3 +884,107 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(len(results),2)
         self.assertEqual(dict(results[0]),dict(previous))
         self.assertEqual(json.loads(results[1]['record'])['status'],'literal_supported')
+
+    def pdf_description(self,label,*,with_evidence=True,status='coverage_hold'):
+        accounting={'key':protocol.digest(['desc',label]),'field':'pdfDescription','status':status,
+                    'reason':'native_pdf_entry_reading_unchecked','byteSpan':[153,218],
+                    'entryLine':6,'line':7,'endLine':8,'subject':{'place':label,'number':'1','name':None}}
+        return {'key':protocol.digest(['pdf',label]),'kind':'pdfPage','locator':{'page':3},'accounting':[accounting],
+                'evidence':[signed([label,'text'],'page-text'),signed([label,'image'],'page-image')]
+                if with_evidence else []}
+
+    def set_pdf_capture(self,inventory,snapshot,items,now):
+        actor=self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+        with self.db:
+            observer.discover_sections(self.db,actor,sectors(('A',inventory),('B',B)))
+            proposals.install_pending_scans(self.db)
+        self.store('A',page('A',inventory,[]),now)
+        self.capture('A',{**coverage(items,inventory=inventory),'snapshot':snapshot})
+        with self.db:
+            proposals.choose_targets(self.db,now,'fixed',4)
+
+    def test_retained_unpaid_pdf_hold_reopens_on_current_capture_before_an_unrelated_sample(self):
+        held=self.pdf_description('Spur')
+        sample=self.pdf_description('Neighbor',status='read')
+        newer=str(UUID(int=81))
+        self.set_pdf_capture(A,'a'*64,[held,sample],120)
+        selected=proposals.fair_target(self.db,120)
+        case=json.loads(selected['case_json'])
+        refs,_=proposals.selection(self.db,selected,case)
+        self.assertEqual((case['kind'],case['field']),('held','pdfDescription'))
+        old_key=protocol.proposal_key(case,refs)
+        saved={'case':case,'key':old_key,'status':'evidence_unavailable','provider':None,
+               'skippedEvidence':[{'evidenceId':ref['evidenceId'],'reason':'inventory_superseded'} for ref in refs]}
+        # Exact pre-upgrade observer storage. Its last current plan had marked the unpaid row completed.
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',(old_key,case['targetKey'],120,observer.packed(saved)))
+            self.db.execute("""UPDATE proposal_targets SET result_key=?,evidence_state='evidence_unavailable',runs=1,
+                last_attempt=120,next_at=180 WHERE key=?""",(old_key,case['targetKey']))
+            self.db.execute("UPDATE proposal_admission SET state='completed' WHERE target_key=?",(case['targetKey'],))
+        self.set_pdf_capture(A,'a'*64,[held,sample],200)
+        self.assertNotEqual(proposals.fair_target(self.db,200)['key'],case['targetKey'])
+        self.set_pdf_capture(newer,'b'*64,[held,sample],210)
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        calls=[]
+        class Broker:
+            def propose(the,selected,refs):
+                calls.append((selected,refs))
+                return {'key':protocol.proposal_key(selected,refs),'status':'literal_supported',
+                        'provider':{'attemptId':'new-native-attempt'}}
+        proposals.run_one(self.db,Broker(),210,30)
+        self.assertEqual(len(calls),1)
+        [selected,refs]=calls[0]
+        self.assertEqual(selected,{**case,'inventoryId':newer})
+        self.assertEqual({ref['snapshot'] for ref in refs},{'b'*64})
+        self.assertEqual(protocol.proposal_key(selected,refs),old_key)
+        exported=proposals.export(self.db,0,20)
+        self.assertEqual(exported['records'][0],saved)
+        self.assertEqual(exported['records'][1]['status'],'literal_supported')
+        [placement]=[r for r in exported['proposalAdmission']['placements'] if r['case']['targetKey']==case['targetKey']]
+        self.assertEqual((placement['firstSeen'],placement['case']['inventoryId']),(120,newer))
+        self.set_pdf_capture(str(UUID(int=82)),'c'*64,[held,sample],300)
+        self.assertNotEqual(proposals.fair_target(self.db,300)['key'],case['targetKey'])
+
+    def test_unpaid_pdf_read_retries_only_on_changed_exact_evidence_and_exhausts(self):
+        good=self.pdf_description('Spur')
+        permanent=self.pdf_description('Ledge')
+        absent=self.pdf_description('Notch')
+        self.set_pdf_capture(A,'a'*64,[good,permanent,absent],120)
+        calls=[]
+        class Broker:
+            def propose(the,case,refs):
+                calls.append((case['place'],case['inventoryId'],refs[0]['snapshot']))
+                reason='inventory_superseded' if case['place']!='Ledge' else 'guide_observer_evidence_forbidden'
+                return {'key':protocol.proposal_key(case,refs),'provider':None,'status':'evidence_unavailable',
+                        'skippedEvidence':[{'evidenceId':ref['evidenceId'],'reason':reason} for ref in refs]}
+        broker=Broker()
+        for i in range(3):
+            proposals.run_one(self.db,broker,120+i,30)
+        self.assertEqual(len(calls),3)
+        self.set_pdf_capture(A,'a'*64,[good,permanent,absent],200)
+        proposals.run_one(self.db,broker,200,30)
+        self.assertEqual(len(calls),3)
+        no_new_evidence=self.pdf_description('Notch',with_evidence=False)
+        self.set_pdf_capture(A,'b'*64,[good,permanent,no_new_evidence],250)
+        proposals.run_one(self.db,broker,250,30)
+        self.assertEqual(calls[-1],('Spur',A,'b'*64))
+        newer=str(UUID(int=81))
+        self.set_pdf_capture(newer,'c'*64,[good,permanent,no_new_evidence],400)
+        proposals.run_one(self.db,broker,400,30)
+        self.assertEqual(calls[-1],('Spur',newer,'c'*64))
+        self.set_pdf_capture(str(UUID(int=82)),'d'*64,[good,permanent,no_new_evidence],500)
+        proposals.run_one(self.db,broker,500,30)
+        self.assertEqual(len(calls),5)
+        results=proposals.export(self.db,0,20)
+        self.assertEqual(len(results['records']),5)
+        counts=results['proposalAdmission']['byState']
+        self.assertEqual(counts,{'held_without_evidence':3})
+        reasons={entry['case']['place']:entry['reason'] for entry in results['proposalAdmission']['placements']}
+        self.assertEqual(reasons,{'Spur':'inventory_superseded','Ledge':'guide_observer_evidence_forbidden',
+                                  'Notch':'native_pdf_page_text_not_retained'})
+        writes=self.db.total_changes
+        with self.db:
+            proposals.choose_targets(self.db,550,'fixed',4)
+        proposals.run_one(self.db,broker,550,30)
+        self.assertEqual(self.db.total_changes,writes)
