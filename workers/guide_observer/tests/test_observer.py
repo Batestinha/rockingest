@@ -1,5 +1,8 @@
+from contextlib import closing
+from copy import deepcopy
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -7,6 +10,7 @@ import unittest
 from uuid import UUID
 
 from rockingest_guide_observer import __main__ as observer
+from rockingest_guide_observer import engineering
 
 
 def uid(n):
@@ -139,6 +143,70 @@ class SidecarState(unittest.TestCase):
         self.assertEqual((self.section('A')['cursor'],self.section('A')['snapshot']),(0,None))
         self.assertEqual(self.hold(HOLD1)['state'],'open')
         self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],1)
+
+    def test_edition_reader_hold_survives_retry_and_resolves_only_on_bound_progress(self):
+        def digest(value):
+            return sha256(observer.packed(value).encode()).hexdigest()
+
+        item_key = digest(['edition-numbered-pdf',SOURCE,EDITION,ORIGINAL])
+        key = digest([item_key,'layout'])
+        evidence = {'kind':'page-image','page':1,'pageId':uid(12),'sourceSha256':'f'*64,'id':'e'*64}
+        item = {'key':item_key,'kind':'readerJob','holds':[{'key':key,'kind':'readerJob',
+                 'code':'unsupported_numbered_pdf_layout','locator':{'stage':'numbered_pdf','scope':'edition'}}],
+                'evidence':[evidence]}
+
+        def scan(now,state,*,job=uid(20),reader='a'*64,capability='first',invalid=False):
+            status = {'itemKey':item_key,'scope':'edition','stage':'numbered_pdf','state':state,
+                      'jobId':job,'readerBasis':reader}
+            if state=='held':
+                status['item'] = deepcopy(item)
+            else:
+                status['inventoryId'] = B
+            status['snapshot'] = digest(status)
+            if state=='held':
+                status['item']['evidence'][0]['capability'] = capability
+            if invalid:
+                status['inventoryId'] = A
+            response = {**sectors(('A',A),('B',B)),'originalSha256':ORIGINAL,'readerStatus':status}
+            row = self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+            return observer.catalog_step(self.db,FeedQueue(response),row,now,5)
+
+        with self.db:
+            observer.discover_editions(self.db,{'items':[{'sourceId':SOURCE,'editionId':EDITION,
+              'state':'partial','mediaType':'application/pdf','originalSha256':ORIGINAL}],
+              'nextOffset':None,'snapshot':'c'*64},90)
+        self.assertEqual(scan(100,'held'),'feed_page_observed')
+        self.assertEqual(scan(105,'held',capability='rotated'),'feed_page_observed')
+        self.restart()
+        self.assertEqual(scan(111,'in_progress'),'feed_page_observed')
+        self.assertEqual(scan(112,'unavailable'),'feed_page_observed')
+        self.assertEqual(scan(116,'layout_read',invalid=True),'feed_reader_status_invalid')
+        self.assertEqual(self.hold(key)['state'],'open')
+        self.assertEqual(self.section('B')['status'],'active')
+        self.assertEqual(scan(121,'held',job=uid(21),reader='b'*64),'feed_page_observed')
+        self.assertEqual((self.hold(key)['first_seen'],self.hold(key)['last_progress']),(100,100))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],2)
+        alarm, = observer.report(self.db,180,60)['editionReaderHolds']
+        self.assertEqual((alarm['stage'],alarm['first_seen']),('numbered_pdf',100))
+        with closing(engineering.writable(self.path.parent/'engineering.sqlite')) as work:
+            self.assertEqual(engineering.intake(work,self.db,180,10),1)
+            current = engineering.current(self.db,key)
+            self.assertIsNone(current['section'])
+            self.assertIsNone(current['inventoryId'])
+            self.assertEqual(current['triage']['status'],'independent_edition_selector_required')
+            self.assertTrue(all('capability' not in spec for spec in current['evidence']))
+            self.assertFalse(engineering.claimable(current))
+            self.assertEqual(scan(181,'represented_in_inventory'),'feed_page_observed')
+            self.assertEqual(self.hold(key)['state'],'represented_in_inventory')
+            self.assertEqual(engineering.intake(work,self.db,182,10),1)
+            self.assertEqual(work.execute('SELECT available FROM work').fetchone()[0],0)
+            self.assertEqual(scan(183,'held'),'feed_page_observed')
+            self.assertEqual(self.hold(key)['first_seen'],100)
+            self.assertEqual(scan(184,'layout_read'),'feed_page_observed')
+            self.assertEqual(self.hold(key)['state'],'resolved')
+            self.assertEqual(scan(190,'layout_read'),'feed_page_observed')
+        self.assertEqual([r[0] for r in self.db.execute('SELECT disposition FROM history ORDER BY id')],
+            ['observed','reobserved','reader_hold_represented_in_inventory','reopened','reader_layout_read'])
 
 
 class WireClient(unittest.TestCase):

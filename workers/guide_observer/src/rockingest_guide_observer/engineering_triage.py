@@ -19,6 +19,8 @@ VISUAL_EVIDENCE = frozenset(('source-image','source-preview','source-crop','page
 
 
 def reader_capability(kind, code):
+    if kind=='readerJob':
+        return 'source_layout'
     if kind=='assembly' and code in ASSEMBLY_CONTEXT:
         return 'physical_context'
     if kind=='appearance':
@@ -73,9 +75,13 @@ def classify(seen, media_type, original):
     elif not from_evidence or capability in ('route_line','printed_route_attachment','printed_grade','printed_legend') and (
             not evidence & VISUAL_EVIDENCE):
         status = 'source_evidence_required'
+    elif kind=='readerJob':
+        # Scoped engineering intake can record the edition, but the current
+        # independent checker can only exercise an actual section selector.
+        status = 'independent_edition_selector_required'
     else:
         status = 'reader_ready'
-    anchor = group_anchor(seen,capability) if capability and format_name else None
+    anchor = (['edition',original] if capability=='source_layout' else group_anchor(seen,capability)) if capability and format_name else None
     group_id = None
     if anchor:
         key = ['rockingest.reader-engineering-group.v1',seen['sourceId'],seen['editionId'],seen['originalSha256'],

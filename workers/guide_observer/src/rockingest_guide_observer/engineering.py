@@ -96,11 +96,17 @@ def source_query(ledger):
     metadata = ledger.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='observed_editions'").fetchone()
     media = 'e.media_type,e.original_sha256' if metadata else 'NULL AS media_type,NULL AS original_sha256'
     editions = 'LEFT JOIN observed_editions e ON e.source=h.source AND e.edition=h.edition' if metadata else ''
-    return f'''SELECT h.*,s.inventory,s.status AS section_status,{media} FROM holds h
-        LEFT JOIN sections s USING(source,edition,section) {editions}'''
+    discovery = ledger.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='discovery'").fetchone()
+    edition_status = 'd.status' if discovery else 'NULL'
+    scopes = "LEFT JOIN discovery d ON d.key=h.source||'/'||h.edition AND h.section=''" if discovery else ''
+    return f'''SELECT h.*,s.inventory,s.status AS section_status,{edition_status} AS edition_status,{media} FROM holds h
+        LEFT JOIN sections s USING(source,edition,section) {editions} {scopes}'''
 
 
 def active(row, data):
+    if data['kind']=='readerJob':
+        return (row['state']=='open' and row['edition_status']=='active' and row['section']=='' and
+                data['inventoryId'] is None and row['original_sha256']==data['editionSha256'])
     return row['state']=='open' and row['section_status']=='active' and row['inventory']==data['inventoryId']
 
 
@@ -114,7 +120,7 @@ def observation(ledger, row, data):
     seen = {
         'id':identifier, 'holdKey':row['key'], 'itemKey':data['itemKey'], 'itemKind':data['kind'],
         'sourceId':row['source'], 'editionId':row['edition'], 'originalSha256':data['editionSha256'],
-        'section':row['section'], 'firstSeen':row['first_seen'], 'inventoryId':data['inventoryId'],
+        'section':row['section'] or None, 'firstSeen':row['first_seen'], 'inventoryId':data['inventoryId'],
         'readerBasis':data['readerBasis'], 'snapshot':row['seen_snapshot'],
         'row':{'place':data.get('place'), 'number':data.get('number'), 'name':data.get('name'),
                'sourceSubjectId':data.get('sourceSubjectId')},
@@ -124,6 +130,8 @@ def observation(ledger, row, data):
         'evidence':[{key:value for key,value in spec.items() if key!='capability'} for spec in data['evidence']],
         'ownerStatus':'observed_receipt_unreviewed' if owner else 'no_observed_owner_receipt',
     }
+    if data['kind']=='readerJob':
+        seen['readerJobId'] = data['readerJobId']
     triage = engineering_triage.classify(seen,row['media_type'],row['original_sha256'])
     if triage['status']=='reader_ready' and seen['itemKind']!='entry':
         # The existing gate can select a sector-level hold only by its code.
@@ -142,7 +150,7 @@ def observation(ledger, row, data):
 
 
 def substantive(data):
-    return {key:value for key,value in data.items() if key not in ('inventoryId','readerBasis','snapshot')}
+    return {key:value for key,value in data.items() if key not in ('inventoryId','readerBasis','snapshot','readerJobId')}
 
 
 def intake(db, ledger, now, limit):
