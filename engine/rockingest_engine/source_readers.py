@@ -337,6 +337,7 @@ def run(job):
             from .source_pdf_reader import read
             return read(row,args,path,out,reader_basis=job['basis'])
         from foreground_website_rows import run as website_reader
+        from .website_sector_capture import FrozenPageError
         with connect() as db:
             retained=db.execute('SELECT receipt FROM source_copy_receipts WHERE version_id=%s',(row['id'],)).fetchone()
         receipt=retained['receipt'] if retained else source_copy(row)
@@ -353,26 +354,38 @@ def run(job):
         args.linked_map=blobs.path(data['linkedMap']) if data.get('linkedMap') else None
         args.linked_map_capture=data.get('linkedMapCapture')
         args.linked_map_hold=data.get('linkedMapHold')
-        args.sector_overview_images,args.sector_overview_holds=captured_sector_overview(row,data)
+        args.sector_overview_images,args.sector_overview_holds=[],[]
+        args.load_sector_overview=lambda: captured_sector_overview(row,data)
         args.source_settings=args.gallery_readings=args.photo_audit_dir=None
-        result=website_reader(args)
+        try:
+            result=website_reader(args)
+        except FrozenPageError as error:
+            return 'blocked', {'reason':str(error),'captureHolds':[error.details],'retryOn':'source_or_reader_change'}
         overview = ({'sectorOverview':{'images':args.sector_overview_images,'holds':args.sector_overview_holds}}
                     if args.sector_overview_images or args.sector_overview_holds else {})
         holds=[item for item in result['nativeAssemblies'] if item['errors']]
+        scope_holds = result.get('sectorCapture', {}).get('holds', [])
+        capture_progress = {'captureHoldCount':len(scope_holds),'captureHolds':scope_holds[:32]} if scope_holds else {}
+        incomplete_pages = result.get('sectorCapture', {}).get('unreadablePages', [])
         refusals=result['outbox']['refusals']
         transient=any(f.get('retryOn')=='service_recovery' for f in refusals)
         with connect() as db:
             progress=source_appearances.report(db,row['source_id'],row['id'],section=data['section'],limit=0)
+            if incomplete_pages:
+                return 'blocked',{'reason':'sector_capture_page_evidence_incomplete','unreadablePages':incomplete_pages,
+                                  'identified':progress['identified'],'received':progress['received'],
+                                  'observedCatalogueRows':result['observedCatalogueRows'],**capture_progress,
+                                  'retryOn':'source_or_reader_change'}
             if (not holds and not refusals and progress['identified'] and progress['identified']==progress['received']
                     and not progress['unresolvedSourceReadings']):
                 submit(db,row['id'],'publication:'+data['section'],section=data['section'],assemblyBasis=job['basis'])
-                return 'completed',{'received':progress['received'],'publication':'awaiting_comparison',**overview}
+                return 'completed',{'received':progress['received'],'publication':'awaiting_comparison',**overview,**capture_progress}
         disconnected=next((f['disconnectedPeer'] for f in refusals if f.get('disconnectedPeer')),None)
         map_hold=result.get('linkedMapHold')
         return ('waiting' if transient else 'blocked'),{'reason':'delivery_service_unavailable' if transient else
                 (map_hold['code'] if map_hold else 'source_requirements_outstanding'),
                 'identified':progress['identified'],'received':progress['received'],
-                'heldAssemblies':len(holds),'refusals':refusals,**overview,
+                'heldAssemblies':len(holds),'refusals':refusals,**overview,**capture_progress,
                 **({'linkedMapHold':map_hold} if map_hold else {}),
                 **({'disconnectedPeer':disconnected} if disconnected else {}),
                 'retryOn':'service_recovery' if transient else 'source_or_reader_change'}

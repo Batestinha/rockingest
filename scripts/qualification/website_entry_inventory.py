@@ -8,7 +8,7 @@ from rockingest_engine.web_sector_reading import cited, normalized, place_name
 from numbered_web_photo import verified_number
 
 
-def inventory_rows(readings, primary):
+def inventory_rows(readings, primary, *, include_table=False):
     rows=[]
     for entry in [*readings["tableClimbs"],*readings["legendOnlyReadings"]]:
         listings=entry.get("table") or entry["legends"]
@@ -25,6 +25,7 @@ def inventory_rows(readings, primary):
                      "overviewCitations":[r["citation"] for r in entry.get("overview",[])],
                      **({"linkedPitchReadings":entry["linkedPitchReadings"]} if entry.get("linkedPitchReadings") else {}),
                      **({"linkedPitchHolds":entry["linkedPitchHolds"]} if entry.get("linkedPitchHolds") else {}),
+                     **({"table":entry["table"]} if include_table and entry.get("table") else {}),
                      **({"assemblyErrors":[entry["identityHold"]],"sourceRowKey":digest(locator)} if entry.get("identityHold") else {}),
                      "appearances":[views[k] for k in sorted(views)]})
     return rows
