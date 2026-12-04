@@ -1,6 +1,7 @@
 """Read an anchored two-pitch aid line through independently painted stations."""
 from collections import defaultdict
 import re
+import subprocess
 
 import cv2
 import numpy as np
@@ -17,6 +18,8 @@ from website_swatch_numbers import RECIPE as SWATCH_RECIPE
 RECIPE = "numbered-aid-stations-v1"
 AID = re.compile(r"A[0-5][+-]?", re.I)
 MAX_OBSERVATIONS = 8
+MAX_WORD_BOXES = 4
+MAX_LOCAL_WORDS = 4
 
 
 def aid_sequence(text):
@@ -239,7 +242,8 @@ def read_path(rgb, reading, numeral, grades, sha):
         seen.append(round(float(observed.mean()),5))
     evidence["directInkFractions"]=seen
     grade_words=[(word,box) for word,box in words if word.get("printedLabel") in (None,numeral["label"])]
-    evidence["upperPhotographedGrade"]=aid_word(paths[1],grade_words,local_radius)
+    evidence["upperPhotographedGrade"]=aid_word(paths[1],grade_words,local_radius,
+                                                 original=rgb,native_radius=radius,to_local=local)
     segments=[[original(p) for p in np.rint(np.asarray(simplified(path,frame))*frame)] for path in paths]
     evidence["stations"]=[{"point":original(np.asarray(rings[j][:2])),"pigment":rings[j][3],
                            "radiusPixels":round(float(rings[j][2]/scale.mean()),3)} for j in indices]
@@ -248,20 +252,105 @@ def read_path(rgb, reading, numeral, grades, sha):
             "pitchSegments":segments,"printedPitchGrades":grades,"aidStationProof":evidence},None,{}
 
 
-def aid_word(path, words, radius):
+def glyph_groups(tile, radius, threshold):
+    """Keep whole adjacent glyphs on one baseline in the actual white pixels."""
+    light=((tile.min(axis=2)>=threshold)&(np.ptp(tile,axis=2)<44)).astype(np.uint8)
+    _,ids,stats,_=cv2.connectedComponentsWithStats(light)
+    shapes=[(i,x,y,w,h) for i,(x,y,w,h,area) in enumerate(stats[1:],1)
+            if area>=max(4,.017*radius**2) and w>=.06*radius and h>=.10*radius]
+    tall=[part for part in shapes if .47*radius<=part[4]<=1.65*radius and .23*part[4]<=part[3]<=1.1*part[4]]
+    if len(shapes)>36 or len(tall)>16:
+        return []
+    results=[]
+    for i,x,y,w,h in tall:
+        same=[(j,a,b,v,t) for j,a,b,v,t in shapes if j!=i and
+              abs((b+t)-(y+h))<=.16*h and b<=y+.24*h and t>=.57*h]
+        if any(-.12*h<=x-(a+v)<=.39*h and y+.12*h<=b+.5*t<=y+1.02*h
+               for j,a,b,v,t in shapes if j!=i):
+            continue
+        following=[q for q in same if -.08*h<=q[1]-(x+w)<=.39*h]
+        if len(following)!=1 or following[0] not in tall:
+            continue
+        j,a,b,v,t=following[0]
+        if not .76*h<=t<=1.24*h or abs(b-y)>.18*h:
+            continue
+        right=a+v
+        # Any close glyph at this height belongs to the same word. Permit one
+        # possible sign, but never silently read a clipped longer annotation.
+        adjoining=[q for q in shapes if q[0] not in (i,j) and
+                   -.04*h<=q[1]-right<=.36*h and
+                   y+.12*h<=q[2]+.5*q[4]<=y+1.02*h]
+        if len(adjoining)>1 or (adjoining and (adjoining[0][4]>.72*h or adjoining[0][3]>.65*h)):
+            continue
+        parts=[(i,x,y,w,h),(j,a,b,v,t),*adjoining]
+        lo=np.min([(part[1],part[2]) for part in parts],axis=0)
+        hi=np.max([(part[1]+part[3],part[2]+part[4]) for part in parts],axis=0)
+        if (lo<max(2,.12*h)).any() or (hi>np.array(tile.shape[1::-1])-max(2,.12*h)).any():
+            continue
+        glyph=np.isin(ids[lo[1]:hi[1],lo[0]:hi[0]],[part[0] for part in parts]).astype(np.uint8)
+        results.append((np.r_[lo,hi],glyph,len(parts)))
+    return results
+
+
+def optical_aid_words(rgb, box, radius):
+    """Re-read isolated, physically complete source words, with no expected grade input."""
+    size=np.array(rgb.shape[1::-1]); measured=np.rint(np.asarray(box).reshape(2,2)*size).astype(int)
+    span=measured[1]-measured[0]
+    if not (.45*radius<=span[1]<=2.0*radius and .65*radius<=span[0]<=7*radius):
+        return []
+    padding=round(.32*radius)
+    lo=np.maximum(0,measured[0]-padding)
+    hi=np.minimum(size,measured[1]+padding)
+    tile=rgb[lo[1]:hi[1],lo[0]:hi[0]]
+    bands=[glyph_groups(tile,radius,threshold) for threshold in (191,212)]
+    if not all(bands) or max(map(len,bands))>MAX_LOCAL_WORDS:
+        return []
+    result=[]
+    for bounds,glyph,count in bands[0]:
+        candidate=bounds.reshape(2,2)+lo
+        if (candidate[0]<measured[0]-.12*radius).any() or (candidate[1]>measured[1]+.12*radius).any():
+            continue
+        matched=[other for other in bands[1] if other[2]==count and np.max(np.abs(bounds-other[0]))<=.14*radius]
+        if len(matched)!=1:
+            continue
+        texts=[]
+        try:
+            for mode,mask in zip(("7","13"),(glyph,matched[0][1]),strict=True):
+                rendered=cv2.resize((1-mask)*255,(round(60*mask.shape[1]/mask.shape[0]),60),interpolation=cv2.INTER_CUBIC)
+                data=cv2.imencode(".png",cv2.copyMakeBorder(rendered,18,18,18,18,cv2.BORDER_CONSTANT,value=255))[1]
+                read=subprocess.run(["tesseract","stdin","stdout","--psm",mode],input=data.tobytes(),
+                                    capture_output=True,check=True,timeout=3)
+                texts.append(read.stdout.decode().strip())
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
+            return []
+        if texts[0]==texts[1] and AID.fullmatch(texts[0]) and len(texts[0])==count:
+            word_box=(candidate/size).reshape(-1).tolist()
+            result.append({"grade":texts[0],"box":word_box})
+    return result
+
+
+def aid_word(path, words, radius, *, original=None, native_radius=None, to_local=None):
     """Use a complete, independently read aid word lying on the interior stroke."""
     length=arc(path)
     inside=path[(length>=radius)&(length<=length[-1]-radius)]
     if not len(inside):
         return None
-    candidates=[]
-    for word,(lo,hi) in words:
-        if not word.get("recognized") or not AID.fullmatch(word["text"]):
-            continue
+
+    def touches(box):
+        lo,hi=box
         gap=np.maximum(0,np.maximum(lo-inside,inside-hi))
         # The word must touch the ink corridor in its own vertical extent.
-        if np.count_nonzero((gap[:,0]<=.13*radius)&(gap[:,1]==0))>=max(2,.25*radius):
-            candidates.append({"grade":word["text"],"box":word["box"]})
+        return np.count_nonzero((gap[:,0]<=.13*radius)&(gap[:,1]==0))>=max(2,.25*radius)
+
+    candidates=[{"grade":word["text"],"box":word["box"]} for word,box in words
+                if word.get("recognized") and AID.fullmatch(word["text"]) and touches(box)]
+    if not candidates and original is not None:
+        unresolved=[word["box"] for word,box in words if not word.get("recognized") and touches(box)]
+        if len(unresolved)<=MAX_WORD_BOXES:
+            for box in unresolved:
+                for word in optical_aid_words(original,box,native_radius):
+                    if touches(to_local(np.asarray(word["box"]).reshape(2,2))) and word not in candidates:
+                        candidates.append(word)
     return candidates[0] if len(candidates)==1 else None
 
 

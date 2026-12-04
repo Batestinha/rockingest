@@ -476,6 +476,13 @@ def word_pixels(rgb, box, radius):
     return np.s_[y0:y1,x0:x1],bright
 
 
+
+def aid_grade_words(reading):
+    return [{**word,"recognized":True} for line in reading.get("lines",())
+            if (proof:=line.get("aidStationProof")) and proof["originalSha256"]==reading.get("originalSha256")
+            and (word:=proof.get("upperPhotographedGrade"))]
+
+
 def panorama_mask(rgb, reading, requested, *, original_support=None):
     h,w = rgb.shape[:2]
     marks = reading["marks"]
@@ -507,7 +514,7 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
                 cv2.drawContours(mask,[contour],0,255,-1)
     repeated = [word for line in reading.get("lines",()) if (proof := line.get("repeatedPitchProof")) and
                 proof["originalSha256"]==reading.get("originalSha256") for word in proof["photographedGrades"]]
-    for word in [*reading["printing"],*repeated]:
+    for word in [*reading["printing"],*repeated,*aid_grade_words(reading)]:
         region, bright = word_pixels(rgb,word["box"],radius)
         mask[region] |= cv2.dilate(bright*255,ellipse(max(2,round(.22*radius))))
     matched = {l["label"]:l for l in reading["lines"]}
@@ -556,7 +563,7 @@ def verify_clean(rgb, decoded, mask, reading):
     radius = np.median([m["radiusPixels"] for m in reading["marks"]])*rgb.shape[1]/reading["pixels"][0]
     gray = rgb.min(axis=2)
     new_gray = decoded.min(axis=2)
-    for word in reading["printing"]:
+    for word in [*reading["printing"],*aid_grade_words(reading)]:
         if not (word["recognized"] or word.get("printedLabel")):
             continue
         region, bright = word_pixels(rgb,word["box"],radius)
