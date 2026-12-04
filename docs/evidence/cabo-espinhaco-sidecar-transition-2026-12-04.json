@@ -1,0 +1,321 @@
+{
+  "scope": "Ordinary registration of the retained Cabo URL on the private receiver, followed by the user-approved transition to independent sidecar qualification.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceRevision": "63b736783da4bfcf5d1ca9721c3302dbc5b02070",
+  "immutablePackage": "31dc48a7ce70da996535be2c57eb32714aa3a9b7714ef37391e38c1b4f728514",
+  "ordinaryIntake": "2026-12-04T13:05:35.046710+00:00",
+  "checkpointAt": "2026-12-04T13:37:06.352531+00:00",
+  "expectedGuidebookClimbs": 102,
+  "previousGuideReceipts": 87,
+  "currentGuideReceipts": 88,
+  "separatePitchChildren": 23,
+  "previousCheckedEveryNumberedView": 21,
+  "checkedEveryNumberedViewAtCheckpoint": 17,
+  "previousOwnerEnvelopesStillIdentical": 801,
+  "newEnvelopes": 61,
+  "producerReceipts": 862,
+  "currentOwnerHeadsIndependentlyReconciled": 111,
+  "newGuidebookReceipt": {
+    "sector": "Moedinhas",
+    "number": "5",
+    "sourceName": null,
+    "physicalRock": "Moedinhas",
+    "owner": {
+      "id": "db9b1d6c-ec79-449c-aab1-f256b8d6ce1c",
+      "climbId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "through": "1768",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "revision": 1,
+      "operation": "UPSERT",
+      "receivedAt": "2026-12-04T13:17:25.732Z",
+      "revisionId": "c6400f9e-44cc-5047-9d56-97e64d8d0aa9",
+      "payloadSha256": "13fd0cbdf8347aa4a481178d5e4bc7a392595d708aa38794dcd5ab5d0ec6111a",
+      "schemaVersion": 1,
+      "idempotencyKey": "be9ac190-b288-5f9b-a362-fd7f2c92f246"
+    },
+    "traceByPhoto": [
+      {
+        "slot": 9,
+        "trace": "verified",
+        "extent": null
+      },
+      {
+        "slot": 10,
+        "trace": "verified",
+        "extent": null
+      },
+      {
+        "slot": 11,
+        "trace": "blocked",
+        "extent": "partial"
+      }
+    ]
+  },
+  "lostCurrentAllViewChecks": [
+    {
+      "sector": "Moedinhas",
+      "number": "2"
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "3"
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "7"
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "8"
+    }
+  ],
+  "gainedCurrentAllViewChecks": [],
+  "remainingGuidebookHolds": [
+    {
+      "sector": "Espinhaço",
+      "number": "1",
+      "name": "Cavalgar o tigre",
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "line"
+      ]
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "2",
+      "name": "Já não há heróis",
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "line"
+      ]
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "3",
+      "name": "Kamikaze",
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "line"
+      ]
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "line"
+      ]
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ],
+      "missing": [
+        "photograph",
+        "line"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "2.1",
+      "name": null,
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "name",
+        "line"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "3.1",
+      "name": "Tornado",
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "line"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "3.2",
+      "name": null,
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "name",
+        "line"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "6",
+      "name": null,
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "name",
+        "line"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "10",
+      "name": null,
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "11",
+      "name": null,
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "location"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ]
+    },
+    {
+      "sector": "Moedinhas",
+      "number": "4.1",
+      "name": null,
+      "assemblyErrors": [
+        "pending_work:line"
+      ],
+      "missing": [
+        "name",
+        "line"
+      ]
+    }
+  ],
+  "documentaryPhotos": {
+    "documented": 12,
+    "supplied": 12,
+    "received": 12,
+    "pending": 0,
+    "sourceUnresolved": 1,
+    "holds": 1
+  },
+  "importerModelAttempts": 0,
+  "engineeringInterventions": [
+    "The independent observer reattached to the original running services after its first supervisor exited. The same ordinary input, work and receiver remained active."
+  ],
+  "scheduledHostHandoffs": 0,
+  "conclusion": "One new actual guide receipt, 14 still missing. The new project passed source tracing on plates 9 and 10; plate 11 retained a partial trace. Current all-view verification, duplicate URL replay and formal qualification were unfinished at the checkpoint.",
+  "safeTransition": {
+    "sourceJob": [
+      {
+        "id": "41320516-90c4-5ad1-9073-e1721988cbe7",
+        "step": "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "state": "blocked",
+        "attempts": 1,
+        "due_at": null,
+        "reason": "source_requirements_outstanding",
+        "received": "88"
+      },
+      {
+        "id": "4cfc6af2-8b37-599d-a7cb-d6ac1e163129",
+        "step": "discover",
+        "state": "completed",
+        "attempts": 1,
+        "due_at": null,
+        "reason": null,
+        "received": null
+      }
+    ],
+    "quiescedAt": "2026-12-04T13:37:53.542714+00:00",
+    "intent": "User-directed architecture transition. The reusable park witness contains a legacy WABP label; the objective-transition event and final yieldRequested=false record the actual cause.",
+    "privateServicesClosed": 16,
+    "networkRemoved": "676680a962719f3b4180346ea381c6344d0301d775d5cd01f5ef203341cd5293",
+    "recoveryImage": "/srv/topomare-hot/staging/rk-esp-l8rxta9w-graded/private-pg-upper.ext4",
+    "allocatedBytes": 2054832128,
+    "stoppedPostgresControlSha256": "90d685dcff0e57d34bd94b14e9cfd43b70e70a652332341636f7580ce3841e3b",
+    "at": "2026-12-04T13:40:44.107904+00:00"
+  },
+  "formalGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-sidecar-transition-2026-12-04.tar.gz",
+    "sha256": "bb552141a7b0016139f5ad4ff38a5b9f30a8f05c38af8d7f1c64fdec6adca443",
+    "bytes": 1249425,
+    "members": 30,
+    "memberManifestSha256": "eb82cc2acc26ff8b5318cabf0d30bd574c0fd2add9c6f789fb28adaedba4ede9",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "ownerReceiptsMatchedInFull": 862,
+  "initialNativePairComparison": {
+    "requested": 19,
+    "matched": 19
+  },
+  "receiverSettlement": {
+    "activeNativeJobs": 0,
+    "drawingPairs": "446|446",
+    "sourceFacts": 10415,
+    "originalsRead": 848,
+    "scope": "Native processing had settled at the supervised boundary. Final independent visual scoring and ordinary duplicate input were unfinished."
+  },
+  "immutablePackageArchive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-url-63b73678-f60ace70-runtime.tar.gz",
+    "bytes": 10769990,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent replay and qualification evidence."
+  },
+  "settlementEvidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-sidecar-transition-owner-witness-2026-12-04.tar.gz",
+    "sha256": "b2dad122165c2410964f7ae5f5753ed6ccbb8e202b8738dbf33976cc34769610",
+    "bytes": 116936,
+    "members": 5,
+    "memberManifestSha256": "2e457b7ae61575191081b42c9f60f3d8235870dbf038645b0413f957210211c3",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

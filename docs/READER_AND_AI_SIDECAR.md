@@ -1,0 +1,58 @@
+# Deterministic readers and the Rockingest AI sidecar
+
+The approved design of 4 December 2026 gives an unattended guide import two independently operable services. Rockingest captures the ordinary PDF upload or URL, runs deterministic readers, and publishes what it can establish for each sector. The sidecar follows the resulting evidence and holds. The qualification target includes both services. The same importer must also pass its deterministic tests with the sidecar stopped.
+
+## What crosses the boundary
+
+| Component | Reads | May write |
+| --- | --- | --- |
+| Rockingest | Immutable originals, versioned readers, its import ledger, owner acknowledgements | Source observations, coverage, holds, sealed RockSuite Climb deliveries and reconciled receipts |
+| Read-only sidecar | Edition-scoped hold, coverage and evidence APIs using a read-only identity | Its own append-only observations, proposals, review queue, cursor, alarms and audit history |
+| Delivery worker, enabled in a later stage | Checked proposals, exact cited source bytes and current owner revision | Marked proposals through the normal Rockingest approval, seal, delivery and receipt path |
+| Reader engineer | Minimized reproducer, applicable reader code and published interfaces | A branch confined to deterministic readers and their reader tests |
+| Independent checker | Frozen baseline and candidate, all independent references, unmeasured views and owner readback | Comparison reports and a signed promotion decision bound to the exact candidate and input set |
+
+The sidecar has no production database credentials, admin engine token, source volume mount, deployment key or permission to write an original. Its read identity is rejected on mutation routes. The engineer cannot edit owner contracts, the user's rules, verifiers, the independent test harness, references, promotion configuration or release credentials. Enforce those permissions in the API, job sandbox and branch promotion service. A prompt asking an agent to respect them provides no access control.
+
+The importer makes zero runtime model calls. The sidecar uses Rockingest's commissioned provider routing with Claude and OpenAI at equal priority, subscriptions before API accounts, and Grok as last resort. A changed provider or model must pass a canary that exercises both vision and structured output. Record provider, model, route, canary identity, input digests, cost and elapsed time. Apply bounded concurrency and retry budgets outside the importer. Pausing the sidecar for WABP leaves ordinary imports running and holds accumulating.
+
+## Import, coverage and review
+
+1. As each sector is read, account for every table column and cell, caption, photo, printed number and numbered photo appearance. A coverage entry binds the source location and byte digest to a field or appearance, a documented ignore rule with its reason, or an exact hold. Inventory the originals independently of the reader's output so a skipped row or an unfamiliar heading remains visible.
+2. Compare the inventory with the source facts and the current Rockexplorer record. A recognized but dropped style, a missing pitch, or a photo absent from the published climb opens a hold even if that climb already has a receipt. A finished job cannot establish source coverage by itself.
+3. Review all new formats and low-confidence readings and take a reproducible random sample of ordinary output. Record selection reasons, sampling population and seed, including items the model declines to read. A confirmed error opens a hold and a linked engineering item with the original assertion and its replacement evidence.
+4. Key holds by the edition, sector, source subject or numbered appearance, issue kind and original evidence location. Keep first seen, last attempt, next eligible attempt, last progress, evidence, reader and owner revisions, and the complete sequence of dispositions. Report unassigned, never attempted, overdue, repeatedly failing and disputed holds by age. Alarm on an overdue unclaimed hold or stalled progress. A restart, retry or source-reader upgrade must preserve its age and history. One sector's hold must leave the other sectors eligible.
+
+## Proposing a reading and reconciling it
+
+A proposal names the hold, source edition, field, proposed value or abstention, original page or photo, crop or text span, and evidence digest. A checker reopens those bytes. It checks the source identity, numeral, grade against its table, caption placement, and geometry against the printed ink wherever such a check exists. An image attached to the wrong climb fails even if the image itself is valid. Conflicting source readings remain visible. A model's confidence cannot release a hold.
+
+Eligible AI-originated values carry the owner's field-level `unverified` mark through the sealed payload, owner contribution, current record, RockDB and RockDev. Use the existing review requirement where applicable. A field the owner cannot represent with a mark stays held. A route can belong to a cliff that lacks a map pin when source evidence establishes that cliff. Uncertain containment or coordinates cannot be manufactured to complete a delivery. An independently grounded climb may be delivered with its drawing pending. A failed ink check leaves that line pending and disqualifies the climb from full-source visual verification.
+
+Replays use stable evidence and idempotency identities. Reconcile a lost acknowledgement with the owner's accepted revision before issuing another delivery. When a later deterministic reader independently reproduces a marked value, recheck both inputs and the current contribution, then clear the mark through a versioned owner operation. Disagreement keeps both readings, opens a review hold, and preserves the visible assertion and its history. Human corrections and other sources' contributions retain their authority.
+
+## Reader engineering and promotion
+
+GPT-6.2-Astra at max reasoning establishes the failure, freezes examples and independently checks the result. GPT-6.2-Sol at high reasoning implements the reader change on a separate branch. The candidate declares the formats, hold kinds and source dependencies it can affect. An accepted affected set selects the editions and sectors to re-read. Recompute the content of affected records and photo preparations before queueing a revision. A different reader build by itself does not change a climb.
+
+The independent checker must prove all four conditions for each proposed promotion.
+
+- Every previously verified climb retains its verified fields, physical context, photos and lines.
+- The target holds clear on the original evidence under the existing independent checks.
+- The baseline-to-candidate comparison reveals zero new holds anywhere in the evaluation corpus.
+- The checker inspects a diff of old and new readings on unmeasured views, including changed geometry, newly asserted absences and lost coverage. An unexplained change holds the branch.
+
+Keep the baseline, candidate hash, full comparison and decision. Submit a PR only after independent verification. Enable automatic promotion only after reviewed decisions establish a track record and qualification authorizes that stage. Keep the engineer's ability to propose separate from the checker's ability to accept.
+
+## Rollout and acceptance
+
+| Stage | Required evidence |
+| --- | --- |
+| Read-only | Consume real parked holds and independently inventory published items. For Baía, Espinhaço and Ravina, withhold reference answers from the proposer. Score against frozen reference versions by source and hold kind. Publish totals for eligible, attempted, correct, wrong, abstained, missing reference and failed deterministic check. Report accuracy among attempts and resolution against all independently scored holds. Include citation, attachment and pixel-grounding errors. |
+| Marked delivery | Verify the installed producer switch `DOUBTS_MARKED`, the effective climbing-owner flag `CLIMBING_UNVERIFIED_READINGS`, and the same marked value on both app surfaces. Exercise refusal, pending drawings, restart after owner acceptance, duplicate submission, agreement and disagreement on a private receiver. |
+| Engineering PRs | Prove branch isolation, independent baseline and candidate comparisons, change-scoped re-reading, and zero content revisions on a no-op. Retain the reviewed promotion history before granting automatic promotion. |
+| Frozen release | Freeze both builds, reader library, model routes, canaries, references and starting state. Exercise ordinary upload and URL intake. Verify all 102 Espinhaço guidebook climbs by current owner receipt, rock, fields, source photos and drawings. Three independently referenced complete frozen sources must finish in the same 48 elapsed hours with zero engineering interventions. |
+
+Sidecar proposals and marked deliveries performed by the frozen product count as product behaviour. WABP handoffs add zero engineering interventions and consume elapsed time. Reader promotions are disabled throughout the window. An operator who repairs the import or its independent checker after intake invalidates that attempt's unattended claim. Production automatic imports stay retired until qualification and a separate rollout authorization.
+
+On 4 December 2026 the deployed Rockingest producer had `DOUBTS_MARKED = True`. The Rockexplorer **climbing** owner had `CLIMBING_UNVERIFIED_READINGS` enabled. RockDB and RockDev both served builds containing the reading badge and its reason. The end-to-end rendering check on a marked field is still pending. [Installed revisions, flag and browser asset digests](evidence/sidecar-deployed-marking-capabilities-2026-12-04.json).

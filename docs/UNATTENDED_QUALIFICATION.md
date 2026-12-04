@@ -3,9 +3,11 @@
 Rockingest retired the previous scheduler and recovery system on 28 November 2026. The engineering observation ended without a formal qualification run. This procedure applies to a replacement.
 
 The acceptance target is complete, correct owner-confirmed imports for three
-frozen sources within 48 elapsed hours, without engineering intervention.
-Job completion, empty queues, extracted facts and a daily import count are not
-substitutes for this target.
+independently referenced frozen sources within 48 elapsed hours, without
+engineering intervention. The approved release includes the deterministic
+importer and a separate AI sidecar. Freeze both for the trial. A sidecar
+delivery counts as product behaviour. Reader promotions are disabled throughout
+the window. [Architecture and rollout gates](READER_AND_AI_SIDECAR.md).
 
 `scripts/qualification/unattended-20261128.json` froze the Cabo, Baía and
 held-out originals. On that date the Cabo and Baía references covered partial
@@ -18,7 +20,26 @@ its original `not_started` status.
 GPT-6.2-Astra at max reasoning owns testing, source and receiver audits,
 planning, and acceptance. GPT-6.2-Sol at high reasoning implements one
 bounded change at a time in a separate checkout. The importer runs without
-either agent. The two agents work between qualification attempts.
+either engineering agent and makes zero runtime model calls. The sidecar
+reviews source coverage and proposes evidence-cited readings. The engineer
+and checker work between qualification attempts.
+
+The read-only stage scores Baía, Espinhaço and Ravina separately, by hold kind.
+Preserve the expected, attempted, correct, wrong, abstained and unscorable
+counts. Compare each proposal with the original evidence and its independent
+reference. Confirm marked readings on both application surfaces before enabling
+the delivery stage. A climb received with a pending source-provided line still
+awaits full verification.
+
+On 4 December the retained Espinhaço edition reached **88 of 102 guidebook
+receipts** after ordinary URL submission. Moedinhas 5 received its first owner
+revision. Its lines on photos 9 and 10 passed source tracing. Photo 11 retained
+a partial line. Seventeen climbs had current checks for all numbered views
+when the observation stopped, down from 21 at intake. All 801 earlier
+producer receipts remained identical. The observer had been reattached during
+this engineering run. The stack drained and parked for the transition to
+the sidecar. This attempt ended before final visual checks and duplicate
+submission. [Trial evidence](evidence/cabo-espinhaco-sidecar-transition-2026-12-04.json).
 
 | Bout | Owner | Deliverable |
 | --- | --- | --- |
@@ -480,7 +501,9 @@ The campaign proceeds through these acceptance checks.
    Cabo da Roca and the held-out Albarracín PDF. Freeze the references and
    candidate before intake. Start the 48-hour clock at the first ordinary
    submission. All three sources must pass in that window with zero
-   engineering interventions. A changed candidate starts a new attempt.
+   engineering interventions. Keep both services and model routing frozen.
+   Sidecar actions go in the product audit. A changed candidate or promotion
+   starts a new attempt.
    Production activation is a separate release decision.
 
 The held-out Albarracín PDF contains 102 scanned pages, printed 99–200.

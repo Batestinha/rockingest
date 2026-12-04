@@ -1,0 +1,157 @@
+{
+  "scope": "Read-only inspection of running production service and exact browser assets on strongsidecar on 2026-12-04. This check used no test writes and did not change production settings.",
+  "at": "2026-12-04T13:35:53.562040+00:00",
+  "upstream": {
+    "producer": "rockingest-engine-1 → rockdb-api → rockexplorer-climbing",
+    "consumers": [
+      "rockdb-api",
+      "rockdev-api"
+    ],
+    "climbingOwner": "rockexplorer-climbing-api-1"
+  },
+  "producer": {
+    "image": "rockingest-direct/engine:badfeae27bb2e3c559bb9273f8b6b7bc3d2b43cc",
+    "imageId": "sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994",
+    "running": true,
+    "workingDir": "/app",
+    "revision": "badfeae27bb2e3c559bb9273f8b6b7bc3d2b43cc",
+    "feature": {},
+    "flagFile": "/app/engine/rockingest_engine/operation_modes.py",
+    "fileSha256": "81692ffd6e0ec696c41e3ee47b701fef34905ae3e34701ffbf80dadfe5ad10d4",
+    "DOUBTS_MARKED": true
+  },
+  "climbingOwner": {
+    "imageId": "sha256:2fac87534541fa1428dc0355956ad2eb0bfca2e4f37b028e6e01d295885003cd",
+    "image": "169.254.74.1:5055/topomare/rocksuite-review-owner@sha256:8b457c692156ad3b9dcdd76b139d67467cfc33cca09c38f8d3fbb98bede32628",
+    "sourceCommit": "ab73af8a448654d05a7b5462aa15657690fd906f",
+    "configuredFlag": "on:readers-checked:codex@2026-11-27T12:27Z",
+    "workingDir": "/workspace",
+    "files": {
+      "workspace/package.json": {
+        "sha256": "fa4ba30274ec16868d040aeeffde4cbd89cf1646f8fc88e4fb9f58c987af6ada",
+        "version": "2.11.0"
+      },
+      "workspace/services/climbing-api/dist/unverified-readings.js": {
+        "sha256": "11de7eacf0ec7f592b8c6605871d0eb9e9fc38a582a5c287327a571719ecadd2",
+        "testsEffectiveFlag": true
+      },
+      "workspace/services/climbing-api/dist/store.js": {
+        "sha256": "7b8f2f2405e2735d4f120f0a831b6d49a4529eac8b4707d0059ede086a7c0799",
+        "testsEffectiveFlag": false
+      }
+    }
+  },
+  "applications": {
+    "RockDB": {
+      "api": {
+        "image": "169.254.74.1:5055/topomare/rocksuite-pending-review-20261125-rockdb-api@sha256:772c2c47011a7ba539376d9a3a9a3751f486d3bf5f59081c1c2140c51424fdd5",
+        "imageId": "sha256:e9e8ffcd33800c13f6926a8e3aef6da61057e32b1e09c419c37bb7bb28661e51",
+        "running": true,
+        "workingDir": "/app/services/api",
+        "revision": "7bd6460b1595d9d76d2190c2dc230b2c8bb3afba",
+        "feature": {},
+        "files": {
+          "/app/node_modules/@topomare/rockexplorer/package.json": {
+            "sha256": "fa4ba30274ec16868d040aeeffde4cbd89cf1646f8fc88e4fb9f58c987af6ada",
+            "name": "@batestinha/rockexplorer",
+            "version": "2.11.0"
+          }
+        }
+      },
+      "web": {
+        "image": "169.254.74.1:5055/topomare/record-panels-20261120-rockdb-web@sha256:68ac345577b449f912e155bb96787a40fefe81d398a540f2e0c5bf3277c1186d",
+        "imageId": "sha256:a8259be059659650f5f0ee33e3f0a0874c263aa4488e1bf508fbeab23730bf62",
+        "running": true,
+        "workingDir": "/",
+        "revision": "7bd6460b1595d9d76d2190c2dc230b2c8bb3afba",
+        "feature": {},
+        "files": {
+          "/usr/share/nginx/html/index.html": {
+            "sha256": "19ef0fe0d60c31dd3b115f5eb676ec814ad30c4f3e66aa1658ee2dd473ae1ed9",
+            "scripts": [
+              "/assets/index-D0UTQ-q6.js"
+            ]
+          }
+        }
+      },
+      "inspected": {
+        "/assets/index-D0UTQ-q6.js": {
+          "bytes": 4159224,
+          "sha256": "5e80b43b0664bb7464dbd49c6de5e1a83ff4c1e8f6eec80b95cc5c686b1c53fa",
+          "marks": {
+            "visibleBadge": true,
+            "doubtReason": true,
+            "readingHeading": true,
+            "signature": false
+          }
+        }
+      }
+    },
+    "RockDev": {
+      "api": {
+        "image": "169.254.74.1:5055/topomare/unattended-20261128-rockdev-api@sha256:eb73885aadacbd73916f8dc953fa5e1b4702b2a77bf7ee4c7571e761e9195087",
+        "imageId": "sha256:43f28b5056be6e1ce2b9ea865421fcd5c11b2b82eedf2df8637697e72e9557ae",
+        "running": true,
+        "workingDir": "/app",
+        "revision": "8f8657752bfad168d27b70525e18696402770a13",
+        "feature": {},
+        "files": {
+          "/app/node_modules/@topomare/rockexplorer/package.json": {
+            "sha256": "fa4ba30274ec16868d040aeeffde4cbd89cf1646f8fc88e4fb9f58c987af6ada",
+            "name": "@batestinha/rockexplorer",
+            "version": "2.11.0"
+          }
+        }
+      },
+      "web": {
+        "image": "169.254.74.1:5055/topomare/unattended-20261128-rockdev-web@sha256:ff9ccec18fa5b062ba7fc43f3503a6f009a6f716cb01a50717c39bc2de38d537",
+        "imageId": "sha256:2fd684805608348be5f60d1fb368af227e5dc6445dfaf826c26c5a82c05cab6a",
+        "running": true,
+        "workingDir": "/",
+        "revision": "8f8657752bfad168d27b70525e18696402770a13",
+        "feature": {},
+        "files": {
+          "/usr/share/nginx/html/index.html": {
+            "sha256": "96776ea9833869687f56aa2e2f83505fe410bbdf079023d9102ebc5a771a6df7",
+            "scripts": [
+              "/assets/index-ZGuCs3u6.js"
+            ]
+          }
+        }
+      },
+      "inspected": {
+        "index-ZGuCs3u6.js": {
+          "bytes": 746,
+          "sha256": "5ae13b3c4623bf53cd70f663de841f90fb943063d4a78d97a99e3d3822a4ff9a",
+          "marks": {
+            "visibleBadge": false,
+            "doubtReason": false,
+            "readingHeading": false
+          },
+          "importCount": 1
+        },
+        "rockdev-core-BQTrHKaI.js": {
+          "bytes": 6051710,
+          "sha256": "cc227b5fbe114744227001dfd942765215aba77406eb474b0c50e1e24d7efce4",
+          "marks": {
+            "visibleBadge": true,
+            "doubtReason": true,
+            "readingHeading": true
+          },
+          "importCount": 35
+        }
+      }
+    }
+  },
+  "sharedPresentation": {
+    "installedOnBothApiConsumers": "/app/node_modules/@topomare/rockexplorer/dist/UnverifiedPresentation.js",
+    "sha256": "b855e732403646e3d6fb8762c02c2f388e0086024b66d647c6ae91c150c53e5e",
+    "packageVersion": "2.11.0"
+  },
+  "findings": [
+    "The active climbing owner accepts the configured readers-checked mode. Rockingest's installed producer enables marked doubts. Both served web builds contain the visible badge, doubtful-reading reason and unverified-readings presentation.",
+    "The existing field policy holds unresolved identity, containment, geometry or position. The flags alone do not release Ravina's physical-rock holds. Each such identity requires checkable original evidence.",
+    "This inspection establishes installed capability. A witnessed marked reading through the service chain and both rendered apps remains a delivery-stage gate. Production automatic imports stay retired."
+  ],
+  "sidecarDeliveryEnabled": false
+}
