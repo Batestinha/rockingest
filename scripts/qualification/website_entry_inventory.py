@@ -453,14 +453,23 @@ def record_traces(db, version, rows, plates, bindings, subjects):
 
 
 def record_preparations(rows, preparations):
-    ready={p["slot"]:p for p in preparations.get("prepared",[])}
-    held={p["slot"]:p for p in preparations.get("held",[])}
+    def key(placement):
+        panel=placement.get("panel") or placement
+        if panel_id:=panel.get("panelId"):
+            return placement["slot"],panel_id,panel.get("sourceOriginalSha256",panel.get("originalSha256"))
+        return placement["slot"],None,None
+
+    ready={key(p):p for p in preparations.get("prepared",[])}
+    held={key(p):p for p in preparations.get("held",[])}
     for row in rows:
         for view in row["appearances"]:
-            if view.get("panel"):
+            if view.get("panel") and view.get("trace")!="verified":
                 continue
-            slot=view["slot"]
-            if slot in ready:
-                view["cleanPhoto"]={"verificationId":ready[slot]["verificationId"],"assetId":ready[slot]["cleanedAsset"]}
-            elif slot in held:
-                view["photoHold"]={"reason":held[slot]["reason"],"inputSha256":held[slot]["basis"]}
+            if result:=ready.get(key(view)):
+                view["cleanPhoto"]={"verificationId":result["verificationId"],"assetId":result["cleanedAsset"]}
+                view.pop("photoHold",None)
+            elif result:=held.get(key(view)):
+                view.pop("cleanPhoto",None)
+                view["photoHold"]={"reason":result["reason"],"inputSha256":result["basis"]}
+                if result.get("panelPixelBoxes"):
+                    view["photoHold"]["panelPixelBoxes"]=result["panelPixelBoxes"]

@@ -415,43 +415,68 @@ def preparation_key(asset, group, reading, grades):
     return climb_topos.wire_digest([recipe,asset,group["pages"],group["lines"],basis,grades])
 
 
-def prepare(version, associations, plates_by_page):
-    finished,held=[],[]
-    for asset,group in climb_topos.groups(associations).items():
-        if len(group["pages"])!=1 or group["pages"][0] not in plates_by_page:
+def full_photo_frame(association):
+    crop=association.get("originalPage",{}).get("crop")
+    return not crop or tuple(crop)==(0,0,1,1)
+
+
+def prepare(version, associations, plates_by_page, *, historical=None, inventory=()):
+    import website_historical_photo as panels
+
+    groups=climb_topos.groups(associations)
+    historical_proofs,held=panels.identify(inventory,historical or {},groups)
+    held_assets={entry["originalAsset"] for entry in held if entry.get("originalAsset")}
+    finished=[]
+    for asset,group in groups.items():
+        if asset in held_assets:
             continue
-        plate,grades=plates_by_page[group["pages"][0]]
-        key=preparation_key(asset,group,plate["reading"],grades)
+        panel=historical_proofs.get(asset)
+        if panel:
+            identity={name:panel[name] for name in ("slot","panelId","sourceOriginalSha256")}
+            key=climb_topos.wire_digest([panels.RECIPE,asset,group["lines"],panel])
+        else:
+            if (not full_photo_frame(group) or len(group["pages"])!=1
+                    or group["pages"][0] not in plates_by_page):
+                continue
+            plate,grades=plates_by_page[group["pages"][0]]
+            identity={"slot":plate["reading"]["slot"]}
+            key=preparation_key(asset,group,plate["reading"],grades)
         with connect() as db:
             match=db.execute("""SELECT receipt->>'verificationId' verification FROM units WHERE version_id=%s
                 AND kind='website_photo_equivalence' AND input_key=%s""",(version,key)).fetchone()
             previous=db.execute("""SELECT id,receipt FROM units WHERE version_id=%s
                 AND kind='climb_topo_verify' AND (input_key=%s OR id=%s)""",(version,key,match["verification"] if match else None)).fetchone()
             if previous and climb_topos.display_ready(previous["receipt"]):
-                finished.append({"slot":plate["reading"]["slot"],"originalAsset":asset,
+                finished.append({**identity,"originalAsset":asset,
                                  "cleanedAsset":previous["receipt"]["assetId"],
                                  "verificationId":str(previous["id"]),"reused":True})
                 continue
-            blocked=db.execute("""SELECT receipt->>'reason' AS reason FROM units WHERE version_id=%s
+            blocked=db.execute("""SELECT receipt FROM units WHERE version_id=%s
                 AND kind='website_photo_hold' AND input_key=%s AND receipt IS NOT NULL""",(version,key)).fetchone()
             if blocked:
-                held.append({"slot":plate["reading"]["slot"],"originalAsset":asset,"basis":key,"reason":blocked["reason"]})
+                held.append({**identity,"originalAsset":asset,"basis":key,**blocked["receipt"]})
                 continue
             original=db.execute("SELECT * FROM climb_media_assets WHERE asset_id=%s",(asset,)).fetchone()
         try:
-            result,verdict,residual=clean(original,group,plate,grades)
+            result,verdict,residual=panels.clean(original,group,panel) if panel else clean(original,group,plate,grades)
         except ValueError as exc:
+            report={"reason":str(exc)}
+            if isinstance(exc,panels.UnverifiedPanel) and exc.boxes:
+                report["panelPixelBoxes"]=exc.boxes
             with connect() as db:
                 proof_unit(db,version,"website_photo_hold",key,{"assetId":asset,"originalSha256":original["sha256"],
-                           "pages":group["pages"],"inputSha256":key},{"reason":str(exc)})
-            held.append({"slot":plate["reading"]["slot"],"originalAsset":asset,"basis":key,"reason":str(exc)})
+                           "pages":group["pages"],"inputSha256":key,
+                           **({"historicalPanel":panel} if panel else {})},report)
+            held.append({**identity,"originalAsset":asset,"basis":key,**report})
             continue
         data={"assetId":asset,"originalSha256":original["sha256"],"imageBlob":original["image_blob"],
               "sourcePages":group["pages"],"subjectIds":group["subjects"],"lines":group["lines"]}
+        if panel:
+            data["historicalPanel"]=panel
         with connect() as db:
             # A new reading can prove the exact same published bytes and line set.
             # Keep its new proof basis while preserving the original native binding.
-            prior=climb_topos.reusable(db,version,asset,group["lines"])
+            prior=climb_topos.reusable(db,version,asset,group["lines"]) if not panel else None
             if (prior and prior["receipt"]["preparation"]["outputSha256"]==result["imageSha256"] and
                     prior["receipt"]["preparation"]["sourcePages"]==group["pages"] and
                     prior["receipt"]["lines"]==result["lines"] and
@@ -459,13 +484,13 @@ def prepare(version, associations, plates_by_page):
                 verification=str(prior["id"])
                 proof_unit(db,version,"website_photo_equivalence",key,{"originalAsset":asset,"basis":key},
                            {"verificationId":verification})
-                finished.append({"slot":plate["reading"]["slot"],"originalAsset":asset,
+                finished.append({**identity,"originalAsset":asset,
                                  "cleanedAsset":prior["receipt"]["assetId"],"verificationId":verification,"reused":True})
                 continue
             cleanup=proof_unit(db,version,"climb_topo_cleanup",key,data,result)
             check={**data,"cleanupId":cleanup,"result":result}
             identifier=proof_unit(db,version,"climb_topo_verify",key,check)
             receipt=climb_topos.commit(db,{"id":identifier,"version_id":version,"input":check},verdict,dispatch=False)
-        finished.append({"slot":plate["reading"]["slot"],"cleanedAsset":receipt["assetId"],"originalAsset":asset,
+        finished.append({**identity,"cleanedAsset":receipt["assetId"],"originalAsset":asset,
                          "verificationId":identifier,"lines":len(group["lines"]),"remainingColourFractions":residual,"reused":False})
     return {"prepared":finished,"held":held}
