@@ -70,6 +70,13 @@ def grade_signal(patch, pad):
     return glyph,detail
 
 
+def renderer_uses_white(color):
+    # The v2 render contract sets white rims on dark line pigment.
+    srgb = np.asarray(color)/255
+    linear = np.where(srgb<=.04045,srgb/12.92,((srgb+.055)/1.055)**2.4)
+    return float(linear@[.2126,.7152,.0722])<=.45
+
+
 def renderer_outline(cleaned, published, frame_size, publication):
     """Recognize fresh, locally corroborated v2 outlines in a verified clean/PNG pair."""
     outline = np.zeros(cleaned.shape[:2],dtype=bool)
@@ -86,7 +93,7 @@ def renderer_outline(cleaned, published, frame_size, publication):
     changed = np.max(abs(new-old),axis=2)>=32
     core = np.zeros_like(outline)
     for color in colors:
-        if max(color)-min(color)>=80:
+        if max(color)-min(color)>=80 and renderer_uses_white(color):
             core |= changed & (np.max(abs(new-color),axis=2)<32)
     if not core.any():
         return outline
@@ -99,12 +106,20 @@ def renderer_outline(cleaned, published, frame_size, publication):
     supported[0] = False
     if not supported.any():
         return outline
-    distance = cv2.distanceTransform((~supported[components]).astype(np.uint8),cv2.DIST_L2,cv2.DIST_MASK_PRECISE)
-    # The neutral addition must also agree across RGB channels with a white
-    # alpha composite over the exact clean background, including antialiasing.
+    return white_renderer_rim(cleaned,published,supported[components],radius)
+
+
+def white_renderer_rim(cleaned, published, core, radius):
+    if not core.any():
+        return np.zeros_like(core)
+    distance = cv2.distanceTransform((~core).astype(np.uint8),cv2.DIST_L2,cv2.DIST_MASK_PRECISE)
+    eligible = (distance<=radius)&(published.min(axis=2)>=196)
+    # Limit the per-channel compositing measurement to candidate pixels.
+    old,new = cleaned[eligible].astype(np.int16),published[eligible].astype(np.int16)
     opacity = (new-old)/np.maximum(8,255-old)
-    return ((distance<=radius)&changed&(new.min(axis=2)>=196)&
-            (opacity.min(axis=2)>=.56)&(np.ptp(opacity,axis=2)<.18))
+    eligible[eligible] = ((np.max(abs(new-old),axis=1)>=32)&
+                          (opacity.min(axis=1)>=.56)&(np.ptp(opacity,axis=1)<.18))
+    return eligible
 
 
 def native_grade_comparison(regions, frame_size, publication):
@@ -138,23 +153,17 @@ def native_grade_comparison(regions, frame_size, publication):
             'rendererOutlinePixels':int(explained.sum())}
 
 
-def source_controls(reference, *, native_grade=False):
-    """Locate positive ink evidence in the identified frozen photographed frame."""
-    frame = reference['frame']
-    raw = reference.get('sourcePixels')
-    if raw is None or raw.shape!=(frame[1],frame[0],3) or raw.dtype!=np.uint8:
-        raise ValueError('The comparison requires the exact frozen source photograph at reference scale')
-    colour,box,rocks = marking_controls(reference,frame)
+def photographed_stroke(raw, colour, path, frame):
     band = np.zeros(raw.shape[:2],dtype=np.uint8)
     flank = np.zeros_like(band)
-    path = np.rint(reference['path']).astype(np.int32)
-    cv2.polylines(band,[path],False,1,5)
-    cv2.polylines(flank,[path],False,1,17)
+    vertices = np.rint(path).astype(np.int32)
+    cv2.polylines(band,[vertices],False,1,5)
+    cv2.polylines(flank,[vertices],False,1,17)
     stroke = ink_near_colour(raw,colour)
     spine = band!=0
     near = (flank!=0)&~spine
     source_ink = stroke&spine
-    coordinates = np.rint(sample(reference['path'],3)).astype(int)
+    coordinates = np.rint(sample(path,3)).astype(int)
     if (coordinates<0).any() or (coordinates>=np.asarray(frame)).any() or len(coordinates)<12:
         raise ValueError('Frozen stroke does not span a measurable line inside the photograph')
     distance = cv2.distanceTransform((~source_ink).astype(np.uint8),cv2.DIST_L2,cv2.DIST_MASK_PRECISE)
@@ -162,6 +171,25 @@ def source_controls(reference, *, native_grade=False):
     if (source_ink.sum()<MIN_STROKE_PIXELS or not near.any() or
             stroke[spine].mean()-stroke[near].mean()<.07 or any((segment<=3).mean()<.65 for segment in segments)):
         raise ValueError('Frozen stroke colour is unmeasurable along the full photographed line')
+    return source_ink,flank
+
+
+def has_photographed_stroke(raw, colour, path, frame):
+    try:
+        photographed_stroke(raw,colour,path,frame)
+    except ValueError:
+        return False
+    return True
+
+
+def source_controls(reference, *, native_grade=False):
+    """Locate positive ink evidence in the identified frozen photographed frame."""
+    frame = reference['frame']
+    raw = reference.get('sourcePixels')
+    if raw is None or raw.shape!=(frame[1],frame[0],3) or raw.dtype!=np.uint8:
+        raise ValueError('The comparison requires the exact frozen source photograph at reference scale')
+    colour,box,rocks = marking_controls(reference,frame)
+    source_ink,flank = photographed_stroke(raw,colour,reference['path'],frame)
     glyph = floor = None
     if not native_grade:
         grade_pixels,contrast = grade_detail(raw,box)

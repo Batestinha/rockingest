@@ -36,6 +36,8 @@ from unattended_registered_pdf import (DB_CREDENTIAL_ERRORS, MAX_TEMPORARY_RETRI
 from verify_website_receiver import publication_check
 from verify_website_source_markings import (NATIVE_GRADE_POLICY, compare_source_markings, marking_controls,
                                              native_grade_region)
+from verify_website_background import (BACKGROUND_POLICY, ROCK_ERROR_LIMIT, compare_rock, measured_source_paint,
+                                       observed_swatches, preview, rendered_foreground)
 from website_photo_reference import ordered_line_error
 
 
@@ -114,7 +116,7 @@ def photo_samples(data, frame=None, *, source_jpeg_limit=MAX_PIXELS, grade_box=N
             raise ValueError('Photograph exceeds its pixel bound or uses an unsupported format')
         size = original.size
         image = original.convert('RGB')
-        sample = np.asarray(image.resize((256,256),Image.Resampling.LANCZOS),dtype=np.int16)
+        sample = preview(image)
         measured = np.asarray(image.resize(tuple(frame),Image.Resampling.LANCZOS)) if frame else None
         result = size,sample,original.format,measured
         return (*result,native_grade_region(image,grade_box,frame)) if grade_box is not None else result
@@ -177,6 +179,7 @@ def frozen_reference(path, expected):
         if (measured['slot'],measured['place'],measured['rawSha256'],measured['frame'])!=(
                 slot,selected['place'],original,frame):
             raise ValueError('Frozen source marking controls identify a different gallery placement')
+        plate_keys = []
         for number in selected['numbers']:
             if not isinstance(number,str) or not 0<len(number)<=32:
                 raise ValueError('Invalid printed appearance number')
@@ -194,8 +197,16 @@ def frozen_reference(path, expected):
             marking_controls(control,frame)
             rows[key] = {'slot':slot,'original':original,'frame':frame,'path':points(route['points'],frame),
                          'size':size,'preview':preview,'originalFile':image,'sourceJpegPixelLimit':source_jpeg_limit,**control}
+            plate_keys.append(key)
             locations.add(key[:3])
             originals.add((place,number,original))
+        # One independent sample path per printed pigment in this exact photo.
+        paint_controls = {}
+        for key in plate_keys:
+            row = rows[key]
+            paint_controls.setdefault(tuple(row['sourceInkLab']),{'sourceInkLab':row['sourceInkLab'],'path':row['path']})
+        for key in plate_keys:
+            rows[key]['platePaintControls'] = tuple(paint_controls.values())
     if not rows:
         raise ValueError('The frozen reference identifies no appearances')
     return ref,rows
@@ -429,6 +440,21 @@ def snapshot_cut_identity(item):
     return item.get('id'),item.get('assetId'),item.get('versionId'),item.get('sha256')
 
 
+def overlay_placements(owner, publication):
+    """Use only the current typed drawings on the selected publication's own prepared photo."""
+    topo = publication['publication']
+    placements = defaultdict(list)
+    for route in topo['routes']:
+        record = owner.records.get(route['climbId'])
+        if not record or record.get('kind')!=route.get('kind') or record.get('stage')=='ARCHIVED':
+            continue
+        paths = [drawing['points'] for drawing in (record.get('climb') or {}).get('drawings') or []
+                 if drawing.get('photoSha256')==topo['photoSha256']]
+        if len(paths)==1:
+            placements[route['color']].append(paths[0])
+    return dict(placements)
+
+
 def receiver_cut(owner, row, view, producer, public):
     status = public['status']
     if status in PUBLIC_CARD_WAIT:
@@ -508,9 +534,11 @@ def receiver_cut(owner, row, view, producer, public):
     basis = {'sourceView':source,'cut':cut,'receiverRevision':head['revision_id'],
              'payloadSha256':receipt['payloadSha256'],'preparation':preparation['verificationId'],
              'originalSha256':view['originalSha256'],'sourceFrame':frame,'publicCardSha256':digest(public),
-             'gradeMeasurement':NATIVE_GRADE_POLICY,
+             'gradeMeasurement':NATIVE_GRADE_POLICY,'backgroundMeasurement':BACKGROUND_POLICY,
              'comparisonSha256':digest([drawing,original,clean,publication,route,producer['size']])}
-    return basis, drawing, original, clean, publication
+    placements = overlay_placements(owner,publication)
+    basis['overlayPathsSha256'] = digest(placements)
+    return basis, drawing, original, clean, publication, placements
 
 
 def prove_projection(reference, producer):
@@ -524,7 +552,7 @@ def prove_projection(reference, producer):
 
 
 def compare_appearance(reference, selected, producer, raw, tape, args):
-    basis,drawing,original,clean,publication = selected
+    basis,drawing,original,clean,publication,placements = selected
     cut = basis['cut']
     expected_sha,expected_size = prove_projection(reference,producer)
     raw_photo = raw('catalog',original)
@@ -544,8 +572,8 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     source_error = float(np.abs(source_preview-reference['preview']).mean())
     clean_error = float(np.abs(repaired_preview-source_preview).mean())
     published_error = float(np.abs(png_preview-repaired_preview).mean())
-    if source_error>3.5 or clean_error>5 or published_error>5:
-        raise ValueError('Projected, prepared or published background differs from the frozen source photograph')
+    if source_error>3.5:
+        raise ValueError('Projected original differs from the frozen source photograph')
     original_bytes = hashed_bytes(reference['originalFile'],MAX_BYTES,reference['original'])
     _,_,_,source_pixels,source_grade = photo_samples(original_bytes,frame,grade_box=grade_box,
         source_jpeg_limit=reference.get('sourceJpegPixelLimit',MAX_PIXELS))
@@ -573,14 +601,46 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
         native_grades=(source_grade,original_grade,cleaned_grade,published_grade),frame_size=size,
         publication=publication['publication'] if drawing_verified else None)
     result['sourceMarkings'] = marking_check
-    result['passed'] = bool(marking_check['passed'] and drawing_verified)
+    background_matches = check_background(reference,source_pixels,raw_photo,repaired_photo,rendered,
+        (clean_error,published_error),publication if drawing_verified else None,placements,recording,
+        result['frameComparison'])
+    result['passed'] = bool(marking_check['passed'] and drawing_verified and background_matches)
     if not result['passed']:
-        if not marking_check['passed']:
+        if not background_matches:
+            result['issue'] = 'Unexplained prepared or published background changes at the frozen source photograph'
+        elif not marking_check['passed']:
             failed = ', '.join(check for check,passed in marking_check['checks'].items() if not passed)
             result['issue'] = 'Frozen source marking checks failed for '+failed
         else:
             result['issue'] = recording.get('issue') or result.get('publicationIssue') or 'The own-layer native or published ink differs from the ordered source appearance'
     return result
+
+
+def check_background(reference, source_pixels, original, cleaned, published, errors, publication, placements, recording, findings):
+    """Keep the original whole-preview check and account for measured foreground only when needed."""
+    clean_error,published_error = errors
+    if max(errors)<=ROCK_ERROR_LIMIT:
+        return True
+
+    def pixels(body):
+        with Image.open(io.BytesIO(body)) as image:
+            return np.array(image.convert('RGB'))
+
+    clean = pixels(cleaned)
+    if clean_error>ROCK_ERROR_LIMIT:
+        swatches = observed_swatches(reference,source_pixels)
+        projected = pixels(original)
+        foreground = measured_source_paint(projected,swatches)
+        findings['preparedBackground'] = compare_rock(projected,clean,foreground)
+        del projected,foreground
+    if published_error>ROCK_ERROR_LIMIT and publication:
+        topo = publication['publication']
+        if (topo.get('contract'),topo.get('renderer'))==('rocksuite.topo-publication.v2','rocksuite.topo-renderer.v2'):
+            visible = pixels(published)
+            foreground = rendered_foreground(clean,visible,placements,recording['brushDiameterPixels'])
+            findings['publishedBackground'] = compare_rock(clean,visible,foreground)
+    return all(error<=ROCK_ERROR_LIMIT or findings.get(key,{}).get('passed',False)
+               for error,key in ((clean_error,'preparedBackground'),(published_error,'publishedBackground')))
 
 
 class Verifier:

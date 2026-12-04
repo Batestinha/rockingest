@@ -74,7 +74,7 @@ def inspect_tape(tape, photo, hand, frame, size, annotation):
     ink_to_route = float(cKDTree(route).query(centers)[0].max())
     route_to_ink = max(0., float(cKDTree(centers).query(route)[0].max()) - radius)
     return dict(recordingSha256=tape["recording"], nativeLineId=tape["line"], semanticLayer=tape["semanticLayer"],
-                appliedOperation=tape["operation"], verifiedLayerPixels=int(tape["layerPixels"]), nativeDabs=len(dabs),
+                appliedOperation=tape["operation"], verifiedLayerPixels=int(tape["layerPixels"]), nativeDabs=len(dabs), brushDiameterPixels=int(dabs[0,2]),
                 orderedTraceError=round(error, 5), maxDabCenterToGuide=round(ink_to_route, 5),
                 maxGuideToAttributedBrush=round(route_to_ink, 5), passed=max(ink_to_route, route_to_ink) <= tolerance)
 
