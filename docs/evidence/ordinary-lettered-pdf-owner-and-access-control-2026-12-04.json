@@ -1,0 +1,287 @@
+{
+  "scope": "Parent-designed native PDF fixtures on Fedora. Ordinary multipart upload, managed Rockingest API and worker, and the installed Rockexplorer HTTPS receiver with migrated PostgreSQL and PostGIS. The archive checked the original bytes and the Platform test issuer checked edition-bound claims. No production service participated.",
+  "base": "28314f1feae8361fadc0da9b8b59a21ceede6f08",
+  "candidate": "a00e12bbcdd37eee551024ad978c6e11f791cc7c",
+  "rockexplorer": "7da0dffef513a9f742d156ac93e4dd3dd0798fa1",
+  "compiledServiceModuleCount": 172,
+  "qualificationOnly": true,
+  "baseQuarry": {
+    "sourceSha256": "8922a3d0be08f4d0e2c6abca32b2d0b87e1539dceceae0f37a5cb3a65ae59747",
+    "identified": 5,
+    "approvedSourceFields": 32,
+    "ownerReceipts": 0,
+    "publicIndividualReads": null,
+    "physicalReady": 0,
+    "allViewsChecked": 0,
+    "exactSourceHolds": [],
+    "jobs": [
+      {
+        "step": "discover",
+        "state": "completed",
+        "attempts": 1,
+        "reason": null
+      },
+      {
+        "step": "numbered_pdf",
+        "state": "blocked",
+        "attempts": 1,
+        "reason": "source_requirements_outstanding"
+      }
+    ],
+    "observer": null,
+    "duplicatePreservedAll": true,
+    "modelAttempts": 0,
+    "receiptPayloadDigests": []
+  },
+  "candidateCases": {
+    "quarry": {
+      "sourceSha256": "8922a3d0be08f4d0e2c6abca32b2d0b87e1539dceceae0f37a5cb3a65ae59747",
+      "identified": 5,
+      "approvedSourceFields": 32,
+      "ownerReceipts": 5,
+      "publicIndividualReads": null,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "exactSourceHolds": [],
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "waiting",
+          "attempts": 1,
+          "reason": "receiver_publication_pending"
+        }
+      ],
+      "observer": {
+        "terminal": false,
+        "everyJobCompleted": false,
+        "observedWait": "receiver_publication_pending",
+        "ownerHeadCount": 5
+      },
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "receiptPayloadDigests": [
+        "016c0e2928d39b193116f3945475a3901275dd1dcd6f88792042b7e676a955bc",
+        "73a4a54d9564c74b71be1ec54c423479f6e4abb2738c8445569be82bc5d862c2",
+        "9e9c45182d7480f3b290f1a56ca07f11be74b0a0a9df5c6dfee84fc5575b9eaa",
+        "ccb6a1232b00fbfb4557991f84ab3b8b427fd2577fec7eef8318747ffff8fd80",
+        "fffaec48329256bd2b92394eeb1dfaee23dd7fdae8d67ae9afbaf518195f71c3"
+      ],
+      "sourceRowsVerified": 5,
+      "sharedSectorAssessmentCount": 1,
+      "sourceTextMatchesReceiver": true,
+      "absencesChecked": true
+    },
+    "terrace": {
+      "sourceSha256": "343872cf04118d432b00bbd43f321401c3ea122f615914949605095784a69ec8",
+      "identified": 3,
+      "approvedSourceFields": 17,
+      "ownerReceipts": 3,
+      "publicIndividualReads": null,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "exactSourceHolds": [],
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "waiting",
+          "attempts": 1,
+          "reason": "receiver_publication_pending"
+        }
+      ],
+      "observer": {
+        "terminal": false,
+        "everyJobCompleted": false,
+        "observedWait": "receiver_publication_pending",
+        "ownerHeadCount": 3
+      },
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "receiptPayloadDigests": [
+        "7c0c330f4981770cfcf9c556cb4bb9a4ca5c64de8ee6595213b50daf31c89cec",
+        "8acb45d67ba892258d4ad085d1d54b070f96c361d76212b9b4f32c5a78393f86",
+        "a7be92e728f1df71635c29e2eaabbd79135c5e060bd6984ade3d1b056cdf1571"
+      ],
+      "sourceRowsVerified": 3,
+      "sharedSectorAssessmentCount": 1,
+      "sourceTextMatchesReceiver": true,
+      "absencesChecked": true
+    },
+    "access-note": {
+      "sourceSha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8",
+      "identified": 5,
+      "approvedSourceFields": 32,
+      "ownerReceipts": 0,
+      "publicIndividualReads": null,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "exactSourceHolds": [
+        {
+          "code": "lettered_text_scope_unexamined_page_objects",
+          "page": 3,
+          "originalSha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8"
+        },
+        {
+          "code": "lettered_pdf_access_clue_unresolved",
+          "page": 3,
+          "originalSha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8",
+          "quote": "A Driftwood 5B Near the parking lot at 38.51 N, 9.26 W"
+        }
+      ],
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "blocked",
+          "attempts": 1,
+          "reason": "source_requirements_outstanding"
+        }
+      ],
+      "observer": {
+        "terminal": true,
+        "everyJobCompleted": false
+      },
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "receiptPayloadDigests": []
+    },
+    "drawn-title": {
+      "sourceSha256": "132f3032e0dc1e4fa564ed4c08d28d7b3da23ddb416f462a0ece7a66694d8f20",
+      "identified": 5,
+      "approvedSourceFields": 32,
+      "ownerReceipts": 0,
+      "publicIndividualReads": null,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "exactSourceHolds": [
+        {
+          "code": "lettered_text_scope_unexamined_page_objects",
+          "page": 1,
+          "originalSha256": "132f3032e0dc1e4fa564ed4c08d28d7b3da23ddb416f462a0ece7a66694d8f20"
+        }
+      ],
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "blocked",
+          "attempts": 1,
+          "reason": "source_requirements_outstanding"
+        }
+      ],
+      "observer": {
+        "terminal": true,
+        "everyJobCompleted": false
+      },
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "receiptPayloadDigests": []
+    },
+    "access-duration": {
+      "sourceSha256": "728892e040cb43fc1cca0e74ea69bddb9c26308f8f0b104abad09cedeb596922",
+      "identified": 5,
+      "approvedSourceFields": 32,
+      "ownerReceipts": 5,
+      "publicIndividualReads": null,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "exactSourceHolds": [],
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "attempts": 1,
+          "reason": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "waiting",
+          "attempts": 1,
+          "reason": "receiver_publication_pending"
+        }
+      ],
+      "observer": {
+        "terminal": false,
+        "everyJobCompleted": false,
+        "observedWait": "receiver_publication_pending",
+        "ownerHeadCount": 5
+      },
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "receiptPayloadDigests": [
+        "57451cfdaaf6e55e68f542dcb2932cc381c49768d94fcff7e7765dc38193a39a",
+        "71a2ce980d157f5e630b3d86f996d60800c8cce24585e52ccc401e897e3820b4",
+        "99ed7f8c44a62d1c24f21da84110d2741666eee2c1ae79a86e547ce32913e108",
+        "a92c7f3c3b00c853df13e9436064608e589da92ff92565213f3b34b80fe3288a",
+        "b94260eabe67e08728e82ae37001bb03813aa6e79a3b7a3f4348dfe91b076e44"
+      ],
+      "falseSectorAccessOmission": {
+        "sourcePage": 2,
+        "verbatim": "ten minutes from the village",
+        "sourceHeading": "Granite Steps - ten minutes from the village",
+        "affectedClimbs": 5
+      }
+    }
+  },
+  "findings": [
+    "East Quarry rose from zero to five current receiver receipts. Blue Terrace had three. Independent readback matched the source row, printed grade, normalized Font grade, rock, sector and area on all eight. One verified sector omission served each guide. Every physical position, drawing and access connection remained unknown.",
+    "The original East Quarry trial still waited on receiver_publication_pending after 90 seconds. Subsequent independent readbacks found the same source job waiting on both positive fixtures. The per-climb physical readiness value was false on all eight.",
+    "The two registered negative controls held all five rows each for positive access evidence or unchecked artwork. A third separately frozen control printed ten minutes from the village on page 2. The reader declared access unstated and the receiver accepted that incorrect omission on all five climbs.",
+    "Repeating each exact upload preserved owner records, immutable delivery IDs, source facts, approvals and requirements. No model attempts were recorded."
+  ],
+  "decision": "Keep the candidate out of the accepted qualification branch. Recheck both the false sector-access omission and source-job completion with the same five frozen inputs and a cold ordinary intake. These synthetic tests do not count toward the three-source gate.",
+  "temporaryDependency": {
+    "name": "uvicorn",
+    "version": "0.54.0",
+    "bytes": 87427,
+    "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf"
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-lettered-pdf-owner-and-access-control-2026-12-04.tar.gz",
+    "sha256": "688ea947144d156dbee44086664aa0cc188cd689bf507f9e920bcebfa4d18f72",
+    "bytes": 393362,
+    "members": 95,
+    "memberManifestSha256": "3ba661121c8ae33678050ddb470e94b676b5355684b640397c6fb87a930ef4bc",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

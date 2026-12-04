@@ -255,6 +255,20 @@ upload preserved every recorded decision in all five cases. The original Baía
 control retained its two maps, 64 photographs and 142 appearances.
 [Source originals, omission receipts, counterexamples and duplicate intakes](evidence/ordinary-lettered-pdf-source-omissions-2026-12-04.json).
 
+On December 4 the installed Rockingest worker sent five East Quarry climbs
+and three Blue Terrace climbs to a private Rockexplorer receiver through
+ordinary uploads. Each current record matched its printed name, grade, rock,
+sector and area. An exact repeat preserved the receipt and revision for each
+climb. Both guides provided enough evidence to establish that they had no
+photographs or coordinates. Both publication jobs still waited for those
+physical details. The first East Quarry observation ended after 90 seconds.
+
+A separate copy of East Quarry added “ten minutes from the village” to its
+sector heading on page 2. The worker issued an incorrect access omission for
+all five climbs and Rockexplorer accepted it. The candidate failed this
+control. The three-source qualification window remained unopened.
+[Receiver records, original PDFs, duplicate uploads and the incorrect access omission](evidence/ordinary-lettered-pdf-owner-and-access-control-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.
