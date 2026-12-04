@@ -874,7 +874,7 @@ def remember_unchanged(db, identifier, candidate, head, records):
 
 
 def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None,
-                      reader_section=None, reader_capabilities=frozenset()):
+                      reader_section=None, reader_capabilities=frozenset(), website_photo_stability=False):
     from .climb_preparation import assessment_ids
     from . import reader_delivery
     reference_book_region(db, version, candidate, owner)
@@ -1033,7 +1033,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     if head:
         # The places a delivered climb sits in keep their records: checked before any revision is written.
-        delivered = db.execute('''SELECT payload->'records' records FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+        delivered = db.execute('''SELECT payload->'records' records,payload,payload_sha256,receipt,version_id
+            FROM climb_outbox WHERE source_id=%s AND climb_id=%s
             AND state='delivered' AND payload->>'operation'='UPSERT' ORDER BY revision DESC LIMIT 1''',
             (version['source_id'], candidate['id'])).fetchone()
         changed = changed_chain(candidate, delivered['records'] if delivered else None, dict(owner.get('aliases') or []))
@@ -1043,8 +1044,21 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             return
     approvals = sorted(approvals.values(),key=lambda row:row['requestId'])
     sources = [{'sourceDocumentId':str(row['id']),'sha256':row['sha256']} for row in source_rows]
-    assessments = sorted(set(assessment_ids(candidate['records'])) | {r['assessmentId'] for r in
-        [*candidate.get('approachRouting',[]),*candidate.get('traceReceipts',[]),*candidate.get('accessOmissions',[])]})
+    other_assessments = {r['assessmentId'] for r in
+        [*candidate.get('approachRouting',[]),*candidate.get('traceReceipts',[]),*candidate.get('accessOmissions',[])]}
+    assessments = sorted(set(assessment_ids(candidate['records'])) | other_assessments)
+    if website_photo_stability and head and delivered:
+        from .website_photo_stability import retained_records
+        if witness:=retained_records(db,version,candidate,owner,head,delivered,approvals,sources,other_assessments):
+            checked,retained = witness
+            last = {'revision_id':delivered['payload']['revisionId'],'receipt':delivered['receipt']}
+            if (owner_holds(checked,head,last,[],candidate['retireLegacyContext']) and
+                    inventory_current(db,version['id'],candidate) and
+                    sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
+                           if r['payload']['sourceSubjectId'] in candidate['dependencies'])==candidate['evidenceRevisionIds']):
+                candidate['retainedPhotoPreparations'] = retained
+                remember_unchanged(db,identifier,candidate,head,delivered['records'])
+                return
     if numbered_pdf_reader and head:
         from .climb_pdf_resume import already_committed
         retained = db.execute("""SELECT o.id,o.payload,o.payload_sha256,o.receipt,

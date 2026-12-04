@@ -432,7 +432,8 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
                                                  if r["payload"]["sourceSubjectId"] in item["dependencies"])
             item["mediaSha256"] = climb_assembly.wire_digest([m for m in photos if m["subjectId"] in item["dependencies"]])
             climb_assembly.persist_candidate(db,version,item,rows,owner,schedule_delivery=False,
-                                              reader_section=reader_section,reader_capabilities=reader_capabilities)
+                                              reader_section=reader_section,reader_capabilities=reader_capabilities,
+                                              website_photo_stability=True)
             if not item["errors"]:
                 current[item["id"]] = stable_id(edition, item["id"], item["dependencySha256"], climb_assembly.RECIPE)
     return candidates, current
@@ -1118,6 +1119,7 @@ def run(args):
     after = climb_assembly.snapshot(args.source_id)
     with connect() as db:
         by_subject={c["subjectId"]:c for c in candidates}
+        heads={str(h["climb_id"]):str(h["revision_id"]) for h in after["heads"]}
         for entry in inventory:
             candidate=by_subject.get(entry.get("subjectId"))
             if candidate:
@@ -1127,6 +1129,16 @@ def run(args):
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
+                # The inventory follows the actual accepted proof only after
+                # the ordinary assembly path established an exact no-op.
+                retained = candidate.get("retainedPhotoPreparations",())
+                revision = (candidate.get("deliveryUnchanged") or {}).get("revisionId")
+                if retained and revision==heads.get(candidate["id"]):
+                    by_photo = {(item["assetId"],item["from"]):item["verificationId"] for item in retained}
+                    for view in entry["appearances"]:
+                        photo = view.get("cleanPhoto")
+                        if photo and (verification:=by_photo.get((photo["assetId"],photo["verificationId"]))):
+                            photo["verificationId"] = verification
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
         save_inventory(db,3)
@@ -1170,7 +1182,9 @@ def run(args):
               "approval": approval, "approvedRevisions": len(rows), "settledSubjects": len(settled),
               "outbox": delivery, "ownerAfter": {key: len(after[key]) for key in ("records", "heads")},
               "nativeAssemblies": [{"climbId": c["id"], "subjectId": c["subjectId"],
-                                    "errors": c["errors"], "missing": c["missing"]} for c in candidates]}
+                                    "errors": c["errors"], "missing": c["missing"],
+                                    **({"retainedPhotoPreparations":c["retainedPhotoPreparations"]}
+                                       if c.get("retainedPhotoPreparations") else {})} for c in candidates]}
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"tableSubjects": len(subjects), "approvedRequests": approval["committedRequests"],
                       "nativeAssemblies": len(candidates), "assemblyErrors": dict(Counter(
