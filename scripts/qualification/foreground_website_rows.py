@@ -881,7 +881,7 @@ def run(args):
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
-                                        (map_audit or {}).get("sha256"))
+                                        (map_audit or {}).get("sha256"),owner=after)
         save_inventory(db,3)
         climb_assembly.reconcile_inventory(db,version,after)
         provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
