@@ -57,7 +57,7 @@ def exact_source_view(row, sections):
 def record_views(version,reference,rows,snapshot,*,read_current=None,guard=None):
     from rockingest_engine import climb_assembly
     from rockingest_engine import climb_requirements as requirements
-    from rockingest_engine.db import connect
+    from rockingest_engine.db import connect, digest
     with connect() as db:
         if guard:
             guard(db)
@@ -97,6 +97,8 @@ def record_views(version,reference,rows,snapshot,*,read_current=None,guard=None)
             basis.update(reference=reference,publishedSha256=row['publication']['sha256'],
                          publishedRevisionId=row['publication']['revisionId'],
                          recordingSha256=row['nativeRecording']['recordingSha256'])
+            if 'sourceFrame' in row:
+                basis['sourceFrameSha256']=digest(row['sourceFrame'])
             proof=requirements.require(db,version,view['traceRequirementId'],'source_appearance_publication',basis)
             attached+=proof['receipt'] is None
             requirements.finish(db,proof['id'],'verified',receipt=basis)

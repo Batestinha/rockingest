@@ -22,8 +22,9 @@ from PIL import Image, UnidentifiedImageError
 import psycopg
 
 from rockingest_engine import capture, source_appearances, source_imports
+from rockingest_engine.climb_assets import asset_id
 from rockingest_engine.climb_topos import display_ready
-from rockingest_engine.db import connect, digest
+from rockingest_engine.db import connect, digest, stable_id
 from rockingest_engine.fact_revisions import wire_digest
 from rockingest_engine.web_inventory import submitted_path, website_root
 from compare_foreground_guide import published_route
@@ -44,11 +45,33 @@ MAX_SECTION_ROWS = 1024
 MAX_COMPARISONS = 4
 TOLERANCE = 9  # Reference width is 1000.
 SCOPE = 'website_appearance_comparison'
-COMPARISON_POLICY = 'frozen_source_markings_v1'
+COMPARISON_POLICY = 'frozen_source_markings_and_catalog_frame_v2'
 
 
 class ObservationPending(ValueError):
     """Some exact evidence is still missing or has changed."""
+
+
+class EvidenceConflict(ValueError):
+    """Identity or bytes already fixed by retained evidence contradict the comparison."""
+
+
+@lru_cache(maxsize=MAX_APPEARANCES)
+def projected_frame(path, original, registered, size):
+    """Independently recover the whole-frame JPEG digest from the frozen publisher original."""
+    data = hashed_bytes(path,MAX_BYTES,original)
+    with Image.open(io.BytesIO(data)) as decoded:
+        if decoded.width*decoded.height>MAX_PIXELS or getattr(decoded,'n_frames',1)!=1:
+            raise EvidenceConflict('source_photo_frame_cannot_be_projected')
+        with decoded.convert('RGB') as frame:
+            if original!=registered:
+                # The historical website capture renders the original within 2400 pixels.
+                frame.thumbnail((2400,2400))
+            if frame.size!=size:
+                raise EvidenceConflict('registered_source_frame_is_not_the_full_frozen_photo')
+            out = io.BytesIO()
+            frame.save(out,'JPEG',quality=92)
+            return sha256(out.getvalue()).hexdigest(),out.tell()
 
 
 def hashed_bytes(path, limit, expected):
@@ -192,7 +215,8 @@ def source_view(row, reference):
         raise ObservationPending('source_appearance_is_not_unique')
     view, = views
     if (view.get('slot'),view.get('number'),view.get('originalSha256'))!=(reference['slot'],row['number'],reference['original']):
-        raise ObservationPending('source_appearance_differs_from_frozen_reference')
+        failure = EvidenceConflict if view.get('trace')=='verified' and row.get('ownerReceipt') else ObservationPending
+        raise failure('source_appearance_differs_from_frozen_reference')
     if view.get('panel') or view.get('trace')!='verified' or view.get('visibility')!='visible' or not view.get('traceRequirementId'):
         raise ObservationPending('waiting_for_verified_full_photo_trace')
     if not row.get('subjectId') or not row.get('climbId') or not row.get('ownerReceipt'):
@@ -208,46 +232,111 @@ def producer_evidence(db, edition, row, view):
         AND kind='source_appearance_trace' AND state='verified'""",(version,view['traceRequirementId'])).fetchone()
     expected = {'subjectId':row['subjectId'],'slot':view['slot'],'number':view['number'],
                 'originalSha256':view['originalSha256'],'source':view['source']}
-    if not (trace and all(trace['input'].get(k)==v for k,v in expected.items()) and
+    if not trace:
+        raise ObservationPending('waiting_for_verified_trace_evidence')
+    if not (all(trace['input'].get(k)==v for k,v in expected.items()) and
             valid_sha(trace['input'].get('geometrySha256')) and
             trace['receipt']=={k:trace['input'][k] for k in ('originalSha256','geometrySha256')}):
-        raise ObservationPending('verified_trace_evidence_does_not_bind_this_source_appearance')
+        raise EvidenceConflict('verified_trace_evidence_does_not_bind_this_source_appearance')
     clean = view['cleanPhoto']
-    photo = db.execute("""SELECT u.receipt,p.image_blob,p.width,p.height,p.number FROM units u
-        JOIN pages p ON p.version_id=u.version_id
-        JOIN units c ON c.id=p.unit_id AND c.kind='foreground_photo_check'
-        WHERE u.version_id=%s AND u.id=%s AND u.kind='climb_topo_verify' AND p.sha256=%s
-          AND u.receipt->'preparation'->'sourcePages'=to_jsonb(ARRAY[p.number])
-          AND c.receipt->>'originalSha256'=p.sha256 AND c.receipt->>'imageSha256'=p.image_blob
-        LIMIT 2""",(version,clean['verificationId'],view['originalSha256'])).fetchall()
-    if len(photo)!=1:
-        raise ObservationPending('clean_preparation_has_no_unique_sealed_source_photo')
-    photo, = photo
-    verified = photo['receipt']
-    if not display_ready(verified):
+    unit = db.execute("""SELECT input,receipt FROM units WHERE version_id=%s AND id=%s
+        AND kind='climb_topo_verify'""",(version,clean['verificationId'])).fetchone()
+    if not unit or not display_ready(unit['receipt']):
         raise ObservationPending('waiting_for_verified_display_preparation')
+    verified, preparation_input = unit['receipt'],unit['input']
     preparation = verified['preparation']
     lines = verified.get('lines') or []
     matched = [line for line in lines if (line['subjectId'],line.get('label'))==(row['subjectId'],view['number'])]
-    if (verified['assetId']!=clean['assetId'] or not valid_sha(photo['image_blob']) or
+    pages = preparation.get('sourcePages')
+    original_asset = preparation_input.get('assetId')
+    if (verified.get('assetId')!=clean['assetId'] or not canonical_uuid(original_asset) or
+            not isinstance(pages,list) or len(pages)!=1 or type(pages[0]) is not int or
+            preparation_input.get('sourcePages')!=pages or preparation_input.get('historicalPanel') or
             len(matched)!=1 or wire_digest(lines)!=preparation.get('lineMatchingSha256') or
             any(preparation.get(k)!=v for k,v in {
                 'verificationId':clean['verificationId'],'owner':'ROCKINGEST','sourceId':edition['source'],
-                'sourceDocumentId':version,'originalSha256':photo['image_blob']}.items())):
-        raise ObservationPending('clean_preparation_does_not_bind_this_source_photo')
+                'sourceDocumentId':version,'originalSha256':preparation_input.get('originalSha256')}.items())):
+        raise EvidenceConflict('clean_preparation_does_not_bind_this_source_photo')
+    photo = db.execute("""SELECT p.id,p.image_blob,p.width,p.height,p.number,p.sha256,p.url,c.receipt AS registration
+        FROM pages p JOIN units c ON c.id=p.unit_id AND c.kind='foreground_photo_check' AND c.version_id=p.version_id
+        WHERE p.version_id=%s AND p.number=%s""",(version,pages[0])).fetchone()
+    if not photo or not photo['registration']:
+        raise ObservationPending('waiting_for_sealed_source_photo_registration')
+    size = photo['width'],photo['height']
+    if (photo['sha256']!=view['originalSha256'] or not valid_sha(photo['image_blob']) or not photo['url'] or
+            any(photo['registration'].get(key)!=value for key,value in {
+                'originalSha256':view['originalSha256'],'imageSha256':photo['image_blob'],'sourceUrl':photo['url']}.items()) or
+            any(type(n) is not int or n<1 for n in size) or size[0]*size[1]>MAX_PIXELS):
+        raise EvidenceConflict('clean_preparation_has_no_exact_sealed_source_photo')
+    projected = db.execute("""SELECT sha256,image_blob,mime_type,width,height,receipt FROM climb_media_assets
+        WHERE asset_id=%s""",(original_asset,)).fetchone()
+    if not projected or not projected['receipt']:
+        raise ObservationPending('waiting_for_catalog_original_receipt')
+    catalog = projected['receipt']
+    if (not valid_sha(projected['sha256']) or original_asset!=asset_id(projected['sha256']) or
+            not (projected['sha256']==projected['image_blob']==preparation['originalSha256']==preparation_input.get('imageBlob')) or
+            (projected['width'],projected['height'])!=size or projected['mime_type']!='image/jpeg' or
+            any(catalog.get(k)!=v for k,v in {'assetId':original_asset,'sha256':projected['sha256'],
+                'schemaVersion':1,'contract':'rocksuite.photo-asset.receipt.v1',
+                'width':size[0],'height':size[1],'mimeType':'image/jpeg'}.items()) or
+            type(catalog.get('byteSize')) is not int or not 0<catalog['byteSize']<=MAX_BYTES or
+            wire_digest({k:v for k,v in catalog.items() if k!='receiptSha256'})!=catalog.get('receiptSha256')):
+        raise EvidenceConflict('catalog_original_receipt_differs_from_full_frame_preparation')
     summary = row['ownerReceipt']
-    deliveries = db.execute("""SELECT id,receipt FROM climb_outbox WHERE source_id=%s AND version_id=%s
+    deliveries = db.execute("""SELECT id,receipt,payload FROM climb_outbox WHERE source_id=%s AND version_id=%s
          AND climb_id=%s AND revision=%s AND payload_sha256=%s AND state='delivered' LIMIT 2""",
         (edition['source'],version,row['climbId'],summary['revision'],summary['payloadSha256'])).fetchall()
-    if len(deliveries)!=1:
+    if not deliveries:
         raise ObservationPending('waiting_for_exact_receiver_receipt')
+    if len(deliveries)!=1:
+        raise EvidenceConflict('ambiguous_receipts_for_this_owner_delivery')
     delivery, = deliveries
     receipt = delivery['receipt']
     if any(receipt.get(k)!=v for k,v in {
             'climbId':row['climbId'],'operation':'UPSERT','revision':summary['revision'],
             'idempotencyKey':str(delivery['id']),'payloadSha256':summary['payloadSha256']}.items()):
-        raise ObservationPending('receiver_receipt_does_not_bind_this_delivery')
-    return {'preparation':preparation,'size':(photo['width'],photo['height']),'receipt':receipt}
+        raise EvidenceConflict('receiver_receipt_does_not_bind_this_delivery')
+    association = full_frame_association(db,version,row,photo,original_asset,delivery['payload'])
+    frame = {'registeredSha256':photo['image_blob'],'rawSha256':view['originalSha256'],'pageId':str(photo['id']),
+             'associationId':association,'assetId':original_asset,'projectedSha256':catalog['sha256'],
+             'projectedBytes':catalog['byteSize'],'size':list(size)}
+    return {'preparation':preparation,'size':size,'receipt':receipt,'frame':frame}
+
+
+def full_frame_association(db, version, row, photo, original_asset, payload):
+    """Follow reviewed evidence and the existing content-addressed association primary keys."""
+    roots = [r for r in payload['records'] if r['id']==row['climbId']]
+    if len(roots)!=1 or payload.get('sourceDocumentId')!=version:
+        raise EvidenceConflict('sealed_photo_claim_does_not_bind_this_edition')
+    evidence = [identifier for identifier in roots[0]['evidenceIds'] if canonical_uuid(identifier)]
+    claims = db.execute("""SELECT r.id,r.payload->'value' AS value FROM source_fact_revisions r
+        JOIN facts f ON f.id=r.fact_id WHERE r.id=ANY(%s::uuid[]) AND f.version_id=%s AND f.page_id=%s
+        AND f.field='rock_photo' AND r.payload->>'sourceSubjectId'=%s AND r.payload->>'sourceVersionId'=%s
+        AND r.payload->>'operation'='upsert' AND r.payload->'citation'->>'pageId'=%s""",
+        (evidence,version,photo['id'],row['subjectId'],version,str(photo['id']))).fetchall()
+    keys = {}
+    crop = [0,0,1,1]
+    for claim in claims:
+        value = claim['value']
+        geometry = value.get('geometry') or {}
+        if value.get('imageSha256')!=photo['image_blob'] or geometry.get('type')!='box':
+            continue
+        corners = geometry['points']
+        if not corners or not all(0<=pt['x']<=1 and 0<=pt['y']<=1 for pt in corners):
+            continue
+        xs,ys = [p['x'] for p in corners],[p['y'] for p in corners]
+        if (min(xs),min(ys),max(xs),max(ys))!=(0,0,1,1):
+            continue
+        revision = str(claim['id'])
+        key = stable_id('rocksuite-photo-association',revision,revision,wire_digest(crop))
+        keys[key] = revision
+    if not keys:
+        raise EvidenceConflict('sealed_photo_claim_has_no_full_frame_source_evidence')
+    matches = db.execute("""SELECT id,revision_id,crop FROM climb_photo_associations
+        WHERE id=ANY(%s::uuid[]) AND asset_id=%s""",(list(keys),original_asset)).fetchall()
+    if len(matches)!=1 or matches[0]['crop']!=crop or keys[str(matches[0]['id'])]!=str(matches[0]['revision_id']):
+        raise EvidenceConflict('catalog_original_has_no_unique_full_frame_photo_association')
+    return str(matches[0]['id'])
 
 
 def owner_index(snapshot):
@@ -263,13 +352,25 @@ def owner_index(snapshot):
     aliases = dict(snapshot['aliases'])
     if len(aliases)!=len(snapshot['aliases']):
         raise ValueError('The receiver returned ambiguous subject aliases')
-    media = {}
+    media, assets, publications = defaultdict(list),defaultdict(list),defaultdict(list)
     for record in records.values():
         for item in record.get('media',[]):
-            if item['id'] in media and media[item['id']]!=item:
-                raise ValueError('The receiver returned conflicting copies of a media record')
-            media[item['id']] = item
-    return SimpleNamespace(records=records,heads=heads,imports=imports,aliases=aliases,media=media,source=snapshot['sourceId'])
+            media[item['id']].append(item)
+            assets[item.get('assetId')].append(item)
+            if publication:=item.get('publication'):
+                for cid in publication['expectedClimbIds']:
+                    publications[cid,publication['photoSha256']].append(item)
+    return SimpleNamespace(records=records,heads=heads,imports=imports,aliases=aliases,media=media,assets=assets,
+                           publications=publications,source=snapshot['sourceId'])
+
+
+def check_media_identity(owner, item, *, publication=False):
+    """Metadata for another climb may differ; relevant assets must still bind the same bytes and kind."""
+    fields = ('id','assetId','sha256','byteSize','mimeType','provider','kind','versionId')
+    related = owner.media[item['id']]+owner.assets[item.get('assetId')]
+    if any((other!=item if publication else any(other.get(k)!=item.get(k) for k in fields)) for other in related):
+        raise EvidenceConflict('receiver_has_conflicting_copies_of_this_publication' if publication else
+                               'receiver_has_conflicting_identity_or_bytes_for_this_photo')
 
 
 def receiver_cut(owner, row, view, producer):
@@ -290,7 +391,8 @@ def receiver_cut(owner, row, view, producer):
         raise ObservationPending('receiver_does_not_have_one_matching_full_drawing')
     drawing, = drawings
     preparation = producer['preparation']
-    images = [m for m in record.get('media',[]) if m.get('imageView')]
+    images = [m for m in record.get('media',[]) if m.get('imageView') and
+              (m.get('kind'),m.get('provider'),m.get('status'))==('PHOTO','CATALOG','READY')]
     cleaned = [m for m in images if m['imageView']['role']=='CLEANED' and
                (m['assetId'],m['sha256'])==(drawing['photoId'],drawing['photoSha256'])]
     if (len(cleaned)!=1 or cleaned[0].get('preparation')!=preparation or
@@ -302,25 +404,47 @@ def receiver_cut(owner, row, view, producer):
                  m['imageView']['id']==clean['imageView']['id']]
     if len(originals)!=1:
         raise ObservationPending('receiver_original_does_not_bind_the_prepared_background')
+    original, = originals
+    frame = producer['frame']
+    if (original['assetId'],original['sha256'],original['byteSize'],original.get('mimeType'),original['imageView']['id'])!=(
+            frame['assetId'],frame['projectedSha256'],frame['projectedBytes'],'image/jpeg',frame['assetId']):
+        raise EvidenceConflict('receiver_original_differs_from_bound_catalog_projection')
+    check_media_identity(owner,original)
+    check_media_identity(owner,clean)
+    publications = owner.publications[cid,clean['sha256']]
+    for publication in publications:
+        check_media_identity(owner,publication,publication=True)
     try:
-        publication,route = published_route(owner.media.values(),clean['sha256'],cid)
+        publication,route = published_route(publications,clean['sha256'],cid)
     except ValueError as error:
         raise ObservationPending('waiting_for_unique_numbered_publication') from error
-    original, = originals
+    if (publication.get('kind'),publication.get('provider'),publication.get('status'))!=('TOPO','ROCKDEV','READY'):
+        raise EvidenceConflict('receiver_numbered_publication_is_not_ready_native_media')
     cut = dict(climb=cid,revision=publication['versionId'],png=publication['sha256'],background=clean['sha256'])
     source = {'section':row['section'],'place':row['place'],'subjectId':subject,'slot':view['slot'],
               'traceRequirementId':view['traceRequirementId'],'cleanedAssetId':clean['assetId']}
     basis = {'sourceView':source,'cut':cut,'receiverRevision':head['revision_id'],
              'payloadSha256':receipt['payloadSha256'],'preparation':preparation['verificationId'],
-             'originalSha256':view['originalSha256'],
+             'originalSha256':view['originalSha256'],'sourceFrame':frame,
              'comparisonSha256':digest([drawing,original,clean,publication,route,producer['size']])}
     return basis, drawing, original, clean, publication
+
+
+def prove_projection(reference, producer):
+    frame = producer['frame']
+    actual = projected_frame(reference['originalFile'],reference['original'],frame['registeredSha256'],producer['size'])
+    if actual!=(frame['projectedSha256'],frame['projectedBytes']):
+        raise EvidenceConflict('catalog_original_bytes_do_not_reproduce_the_full_frozen_source_frame')
+    return actual
 
 
 def compare_appearance(reference, selected, producer, raw, tape, args):
     basis,drawing,original,clean,publication = selected
     cut = basis['cut']
+    expected_sha,expected_size = prove_projection(reference,producer)
     raw_photo = raw('catalog',original)
+    if (sha256(raw_photo).hexdigest(),len(raw_photo))!=(expected_sha,expected_size):
+        raise EvidenceConflict('authenticated_catalog_original_bytes_differ_from_frozen_projection')
     repaired_photo = raw('catalog',clean)
     rendered = raw('rockdev',publication)
     frame = reference['frame']
@@ -350,7 +474,7 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     error = ordered_line_error(hand,stored,TOLERANCE)
     if error is None or error>TOLERANCE:
         raise ValueError('Stored receiver line differs from the full ordered source path')
-    result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256')}
+    result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256','sourceFrame')}
     result.update(climbId=cut['climb'],number=drawing['label'],cleanedSha256=clean['sha256'],storedLineError=error,
                   sourceMarkings=marking_check,
                   frameComparison={'projectedOriginalError':round(source_error,3),'cleanError':round(clean_error,3),
@@ -473,8 +597,8 @@ class Verifier:
                 try:
                     view = source_view(row,ref)
                     observed[key] = (row,view,producer_evidence(db,edition,row,view))
-                except ObservationPending as error:
-                    observed[key] = str(error)
+                except (ObservationPending,EvidenceConflict) as error:
+                    observed[key] = error
         return edition,observed
 
     def owner(self, source):
@@ -530,7 +654,7 @@ class Verifier:
             current = self.owner(source_id)
             try:
                 new,*_ = receiver_cut(owner_index(current),row,view,producer)
-            except ObservationPending as error:
+            except (ObservationPending,EvidenceConflict) as error:
                 raise PublicationChanged(str(error)) from error
             if new!=basis:
                 raise PublicationChanged('Receiver head, background or numbered publication changed after comparison')
@@ -538,26 +662,40 @@ class Verifier:
 
         if self.state['edition']['source']!=source:
             raise PublicationChanged('The selected edition identifies a different receiver source')
+        def check_guard(db):
+            self.guard(db)
+            try:
+                current = producer_evidence(db,self.state['edition'],row,view)
+            except (ObservationPending,EvidenceConflict) as error:
+                raise PublicationChanged(str(error)) from error
+            if current!=producer:
+                raise PublicationChanged('Source photo, preparation or exact acknowledgement changed after comparison')
+
         record_views(self.state['edition']['version'],self.cfg['referenceSha256'],[audited],snapshot,
-                     read_current=recheck,guard=self.guard)
+                     read_current=recheck,guard=check_guard)
 
     def comparison_recorded(self, view, audited):
         publication = audited['publication']
         expected = {k:audited[k] for k in ('climbId','preparation','originalSha256','payloadSha256')}
         expected.update(reference=self.cfg['referenceSha256'],publishedSha256=publication['sha256'],
                         publishedRevisionId=publication['revisionId'],
-                        recordingSha256=audited['nativeRecording']['recordingSha256'])
+                        recordingSha256=audited['nativeRecording']['recordingSha256'],
+                        sourceFrameSha256=digest(audited['sourceFrame']))
         return view.get('publicationCheck')==expected
 
     def check_row(self, key, reference, observed, snapshot, index, deadline):
-        if isinstance(observed,str):
-            self.save_row(key,status='waiting',reason=observed)
+        if isinstance(observed,(str,ObservationPending,EvidenceConflict)):
+            status = 'evidence_conflict' if isinstance(observed,EvidenceConflict) else 'waiting'
+            self.save_row(key,status=status,reason=str(observed))
             return
         row,view,producer = observed
         try:
             selected = receiver_cut(index,row,view,producer)
         except ObservationPending as error:
             self.save_row(key,status='waiting',reason=str(error))
+            return
+        except EvidenceConflict as error:
+            self.save_row(key,status='evidence_conflict',reason=str(error))
             return
         basis = selected[0]
         saved = self.state['rows'][key]
@@ -567,7 +705,7 @@ class Verifier:
                 self.comparison_recorded(view,prior)):
             self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0)
             return
-        if same and saved['status']=='comparison_failed':
+        if same and saved['status'] in ('comparison_failed','evidence_conflict'):
             return
         if time.time()>=self.state['deadlineUnix']:
             self.save_row(key,status='waiting',reason='current_cut_has_no_completed_comparison')
@@ -586,6 +724,7 @@ class Verifier:
         try:
             audited = saved.get('comparison')
             if not audited:
+                prove_projection(reference,producer)
                 tape = self.tape(basis['cut'],deadline)
                 args = SimpleNamespace(rockdev=self.peers['rockdev'][0],rockdev_token=self.peers['rockdev'][1])
                 audited = compare_appearance(reference,selected,producer,self.raw,tape,args)
@@ -598,6 +737,8 @@ class Verifier:
             self.attach(audited,basis,snapshot,observed)
             self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0)
             return True
+        except EvidenceConflict as error:
+            self.save_row(key,status='evidence_conflict',reason=str(error),comparison=None)
         except PublicationChanged as error:
             self.save_row(key,status='waiting',reason=str(error),comparison=None)
         except (PeerRefused,NativeEvidenceRefused) as error:
@@ -623,7 +764,7 @@ class Verifier:
         if not edition:
             return False
         self.checkpoint(edition=edition,stage='waiting_for_appearances')
-        if any(not isinstance(item,str) for item in observed.values()):
+        if any(isinstance(item,tuple) for item in observed.values()):
             snapshot = self.owner(edition['source'])
             index = owner_index(snapshot)
         else:
@@ -646,6 +787,12 @@ class Verifier:
             try:
                 if self.step(deadline):
                     return 0
+                rows = list(self.state['rows'].values())
+                terminal = ('attached','evidence_conflict','comparison_failed')
+                if all(row['status'] in terminal for row in rows):
+                    failed = [f"{row['place']} {row['number']}: {row['reason']}" for row in rows if row['status']!='attached']
+                    if failed:
+                        raise EvidenceConflict(f'{len(failed)} selected appearances failed: '+'; '.join(failed[:5]))
                 if replay and time.time()>=self.state['deadlineUnix']:
                     raise DeadlineExceeded('The previously compared appearances no longer describe current published cuts')
                 self.checkpoint(peerRetries=0,nextPeerRetryUnix=0)
