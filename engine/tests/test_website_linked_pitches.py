@@ -166,8 +166,8 @@ class ArchivedPitchTests(unittest.TestCase):
                     return {'links': list(documents), 'discoveryRecords': []}
                 if kind == 'deterministic_document':
                     return bodies.get(url, {})
-                self.assertEqual(kind, 'deterministic_linked_pitch_pdf')
-                key = version, url
+                self.assertIn(kind, ('deterministic_linked_pitch_pdf', 'deterministic_sector_overview'))
+                key = version, kind, url
                 if key not in saved:
                     saved[key] = read(url)
                 return saved[key]
