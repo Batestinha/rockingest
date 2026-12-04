@@ -1,0 +1,280 @@
+{
+  "base": "54ac4c665a2b3c5ffc17fa65bf9cceed8e21053e",
+  "firstImplementation": "7d50aa2f737f150150c547683b8daabf9153c7c4",
+  "candidate": "727533bf1921cca0bd03091a378d0ea1d603d6f4",
+  "integrated": "e8fc97cf9dccf303f8b32a67050bb2d9a8ce27ae",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "ordinaryUploadSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+  "originalPhotoSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+  "priorEvidence": "docs/evidence/cabo-ravina-historical-colour-key-2026-12-04.json",
+  "reference": {
+    "path": "scripts/qualification/gold/cabo-ravina-historical-colour-key-v1.json",
+    "sha256": "65c83c26b39d75745bf94f8ff2841549ac347c44be69f9ba3b3b55d8cca62c0f"
+  },
+  "freshUpload": {
+    "archiveVerified": true,
+    "archiveBytes": 11848514,
+    "elapsedSeconds": 29.91,
+    "archiveSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+    "sourceId": "92a204a4-157b-4930-9f4d-c1a98c44936e",
+    "versionId": "deb44caa-fbbf-4565-b115-d6abd0356b79",
+    "modelAttempts": 0,
+    "identified": 16,
+    "received": 0,
+    "views": 0,
+    "unresolved": 17,
+    "jobs": [
+      [
+        "discover",
+        "completed",
+        ""
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+        "blocked",
+        "platform_system_submitter_not_configured"
+      ]
+    ],
+    "climbOneSlots": [
+      1,
+      2,
+      3,
+      3
+    ],
+    "sourcePhotoReadings": [
+      [
+        "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+        "composite_photo_sheet"
+      ],
+      [
+        "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+        "composite_photo_sheet"
+      ]
+    ],
+    "sectionHolds": [
+      "composite_legend_number_unlocated",
+      "composite_numeral_capacity",
+      "composite_numeral_context_unverified",
+      "composite_panel_number_inventory_incomplete",
+      "composite_shared_legend_transcription_incomplete"
+    ],
+    "traces": 22,
+    "services": [
+      [
+        "POST",
+        "/v1/source-copies/deb44caa-fbbf-4565-b115-d6abd0356b79"
+      ],
+      [
+        "POST",
+        "/v1/source-copies/deb44caa-fbbf-4565-b115-d6abd0356b79/complete"
+      ]
+    ]
+  },
+  "sourceComparison": {
+    "scores": {
+      "13": {
+        "name": "Sultão do swing",
+        "trace": "blocked",
+        "reason": "complete_historical_itinerary_unverified"
+      },
+      "14": {
+        "name": "Revelação",
+        "errorNativePixels": {
+          "bothDirections": 3.622,
+          "sameDirectionAtMatchedArclength": 4.188,
+          "starts": 2.693,
+          "ends": 1.5
+        },
+        "reversedStartError": 156.039,
+        "numberBox": [
+          536,
+          168,
+          558,
+          184
+        ],
+        "sourcePanelBox": [
+          408,
+          101,
+          720,
+          540
+        ],
+        "stationStart": {
+          "width": 5.6,
+          "centre": [
+            520,
+            318
+          ],
+          "pigment": "red"
+        },
+        "stationFinish": {
+          "width": 5.6,
+          "centre": [
+            521,
+            163
+          ],
+          "pigment": "red"
+        },
+        "sharedLower": null,
+        "requirementId": "15677fd0-9bb5-5eb2-aa80-715e803f5533",
+        "storedGeometrySha256": "6bead2b5c29b76e87edd7d0f53046f8088434cb90dd75879528e62fd8e4a715e",
+        "imageSha256": "3dff7ef1d97e49dea5c0e6e4a4d96c8c873f14e8610a9302ae3d7cd35d5e6218",
+        "factRevisions": {
+          "rock_photo": "8503c2ee-7575-5ed1-8a3a-b3f918d48dc2",
+          "topo_line": "b43a51d0-24f0-56b6-8824-cdd12275d0dd"
+        },
+        "sourceTrace": "verified",
+        "photoHold": "historical_panel_clean_background_unverified"
+      },
+      "15": {
+        "name": "Gendarme",
+        "errorNativePixels": {
+          "bothDirections": 3.182,
+          "sameDirectionAtMatchedArclength": 4.006,
+          "starts": 2.693,
+          "ends": 0.707
+        },
+        "reversedStartError": 213.338,
+        "numberBox": [
+          553,
+          259,
+          576,
+          274
+        ],
+        "sourcePanelBox": [
+          408,
+          101,
+          720,
+          540
+        ],
+        "stationStart": {
+          "width": 5.6,
+          "centre": [
+            520,
+            318
+          ],
+          "pigment": "red"
+        },
+        "stationFinish": {
+          "width": 4.39,
+          "centre": [
+            589,
+            118
+          ],
+          "pigment": "yellow"
+        },
+        "sharedLower": {
+          "point": [
+            542,
+            294
+          ],
+          "peerNumber": "14"
+        },
+        "requirementId": "298691d6-ccac-586a-a07a-6dadd9f6dab0",
+        "storedGeometrySha256": "29029d74f7ea917eee6db290d850c499f55cb4243ad22633659442650a45456a",
+        "imageSha256": "3dff7ef1d97e49dea5c0e6e4a4d96c8c873f14e8610a9302ae3d7cd35d5e6218",
+        "factRevisions": {
+          "rock_photo": "a54ad438-bbef-58eb-a368-30bd4b29cc26",
+          "topo_line": "89c2f113-bdae-5903-9bdd-65b8b021e88e"
+        },
+        "sourceTrace": "verified",
+        "photoHold": "historical_panel_clean_background_unverified"
+      }
+    },
+    "registeredAppearances": 22,
+    "verifiedSourceTraces": 3,
+    "distinctRevisionIdsOnIdenticalUpload": 308,
+    "unchangedOnReplay": {
+      "panelFacts": true,
+      "traceRequirements": true,
+      "editionFactRevisionIds": true
+    },
+    "unresolvedSourceReadings": 17,
+    "received": 0,
+    "completeVerifiedClimbs": 0
+  },
+  "negativeControls": {
+    "removedPixels": 98,
+    "erasedOnlyTheInteriorOf": "15, Gendarme",
+    "otherVerifiedTraceUnchanged": true,
+    "erasedTraceHold": "continuous_solid_ink_or_terminal_unverified",
+    "reversedPathsFailedDirection": true,
+    "doubleSizeOriginal": {
+      "original": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "enlargement": "62f3102466c261386ef4f0c6320fe50b8bd0b4970e2843c68e0860f51bc3c4d0",
+      "native": [
+        1440,
+        1080
+      ],
+      "analysis": [
+        1100,
+        825
+      ],
+      "panel": [
+        816,
+        202,
+        1440,
+        1080
+      ],
+      "rows": [
+        "13",
+        "14",
+        "15"
+      ],
+      "located": [
+        "15"
+      ],
+      "strokes": [],
+      "holds": [
+        {
+          "number": "14",
+          "printedKeyBox": [
+            833,
+            93,
+            1225,
+            122
+          ],
+          "reason": "native_stroke_unverified_after_analysis_resize",
+          "nativePixels": [
+            1440,
+            1080
+          ],
+          "analysisPixels": [
+            1100,
+            825
+          ],
+          "maxTraceFrameEdgePixels": 1100
+        },
+        {
+          "number": "15",
+          "printedKeyBox": [
+            831,
+            128,
+            1096,
+            149
+          ],
+          "reason": "native_stroke_unverified_after_analysis_resize",
+          "nativePixels": [
+            1440,
+            1080
+          ],
+          "analysisPixels": [
+            1100,
+            825
+          ],
+          "maxTraceFrameEdgePixels": 1100
+        }
+      ]
+    }
+  },
+  "cache": "The audit identified a missing dependency in the per-photo version hash. The corrected warm-cache regression changes only the stroke reader, retains all intake identities, and requires one new photographic reading followed by reuse. All 24 focused tests passed on the integrated revision.",
+  "conclusion": "One modern view and two historical views passed source geometry across 22 appearances. Both new lines have stable source-fact and trace-requirement identities under ordinary duplicate upload. Their backgrounds still require per-panel preparation. Neither their original marks nor these isolated source rows establish a Rockexplorer publication.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-historical-solid-traces-2026-12-04.tar.gz",
+    "sha256": "539037e4f57f271330fd603668d5a908d3438f23d0cd5492824d35c6782fb9e8",
+    "bytes": 276520,
+    "members": 30,
+    "memberManifestSha256": "035989afe3f4ee99b516301d85b9fae8065480e478665a5bfc9dd5333012f829",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition, original reference and all dependent scores."
+  }
+}

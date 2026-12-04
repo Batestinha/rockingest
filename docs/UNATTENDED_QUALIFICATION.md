@@ -536,6 +536,16 @@ listed all three. Every new appearance carried a hold for its line and
 endpoints. This source-stage test produced zero receiver deliveries.
 [Cited photo positions, negative control and registered holds](evidence/cabo-ravina-historical-colour-key-2026-12-04.json).
 
+A fresh Ravina upload then recovered the full historical drawings for
+Revelação and Gendarme, including their common lower station and separate
+finishes. Their lines stayed within 3.63 and 3.19 native pixels of the
+independent traces in both directions. Removing 98 pixels inside Gendarme’s
+line held that drawing and preserved Revelação’s. Repeating the upload
+preserved all 308 fact revisions and all 22 appearance requirements. The
+Sultão do Swing itinerary and both cleaned photo backgrounds remained held.
+The source stage had three verified traces and zero Rockexplorer deliveries.
+[Line geometry, source facts and the ordinary duplicate upload](evidence/cabo-ravina-historical-solid-traces-2026-12-04.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,
