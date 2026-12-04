@@ -1,0 +1,181 @@
+{
+  "date": "2026-12-04",
+  "source": "Albarracín",
+  "originalPdfSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "sourceReadCandidate": "a06c2f09248603abf61cb0c75b8e76613b19f6aa",
+  "readerOnly": "f4e5ecd0ef5785d357e21fc505fb95c36360c3db",
+  "registeredSource": "c29632b4-8262-4328-abd5-47a0a2858d7e",
+  "edition": "7166c23d-89f9-4731-af42-817858265db9",
+  "originalCapture": {
+    "pages": 102,
+    "pagesWithTextAndImage": 102
+  },
+  "evaluation": "The product read all 102 pages from the actual earlier ordinary upload, in a private read-only snapshot. An engineer had previously seen only the first page’s scoped JPEG and text. A separate checker opened seven versioned original references and indexed exact page, boulder and single printed letter before seeing the candidate results. The scan had a bounded edition OCR allowance.",
+  "referenceDigest": "4ccfa3280aeb814d30d85c0e83ef92c8536b109f35f14f4c1fb8b5f183306d6f",
+  "exactComparisons": {
+    "blind": {
+      "registeredOriginalRows": 848,
+      "claimedRows": 419,
+      "matchedIdentity": 399,
+      "boundedCitations": 399,
+      "nameExact": 350,
+      "gradeExact": 352,
+      "nameMismatch": 49,
+      "unreadOriginalRows": 445,
+      "gradeAbstained": 44,
+      "gradeClaimAgainstNonSingleLiteral": 3,
+      "claimsWithoutRegisteredIdentity": 18,
+      "ambiguousIdentities": 4
+    },
+    "training": {
+      "registeredOriginalRows": 9,
+      "claimedRows": 8,
+      "matchedIdentity": 8,
+      "boundedCitations": 8,
+      "nameExact": 8,
+      "gradeExact": 7,
+      "unreadOriginalRows": 1,
+      "gradeOutsideSingleLiteral": 1
+    }
+  },
+  "referenceCoverage": {
+    "sevenChapters": {
+      "arrastradero": {
+        "registeredOriginalRows": 228,
+        "matchedIdentity": 21,
+        "nameExact": 19,
+        "gradeExact": 20,
+        "unreadOriginalRows": 207,
+        "nameMismatch": 2,
+        "gradeAbstained": 1
+      },
+      "cabrerizo": {
+        "registeredOriginalRows": 32,
+        "matchedIdentity": 25,
+        "nameExact": 23,
+        "gradeExact": 20,
+        "unreadOriginalRows": 7,
+        "gradeOutsideSingleLiteral": 1,
+        "nameMismatch": 2,
+        "gradeAbstained": 1,
+        "gradeClaimAgainstNonSingleLiteral": 3
+      },
+      "entreaguas": {
+        "registeredOriginalRows": 142,
+        "matchedIdentity": 85,
+        "nameExact": 71,
+        "gradeExact": 77,
+        "nameMismatch": 14,
+        "unreadOriginalRows": 53,
+        "gradeAbstained": 8,
+        "ambiguousIdentities": 4
+      },
+      "la-fuente-este": {
+        "registeredOriginalRows": 58,
+        "matchedIdentity": 34,
+        "nameExact": 28,
+        "gradeExact": 32,
+        "unreadOriginalRows": 24,
+        "gradeAbstained": 2,
+        "nameMismatch": 6
+      },
+      "la-fuente": {
+        "registeredOriginalRows": 207,
+        "matchedIdentity": 122,
+        "nameExact": 109,
+        "gradeAbstained": 12,
+        "gradeExact": 110,
+        "unreadOriginalRows": 85,
+        "nameMismatch": 13
+      },
+      "parking": {
+        "registeredOriginalRows": 100,
+        "matchedIdentity": 67,
+        "nameExact": 59,
+        "gradeAbstained": 7,
+        "gradeExact": 60,
+        "unreadOriginalRows": 33,
+        "nameMismatch": 8
+      },
+      "senda": {
+        "registeredOriginalRows": 90,
+        "matchedIdentity": 53,
+        "nameExact": 49,
+        "gradeExact": 40,
+        "nameMismatch": 4,
+        "gradeAbstained": 13,
+        "unreadOriginalRows": 37
+      }
+    },
+    "registeredSingleLetterRows": 857,
+    "retainedOtherEntries": 56,
+    "pagesOnWhichRowsWereRead": 51,
+    "printedPageOffset": 98
+  },
+  "readerOutput": {
+    "groundedRows": 0,
+    "unassignedRows": 427,
+    "pages": 102,
+    "maps": 0,
+    "photos": 0,
+    "graphCount": 0,
+    "issueCount": 621,
+    "issueCounts": {
+      "lettered_table_ambiguous_columns": 5,
+      "lettered_table_raster_row_disagrees": 45,
+      "lettered_table_grade_unverified": 55,
+      "lettered_table_sector_context_unverified": 427,
+      "lettered_table_label_unverified": 6,
+      "lettered_table_no_readable_rows": 5,
+      "lettered_table_row_alignment_unverified": 38,
+      "lettered_table_raster_read_unavailable": 1,
+      "lettered_table_scan_budget": 39
+    },
+    "seconds": 170.45
+  },
+  "budgetHoldPages": [
+    86,
+    87,
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    96,
+    97,
+    98,
+    100,
+    102
+  ],
+  "examples": [
+    {
+      "printedPage": 100,
+      "boulder": "10",
+      "letter": "B",
+      "original": "Qué Agustín!",
+      "reported": "Qué Agustin!"
+    },
+    {
+      "printedPage": 107,
+      "boulder": "1",
+      "letter": "C",
+      "original": "El invisible",
+      "reported": "Elinvisible"
+    }
+  ],
+  "trainingReadback": "The separate one-page JPEG wrapper yielded nine names and eight grades. The full native-page trial read eight of those nine names and seven grades. It missed El camaleón, Boulder 9/B. The crocodile pictogram has no literal grade.",
+  "priorReadback": "The previous candidate produced zero rows on these same 102 pages.",
+  "limits": "The 427 new observations had no established area and sector, drawn lines or accepted owner result. Eighteen blind readings lacked a registered single-letter identity. Three candidate grade readings belonged to original rows with multiple source readings. Matching one such grade gives no full-row grade credit. This stage made no model calls or deliveries. The candidate has not been promoted.",
+  "harness": "An initial run timed out at the end of a read-only witness transaction held open during OCR. The repeat closed the witness transaction before running the same frozen reader. Both temporary peers and copy-on-write layers were removed after each attempt.",
+  "archive": {
+    "file": "rockingest-albarracin-single-page-training-and-blind-table-transfer-2026-12-04.tar.gz",
+    "sha256": "30c1515bfb09f1d256d2f12b68651f1d461842b6f0477699715c4b1490d2697b",
+    "bytes": 582760,
+    "members": 22,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}

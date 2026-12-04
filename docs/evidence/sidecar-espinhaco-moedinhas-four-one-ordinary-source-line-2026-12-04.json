@@ -1,0 +1,147 @@
+{
+  "date": "2026-12-04",
+  "source": "Espinhaço",
+  "place": "Moedinhas",
+  "printedNumber": "4.1",
+  "candidate": "e07f4aae21868426ffe5a5b9f41b67f7e2d8ebee",
+  "baseline": "4247b115d3bcc9f700ffd74ae46a400808a28782",
+  "guideClimbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+  "registeredObservations": "The checker read all three numbered source photographs before opening candidate coordinates. A four-point-one start, shared section and upper number four establish a full line in gallery slot nine. The nearby project numbered six uses a different exit.",
+  "nativeCheck": {
+    "candidate": "5ca285f31f93a1df697d7327315685b9e8f196f7",
+    "preregisteredOriginalSha256": "078a5f9cf5323234699c15859f43df581dcf58cae39deaeb9ddec0732f04df43",
+    "readerValueSha256": "45874c9a1440846dd3b45c19a843039954dafa54a27f0f4fe903c365fa370990",
+    "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+    "originalPixels": [
+      2303,
+      1709
+    ],
+    "normalizedFieldId": "4.1",
+    "receiverFrame": "0e6f90ed0e050c2d3179fb25e4b57bafa18a5712e39a2b92a346b15faeee9e75",
+    "vertices": 40,
+    "positivePoints": 18,
+    "negativePoints": 7,
+    "distanceToLineNativePixels": {
+      "lower": [
+        0.914,
+        2.42,
+        1.03,
+        0.844
+      ],
+      "shared": [
+        0.161,
+        0.899,
+        0.985,
+        0.603,
+        0.903,
+        0.489,
+        0.37,
+        0.849,
+        1.283
+      ],
+      "rightExit": [
+        1.108,
+        1.195,
+        0.238,
+        0.777,
+        0.841
+      ],
+      "wrongUpperSix": [
+        45.652,
+        42.445,
+        30.269,
+        178.857,
+        223.887
+      ],
+      "wrongLowerFour": [
+        91.723,
+        49.698
+      ]
+    },
+    "worstPositive": 2.42,
+    "closestWrongAlternative": 30.269,
+    "endpointCenterDistancesNativePixels": [
+      1.455,
+      0.421
+    ],
+    "threshold": 12,
+    "otherViews": {
+      "10": "ambiguous_junction",
+      "11": "ambiguous_junction"
+    },
+    "sourceGeometryPassed": true,
+    "ownerReceiptProven": false
+  },
+  "ordinaryProducer": {
+    "inputSha256": "18ea8db7395404f78d639efa0bf9173f34140e8a31e8382bf9633449407d6fe3",
+    "inputBytes": 22583270,
+    "newReader": "e07f4aae21868426ffe5a5b9f41b67f7e2d8ebee",
+    "baseline": "4247b115d3bcc9f700ffd74ae46a400808a28782",
+    "method": "Two ordinary uploads against separate empty producer databases with a private archive receiver and unavailable downstream catalogue. Three complete source photos, both original catalogue pages and frozen browser states. A duplicate upload followed each trial.",
+    "guideRows": 102,
+    "unchangedOtherGuideRows": 101,
+    "baseSectionHolds": [
+      "sector_capture_missing_image",
+      "sector_capture_unread_link"
+    ],
+    "candidateSectionHolds": [
+      "sector_capture_missing_image",
+      "sector_capture_unread_link"
+    ],
+    "baseTraceRequirements": 163,
+    "candidateTraceRequirements": 163,
+    "allPriorVerifiedTracesIntact": 14,
+    "allPriorGeometryFactsUnchanged": 14,
+    "candidateGeometryFacts": 15,
+    "unchangedTargetViews": [
+      10,
+      11
+    ],
+    "oneChangedRequirement": [
+      "trace requirement",
+      "Moedinhas",
+      "4.1",
+      9,
+      "4.1",
+      null
+    ],
+    "baseTargetState": "blocked",
+    "candidateTargetState": "verified",
+    "priorTargetIssues": [
+      "ambiguous_junction"
+    ],
+    "candidateTargetIssues": [],
+    "newExactGeometryEchoesIndependentlyScoredValue": true,
+    "modelCalls": 0,
+    "ownerReceipts": 0,
+    "replays": {
+      "base": {
+        "activatedRuns": 0,
+        "identicalRequirements": 163,
+        "identicalRevisions": 2184
+      },
+      "candidate": {
+        "activatedRuns": 0,
+        "identicalRequirements": 163,
+        "identicalRevisions": 2185
+      }
+    },
+    "otherArchivePlacementsOutsideImageSample": 40
+  },
+  "candidateGeometry": "The gate-eligible revision produced the exact independently scored geometry from the earlier optical candidate. The existing code-scope check accepted its one reader module. A code-scope pass alone does not promote a candidate.",
+  "alternativeAppearances": {
+    "slot10": "The upper printed four is an interior point. Cross-view texture near the slot-nine finish could not identify a unique endpoint.",
+    "slot11": "Only the lower printed four was identified. The two uphill paths entered numbers five and six.",
+    "sameRockControl": "The registration pipeline passed a synthetic perspective control and rejected an original photo of a different boulder.",
+    "otherProject": "All three originals show the upper branch of project six. Its possible lower arms reach two different printed starts, and the three projections disagree about which continuation is straighter. The bilingual row and captions give no start assignment. All three of its full-line holds remain open."
+  },
+  "acceptedResults": "The paired ordinary uploads used three of the 43 gallery originals and a private archive receiver. They made zero model calls and had no publishing owner. At this measurement the last full-owner URL run held 88 of 102 guidebook receipts and 17 climbs checked on all expected views.",
+  "archive": {
+    "file": "rockingest-espinhaco-moedinhas-four-one-ordinary-source-line-2026-12-04.tar.gz",
+    "sha256": "a7eef739e55d11b4424380a338f20298745418fd0fa80c64a5f86aad4b1728b0",
+    "bytes": 471474,
+    "members": 31,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}
