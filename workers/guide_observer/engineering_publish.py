@@ -24,6 +24,8 @@ checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 gate = checker.gate
 API_LIMIT = 1024*1024
+MAX_POST_ATTEMPTS = 3
+POST_SETTLE_SECONDS = 120
 CONTRACT = 'rockingest.reader-engineering-publication.v1'
 CREATE_ONLY_HOOK = '''#!/bin/sh
 count=0
@@ -39,7 +41,9 @@ done
 
 
 class PublishError(Exception):
-    pass
+    def __init__(self,reason,*,retryable=False):
+        super().__init__(reason)
+        self.retryable = retryable
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -73,10 +77,11 @@ class PullRequests:
                         break
         except HTTPError as error:
             error.close()
-            raise PublishError(f'pull_request_peer_http_{error.code}') from None
+            retryable = error.code in (409,422,425,429) or 500<=error.code<=599
+            raise PublishError(f'pull_request_peer_http_{error.code}',retryable=retryable) from None
         except (URLError,OSError,ValueError):
-            raise PublishError('pull_request_peer_response_unavailable') from None
-        raise PublishError('pull_request_peer_response_over_limit_or_deadline')
+            raise PublishError('pull_request_peer_response_unavailable',retryable=True) from None
+        raise PublishError('pull_request_peer_response_over_limit_or_deadline',retryable=True)
 
     def extract(self, response, base, branch, candidate):
         try:
@@ -96,13 +101,15 @@ class PullRequests:
             raise PublishError('ambiguous_pull_requests_for_review_branch')
         return self.extract(pull_requests[0],base,branch,candidate) if pull_requests else None
 
-    def create(self, base, branch, review):
-        body = {'title':f"Reader engineering {review['workId'][:12]}",'head':branch,'base':base,
+    def body(self, base, branch, review):
+        return {'title':f"Reader engineering {review['workId'][:12]}",'head':branch,'base':base,
                 'body':f"Independent reader gate passed.\n\nWork item `{review['workId']}`\n"
                        f"Candidate `{review['candidate']}`\nBaseline `{review['baseline']}`\n"
                        f"Manifest SHA-256 `{review['manifestSha256']}`\nGate result SHA-256 `{review['gateResultSha256']}`\n",
                 'draft':True,'maintainer_can_modify':False}
-        return self.extract(self.request(body=body),base,branch,review['candidate'])
+
+    def create(self, body, candidate):
+        return self.extract(self.request(body=body),body['base'],body['head'],candidate)
 
 
 def verify_review(repo, reviews, review_id, checker_id, reviewer_uid, baseline):
@@ -217,6 +224,59 @@ def endpoint(args):
     return PullRequests(args.api_origin,args.repository,token)
 
 
+def open_journal(db):
+    db.row_factory = sqlite3.Row
+    with db:
+        db.execute('''CREATE TABLE IF NOT EXISTS attempts(
+            destination TEXT PRIMARY KEY, phase TEXT NOT NULL, review_id TEXT NOT NULL, since INTEGER NOT NULL,
+            receipt TEXT, post_attempts INTEGER NOT NULL DEFAULT 1, request_sha TEXT)''')
+        columns = {row['name'] for row in db.execute('PRAGMA table_info(attempts)')}
+        if 'post_attempts' not in columns:
+            db.execute('ALTER TABLE attempts ADD COLUMN post_attempts INTEGER NOT NULL DEFAULT 1')
+        if 'request_sha' not in columns:
+            db.execute('ALTER TABLE attempts ADD COLUMN request_sha TEXT')
+
+
+def create_or_reconcile(db,peer,report,args,destination,saved):
+    base, branch, commit = args.base_branch,report['branch'],report['candidate']
+    observed = peer.existing(base,branch,commit)
+    if observed:
+        return observed,None
+    payload = peer.body(base,branch,report)
+    payload_sha = gate.digest(payload)
+    now = int(time.time())
+    status = {'contract':CONTRACT,'status':'pull_request_creation_unconfirmed','reviewId':args.review_id}
+    if saved is not None:
+        if saved['review_id']!=args.review_id or saved['request_sha'] not in (None,payload_sha):
+            raise PublishError('publisher_retry_identity_differs_from_durable_intent')
+        if saved['phase']=='blocked' or saved['post_attempts']>=MAX_POST_ATTEMPTS:
+            return None,{**status,'status':'pull_request_creation_needs_review','postAttempts':saved['post_attempts']}
+        if now<saved['since']+POST_SETTLE_SECONDS:
+            return None,{**status,'retryAt':saved['since']+POST_SETTLE_SECONDS,'postAttempts':saved['post_attempts']}
+    if args.pause_file.exists():
+        return None,{'contract':CONTRACT,'status':'paused_or_disabled'}
+    attempts = 1 if saved is None else saved['post_attempts']+1
+    # Persist intent before sending. Previous attempts must have settled and an
+    # all-state lookup must be empty before a bounded, exact-payload retry.
+    with db:
+        db.execute('''INSERT INTO attempts(destination,phase,review_id,since,post_attempts,request_sha)
+            VALUES(?,'posting',?,?,?,?) ON CONFLICT(destination) DO UPDATE SET
+            phase=excluded.phase,since=excluded.since,post_attempts=excluded.post_attempts,request_sha=excluded.request_sha''',
+            (destination,args.review_id,now,attempts,payload_sha))
+    try:
+        return peer.create(payload,commit),None
+    except PublishError as error:
+        if not error.retryable:
+            with db:
+                db.execute("UPDATE attempts SET phase='blocked' WHERE destination=?",(destination,))
+        observed = peer.existing(base,branch,commit)
+        if observed:
+            return observed,None
+        if not error.retryable or attempts>=MAX_POST_ATTEMPTS:
+            return None,{**status,'status':'pull_request_creation_needs_review','postAttempts':attempts}
+        return None,{**status,'retryAt':now+POST_SETTLE_SECONDS,'postAttempts':attempts}
+
+
 def publish(args):
     repo = args.git_dir.resolve(strict=True)
     report = verify_review(repo,args.review_directory,args.review_id,args.checker_id,args.reviewer_uid,args.baseline)
@@ -231,36 +291,21 @@ def publish(args):
         except BlockingIOError:
             return {'contract':CONTRACT,'status':'publisher_busy'}
         with closing(sqlite3.connect(state_dir/'publication.sqlite')) as db:
-            db.execute('''CREATE TABLE IF NOT EXISTS attempts(
-                destination TEXT PRIMARY KEY, phase TEXT NOT NULL, review_id TEXT NOT NULL, since INTEGER NOT NULL,
-                receipt TEXT)''')
-            saved = db.execute('SELECT phase,receipt FROM attempts WHERE destination=?',(destination,)).fetchone()
-            if saved is not None and saved[0]=='submitted':
-                return json.loads(saved[1])
+            open_journal(db)
+            saved = db.execute('SELECT * FROM attempts WHERE destination=?',(destination,)).fetchone()
+            if saved is not None and saved['phase']=='submitted':
+                return json.loads(saved['receipt'])
             if args.pause_file.exists():
                 return {'contract':CONTRACT,'status':'paused_or_disabled'}
             ensure_branch(repo,config,args.git_remote,base,report,state_dir,args.pause_file)
-            observed = peer.existing(base,branch,commit)
-            if not observed:
-                if saved is not None:
-                    return {'contract':CONTRACT,'status':'pull_request_creation_unconfirmed','reviewId':args.review_id}
-                if args.pause_file.exists():
-                    return {'contract':CONTRACT,'status':'paused_or_disabled'}
-                # Record intent before the only outbound create request. If the
-                # response is lost, reconcile with lookup of all PR states.
-                with db:
-                    db.execute('INSERT INTO attempts VALUES(?,?,?, ?,NULL)',
-                               (destination,'posting',args.review_id,int(time.time())))
-                try:
-                    observed = peer.create(base,branch,report)
-                except PublishError:
-                    observed = peer.existing(base,branch,commit)
-                    if not observed:
-                        return {'contract':CONTRACT,'status':'pull_request_creation_unconfirmed','reviewId':args.review_id}
+            observed,pending = create_or_reconcile(db,peer,report,args,destination,saved)
+            if pending is not None:
+                return pending
             receipt = {'contract':CONTRACT,'status':'submitted_for_review','reviewId':args.review_id,
                        'branch':branch,'candidate':commit,'pullRequest':observed}
             with db:
-                db.execute('''INSERT INTO attempts VALUES(?,?,?,?,?) ON CONFLICT(destination) DO UPDATE SET
+                db.execute('''INSERT INTO attempts(destination,phase,review_id,since,receipt)
+                    VALUES(?,?,?,?,?) ON CONFLICT(destination) DO UPDATE SET
                     phase=excluded.phase,receipt=excluded.receipt''',
                     (destination,'submitted',args.review_id,int(time.time()),gate.canonical(receipt).decode()))
             return receipt

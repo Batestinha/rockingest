@@ -115,11 +115,13 @@ publisher verifies both Git trees and the reader-only diff, then uses a
 create-only push to the deterministic review branch on the pinned base. It
 looks for an existing pull request across all states before creating a draft.
 The local journal records the intent before that outbound call. If its reply
-is lost, further calls reconcile by the same branch and never post a duplicate.
-An unresolved `pull_request_creation_unconfirmed` needs inspection of the
-peer's request history before authorizing a second submission. For isolated
-tests use an absolute path to a private bare remote and an unauthenticated
-GitHub-shaped peer on `http://127.0.0.1:PORT`.
+is lost, the next call first reconciles open and closed pull requests by exact
+head, base and candidate. After two minutes, an authoritative empty lookup
+permits retry of the identical request. This recovers a publisher that stopped
+after it recorded intent and before it sent the request. Retry up to three
+times total, reconcile conflicts by the same exact lookup, and send unresolved
+cases for review. For isolated tests use an absolute path to a private bare
+remote and an unauthenticated GitHub-shaped peer on `http://127.0.0.1:PORT`.
 
 Keep promotion disabled throughout qualification. This workflow ends with an
 independently reviewed candidate and a draft pull request.
