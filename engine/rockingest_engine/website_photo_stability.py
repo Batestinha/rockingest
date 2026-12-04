@@ -1,0 +1,139 @@
+"""Recognize an already accepted climb when a sibling expands its photo proof."""
+from uuid import UUID
+
+from .fact_revisions import wire_digest
+
+
+PREPARATION_RECEIPTS = {'cleanupId','verificationId','lineMatchingSha256'}
+PROOF_LINE_FIELDS = {'subjectIds','lines'}
+
+
+def except_fields(value, excluded):
+    return {name:item for name,item in value.items() if name not in excluded}
+
+
+def unit(db, version, kind, identifier):
+    try:
+        identifier = UUID(str(identifier))
+    except (ValueError,TypeError):
+        return None
+    return db.execute('''SELECT id,input,receipt FROM units WHERE id=%s AND version_id=%s AND kind=%s
+        AND completed_at IS NOT NULL AND error_code IS NULL AND receipt IS NOT NULL''',
+        (identifier,version,kind)).fetchone()
+
+
+def photo_proof(db, version, photo):
+    """Use the genuine immutable input and result of native foreground verification."""
+    proof = photo['preparation']
+    checked = unit(db,version['id'],'climb_topo_verify',proof.get('verificationId'))
+    if not checked:
+        return None
+    data,receipt = checked['input'],checked['receipt']
+    if not isinstance(data,dict) or not isinstance(receipt,dict):
+        return None
+    result = data.get('result')
+    original = photo.get('imageView') or {}
+    if not (receipt.get('preparation')==proof and receipt.get('assetId')==photo.get('assetId') and
+            receipt.get('outcome')==proof.get('outcome')=='CLEANED' and receipt.get('linesRegistered') is True and
+            receipt.get('rockPhotograph') is True and receipt.get('remainingInk')==[] and receipt.get('reason')==proof.get('reason') and
+            proof.get('sourceId')==str(version['source_id']) and proof.get('sourceDocumentId')==str(version['id']) and
+            proof.get('owner')=='ROCKINGEST' and proof.get('recipe')=='topo-cleanup-v1' and
+            data.get('assetId')==original.get('id') and original.get('role')=='CLEANED' and
+            data.get('imageBlob')==data.get('originalSha256')==original.get('originalSha256')==proof.get('originalSha256') and
+            data.get('sourcePages')==proof.get('sourcePages') and data.get('cleanupId')==proof.get('cleanupId') and
+            isinstance(data.get('lines'),list) and isinstance(data.get('subjectIds'),list) and
+            isinstance(result,dict) and isinstance(result.get('lines'),list) and result.get('attempted') is True and
+            result.get('imageBlob')==result.get('imageSha256')==proof.get('outputSha256')==photo.get('sha256') and
+            all(isinstance(result.get(key),str) and result[key] for key in ('pixelCleanupRecipe','lineTracingRecipe','maskOutcome')) and
+            receipt.get('lines')==result['lines'] and wire_digest(receipt['lines'])==proof.get('lineMatchingSha256')):
+        return None
+    if not all(isinstance(line,dict) for line in [*data['lines'],*result['lines']]):
+        return None
+    cleanup = unit(db,version['id'],'climb_topo_cleanup',data['cleanupId'])
+    if not cleanup or cleanup['receipt']!=result or cleanup['input']!=except_fields(data,{'cleanupId','result'}):
+        return None
+    return data,receipt
+
+
+def equivalent_media(db, version, subject, accepted, current):
+    if except_fields(accepted,{'preparation'})!=except_fields(current,{'preparation'}):
+        return False
+    a,b = accepted.get('preparation'),current.get('preparation')
+    if not (a and b and except_fields(a,PREPARATION_RECEIPTS)==except_fields(b,PREPARATION_RECEIPTS)):
+        return False
+    old,new = photo_proof(db,version,accepted),photo_proof(db,version,current)
+    if not old or not new:
+        return False
+    old_data,old_receipt = old
+    new_data,new_receipt = new
+    # The receipt covers the photograph and a group of subjects. Only the
+    # offered climb's evidence may be compared without its neighbours.
+    if (except_fields(old_data,PROOF_LINE_FIELDS|{'cleanupId','result'})!=
+            except_fields(new_data,PROOF_LINE_FIELDS|{'cleanupId','result'}) or
+            except_fields(old_data['result'],{'lines'})!=except_fields(new_data['result'],{'lines'}) or
+            except_fields(old_receipt,{'lines','preparation'})!=except_fields(new_receipt,{'lines','preparation'}) or
+            subject not in old_data['subjectIds'] or subject not in new_data['subjectIds']):
+        return False
+    for before,after in ((old_data['lines'],new_data['lines']),(old_receipt['lines'],new_receipt['lines'])):
+        old_lines = [line for line in before if line.get('subjectId')==subject]
+        new_lines = [line for line in after if line.get('subjectId')==subject]
+        if not old_lines or old_lines!=new_lines:
+            return False
+    return True
+
+
+def retained_records(db, version, candidate, owner, head, delivered, approvals, sources, other_assessments):
+    """Return an exact owner no-op witness. Never substitute anything into a payload."""
+    from .climb_preparation import assessment_ids
+
+    prior = delivered.get('payload') if delivered else None
+    receipt = delivered.get('receipt') if delivered else None
+    if not (prior and receipt and str(delivered['version_id'])==str(version['id']) and
+            prior.get('approvals')==approvals and prior.get('sources')==sources and
+            prior['assembly'].get('assessmentIds')==sorted(set(assessment_ids(prior['records']))|other_assessments) and
+            prior['assembly'].get('humanReview')==candidate.get('humanReview') and
+            prior.get('sourceDocumentId')==str(version['id']) and prior.get('sourceId')==str(version['source_id']) and
+            prior.get('sourceSha256')==version['sha256'] and prior.get('climbId')==candidate['id'] and
+            receipt.get('climbId')==candidate['id'] and
+            prior.get('operation')==head.get('operation')==receipt.get('operation')=='UPSERT' and receipt.get('complete') is True and
+            prior.get('idempotencyKey')==receipt.get('idempotencyKey') and
+            prior.get('revisionId')==receipt.get('revisionId')==str(head['revision_id']) and
+            prior.get('revision')==receipt.get('revision')==int(head['revision']) and
+            wire_digest(prior)==delivered.get('payload_sha256')==receipt.get('payloadSha256')):
+        return None
+    records = {record['id']:record for record in prior['records']}
+    expected = {candidate['id'],*head['context_ids']}
+    if not (set(records)==expected=={record['id'] for record in candidate['records']} and
+            len(records)==len(prior['records'])==len(candidate['records'])):
+        return None
+    owner_records = {record['record']['id']:record for record in owner['records']}
+    accepted_contribution = 'rocksuite:'+str(version['source_id'])+':'
+    checked,retained = [],[]
+    for current in candidate['records']:
+        accepted = records[current['id']]
+        if 'referenceRevision' in accepted or 'referenceRevision' in current:
+            return None
+        revision = accepted['revision']
+        record = except_fields(accepted,{'revision'})
+        if record!=current:
+            if (current['id']!=candidate['id'] or except_fields(accepted,{'revision','fields'})!=except_fields(current,{'fields'}) or
+                    except_fields(accepted['fields'],{'media'})!=except_fields(current['fields'],{'media'}) or
+                    len(accepted['fields'].get('media',()))!=len(current['fields'].get('media',()))):
+                return None
+            for old,new in zip(accepted['fields'].get('media',()),current['fields'].get('media',()),strict=True):
+                if old==new:
+                    continue
+                if not equivalent_media(db,version,candidate['subjectId'],old,new):
+                    return None
+                retained.append({'assetId':old['assetId'],'from':new['preparation']['verificationId'],
+                                 'verificationId':old['preparation']['verificationId']})
+        mine = [item for item in owner_records.get(current['id'],{}).get('contributions',[]) if
+                item['key']==accepted_contribution+current['id'] and not item['withdrawn']]
+        if len(mine)!=1 or mine[0]['revision']!=revision or mine[0]['fields']!=accepted['fields']:
+            return None
+        ledger = db.execute('''SELECT revision,accepted_revision,content_sha256 FROM climb_record_revisions
+            WHERE source_id=%s AND record_id=%s''',(version['source_id'],current['id'])).fetchone()
+        if not ledger or ledger['revision']!=revision:
+            return None
+        checked.append((ledger,revision,wire_digest(record),False))
+    return (checked,retained) if retained else None
