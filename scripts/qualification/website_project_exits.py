@@ -49,10 +49,12 @@ def local_intervals(edges,neighbours,node,numbered,radius,normalize):
         if not (limb:=walk(edges,neighbours,node,key,numbered)):
             continue
         path,tip,arrived,marks,kind=limb
-        if np.linalg.norm(np.diff(path,axis=0),axis=1).sum()<1.6*radius:
-            continue
+        substantial=np.linalg.norm(np.diff(path,axis=0),axis=1).sum()>=1.6*radius
         side="upper" if node[1]-tip[1]>radius else "lower" if tip[1]-node[1]>radius else "level"
-        arms.append((side,path,tip,kind,marks))
+        if substantial:
+            arms.append((side,path,tip,kind,marks))
+        elif kind!="junction":
+            continue
         alternatives=[]
         if kind=="junction":
             for edge in neighbours[tip]:
@@ -62,7 +64,8 @@ def local_intervals(edges,neighbours,node,numbered,radius,normalize):
                 if np.linalg.norm(np.diff(option,axis=0),axis=1).sum()>=1.6*radius:
                     alternatives.append({"points":normalize(option),"boundary":outcome,"numbers":[m["label"] for m in seen]})
         all_boundaries.append({"direction":side,"point":normalize(path)[-1],"boundary":kind,
-                               "encounteredNumbers":[m["label"] for m in marks],"alternatives":alternatives})
+                               "encounteredNumbers":[m["label"] for m in marks],"alternatives":alternatives,
+                               **({} if substantial else {"nearNumeral":True})})
     intervals=[]
     for direction in ("upper","lower"):
         matching=[a for a in arms if a[0]==direction]
