@@ -50,7 +50,7 @@ from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import (inventory_composite_panels, inventory_rows, inventory_swatch_numerals,
+from website_entry_inventory import (inventory_composite_panels, inventory_overlaid_keys, inventory_rows, inventory_swatch_numerals,
                                      inventory_uncaptioned_panoramas, record_preparations, record_traces)
 
 
@@ -585,6 +585,8 @@ def run(args):
         inventory=inventory_rows(readings,args.sector_url)
         readings["unresolvedLegends"].extend(
             inventory_composite_panels(inventory,checked,composite_plates,[d for _,d in docs],args.sector_url))
+        readings["unresolvedLegends"].extend(
+            inventory_overlaid_keys(inventory,checked,plates,[d for _,d in docs],args.sector_url))
         sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
         apply_sheet_evidence(plates,checked,sheets,original_rgb)
         for item in inventory:
@@ -592,7 +594,7 @@ def run(args):
                 item["descriptionSheets"]=refs
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
         inventory_swatch_numerals(inventory,checked,plates)
-        if composite_plates:
+        if composite_plates or any(plate["reading"].get("overlaidKey") for plate in plates.values()):
             with connect() as db:
                 save_inventory(db,0)
         if args.photo_audit_dir:
