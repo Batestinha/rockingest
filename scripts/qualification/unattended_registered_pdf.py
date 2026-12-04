@@ -2,7 +2,8 @@
 import argparse
 from datetime import datetime
 import fcntl
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ from rockingest_engine import blobs, source_imports
 from rockingest_engine.db import connect, digest
 from compare_foreground_guide import read_reference, registered_reference
 from fetch_native_evidence import (NativeEvidenceRefused, NativeEvidenceUnavailable, RETRYABLE_STATUSES,
-                                   fetch_native_evidence, valid_sha)
+                                   fetch_native_evidence, retry_after_seconds, valid_sha)
 from interrupted_foreground import INTERRUPTED_EMPTY
 from managed_lost_ack import journal_path
 from record_publication_checks import PublicationChanged, assert_current_publications, record_views
@@ -38,6 +39,7 @@ EVIDENCE_FILES = (*PHOTO_FILES, 'native-recordings.jsonl', 'native-score.json', 
 MAX_AUDITS = 4
 MAX_TEMPORARY_RETRIES = 5
 MAX_ARTIFACT_BYTES = 64 * 1024**2
+MAX_ERROR_BYTES = 4096
 DB_CREDENTIAL_ERRORS = (psycopg.errors.InvalidAuthorizationSpecification,psycopg.errors.InvalidPassword)
 
 
@@ -45,14 +47,31 @@ class DeadlineExceeded(Exception):
     pass
 
 
-class PeerUnavailable(Exception):
+class PeerFailure(Exception):
+    def __init__(self, service, operation, *, status=None, key=None, retry_after=0, problem=None):
+        self.status=status
+        self.retry_after=retry_after
+        self.details={'service':service,'operation':operation}
+        if status is not None:
+            self.details['httpStatus']=status
+        if key is not None:
+            self.details['errorKey']=key
+        result=f'returned HTTP {status}' if status is not None else problem
+        super().__init__(f'{service} {operation} {result}'+(f' ({key})' if key else ''))
+
+
+class PeerUnavailable(PeerFailure):
     pass
 
 
-class PeerRefused(Exception):
-    def __init__(self,status):
-        self.status=status
-        super().__init__(f'The evidence peer refused the request with HTTP {status}')
+class PeerRefused(PeerFailure):
+    pass
+
+
+class RetryExhausted(ValueError):
+    def __init__(self, failure):
+        self.details={key:value for key,value in failure.items() if key not in ('type','reason')}
+        super().__init__(f"The verifier exhausted its temporary-failure retries. {failure['reason']}")
 
 
 def load(path):
@@ -117,19 +136,56 @@ def bind_upload(row, state):
     return edition
 
 
+def peer_endpoint(path):
+    if path.startswith('/v1/providers/rockdb-explorer/media/climbing/'):
+        return 'RockDev','published drawing media GET'
+    if path.startswith('/v1/rockdev-projections/source-maps/'):
+        return 'Catalog','source media GET'
+    if path.startswith('/v1/climbing/sources/') and path.endswith('/assembly-snapshot'):
+        return 'Rockexplorer','source assembly snapshot GET'
+    if path.startswith('/v1/source-copies/'):
+        return 'RockDB archive','source copy receipt GET'
+    return 'Evidence peer','GET'
+
+
+def known_error(error, peer):
+    if getattr(error,'fp',None) is None:
+        return None
+    try:
+        body=error.read(MAX_ERROR_BYTES+1)
+        if len(body)>MAX_ERROR_BYTES:
+            return None
+        parsed=json.loads(body)
+    except (ValueError,OSError,HTTPException):
+        return None
+    if (peer==('RockDev','published drawing media GET') and isinstance(parsed,dict) and
+            parsed.get('error')=='media_provider_unavailable'):
+        return 'media_provider_unavailable'
+    return None
+
+
 def read_peer(origin, path, token, ca, limit):
+    peer=peer_endpoint(path)
     try:
         return read_photo_peer(origin,path,token,ca,limit,follow_redirects=False)
     except HTTPError as error:
-        if error.code in RETRYABLE_STATUSES:
-            raise PeerUnavailable(f'An evidence peer returned HTTP {error.code}') from error
-        raise PeerRefused(error.code) from error
+        try:
+            key=known_error(error,peer)
+            retryable=error.code in RETRYABLE_STATUSES
+            header=error.headers.get('Retry-After','') if retryable and error.headers else ''
+            retry_after=retry_after_seconds(header[:128])
+        finally:
+            error.close()
+        failure=PeerUnavailable if retryable else PeerRefused
+        raise failure(*peer,status=error.code,key=key,retry_after=retry_after) from None
     except URLError as error:
         if isinstance(error.reason,ssl.SSLError):
-            raise ValueError('Evidence peer TLS validation failed') from error
-        raise PeerUnavailable('An evidence peer could not be reached') from error
-    except (TimeoutError,ConnectionError) as error:
-        raise PeerUnavailable('An evidence peer did not complete its response') from error
+            raise PeerRefused(*peer,problem='failed TLS validation') from None
+        raise PeerUnavailable(*peer,problem='could not be reached') from None
+    except ssl.SSLError:
+        raise PeerRefused(*peer,problem='failed TLS validation') from None
+    except (TimeoutError,ConnectionError,HTTPException):
+        raise PeerUnavailable(*peer,problem='did not complete its response') from None
 
 
 class Verifier:
@@ -241,12 +297,16 @@ class Verifier:
             vars(args).update({name:origin,name+'_token':token,name+'_ca':ca})
         return args
 
-    def owner(self, source):
+    def owner_response(self, source):
         origin,token,ca=self.peers['owner']
-        result=json.loads(read_peer(origin,'/v1/climbing/sources/'+source+'/assembly-snapshot',token,ca,32*1024**2))
-        if result['sourceId']!=source:
+        raw=read_peer(origin,'/v1/climbing/sources/'+source+'/assembly-snapshot',token,ca,32*1024**2)
+        result=json.loads(raw)
+        if not isinstance(result,dict) or result.get('sourceId')!=source:
             raise ValueError('The receiver returned a different source')
-        return result
+        return raw,result
+
+    def owner(self, source):
+        return self.owner_response(source)[1]
 
     def archive_receipt(self):
         origin,token,ca=self.peers['archive']
@@ -260,9 +320,17 @@ class Verifier:
     def photo_basis(self, source):
         # A change in the current head or cuts can justify a new audit; changing
         # catalogue timestamps alone does not reset a failed comparison.
-        return digest([sorted((h['climb_id'],h['revision_id']) for h in source['heads']),
-                       sorted((m['versionId'],m['sha256']) for row in source['records']
-                              for m in row['record'].get('media',[]) if m.get('publication'))])
+        cuts=[]
+        for row in source['records']:
+            for media in row['record'].get('media',[]):
+                if publication:=media.get('publication'):
+                    routes=sorted(digest({name:r.get(name) for name in ('climbId','labelDrawn','start','number','color')})
+                                  for r in publication['routes'])
+                    cuts.append(digest([media.get('id'),media.get('assetId'),media['versionId'],media['sha256'],
+                                        media.get('byteSize'),publication['photoSha256'],
+                                        sorted(publication['expectedClimbIds']),routes]))
+        imports=sorted((row['id'],row['complete']) for row in source.get('imports',()))
+        return digest([sorted((h['climb_id'],h['revision_id']) for h in source['heads']),sorted(cuts),imports])
 
     def check_photo_change(self, args):
         if args.snapshot_output.is_file():
@@ -270,26 +338,79 @@ class Verifier:
             if self.photo_basis(before)!=self.photo_basis(self.owner(args.source)):
                 raise PublicationChanged('Publication changed during photo collection')
 
+    def photo_attempt(self):
+        raw,owner=self.owner_response(self.state['edition']['source'])
+        basis=self.photo_basis(owner)
+        attempt=self.state['audits']
+        previous=self.state.get('photoBasis')
+        # A previous verifier could write the snapshot exclusively and die
+        # before scoring it. Recover its audit index using the current owner.
+        legacy=attempt and previous is None and self.state['stage']=='collecting_photos'
+        if legacy:
+            path=self.root/f'audit-{attempt:02}'/'owner-published.json'
+            try:
+                if path.stat().st_size<=32*1024**2:
+                    prior=load(path)
+                    if prior['sourceId']==owner['sourceId']:
+                        previous=self.photo_basis(prior)
+            except (FileNotFoundError,ValueError,TypeError,KeyError):
+                pass
+        if not attempt or (previous!=basis and not (legacy and previous is None)):
+            attempt+=1
+            if attempt>MAX_AUDITS:
+                raise ValueError('The limit for fresh publication audits was reached after material owner changes')
+            self.checkpoint(audits=attempt,photoBasis=basis,photoSnapshotSha256=None,photoEvidence=None,
+                            nativeAttempts=0,cutRechecks=0,stage='collecting_photos',evidence=None,attachedAt=None)
+        elif self.state.get('photoBasis')!=basis:
+            self.checkpoint(photoBasis=basis,photoSnapshotSha256=None)
+        out=self.root/f'audit-{attempt:02}'
+        out.mkdir(mode=0o700,exist_ok=True)
+        args=self.args(out)
+        snapshot=args.snapshot_output
+        pinned=self.state.get('photoSnapshotSha256')
+        if pinned and snapshot.is_file():
+            if snapshot.stat().st_size>32*1024**2:
+                raise ValueError('The retained owner response exceeds its verifier bound')
+            raw=snapshot.read_bytes()
+            if sha256(raw).hexdigest()!=pinned:
+                raise ValueError('The retained owner snapshot differs from its verifier checkpoint')
+        else:
+            if self.state.get('photoEvidence'):
+                raise ValueError('The retained verified owner snapshot is missing')
+            checksum=sha256(raw).hexdigest()
+            self.checkpoint(photoSnapshotSha256=checksum)
+            if not snapshot.is_file() or snapshot.stat().st_size!=len(raw) or sha(snapshot)!=checksum:
+                write(snapshot,raw)
+        return out,args,raw
+
     def new_photos(self, receipt):
         if self.archive_receipt()!=receipt:
             raise ValueError('The archive receipt disagrees with the ordinary import receipt')
-        attempt=self.state['audits']+1
-        if attempt>MAX_AUDITS:
-            raise ValueError('The limit for fresh publication audits was reached')
-        self.checkpoint(audits=attempt,nativeAttempts=0,stage='collecting_photos',evidence=None,attachedAt=None)
-        out=self.root/f'audit-{attempt:02}'
-        out.mkdir(mode=0o700)
-        args=self.args(out)
+        out,args,raw=self.photo_attempt()
+        if self.state.get('photoEvidence'):
+            self.verify_files(out,self.state['photoEvidence'])
+            self.checkpoint(stage='photos_verified')
+            return
         reference=self.reference()
-        save(args.copy_receipt,receipt)
+        if args.copy_receipt.is_file():
+            if load(args.copy_receipt)!=receipt:
+                raise ValueError('The retained archive receipt differs from the current receipt')
+        else:
+            save(args.copy_receipt,receipt)
         if registered_reference(args.gold,args.pdf,args.copy_receipt)['sourceVersionId']!=self.state['edition']['version']:
             raise ValueError('The archive receipt identifies a different registered edition')
         for name,expected in self.state['jobs']['artifacts'].items():
-            if blobs.path(expected).stat().st_size>MAX_ARTIFACT_BYTES:
+            target=out/name
+            source=target if target.is_file() else blobs.path(expected)
+            if source.stat().st_size>MAX_ARTIFACT_BYTES:
                 raise ValueError('A selected reader artifact exceeds its verifier bound')
-            write(out/name,blobs.read(expected))
+            if source==target:
+                if sha(target)!=expected:
+                    raise ValueError(f'The retained {name} differs from its verifier checkpoint')
+            else:
+                write(target,blobs.read(expected))
         try:
-            photos=inspect_photos(args,read_peer=read_peer)
+            photos=inspect_photos(args,read_peer=read_peer,owner_snapshot=raw)
         except PeerRefused as error:
             if error.status in (404,409):
                 self.check_photo_change(args)
@@ -438,17 +559,24 @@ class Verifier:
             except PublicationChanged as error:
                 if replay:
                     raise
-                self.checkpoint(stage='waiting_for_reader',lastChange=str(error))
+                rechecks=self.state.get('cutRechecks',0)+1
+                self.checkpoint(stage='waiting_for_reader',lastChange=str(error),cutRechecks=rechecks)
+                if rechecks>=MAX_TEMPORARY_RETRIES:
+                    raise ValueError('Publication repeatedly changed while collecting an audit. '+str(error)) from error
             except (PeerUnavailable,NativeEvidenceUnavailable,psycopg.OperationalError) as error:
                 if isinstance(error,DB_CREDENTIAL_ERRORS):
                     raise ValueError('The qualification database credential was refused') from error
                 retries=self.state['retries']+1
-                self.checkpoint(retries=retries,retryAfterUnix=time.time()+min(120,self.interval*2**retries),
-                                lastRetry={'type':type(error).__name__,
-                                           'reason':'Qualification database unavailable'
-                                           if isinstance(error,psycopg.Error) else str(error)})
+                failure={'type':type(error).__name__,
+                         'reason':'Qualification database unavailable' if isinstance(error,psycopg.Error) else str(error)}
+                retry_after=0
+                if isinstance(error,PeerUnavailable):
+                    failure.update(error.details)
+                    retry_after=error.retry_after
+                delay=min(120,max(self.interval*2**retries,retry_after))
+                self.checkpoint(retries=retries,retryAfterUnix=time.time()+delay,lastRetry=failure)
                 if retries>=MAX_TEMPORARY_RETRIES:
-                    raise ValueError('The verifier exhausted its temporary-failure retries') from error
+                    raise RetryExhausted(failure) from error
             self.delay(deadline)
         raise DeadlineExceeded('The verifier deadline expired')
 
@@ -502,9 +630,13 @@ def main(argv=None):
                 return 1
             except (DeadlineExceeded,PeerRefused,PeerUnavailable,ValueError,RuntimeError,KeyError,OSError) as error:
                 signal.setitimer(signal.ITIMER_REAL,0)
+                failure={'type':type(error).__name__,'reason':str(error),**getattr(error,'details',{})}
                 if verifier.state is not None:
-                    verifier.checkpoint(stage='failed',failure={'type':type(error).__name__,'reason':str(error)})
-                print(f'Independent PDF verification failed: {error}',file=sys.stderr)
+                    if isinstance(error,DeadlineExceeded) and (last:=verifier.state.get('lastRetry')) and 'service' in last:
+                        failure.update({key:value for key,value in last.items() if key not in ('type','reason')})
+                        failure['reason']+=f". Last unavailable dependency: {last['reason']}"
+                    verifier.checkpoint(stage='failed',failure=failure)
+                print(f"Independent PDF verification failed: {failure['reason']}",file=sys.stderr)
                 return 2
     except (DeadlineExceeded,ValueError,KeyError,OSError) as error:
         print(f'Independent PDF verifier configuration failed: {error}',file=sys.stderr)
