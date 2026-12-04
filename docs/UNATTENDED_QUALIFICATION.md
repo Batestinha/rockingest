@@ -30,6 +30,8 @@ On 4 December the private Factor Solar producer recovered its lost acknowledgeme
 
 An ordinary Ravina reader comparison covered all 16 climbs and 22 photographed appearances. The candidate identified the photographed cliff for *Revelação* (14) and *Gendarme* (15). The crossing route *Sultão do Swing* (13) stayed held. No photo reading changed. The independent comparison found three new access or map prerequisites on each of the two climbs. The gate also refused a file outside the permitted reader scope. The draft publisher respected the refusal. Ravina gained zero receipts. A separate sweep retained the evidence and original age for all 64 actual Ravina holds. It found 48 ready for reader work in eight groups, 12 requiring a more precise selector, and four awaiting owner or review work. [Original photo registration, three intake comparisons and independent gate decision](evidence/sidecar-ravina-reader-engineering-check-2026-12-04.json).
 
+Three ordinary uploads kept their exact discovery jobs across a website reader change under scoped admission. The older behavior created two extra jobs. Both website uploads reported the reader required to resume them. The earlier Ravina reader candidate remains rejected. [Admission evidence and scoped inventory check](evidence/sidecar-scoped-reader-admission-2026-12-04.json).
+
 The read-only stage scores Baía, Espinhaço and Ravina separately, by hold kind.
 Preserve the expected, attempted, correct, wrong, abstained and unscorable
 counts. Compare each proposal with the original evidence and its independent
