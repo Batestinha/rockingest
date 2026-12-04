@@ -34,7 +34,8 @@ from record_publication_checks import PublicationChanged, record_views, slot_app
 from unattended_registered_pdf import (DB_CREDENTIAL_ERRORS, MAX_TEMPORARY_RETRIES, DeadlineExceeded,
                                       PeerRefused, PeerUnavailable, database_identity, expired, load, read_peer, save)
 from verify_website_receiver import publication_check
-from verify_website_source_markings import compare_source_markings, marking_controls
+from verify_website_source_markings import (NATIVE_GRADE_POLICY, compare_source_markings, marking_controls,
+                                             native_grade_region)
 from website_photo_reference import ordered_line_error
 
 
@@ -107,7 +108,7 @@ def whole_image(photo, source_jpeg_limit):
     return photo.width*photo.height<=limit and getattr(photo,'n_frames',1)==1
 
 
-def photo_samples(data, frame=None, *, source_jpeg_limit=MAX_PIXELS):
+def photo_samples(data, frame=None, *, source_jpeg_limit=MAX_PIXELS, grade_box=None):
     with Image.open(io.BytesIO(data)) as original:
         if not whole_image(original,source_jpeg_limit) or original.format not in ('JPEG','PNG','WEBP'):
             raise ValueError('Photograph exceeds its pixel bound or uses an unsupported format')
@@ -115,7 +116,8 @@ def photo_samples(data, frame=None, *, source_jpeg_limit=MAX_PIXELS):
         image = original.convert('RGB')
         sample = np.asarray(image.resize((256,256),Image.Resampling.LANCZOS),dtype=np.int16)
         measured = np.asarray(image.resize(tuple(frame),Image.Resampling.LANCZOS)) if frame else None
-        return size,sample,original.format,measured
+        result = size,sample,original.format,measured
+        return (*result,native_grade_region(image,grade_box,frame)) if grade_box is not None else result
 
 
 def frozen_reference(path, expected):
@@ -506,6 +508,7 @@ def receiver_cut(owner, row, view, producer, public):
     basis = {'sourceView':source,'cut':cut,'receiverRevision':head['revision_id'],
              'payloadSha256':receipt['payloadSha256'],'preparation':preparation['verificationId'],
              'originalSha256':view['originalSha256'],'sourceFrame':frame,'publicCardSha256':digest(public),
+             'gradeMeasurement':NATIVE_GRADE_POLICY,
              'comparisonSha256':digest([drawing,original,clean,publication,route,producer['size']])}
     return basis, drawing, original, clean, publication
 
@@ -530,9 +533,10 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     repaired_photo = raw('catalog',clean)
     rendered = raw('rockdev',publication)
     frame = reference['frame']
-    size,source_preview,_,original_frame = photo_samples(raw_photo,frame)
-    repaired_size,repaired_preview,_,cleaned_frame = photo_samples(repaired_photo,frame)
-    png_size,png_preview,png_format,published_frame = photo_samples(rendered,frame)
+    grade_box = reference['gradeBox']
+    size,source_preview,_,original_frame,original_grade = photo_samples(raw_photo,frame,grade_box=grade_box)
+    repaired_size,repaired_preview,_,cleaned_frame,cleaned_grade = photo_samples(repaired_photo,frame,grade_box=grade_box)
+    png_size,png_preview,png_format,published_frame,published_grade = photo_samples(rendered,frame,grade_box=grade_box)
     if size!=repaired_size or size!=png_size or size!=producer['size'] or png_format!='PNG':
         raise ValueError('Projected, prepared and published photographs use different frames')
     if abs((size[0]/size[1])/(reference['size'][0]/reference['size'][1])-1)>.004:
@@ -542,13 +546,10 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     published_error = float(np.abs(png_preview-repaired_preview).mean())
     if source_error>3.5 or clean_error>5 or published_error>5:
         raise ValueError('Projected, prepared or published background differs from the frozen source photograph')
-    marking_reference = reference
-    if 'originalFile' in reference:
-        original_bytes = hashed_bytes(reference['originalFile'],MAX_BYTES,reference['original'])
-        _,_,_,source_pixels = photo_samples(original_bytes,frame,
-            source_jpeg_limit=reference.get('sourceJpegPixelLimit',MAX_PIXELS))
-        marking_reference = {**reference,'sourcePixels':source_pixels}
-    marking_check = compare_source_markings(marking_reference,original_frame,cleaned_frame,published_frame)
+    original_bytes = hashed_bytes(reference['originalFile'],MAX_BYTES,reference['original'])
+    _,_,_,source_pixels,source_grade = photo_samples(original_bytes,frame,grade_box=grade_box,
+        source_jpeg_limit=reference.get('sourceJpegPixelLimit',MAX_PIXELS))
+    marking_reference = {**reference,'sourcePixels':source_pixels}
     frame = np.array(frame)
     hand = reference['path']
     stored = points(np.asarray([[p['x'],p['y']] for p in drawing['points']])*frame,frame)
@@ -559,17 +560,20 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
         raise ValueError('Stored receiver line differs from the full ordered source path')
     result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256','sourceFrame','publicCardSha256')}
     result.update(climbId=cut['climb'],number=drawing['label'],cleanedSha256=clean['sha256'],storedLineError=error,
-                  sourceMarkings=marking_check,
                   frameComparison={'projectedOriginalError':round(source_error,3),'cleanError':round(clean_error,3),
                                    'publicationBackgroundError':round(published_error,3)})
     publication_check(result,args,lambda *_:rendered,{publication['id']:publication},clean,cut['climb'],size,hand,frame,
                       TOLERANCE,{cut_identity(cut):tape})
     actual = result.get('publication',{})
     recording = result.get('nativeRecording',{})
-    result['passed'] = bool(marking_check['passed'] and
-                            (actual.get('revisionId'),actual.get('sha256'))==(cut['revision'],cut['png']) and
-                            actual.get('inkError') is not None and actual['inkError']<=TOLERANCE and
-                            actual['bottomAnchorError']<=TOLERANCE and recording.get('passed'))
+    drawing_verified = ((actual.get('revisionId'),actual.get('sha256'))==(cut['revision'],cut['png']) and
+                        actual.get('inkError') is not None and actual['inkError']<=TOLERANCE and
+                        actual['bottomAnchorError']<=TOLERANCE and recording.get('passed'))
+    marking_check = compare_source_markings(marking_reference,original_frame,cleaned_frame,published_frame,
+        native_grades=(source_grade,original_grade,cleaned_grade,published_grade),frame_size=size,
+        publication=publication['publication'] if drawing_verified else None)
+    result['sourceMarkings'] = marking_check
+    result['passed'] = bool(marking_check['passed'] and drawing_verified)
     if not result['passed']:
         if not marking_check['passed']:
             failed = ', '.join(check for check,passed in marking_check['checks'].items() if not passed)

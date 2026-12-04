@@ -225,6 +225,48 @@ class ForegroundWebsiteTests(unittest.TestCase):
         reading["printing"][0]["recognized"]=True
         self.assertNotEqual(old,preparation_key("asset",group,reading,{}))
 
+    def test_panorama_repair_consumes_complete_attributed_interval_instead_of_clipped_ocr(self):
+        import base64
+        from hashlib import sha256
+        from unittest.mock import patch
+        from website_clean_photo import preparation_key
+        from website_panorama import paint_mask, panorama_mask, verify_clean
+
+        w,h = 600,360
+        image = np.full((h,w,3),(100,87,74),np.uint8)
+        pigment = {"green":[30,180,51]}
+        cv2.line(image,(80,310),(120,72),pigment["green"],4)
+        cv2.circle(image,(80,310),12,pigment["green"],-1)
+        cv2.putText(image,"7",(142,183),cv2.FONT_HERSHEY_SIMPLEX,.8,(250,250,250),2)
+        cv2.putText(image,"b",(169,183),cv2.FONT_HERSHEY_SIMPLEX,.8,(250,250,250),2)
+        core = cv2.imencode(".png",paint_mask(image,pigment))[1].tobytes()
+        frame = np.array([w,h,w,h])
+        box = lambda *values:(np.asarray(values)/frame).tolist()
+        mark = {"x":80/w,"y":310/h,"radiusPixels":12,"colour":"green"}
+        line = {"label":"19","colour":"green","points":[[80/w,310/h],[120/w,72/h]]}
+        reading = {"pixels":[w,h],"originalSha256":"a"*64,"marks":[mark],"lines":[line],
+                   "printing":[{"box":box(140,161,160,187),"text":"7","recognized":False}],
+                   "panorama":{"pigments":pigment,"inkMask":base64.b64encode(core).decode(),
+                               "maskSha256":sha256(core).hexdigest()}}
+        group = {"pages":[3],"lines":[line]}
+        line["gradeIntervalProof"] = {"number":"19","originalSha256":"a"*64,
+            "intervals":[{"photographedGrade":{"grade":"7b","box":box(140,160,187,187)}}]}
+        with patch("website_panorama.additional_interval_words",return_value=[]):
+            before = panorama_mask(image,reading,["19"])
+            old_key = preparation_key("original",group,reading,{})
+        after = panorama_mask(image,reading,["19"])
+        candidate_key = preparation_key("original",group,reading,{})
+        self.assertNotEqual(old_key,candidate_key)
+        self.assertEqual(candidate_key,preparation_key("original",group,json.loads(json.dumps(reading)),{}))
+        self.assertFalse(before[161:187,165:190].any())
+        self.assertTrue(after[161:187,165:190].any())
+        self.assertFalse(after[130:200,210:].any())
+        with self.assertRaisesRegex(ValueError,"Printed lettering remains"):
+            verify_clean(image,cv2.inpaint(image,before,4,cv2.INPAINT_TELEA),before,reading)
+        verify_clean(image,cv2.inpaint(image,after,4,cv2.INPAINT_TELEA),after,reading)
+        line["gradeIntervalProof"]["originalSha256"] = "b"*64
+        self.assertTrue(np.array_equal(before,panorama_mask(image,reading,["19"])))
+
     def test_station_trims_arrow_and_rejects_an_early_finish(self):
         from website_single_pitch import trim_at_station
         path=np.array([[20.,80.],[20.,30.],[20.,18.]])
