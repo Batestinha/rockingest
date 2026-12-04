@@ -330,6 +330,8 @@ def entry_item(row, scope):
             add_hold(holds,code,'assembly',anchor,{},fallback=fallback)
     for field in ('sourceHolds','appearanceHolds','linkedPitchHolds'):
         holds_for(row.get(field),holds,field,anchor,fallback)
+    for review in row.get('reviewHolds',[]):
+        add_hold(holds,review['code'],'reviewHolds',[anchor,review['engineeringItemId']],review,fallback=fallback)
     for photo in row.get('documentaryPhotos',[]):
         if photo.get('status') in ('held','pending'):
             add_hold(holds,photo.get('statusReason') or photo.get('code'),'documentaryPhoto',anchor,photo,fallback=fallback)
@@ -427,7 +429,9 @@ def section_issues(issues,scope,kind):
 
 
 def ledger(db, edition, bound):
-    owner = source_appearances.report(db,edition['source_id'],edition['id'],section=bound['section'],limit=MAX_ENTRIES)
+    from .guide_marked_reconciliation import decorate
+    owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
+                                                 section=bound['section'],limit=MAX_ENTRIES))
     scope = [str(edition['id']),bound['section']]
     added = [entry_item(row,scope) for row in owner['entries']]
     summary = owner['sections'][0]

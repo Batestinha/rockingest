@@ -19,7 +19,7 @@ PRIMES = str.maketrans({"‘":"'","’":"'","′":"'"})
 MAX_PAGE_LINES = 180
 MAX_PARAGRAPH_LINES = 24
 MAX_PARAGRAPH_TEXT = 1_500
-ROW_LIKE = re.compile(r'^\s*[A-Z0-9]+[.][ \t]+',re.I)
+ROW_LIKE = re.compile(r"^\s*(?:[0-9]+[’′']?|[A-Z])\.[ \t]+")
 PAGE_MATTER = re.compile(r'^(?:DRAFT\s*/|PAGE\s+[0-9]+$|SECTOR\b|AREA\b|BOULDER\b)',re.I)
 MISSING_NAME = re.compile(r"^(?:\?+|x{2,}|[-–—]+|unnamed|sem nome)$",re.I)
 PLACEHOLDER_BODY = re.compile(r'^[asdfghjkl]{8,32}$',re.I)
@@ -149,7 +149,9 @@ def pdf_fields(lines):
             limited=len(paragraph)>MAX_PARAGRAPH_LINES or sum(len(line[1])+2 for line in paragraph)>MAX_PARAGRAPH_TEXT
             yield {**data,'field':'pdfDescription','line':first[0],'endLine':last[0],
                    'byteSpan':literal_span(first,last),'quote':None if limited else value,'value':None if limited else value,
-                   'omission':None,'limited':limited}
+                   'omission':None,'limited':limited,
+                   'whole':bounded and len(groups)==1 and not limited and all(
+                       not line[1].strip() or line in paragraph for line in body)}
         if not groups and bounded:
             yield {**common,'field':'pdfSourceOmission','value':'description_not_stated_in_entry','omission':'description'}
 

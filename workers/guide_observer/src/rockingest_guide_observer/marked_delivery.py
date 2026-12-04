@@ -1,0 +1,259 @@
+"""Optional delivery of broker-attested offers to the scoped producer API."""
+from contextlib import closing
+import json
+import re
+import time
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
+
+from . import proposal_protocol as protocol
+from .__main__ import Feed, FeedError, packed
+
+
+PATH='/guide-delivery/v1/offers'
+CONTRACT='rockingest.guide-marked-literal.v1'
+MIN_DELAY=60
+MAX_DELAY=1800
+STATUS_WINDOW=48*3600
+MAX_CHECKS=96
+WARN_AFTER=3600
+TRANSIENT=frozenset((0,408,425,429,500,502,503,504))
+UNCHANGED=frozenset(('guide_marked_already_verified','guide_marked_owner_already_has_value'))
+ACTIVE=frozenset(('ready','running','waiting'))
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS marked_offers(
+ key TEXT PRIMARY KEY, body TEXT NOT NULL, next_at INTEGER NOT NULL,
+ runs INTEGER NOT NULL DEFAULT 0, receipt TEXT);
+CREATE TABLE IF NOT EXISTS marked_delivery_checks(
+ key TEXT PRIMARY KEY REFERENCES marked_offers(key), first_seen INTEGER NOT NULL, age_basis TEXT NOT NULL,
+ retained_at INTEGER NOT NULL, deadline INTEGER NOT NULL, next_at INTEGER,
+ checks INTEGER NOT NULL DEFAULT 0, checked_at INTEGER, state TEXT NOT NULL, result TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS marked_delivery_checks_due ON marked_delivery_checks(next_at,key) WHERE next_at IS NOT NULL;
+"""
+
+
+def status_code(value):
+    return value if isinstance(value,str) and re.fullmatch(r'[a-z0-9_][a-zA-Z0-9_.:>\-]{0,159}',value) else None
+
+
+def first_seen(db,target,retained_at):
+    if target:
+        found=db.execute("""SELECT min(first_seen) FROM (
+            SELECT first_seen FROM proposal_admission WHERE target_key=?
+            UNION ALL SELECT first_seen FROM holds WHERE key=?
+            UNION ALL SELECT first_seen FROM proposal_targets WHERE key=?)""",(target,target,target)).fetchone()[0]
+        if found is not None:
+            return min(found,retained_at),'source_hold'
+    return retained_at,'retained_offer'
+
+
+def start(db,key,target,retained_at,initial,checks=0,now=None):
+    since,basis=first_seen(db,target,retained_at)
+    if now is None:
+        now=retained_at
+    result={'offerKey':key,'state':'awaiting_submission'}
+    if initial:
+        try:
+            result=interpret(key,initial,{})
+        except FeedError:
+            result['lastError']={'httpStatus':409,'reason':'guide_marked_legacy_status_unavailable'}
+    state=result['state']
+    if initial and initial.get('state')=='submission_failed':
+        # A failed old transport may have lost the acknowledgement. Replay
+        # the same offer under a new bounded observation window.
+        state=result['state']='retrying'
+    next_at=now if state in ('awaiting_submission','queued','running','waiting','retrying') else None
+    db.execute("""INSERT OR IGNORE INTO marked_delivery_checks
+        (key,first_seen,age_basis,retained_at,deadline,next_at,checks,state,result) VALUES(?,?,?,?,?,?,?,?,?)""",
+        (key,since,basis,retained_at,now+STATUS_WINDOW,next_at,min(checks,MAX_CHECKS-1),state,packed(result)))
+
+
+def resume_legacy(db,now):
+    rows=db.execute("""SELECT o.* FROM marked_offers o LEFT JOIN marked_delivery_checks c ON c.key=o.key
+        WHERE c.key IS NULL ORDER BY o.next_at,o.key""").fetchall()
+    for row in rows:
+        offer=json.loads(row['body'])['offer']
+        prior=db.execute('SELECT target_key,observed_at FROM proposal_results WHERE key=?',(offer.get('jobKey'),)).fetchone()
+        retained_at=min(now,prior['observed_at'] if prior else row['next_at'])
+        start(db,row['key'],prior['target_key'] if prior else None,retained_at,
+              json.loads(row['receipt']) if row['receipt'] else None,row['runs'],now)
+
+
+def retain(db,signed,case,record,now):
+    """Keep the write capability out of ordinary proposal receipts and export."""
+    if not isinstance(signed,dict) or set(signed)!={'offer','signature'} or not protocol.checksum(signed['signature']):
+        return
+    offer=signed['offer']
+    if (not isinstance(offer,dict) or offer.get('contract')!=CONTRACT or offer.get('jobKey')!=record['key']
+            or any(offer.get(k)!=case[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field'))
+            or (offer.get('native') or {}).get('attemptId')!=(record.get('provider') or {}).get('attemptId')):
+        return
+    body=packed(signed)
+    if len(body.encode())<=18_000:
+        key=protocol.digest(offer)
+        if db.execute('INSERT OR IGNORE INTO marked_offers(key,body,next_at) VALUES(?,?,?)',
+                      (key,body,now)).rowcount:
+            start(db,key,case.get('targetKey'),now,None)
+
+
+def offer_id(value):
+    try:
+        return isinstance(value,str) and protocol.identifier(value)==value
+    except ValueError:
+        return False
+
+
+def invalid():
+    return FeedError(409,'guide_marked_producer_receipt_invalid')
+
+
+def interpret(key,raw,previous):
+    """Project only a matching admission, job status and complete durable receipt."""
+    if not isinstance(raw,dict) or raw.get('offerKey')!=key or raw.get('state') not in ('queued','unchanged','held'):
+        raise invalid()
+    state=raw['state']
+    reason=status_code(raw.get('reason'))
+    job=raw.get('jobId')
+    if previous.get('jobId') and job!=previous['jobId']:
+        raise invalid()
+    if state!='queued':
+        if job is not None or raw.get('receipt'):
+            raise invalid()
+        return {'offerKey':key,'state':state,'reason':reason}
+    if not offer_id(job):
+        raise invalid()
+    job_status=raw.get('jobState',previous.get('jobState'))
+    if job_status is not None and (not isinstance(job_status,str) or
+                                   job_status not in ACTIVE|{'blocked','completed','superseded'}):
+        raise invalid()
+    reason=status_code(raw.get('jobReason')) or reason
+    errors=raw.get('ordinaryErrors',[])
+    if not isinstance(errors,list):
+        raise invalid()
+    allowed=list(dict.fromkeys(code for value in errors[:12] if (code:=status_code(value))))
+    extra=raw.get('additionalOrdinaryErrors',0)
+    extra=extra if type(extra) is int and 0<=extra<=100_000 else 0
+    due=raw.get('jobDueAt')
+    due=due if type(due) is int and 0<=due<=2**53-1 else None
+    result={'offerKey':key,'state':'queued','jobId':job,'jobState':job_status,'reason':reason,
+            'ordinaryErrors':allowed,'additionalOrdinaryErrors':extra+len(errors)-len(allowed)}
+    if due is not None:
+        result['jobDueAt']=due
+    if raw.get('retryBudgetExhausted') is True:
+        result['retryBudgetExhausted']=True
+    receipt=raw.get('receipt',{})
+    if not isinstance(receipt,dict):
+        raise invalid()
+    if receipt:
+        fields=('deliveryId','revisionId','factRevisionId')
+        if not all(offer_id(receipt.get(k)) for k in fields) or not protocol.checksum(receipt.get('payloadSha256')):
+            raise invalid()
+        result.update(state='delivered',receipt={k:receipt[k] for k in (*fields,'payloadSha256')})
+    elif job_status=='completed':
+        result['state']='unchanged' if reason in UNCHANGED else 'status_unconfirmed'
+        if result['state']=='status_unconfirmed':
+            result['reason']='guide_marked_completed_without_owner_receipt'
+    elif job_status=='blocked':
+        result['state']='waiting' if due is not None else 'blocked'
+    elif job_status in ('running','waiting','superseded'):
+        result['state']=job_status
+    return result
+
+
+class Submitter(Feed):
+    def submit(self,key,body):
+        req=Request(self.origin+PATH,data=body.encode(),method='POST',headers={
+            'X-Guide-Delivery-Token':self.header['X-Guide-Observer-Token'],'Content-Type':'application/json'})
+        try:
+            with self.opener.open(req,timeout=self.timeout) as response:
+                raw=self.body(response,4096,time.monotonic()+self.timeout)
+        except HTTPError as error:
+            with closing(error):
+                try:
+                    reason=json.loads(self.body(error,4096,time.monotonic()+self.timeout)).get('error')
+                except (FeedError,ValueError,TypeError,AttributeError,OSError):
+                    reason=None
+            safe=reason if isinstance(reason,str) and re.fullmatch(r'guide_marked_[a-z0-9_]{1,100}',reason) else (
+                'guide_marked_http_error')
+            raise FeedError(error.code,safe) from None
+        except (URLError,TimeoutError,OSError):
+            raise FeedError(0,'guide_marked_producer_unreachable') from None
+        return json.loads(raw)
+
+
+def step(db,submitter,now):
+    row=db.execute("""SELECT c.*,o.body FROM marked_delivery_checks c JOIN marked_offers o USING(key)
+        WHERE c.next_at<=? ORDER BY c.next_at,c.key LIMIT 1""",(now,)).fetchone()
+    if not row:
+        return
+    previous=json.loads(row['result'])
+    if now>=row['deadline'] or row['checks']>=MAX_CHECKS:
+        save(db,row['key'],{**previous,'state':'status_unconfirmed','lastError':{
+            'reason':'guide_marked_status_budget_exhausted'}},None)
+        return
+    delay=min(MAX_DELAY,MIN_DELAY*2**min(6,row['checks']))
+    scheduled=min(row['deadline'],now+delay)
+    # Reserve the next slot before sending. A killed process leaves an exact
+    # pending replay and its backoff on disk, even if the owner committed.
+    with db:
+        db.execute('UPDATE marked_delivery_checks SET next_at=?,checked_at=?,checks=checks+1 WHERE key=?',
+                   (scheduled,now,row['key']))
+    try:
+        result=interpret(row['key'],submitter.submit(row['key'],row['body']),previous)
+    except (FeedError,ValueError,TypeError) as error:
+        status=error.status if isinstance(error,FeedError) else 422
+        reason=status_code(error.reason) if isinstance(error,FeedError) else None
+        terminal='status_unconfirmed' if previous.get('jobId') else 'submission_failed'
+        result={**previous,'state':'retrying' if status in TRANSIENT else terminal,
+                'lastError':{'httpStatus':status,'reason':reason or 'guide_marked_producer_receipt_invalid'}}
+    if result['state'] in ('queued','running','waiting','retrying'):
+        wake=result.get('jobDueAt') or scheduled
+        next_at=min(row['deadline'],now+MAX_DELAY,max(wake,scheduled))
+    else:
+        next_at=None
+    save(db,row['key'],result,next_at)
+
+
+def save(db,key,result,next_at):
+    with db:
+        db.execute('UPDATE marked_delivery_checks SET state=?,result=?,next_at=? WHERE key=?',
+                   (result['state'],packed(result),next_at,key))
+
+
+def exists(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE name='marked_delivery_checks'").fetchone() is not None
+
+
+def details(row,now=None):
+    result={**json.loads(row['result']),'firstSeen':row['first_seen'],'ageBasis':row['age_basis'],
+            'offerRetainedAt':row['retained_at'],'checkedAt':row['checked_at'],'nextCheckAt':row['next_at'],
+            'checks':row['checks'],'statusDeadline':row['deadline']}
+    if now is not None:
+        result['holdAgeSeconds']=max(0,now-row['first_seen'])
+    return result
+
+
+def alarm(db,now,overdue):
+    if not exists(db):
+        return {'overdueCount':0,'offers':[]}
+    where="FROM marked_delivery_checks WHERE state NOT IN ('delivered','unchanged') AND first_seen<=?"
+    limit=now-overdue
+    count=db.execute('SELECT count(*) '+where,(limit,)).fetchone()[0]
+    return {'overdueCount':count,'offers':[details(row) for row in db.execute(
+        'SELECT * '+where+' ORDER BY first_seen,key LIMIT 100',(limit,))]}
+
+
+def export(db,now,limit,after):
+    if not exists(db):
+        legacy=[]
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='marked_offers'").fetchone():
+            legacy=[dict(row) for row in db.execute("""SELECT CASE json_extract(receipt,'$.state')
+                WHEN 'queued' THEN 'queued' WHEN 'held' THEN 'held' WHEN 'unchanged' THEN 'unchanged'
+                WHEN 'submission_failed' THEN 'submission_failed' ELSE 'awaiting_submission' END AS state,
+                count(*) AS count FROM marked_offers GROUP BY 1 ORDER BY 1""")]
+        return {'markedDeliveryStates':legacy}
+    rows=db.execute('SELECT rowid,* FROM marked_delivery_checks WHERE rowid>? ORDER BY rowid LIMIT ?',(after,limit)).fetchall()
+    return {'markedDeliveryStates':[dict(r) for r in db.execute(
+        'SELECT state,count(*) AS count FROM marked_delivery_checks GROUP BY state ORDER BY state')],
+        'markedDelivery':{'offers':[details(row,now) for row in rows],'nextAfter':rows[-1]['rowid'] if rows else after,
+                          'alarm':alarm(db,now,WARN_AFTER)}}

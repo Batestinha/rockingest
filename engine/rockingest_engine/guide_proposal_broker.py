@@ -29,7 +29,7 @@ from climbing_ingest_worker.codex_environment import (
 from rockingest_guide_observer.__main__ import Feed, FeedError
 from rockingest_guide_observer import historical_protocol, line_protocol, proposal_protocol as protocol
 
-from . import connection_health, guide_proposal_semantics, inference_capture
+from . import connection_health, guide_literal_offer, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
 
 CONFIG = 'GUIDE_PROPOSAL_BROKER_CONFIG_FILE'
@@ -277,7 +277,7 @@ def call(db,config,job,route,prompt,schema,images,kind):
         raise Refusal(503,'proposal_shared_api_budget_unavailable')
     identifier = str(uuid4())
     meta = {key:route[key] for key in ('provider','model','access','route','connectionId','commissionedAt')}
-    meta.update(attemptId=identifier,kind=kind)
+    meta.update(attemptId=identifier,kind=kind,startedAt=now)
     with db:
         db.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES(?,?,?,?,?,?)',
                    (identifier,job,route['route'],now,kind,0))
@@ -598,6 +598,8 @@ async def propose(request: Request):
         submitted = strict_json(body.decode())
         case,refs = protocol.request(submitted)
         result = await anyio.to_thread.run_sync(run_proposal,config,case,refs,protocol.retry_of(submitted))
+        if offer:=guide_literal_offer.from_receipt(case,result):
+            result={**result,'markedOffer':offer}
         return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
     except Refusal as error:
         return JSONResponse({'error':error.reason},error.status)

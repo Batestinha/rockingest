@@ -223,6 +223,7 @@ def transport_restored(peer,source_id):
 
 def once(execute=None):
     from .climb_assembly import AssemblerTimeout
+    from .guide_literal_offer import STEP as MARKED_STEP
     from .pdf_map_ocr import GuideMapOcrTimeout
     from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
@@ -274,9 +275,19 @@ def once(execute=None):
         attempts=row['attempts']+1
         exception_type=None
         try:
+            step=row['input']['step']
+            if execute is None and step.startswith(MARKED_STEP):
+                from .guide_marked_delivery import process
+                execute=process
             state,outcome=(execute or read)(row)
             if state not in ('completed','blocked','waiting'):
                 raise ValueError('invalid_import_outcome')
+            if step=='numbered_pdf' or step.startswith(MARKED_STEP):
+                from . import guide_marked_reconciliation
+                if guide_marked_reconciliation.enabled():
+                    with connect() as db:
+                        if holds:=guide_marked_reconciliation.record(db,row['version_id']):
+                            outcome={**outcome,'markedReadingReviewHolds':holds}
         except Exception as error:
             state,outcome=failure(error)
             exception_type=type(error).__name__
