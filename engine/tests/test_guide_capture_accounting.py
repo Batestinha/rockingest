@@ -248,6 +248,31 @@ class Accounting(unittest.TestCase):
         repeated = {**row,'locator':{**row['locator'],'domPath':'table > tr.next'}}
         self.assertNotIn('reviewClassifications',accounting.account(row,scoped([row,repeated],cat,[child]),False))
 
+    def test_publisher_information_distinguishes_repeated_equipment_evidence_from_competing_values(self):
+        published = {'collection':'Catalogue','sourceSectorId':'sector','sourceRowId':'problem','datasetSha256':'4'*64}
+        retained = {**published,'datasetShas':['4'*64]}
+        columns = [{'column':7,'label':'Rebolted','quote':'No'},
+                   {'column':8,'label':'Bolt Conditions','quote':'No bolts'}]
+        cells = [{'column':c['column'],'label':c['label'],'text':c['quote'],'status':'captured'} for c in columns]
+        item = {'kind':'tableRow','key':'publisher-row','locator':CITE,'publisherRecord':retained,'cells':cells,
+                '_publisherInformation':{'publisherRecord':retained,'columns':columns}}
+        data = {'entries':[{'source':CITE,'subjectId':'record'}]}
+        old = '1'*8+'-0000-0000-0000-'+('1'*12)
+        new = '2'*8+'-0000-0000-0000-'+('2'*12)
+        one = fact(old,'equipment_condition','Rebolted: No',publisher=published,kind='problem',source_column='Rebolted')
+        same = {**one,'id':new}
+        bolt = fact('3'*8+'-0000-0000-0000-'+('3'*12),'equipment_condition','Bolt Conditions: No bolts',
+                    publisher=published,kind='problem',source_column='Bolt Conditions')
+        def proof(extra):
+            return accounting.account(item,scoped([item],data,[one,bolt,extra]),False)
+        result = proof(same)
+        self.assertEqual(result['accounting'][0]['reason'],'conflicting_current_cell_reading')
+        self.assertEqual(result['reviewPublisherInformation']['equivalentCurrentReadings'],
+                         [{**columns[0],'sourceSubjectId':'record','readingIds':[old,new]}])
+        for competing in ({**same,'value':'Rebolted: Yes'},{**same,'subject':'another-problem'},
+                          {**same,'publisher':{**published,'sourceRowId':'nearby-problem'}}):
+            self.assertNotIn('equivalentCurrentReadings',proof(competing)['reviewPublisherInformation'])
+
     @unittest.skipUnless(os.environ.get('GUIDE_ESP_FACTS') and os.environ.get('GUIDE_CAPTURE_ESPINHACO'),
                          'requires the ordinary exported current facts and retained archive')
     def test_actual_espinhaco_current_facts_survive_regenerated_inventory_ids(self):

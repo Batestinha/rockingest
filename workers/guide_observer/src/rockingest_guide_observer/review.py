@@ -9,7 +9,7 @@ from .__main__ import packed, scope
 KIND = 'independentReview'
 CODE = 'independent_review_mismatch'
 CONTRACT = 'rockingest.guide-sector-findings.v1'
-POLICY = 'sector-output-comparison-v6'
+POLICY = 'sector-output-comparison-v7'
 GRADE_TEXT = r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)'
 GRADE = re.compile(GRADE_TEXT,re.I)
 PITCH_NUMBER = r'(?:100|[1-9][0-9]?)'
@@ -22,6 +22,7 @@ UNCERTAIN_INFORMATION = re.compile(r'\?|(?:^|\b)(?:unknown|uncertain|desconhecid
 INFORMATION_HOLDS = {'Opened by':'firstAscentCredit','Date':'firstAscentDate',
                      'Bolt Conditions':'equipment','Rebolted':'equipment'}
 MAX_INFORMATION_LITERAL = 512
+READING_ID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_item_scans(
@@ -426,6 +427,30 @@ def information_comparison(output,column,expected,anchors):
     return ({**basis,'value':values,'sourceOwnedClaims':claims},bool(values) and all(v==expected for v in values)),None
 
 
+def publisher_cell_hold(peers,proofs,literals,column,subject):
+    conflicts = False
+    agreed = []
+    for item,proof,literal in zip(peers,proofs,literals,strict=True):
+        scoped = [reading for reading in item.get('accounting',()) if reading.get('column')==literal['column']]
+        if INFORMATION_HOLDS[column] in proof.get('parkedFields',()) or any(
+                reading.get('status')=='parked' or reading.get('reason')=='reading_row_subject_ambiguous' for reading in scoped):
+            return 'reported_current_publisher_field_hold',[]
+        if any(reading.get('reason')=='conflicting_current_cell_reading' for reading in scoped):
+            equivalent = []
+            for check in proof.get('equivalentCurrentReadings',()):
+                refs = check.get('readingIds')
+                if (subject and check.get('sourceSubjectId')==subject and
+                        all(check.get(key)==value for key,value in literal.items()) and isinstance(refs,list)
+                        and 2<=len(refs)<=8 and all(isinstance(ref,str) and READING_ID.fullmatch(ref) for ref in refs)
+                        and len(set(refs))==len(refs)):
+                    equivalent.append(check)
+            if len(equivalent)!=1:
+                conflicts = True
+            else:
+                agreed.append({'check':'equivalent_current_publisher_cell_readings','itemKey':item['key'],**equivalent[0]})
+    return ('conflicting_current_publisher_cell_reading',[]) if conflicts else (None,agreed)
+
+
 def publisher_information_assessments(row,siblings,by_native):
     if not any(cell['label'] in PUBLISHER_INFORMATION for item in siblings for cell in item.get('cells',())):
         return
@@ -442,6 +467,7 @@ def publisher_information_assessments(row,siblings,by_native):
     matched = [(target,check) for target,check in matched if target]
     targets = {target['itemKey'] for target,_ in matched}
     subjects = {proof.get('sourceSubjectId') for proof in proofs if proof.get('status')=='bound'}
+    subject = next(iter(subjects)) if len(subjects)==1 else None
     for column in PUBLISHER_INFORMATION:
         cells = [[c for c in item.get('cells',()) if c['label']==column] for item in peers]
         if not any(cells):
@@ -464,11 +490,9 @@ def publisher_information_assessments(row,siblings,by_native):
         if None in values or len(values)!=1:
             yield {'field':column,'reason':'source_cell_blank_or_uncertain' if values=={None} else 'publisher_language_cells_disagree'}
             continue
-        if any(INFORMATION_HOLDS[column] in proof.get('parkedFields',()) for proof in proofs) or any(
-                reading.get('column')==literal['column'] and (reading.get('status')=='parked' or
-                    reading.get('reason') in ('reading_row_subject_ambiguous','conflicting_current_cell_reading'))
-                for item,literal in zip(peers,literals,strict=True) for reading in item.get('accounting',())):
-            yield {'field':column,'reason':'reported_current_publisher_field_hold'}
+        blocked,agreement = publisher_cell_hold(peers,proofs,literals,column,subject)
+        if blocked:
+            yield {'field':column,'reason':blocked}
             continue
         if len(targets)!=1 or len(subjects)!=1:
             yield {'field':column,'reason':'current_publisher_output_unverified'}
@@ -488,7 +512,7 @@ def publisher_information_assessments(row,siblings,by_native):
         checks = [{**literal,'itemKey':item['key'],'locator':item['locator'],'evidenceId':witness['id']}
                   for literal,item,witness in zip(literals,peers,witnesses,strict=True)]
         found = assessment(row,peers[0],witnesses[0],field=column,placement=literals[0]['column'],
-                source_value=literals[0]['quote'],target=target,checks=(binding,'exact_archived_publisher_cells',*checks),
+                source_value=literals[0]['quote'],target=target,checks=(binding,'exact_archived_publisher_cells',*checks,*agreement),
                 additional_evidence=witnesses[1:],comparison=compared)
         yield found or {'field':column,'reason':'current_publisher_output_unverified'}
 

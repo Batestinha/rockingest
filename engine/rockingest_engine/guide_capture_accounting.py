@@ -10,7 +10,7 @@ from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
 from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
-ACCOUNTING_VERSION = 'guide-capture-source-scopes-v7'
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v8'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 FIELDS = {
@@ -130,7 +130,7 @@ def review_classifications(item,index):
         return {**witness,'columns':proof['columns']}
 
 
-def review_information(item,index):
+def review_information(item,index,accounted):
     proof = item.get('_publisherInformation')
     if not proof:
         return None
@@ -138,7 +138,38 @@ def review_information(item,index):
     if index['information_rows'][anchor]!=1:
         return {**proof,'status':'ambiguous_publisher_row'}
     bound = review_row(item,index,proof)
-    return {**proof,**bound} if bound else None
+    if not bound:
+        return None
+    result = {**proof,**bound}
+    conflicts = {cell['column'] for cell in accounted if cell['reason']=='conflicting_current_cell_reading'}
+    if (conflicts and bound['status'] in ('bound','native_output_row_unavailable') and
+            (agreed:=list(equivalent_information_readings(item,index,result,conflicts)))):
+        result['equivalentCurrentReadings'] = agreed
+    return result
+
+
+def equivalent_information_readings(item,index,proof,conflicts):
+    """Repeated facts can attest one literal on one verified publisher row."""
+    # A translated page can have a distinct dataset blob. The normal
+    # counterpart selector has already verified the facts against that peer.
+    same_publisher = publisher_id(item.get('publisherRecord'))==publisher_id(proof['publisherRecord'])
+    candidates = [(fact,same_publisher and reason=='independent_publisher_language_counterpart' or
+                         verified_publisher(proof,fact['publisher']))
+                  for facts,reason in row_facts(item,index) for fact in facts]
+    for cell in proof['columns']:
+        if cell['column'] not in conflicts or cell['label'] not in ('Bolt Conditions','Rebolted'):
+            continue
+        column,quote = cell['label'],cell['quote']
+        observations = [fact for fact,verified in candidates if belongs_to_cell(fact,column) and verified]
+        readings = {fact['id'] for fact in observations}
+        if not 2<=len(readings)<=8 or any(not verified for fact,verified in candidates if belongs_to_cell(fact,column)):
+            continue
+        subjects = {fact['subject'] for fact in observations}
+        subject = proof.get('sourceSubjectId')
+        if len(subjects)!=1 or not all(subjects) or subject and subjects!={subject}:
+            continue
+        if all(exact_cell(column,quote,fact) for fact in observations):
+            yield {**cell,'sourceSubjectId':next(iter(subjects)),'readingIds':sorted(readings)}
 
 
 def belongs_to_cell(fact,label):
@@ -556,6 +587,6 @@ def account(item,index,limited):
         out['reviewRow'] = witness
     if item['kind']=='tableRow' and (witness:=review_classifications(item,index)):
         out['reviewClassifications'] = witness
-    if item['kind']=='tableRow' and (witness:=review_information(item,index)):
+    if item['kind']=='tableRow' and (witness:=review_information(item,index,result)):
         out['reviewPublisherInformation'] = witness
     return out

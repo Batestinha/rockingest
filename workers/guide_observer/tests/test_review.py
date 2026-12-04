@@ -379,6 +379,31 @@ class ReviewState(unittest.TestCase):
                          'Bolt Conditions':'source_cell_blank_or_uncertain'}.items()
                         <= {(d['field'],d['reason']) for d in summary['unverified']})
 
+    def test_publisher_equipment_equivalence_is_exact_and_cannot_override_a_pending_field(self):
+        primary,alternate,observed = publisher_information_fixture()
+        proof = primary['reviewPublisherInformation']
+        literal = next(v for v in proof['columns'] if v['label']=='Rebolted')
+        current = observed['reviewOutput']['publisherInformation']
+        current['Rebolted'] = {'complete':True,'claims':[]}
+        primary['accounting'] = [{'key':'4'*64,'column':literal['column'],'field':'equipment',
+                                  'reason':'conflicting_current_cell_reading','status':'coverage_hold'}]
+        agreement = {**literal,'sourceSubjectId':'known-subject',
+                     'readingIds':['11111111-0000-0000-0000-111111111111','22222222-0000-0000-0000-222222222222']}
+        proof['equivalentCurrentReadings'] = [{**agreement,'sourceSubjectId':'adjacent-problem'}]
+        self.capture([primary,alternate])
+        self.output([observed])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertIn({'field':'Rebolted','reason':'conflicting_current_publisher_cell_reading','count':1},summary['unverified'])
+        proof['equivalentCurrentReadings'] = [agreement]
+        self.capture([primary,alternate],snapshot='4'*64,now=110)
+        found = self.reconcile(110)['Rebolted']
+        self.assertEqual(found['state'],'open')
+        proof['parkedFields'] = ['equipment']
+        self.capture([primary,alternate],snapshot='3'*64,now=120)
+        disputed = self.reconcile(120)['Rebolted']
+        self.assertEqual((disputed['state'],disputed['first_seen']),('review_pending',110))
+
     def test_acknowledged_classification_witness_detects_historic_omission_and_tracks_correction(self):
         row = published_row('2',grade='6a')
         row.update(located_publisher_row(row))
