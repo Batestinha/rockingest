@@ -1,0 +1,416 @@
+{
+  "schema": "rockingest.independent-documentary-gallery.v1",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "gallerySupplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+  "languagePages": {
+    "en": {
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "pageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07"
+    },
+    "pt": {
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "pageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+    }
+  },
+  "scope": "Action photographs at gallery placements 26 through 39. The mapped captions identify a printed climb. The two unresolved captions retain their original text. None of these originals contains a marked route line.",
+  "photos": [
+    {
+      "slot": 26,
+      "url": "https://static.wixstatic.com/media/d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png",
+      "sha256": "9fc24616f3c7bfd1c51b66c52bfa28b3ab5e68b213ea6fcece3f4e25dbc7c002",
+      "byteSize": 638046,
+      "mimeType": "image/png",
+      "pixels": [
+        476,
+        654
+      ],
+      "captions": {
+        "en": {
+          "title": "Jorge Matos",
+          "caption": "Jorge Matos na abertura do L1 da via da Direita. Foto de Paulo Alves.",
+          "slug": "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png"
+        },
+        "pt": {
+          "title": "Jorge Matos",
+          "caption": "Jorge Matos na abertura do L1 da via da Direita. Foto de Paulo Alves.",
+          "slug": "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "14",
+        "printedName": "Via da direita"
+      }
+    },
+    {
+      "slot": 27,
+      "url": "https://static.wixstatic.com/media/d3d205_d4f3f1b1192840298b583c861225b626~mv2.png",
+      "sha256": "843626bf22b4a848a3ae68118f39cd026a3c7137d4fddbdb001ab3ca33daf82a",
+      "byteSize": 763610,
+      "mimeType": "image/png",
+      "pixels": [
+        478,
+        712
+      ],
+      "captions": {
+        "en": {
+          "title": "Paulo Alves - Normal",
+          "caption": "Paulo Alves na abertura da via Normal. Foto de Paulo Alves.",
+          "slug": "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png"
+        },
+        "pt": {
+          "title": "Paulo Alves - Normal",
+          "caption": "Paulo Alves na abertura da via Normal. Foto de Paulo Alves.",
+          "slug": "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "10",
+        "printedName": "Normal"
+      }
+    },
+    {
+      "slot": 28,
+      "url": "https://static.wixstatic.com/media/d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png",
+      "sha256": "530138f607ae39f015ad5c2ff121dedfeeb4d17bf6e74436e787d37852944283",
+      "byteSize": 673484,
+      "mimeType": "image/png",
+      "pixels": [
+        468,
+        658
+      ],
+      "captions": {
+        "en": {
+          "title": "Paulo Alves - Transatlântica",
+          "caption": "Paulo Alves na abertura da Transatlântica. Foto de Paulo Alves.",
+          "slug": "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png"
+        },
+        "pt": {
+          "title": "Paulo Alves - Transatlântica",
+          "caption": "Paulo Alves na abertura da Transatlântica. Foto de Paulo Alves.",
+          "slug": "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "4",
+        "printedName": "Transatlântica"
+      }
+    },
+    {
+      "slot": 29,
+      "url": "https://static.wixstatic.com/media/d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png",
+      "sha256": "4a0a2073f874bb6df38c4e35d55c1a7635a4e93b5e6fd06cdb4c2cf80a016974",
+      "byteSize": 533557,
+      "mimeType": "image/png",
+      "pixels": [
+        472,
+        624
+      ],
+      "captions": {
+        "en": {
+          "title": "Vasco Pedroso",
+          "caption": "Vasco Pedroso no Miradouro. Foto de Paulo Alves.",
+          "slug": "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png"
+        },
+        "pt": {
+          "title": "Vasco Pedroso",
+          "caption": "Vasco Pedroso no Miradouro. Foto de Paulo Alves.",
+          "slug": "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "16",
+        "printedName": "Miradouro"
+      }
+    },
+    {
+      "slot": 30,
+      "url": "https://static.wixstatic.com/media/d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png",
+      "sha256": "5483d25d724252e2703bde00b87660b8d61784e99acd568ffa627f6abe7ce6f6",
+      "byteSize": 468450,
+      "mimeType": "image/png",
+      "pixels": [
+        470,
+        418
+      ],
+      "captions": {
+        "en": {
+          "title": "Francisco Silva",
+          "caption": "Francisco Silva a equipar a Imaginária. Foto de Paulo Alves.",
+          "slug": "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png"
+        },
+        "pt": {
+          "title": "Francisco Silva",
+          "caption": "Francisco Silva a equipar a Imaginária. Foto de Paulo Alves.",
+          "slug": "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "13",
+        "printedName": "Imaginária"
+      }
+    },
+    {
+      "slot": 31,
+      "url": "https://static.wixstatic.com/media/d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg",
+      "sha256": "190d750b05c76c00ee6b878c6f296dc4a99767b0e5c68aa1c0402e3fe5707aa2",
+      "byteSize": 48740,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        960,
+        640
+      ],
+      "captions": {
+        "en": {
+          "title": "Schiappa Espinhaço",
+          "caption": "João Schiappa e Rui Loirinho. Foto de José Carlos Sousa. Foto cortesia FB - Históricos da Montanha.",
+          "slug": "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg"
+        },
+        "pt": {
+          "title": "Schiappa Espinhaço",
+          "caption": "João Schiappa e Rui Loirinho. Foto de José Carlos Sousa. Foto cortesia FB - Históricos da Montanha.",
+          "slug": "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "unresolved": "The caption names two people without identifying a climb."
+    },
+    {
+      "slot": 32,
+      "url": "https://static.wixstatic.com/media/d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg",
+      "sha256": "0287389af6e3f1eb3c8c5a02d488a6ba716f71191d0266bf1d4b4f91bca2ee6c",
+      "byteSize": 60244,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        400,
+        300
+      ],
+      "captions": {
+        "en": {
+          "title": "Paulo Roxo - Olhos Tristes",
+          "caption": "Paulo Roxo na abertura da via Olhos Tristes. Foto de Paulo Roxo,",
+          "slug": "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg"
+        },
+        "pt": {
+          "title": "Paulo Roxo - Olhos Tristes",
+          "caption": "Paulo Roxo na abertura da via Olhos Tristes. Foto de Paulo Roxo,",
+          "slug": "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "7",
+        "printedName": "Olhos tristes"
+      }
+    },
+    {
+      "slot": 33,
+      "url": "https://static.wixstatic.com/media/d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png",
+      "sha256": "22eee2a8d9bf769a5369b567bd9b78a656356a5c539cb0c73939acb824156254",
+      "byteSize": 7258802,
+      "mimeType": "image/png",
+      "pixels": [
+        2392,
+        1712
+      ],
+      "captions": {
+        "en": {
+          "title": "Nuno Pinheiro no Espinhaço",
+          "caption": "Nuno Pinheiro na via Cavalgando o Tigre. Foto de Fernando Pereira.",
+          "slug": "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png"
+        },
+        "pt": {
+          "title": "Nuno Pinheiro no Espinhaço",
+          "caption": "Nuno Pinheiro na via Cavalgando o Tigre. Foto de Fernando Pereira.",
+          "slug": "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png"
+        }
+      },
+      "drawnLine": false,
+      "unresolved": "The caption says Cavalgando o Tigre; the table uses Cavalgar o tigre. The exact unique-title rule leaves the discrepancy open."
+    },
+    {
+      "slot": 34,
+      "url": "https://static.wixstatic.com/media/d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg",
+      "sha256": "f954bef5ed76e34ba6eaf8c62d5892b7e1f896d7205ce929b4ad069d9d8245c5",
+      "byteSize": 29750,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Filipe Costa e Silva na Normal",
+          "caption": "Filipe Costa e Silva no L2 da via Normal. Foto de Paulo Roxo.",
+          "slug": "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg"
+        },
+        "pt": {
+          "title": "Filipe Costa e Silva na Normal",
+          "caption": "Filipe Costa e Silva no L2 da via Normal. Foto de Paulo Roxo.",
+          "slug": "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "10",
+        "printedName": "Normal"
+      }
+    },
+    {
+      "slot": 35,
+      "url": "https://static.wixstatic.com/media/d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg",
+      "sha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+      "byteSize": 21026,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Palácio da Lua",
+          "caption": "Nuno Pinheiro no Palácio da Lua.",
+          "slug": "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg"
+        },
+        "pt": {
+          "title": "Palácio da Lua",
+          "caption": "Nuno Pinheiro no Palácio da Lua.",
+          "slug": "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Bloco Superior",
+        "printedNumber": "5",
+        "printedName": "Palácio da lua"
+      }
+    },
+    {
+      "slot": 36,
+      "url": "https://static.wixstatic.com/media/d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg",
+      "sha256": "d098dde7620e8199b0834aa8ee4dd0c75299be4ac846760f8568ef55ea57485a",
+      "byteSize": 24245,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Paulo Roxo - Lunática",
+          "caption": "Paulo Roxo no final do L1 da Lunática. Foto de Paulo Roxo.",
+          "slug": "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg"
+        },
+        "pt": {
+          "title": "Paulo Roxo - Lunática",
+          "caption": "Paulo Roxo no final do L1 da Lunática. Foto de Paulo Roxo.",
+          "slug": "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Espinhaço",
+        "printedNumber": "11",
+        "printedName": "Lunática"
+      }
+    },
+    {
+      "slot": 37,
+      "url": "https://static.wixstatic.com/media/d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg",
+      "sha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+      "byteSize": 27898,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Isabel Boavida - Palácio da Lua ",
+          "caption": "Isabel Boavida  já nos puxadores do final da Palácio da Lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg"
+        },
+        "pt": {
+          "title": "Isabel Boavida - Palácio da Lua ",
+          "caption": "Isabel Boavida  já nos puxadores do final da Palácio da Lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Bloco Superior",
+        "printedNumber": "5",
+        "printedName": "Palácio da lua"
+      }
+    },
+    {
+      "slot": 38,
+      "url": "https://static.wixstatic.com/media/d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg",
+      "sha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+      "byteSize": 28034,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Paulo Roxo - Palácio da Lua ",
+          "caption": "Paulo Roxo a entrar no crux da Palácio da Lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg"
+        },
+        "pt": {
+          "title": "Paulo Roxo - Palácio da Lua ",
+          "caption": "Paulo Roxo a entrar no crux da Palácio da Lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Bloco Superior",
+        "printedNumber": "5",
+        "printedName": "Palácio da lua"
+      }
+    },
+    {
+      "slot": 39,
+      "url": "https://static.wixstatic.com/media/d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg",
+      "sha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+      "byteSize": 24382,
+      "mimeType": "image/jpeg",
+      "pixels": [
+        240,
+        320
+      ],
+      "captions": {
+        "en": {
+          "title": "Miguel Grillo - Palácio da Lua ",
+          "caption": "Miguel Grillo nos entalamentos de mão cheia da entrada da Palácio da lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg"
+        },
+        "pt": {
+          "title": "Miguel Grillo - Palácio da Lua ",
+          "caption": "Miguel Grillo nos entalamentos de mão cheia da entrada da Palácio da lua. Foto de Paulo Roxo.",
+          "slug": "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg"
+        }
+      },
+      "drawnLine": false,
+      "climb": {
+        "place": "Bloco Superior",
+        "printedNumber": "5",
+        "printedName": "Palácio da lua"
+      }
+    }
+  ]
+}

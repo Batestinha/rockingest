@@ -276,6 +276,33 @@ identities changed. None of the 27 had a current all-views check. The
 diagnostic observer required an engineer to resume it after intake.
 [Ordinary URL, source fields, matched owner receipts, rejected native commands and replay](evidence/cabo-espinhaco-pregador-ordinary-url-2026-12-03.json).
 
+On 4 December the registered Espinhaço URL trial advanced from 77 to 81
+of 102 guidebook climbs with Rockexplorer receipts. Em busca dos radicais
+Livres passed the independent comparison of its two pitches and all six
+published drawings. Pregador passed on both current photographs. Esta via
+não é para velhos still lacked one panorama line. The two new Moedinhas
+deliveries lacked the printed equipment observations. The repeated URL
+submission preserved all 678 owner deliveries, 357 native drawing revisions
+and 401 source jobs. The trial used an existing source and paused for host
+handoffs. Fresh URL acquisition and unattended whole-source completion still
+needed separate trials.
+
+Of the 48 new delivery revisions, 38 referenced a replacement background
+for one shared panorama. Comparing the two JPEGs found one significant
+change. The old cleanup left part of the printed 6b on the lower pitch of
+Em busca dos radicais Livres. The new cleanup removed it. All 444 pixels
+with a channel difference of at least 15 lay by that grade. On 34 existing
+drawings every route point stayed the same.
+
+A separate audit checked 17 received climbs against their numbered source
+photographs. All 17 passed the comparisons of fields, physical parent,
+location evidence, cleaned background, published line and native recording.
+The publisher also showed 12 captioned action photographs of eight received
+climbs. Rockexplorer lacked all 12, including four of Palácio da lua.
+Two further captions lacked an exact climb identification in the table.
+The signed-in receiver evidence, source comparisons and per-climb holds
+are recorded in the [December 4 URL audit](evidence/cabo-espinhaco-81-url-source-audit-2026-12-04.json).
+
 The URL response in that trial returned empty addresses and page scope for
 a stored website root. Two ordinary POSTs against its exact source, edition
 and archive receipt reproduced the defect in a fresh PostgreSQL database.

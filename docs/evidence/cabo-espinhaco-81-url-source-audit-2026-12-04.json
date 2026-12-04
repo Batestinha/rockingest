@@ -1,0 +1,566 @@
+{
+  "scope": "Isolated engineering run of registered URL intake and replay against the existing sealed Cabo edition. The first discover job was already running 2.286 seconds before the POST. WABP host handoffs interrupted the observation. No fresh acquisition or three-source qualification was scored.",
+  "candidate": "86fd41887e8669d35f42e1ffae1d176b8db00753",
+  "reader": "7ab33dfa143ed7d48488ae7219087bd6f18765b4cf32d9b4124693c0c5ad5ea3",
+  "commandsManifestSha256": "b4a3d1ab073192959abeadb30e6dbe7bdd6d7783e4885eb69a59932935f49625",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "ordinaryInput": "2026-12-04T00:05:50.321773+00:00",
+  "finalObservation": "2026-12-04T02:06:45.481338+00:00",
+  "priorGuideReceipts": 77,
+  "guideReceipts": 81,
+  "guideEntries": 102,
+  "receivedIdsByRole": {
+    "guidebookRoutes": 70,
+    "guidebookBoulders": 11,
+    "additionalPitches": 16
+  },
+  "ledgerCurrentAllViews": [
+    [
+      "Espinhaço",
+      "12"
+    ],
+    [
+      "Espinhaço",
+      "20"
+    ]
+  ],
+  "establishedResults": {
+    "Espinhaço 12": "Saw all six expected current numbered drawings and native contributions across the parent and its two pitch children. Source table, station ordering, GPS and printed grade discrepancies were checked.",
+    "Espinhaço 20": "Rebound both current Pregador views, including independent PNG and native drawing comparisons. Authenticated readback matched the database.",
+    "Espinhaço 23": "Received. Gallery 7 published a verified line. Gallery 6 still lacked its verified photographed grade and line.",
+    "Moedinhas 7 and 8": "Both received with four verified numbered lines across the two climbs. Neither preserved its two printed equipment observations.",
+    "Espinhaço 5": "No receipt. Gallery 6 had no verified grade intervals for the complete line."
+  },
+  "ordinaryReplay": {
+    "at": "2026-12-04T02:06:16.839644+00:00",
+    "elapsedActiveSeconds": 67.66071278200252,
+    "same": {
+      "version": true,
+      "owner": true,
+      "native": true,
+      "jobs": true,
+      "providerAttempts": true
+    },
+    "after": {
+      "version": 3,
+      "owner": 678,
+      "native": 357,
+      "jobs": 401,
+      "providerAttempts": 0
+    }
+  },
+  "newEnvelopeCounts": {
+    "cleaned panorama changed": 38,
+    "new preparation evidence on identical photo": 3,
+    "new pitch": 2,
+    "new guide climb": 4,
+    "pitch children linked": 1
+  },
+  "oldEnvelopesUnchanged": true,
+  "oldEnvelopeCount": 630,
+  "newEnvelopeCount": 678,
+  "changedDrawingBackgroundOnly": 34,
+  "panoramaDifference": {
+    "facts": {
+      "sourceSlot": 7,
+      "publisherPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "assets": {
+        "original": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "old": "7b32018a1fe861c141bd7ace9e73549d14bb333f12a9b423520fe7edade2844c",
+        "new": "21c186f3bd357e29022fee2a7b53849b6faef84f54fbf7c76b479582152f6e36"
+      },
+      "size": [
+        2400,
+        1923
+      ],
+      "pixels": 4615200,
+      "changed": {
+        "1": 1202,
+        "5": 630,
+        "15": 444,
+        "32": 321,
+        "64": 203
+      },
+      "maxDiff": 131,
+      "meanAbsRgb": 0.004746056508927024,
+      "areas": {
+        "12 pitch 1": {
+          "pixels": 10382,
+          "changed15": 444,
+          "oldOriginalColoredInk": 17,
+          "newOriginalColoredInk": 17,
+          "originalColoredInk": 3232
+        },
+        "12 pitch 2": {
+          "pixels": 12638,
+          "changed15": 0,
+          "oldOriginalColoredInk": 809,
+          "newOriginalColoredInk": 809,
+          "originalColoredInk": 4696
+        },
+        "23": {
+          "pixels": 6725,
+          "changed15": 0,
+          "oldOriginalColoredInk": 222,
+          "newOriginalColoredInk": 222,
+          "originalColoredInk": 2953
+        },
+        "5": {
+          "pixels": 21235,
+          "changed15": 0,
+          "oldOriginalColoredInk": 2422,
+          "newOriginalColoredInk": 2422,
+          "originalColoredInk": 9198
+        },
+        "12 or 23": {
+          "pixels": 29457,
+          "changed15": 444,
+          "oldOriginalColoredInk": 1048,
+          "newOriginalColoredInk": 1048,
+          "originalColoredInk": 10736
+        },
+        "outside all three climbs": {
+          "pixels": 4564508,
+          "changed15": 0,
+          "oldOriginalColoredInk": 216785,
+          "newOriginalColoredInk": 216785,
+          "originalColoredInk": 434045
+        }
+      },
+      "topConnectedAreasAt15": [
+        {
+          "xywh": [
+            1450,
+            1354,
+            34,
+            38
+          ],
+          "changed15": 444,
+          "namedMatch": {
+            "12 pitch 1": 444
+          }
+        }
+      ]
+    },
+    "originalReading": "The 6b printed beside the lower pitch of Espinhaço 12 remained partially visible on the earlier cleaned gallery 7 background. The replacement removed the white glyph. The only region with channel changes of 15 or more was the 34 by 38 pixel area around this grade.",
+    "evidenceMembers": [
+      "current-url-readback/post-replay-audit/panorama-pixel-regions.jpg",
+      "current-url-readback/post-replay-audit/changed-panorama-assets.json"
+    ]
+  },
+  "missingGuideReceipts": [
+    {
+      "place": "Espinhaço",
+      "number": "1",
+      "name": "Cavalgar o tigre",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "2",
+      "name": "Já não há heróis",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "3",
+      "name": "Kamikaze",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "5",
+      "name": "Tomatada",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "pendingElements": [
+        "line",
+        "photograph"
+      ],
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15.a",
+      "name": "Cuba livre (variante)",
+      "pendingElements": [
+        "line",
+        "photograph"
+      ],
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "24",
+      "name": "Heróis da BD",
+      "pendingElements": [
+        "line",
+        "photograph"
+      ],
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "25",
+      "name": "Paralelismos",
+      "pendingElements": [
+        "line",
+        "photograph"
+      ],
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2.1",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3",
+      "name": "Relâmpago",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.1",
+      "name": "Tornado",
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.2",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "5",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "6",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "10",
+      "name": null,
+      "pendingElements": [],
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "11",
+      "name": null,
+      "pendingElements": [],
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "pendingElements": [],
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "pendingElements": [],
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "4.1",
+      "name": null,
+      "pendingElements": [
+        "line"
+      ],
+      "assemblyErrors": [
+        "pending_work:line"
+      ]
+    }
+  ],
+  "sourceFieldEvidence": {
+    "distinctCurrentRevisionsReadBack": 832,
+    "grade": {
+      "tableClimbs": 81,
+      "bothTableCitations": 81,
+      "selectedCaptionOccurrences": 16,
+      "selectedCaptionOccurrencesChecked": 16,
+      "existingRecordsWithControlChanges": [],
+      "namedChecks": {
+        "7": true,
+        "8": true,
+        "9": true,
+        "20": true
+      }
+    },
+    "equipmentCounts": {
+      "ROUTE count": 70,
+      "ROUTE Rebolted exact": 70,
+      "ROUTE Bolt Conditions exact": 62,
+      "ROUTE Bolt Conditions requires comparison": 8,
+      "PROBLEM count": 11,
+      "PROBLEM Rebolted requires comparison": 11,
+      "PROBLEM Bolt Conditions requires comparison": 11
+    },
+    "verifiedEquipmentContract": {
+      "namedClimbs": [
+        "Moedinhas 4 Shanideom",
+        "Moedinhas 9 (unnamed)"
+      ],
+      "newAssemblerSha256": "e45096335b887f450319f8afa28e2a6feeaed89d410ef54a2b5f5d123dd3fc1f",
+      "ownerSource": "06c7eeb7078803477c6c406a2780ea52b27a557a",
+      "producerSource": "1af74b13987b029012b02b892ec1a208c6817a81",
+      "result": "The new compiled contracts retained both independently cited rows and rejected six invalid material, record or evidence arrangements per case. Both languages identified each same publisher record. An ordinary private deployment of the new owner has yet to confirm publication."
+    }
+  },
+  "singleNumberedPhotoAudit": {
+    "scope": "Numbered appearance, printed fields, physical parent and source-supported map/omission evidence for 17 existing receipts. Documentary images are assessed separately. These comparisons were performed offline on the saved final cut. They did not attach 17 new runtime proofs.",
+    "referenceSha256": "4089276916fc6a473f6ef229add39155c30dcaa9123a85269a2034d5866a443f",
+    "resultsSha256": "5e43c4d8ec58b1275d847dfbe990495611e2a7dd055cdb0153730a8a11eba31b",
+    "authenticPeerRecordingCount": 17,
+    "selectedClimbs": 17,
+    "passed": 17,
+    "originalFalseFailures": [
+      "Bloco Superior 4 Palacete. Its date-only opening history used 2008? for both text and dateText. The guide names no opener. The corrected comparison preserved that reading."
+    ],
+    "maxStoredLineErrorAtWidth1000": 7.753,
+    "maxPublishedInkErrorAtWidth1000": 8.062,
+    "maxGradeInkFractionRemaining": 0.1111,
+    "authenticatedPhotoBytes": 37098363
+  },
+  "documentaryGallery": {
+    "reference": "scripts/qualification/gold/cabo-espinhaco-documentary-gallery-v1.json",
+    "sourceOnlyGoldSha256": "db509f4deca1af579f4cba69c9fa5f15ee81e0f055ddb7befa7ec50e2654e644",
+    "checkedGallerySlots": [
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39
+    ],
+    "exactClimbPhotoPairs": [
+      [
+        26,
+        "Espinhaço",
+        "14",
+        "Via da direita"
+      ],
+      [
+        27,
+        "Espinhaço",
+        "10",
+        "Normal"
+      ],
+      [
+        28,
+        "Espinhaço",
+        "4",
+        "Transatlântica"
+      ],
+      [
+        29,
+        "Espinhaço",
+        "16",
+        "Miradouro"
+      ],
+      [
+        30,
+        "Espinhaço",
+        "13",
+        "Imaginária"
+      ],
+      [
+        32,
+        "Espinhaço",
+        "7",
+        "Olhos tristes"
+      ],
+      [
+        34,
+        "Espinhaço",
+        "10",
+        "Normal"
+      ],
+      [
+        35,
+        "Bloco Superior",
+        "5",
+        "Palácio da lua"
+      ],
+      [
+        36,
+        "Espinhaço",
+        "11",
+        "Lunática"
+      ],
+      [
+        37,
+        "Bloco Superior",
+        "5",
+        "Palácio da lua"
+      ],
+      [
+        38,
+        "Bloco Superior",
+        "5",
+        "Palácio da lua"
+      ],
+      [
+        39,
+        "Bloco Superior",
+        "5",
+        "Palácio da lua"
+      ]
+    ],
+    "unresolved": [
+      [
+        31,
+        "The caption names two people without identifying a climb."
+      ],
+      [
+        33,
+        "The caption says Cavalgando o Tigre; the table uses Cavalgar o tigre. The exact unique-title rule leaves the discrepancy open."
+      ]
+    ],
+    "matchingOwnerPhotos": 0,
+    "unattachedNamedOriginals": 12,
+    "distinctReceivedClimbsMissingDocumentaryPhotos": 8,
+    "gallerySupplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+    "attachmentsAtBaseline": "The additional PHOTO items on Normal, Transatlântica and Miradouro were numbered-topo cleaned backgrounds. The raw action photos were not present."
+  },
+  "verifierCounterexample": {
+    "candidate": "e11ad9d6c196cb5e2cd2cbda4cfa012f82007ef5",
+    "realForca1Passed": true,
+    "wronglyAcceptedReintroducedGrade": true,
+    "sourceGrade": "6b+",
+    "pixelRectangleSize": [
+      56,
+      28
+    ],
+    "evidence": "current-single-plate-comparison/website-verifier-clean-control.json"
+  },
+  "fullSourcesQualified": 0,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-81-url-replay-and-source-audit-2026-12-04.tar.gz",
+    "sha256": "265bce810f199a192f384d33170ac160bb3ccc4a4803a27108e21be73f59ecf3",
+    "bytes": 116330971,
+    "members": 153,
+    "memberManifestSha256": "bc7e758d2d0c90a4ad2722c0b11b5e0f0d05d4a8fc9e234d8a2903198dc2c4ed",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the Espinhaço source edition until superseded by an independently verified complete-source record and its audit retention period."
+  }
+}
