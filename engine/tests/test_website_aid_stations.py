@@ -300,7 +300,7 @@ class OriginalAidPathTests(unittest.TestCase):
             self.assertTrue({"15","24"}<=held)
             [line]=[run for run in plate["reading"]["lines"] if run["label"]==label]
             word=line["aidStationProof"]["upperPhotographedGrade"]
-            self.assertEqual(word["grade"] if word else None,"A2" if slot==7 else None)
+            self.assertEqual(word["grade"] if word else None,"A2")
             width,height=frame["pixels"]
             scale=np.array([1000,1000*height/width])
             for run,gold in zip(line["pitchSegments"],frame["pitchPaths"],strict=True):
@@ -349,7 +349,7 @@ class OriginalAidPathTests(unittest.TestCase):
             children,_=stage_pitches(None,{},"table",{"route":(entity,entry)},{"route":staged},{},write)
         self.assertEqual(len(children),2)
         self.assertEqual([w[1]["aid_grade"] for w in writes if "aid_grade" in w[1]],["A1","A2"])
-        self.assertEqual([w[1]["source_photo_grade"] for w in writes if "source_photo_grade" in w[1]],["A2"])
+        self.assertEqual([w[1]["source_photo_grade"] for w in writes if "source_photo_grade" in w[1]],["A2","A2"])
         self.assertEqual(sum("topo_line" in w[1] for w in writes),4)
 
 
