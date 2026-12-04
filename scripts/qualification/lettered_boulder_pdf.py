@@ -11,6 +11,7 @@ import subprocess
 from tempfile import TemporaryFile
 import time
 
+import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
@@ -36,6 +37,9 @@ SCAN_DECOY = r'(?:map )?legend|compass|grade (?:key|chart|scale|conversion)|(?:g
 SCAN_LABEL = r"[A-Z](?:[’′'.])?"
 SCAN_PAGE_PIXELS = 2400*2400
 SCAN_PANEL_LIMIT = 6
+FADING_LAYOUT = 'fading_lettered_boulder_table'
+FADING_TITLE = r'(?:Boulder|Bloc|Bloco|Bloque)\s+([0-9]{1,6}[A-Z]?)'
+TABLE_MARKS = '*★☆✶✦'
 
 
 def quote(words):
@@ -212,7 +216,7 @@ def declares_scan_sector(line):
     return bool(re.fullmatch(SCAN_SECTOR,line,re.I))
 
 
-def rendered_page(page):
+def rendered_page(page, mode='L'):
     geometry = page.get('geometry') or {}
     image = page.get('image_blob')
     if not image or geometry.get('imageSha256')!=image:
@@ -225,7 +229,7 @@ def rendered_page(page):
         with Image.open(io.BytesIO(data),formats=['PNG']) as source:
             if source.size!=(page['width'],page['height']) or source.width*source.height>SCAN_PAGE_PIXELS:
                 return None
-            return source.convert('L')
+            return source.convert(mode)
     except (OSError,ValueError):
         return None
 
@@ -233,10 +237,10 @@ def rendered_page(page):
 class ScanReads:
     """A per-edition budget for independent reads of small, known raster regions."""
     def __init__(self):
-        self.remaining = 256
-        self.seconds = 90.
+        self.remaining = 640
+        self.seconds = 150.
 
-    def read(self, image, region, *, bar=None, alphabet=None):
+    def read(self, image, region, *, bar=None, alphabet=None, segmentation=None, scale=1, contrast=False):
         if self.remaining<=0 or self.seconds<=0:
             return None, 'lettered_table_scan_budget'
         self.remaining -= 1
@@ -252,6 +256,10 @@ class ScanReads:
                 if np.median(np.asarray(band))<135:
                     band = ImageOps.invert(band)
                 crop.paste(ImageOps.autocontrast(band),(0,start))
+        if contrast:
+            crop = ImageOps.autocontrast(crop)
+        if scale!=1:
+            crop = crop.resize((crop.width*scale,crop.height*scale),Image.Resampling.LANCZOS)
         padding = 12
         crop = ImageOps.expand(crop,border=padding,fill=255)
         source = io.BytesIO()
@@ -259,7 +267,7 @@ class ScanReads:
         start = time.monotonic()
         try:
             with TemporaryFile() as output:
-                segmentation = '10' if alphabet else '6' if bar else '7'
+                segmentation = segmentation or ('10' if alphabet else '6' if bar else '7')
                 symbols = ['-c',f'tessedit_char_whitelist={alphabet}'] if alphabet else []
                 subprocess.run(['tesseract','stdin','stdout','-l','eng+por','--dpi','200',
                                 '--psm',segmentation,*symbols,'tsv'],input=source.getvalue(),
@@ -276,8 +284,8 @@ class ScanReads:
                     if row['level']!='5' or not row['text'].strip():
                         continue
                     left,top,width,height = (int(row[key]) for key in ('left','top','width','height'))
-                    lo,hi = x+left-padding,y+top-padding
-                    if word_box:=locations.box([(lo/w,hi/h),((lo+width)/w,(hi+height)/h)]):
+                    lo,hi = x+(left-padding)/scale,y+(top-padding)/scale
+                    if word_box:=locations.box([(lo/w,hi/h),((lo+width/scale)/w,(hi+height/scale)/h)]):
                         words.append((row['text'].strip(),word_box))
                 return (words,sha256(raw).hexdigest()), None
         except (OSError,subprocess.SubprocessError,ValueError,KeyError):
@@ -547,12 +555,283 @@ def scan_panels(page, measured, budget, occupied):
     return panels,holds,consumed
 
 
+def chromatic_bands(image):
+    """Find horizontal colored strips. Text and row geometry decide their role."""
+    small = image.copy()
+    small.thumbnail((600,600))
+    pixels = np.asarray(small)
+    height,width = pixels.shape[:2]
+    saturation = pixels.max(axis=2)-pixels.min(axis=2)
+    colored = np.uint8((saturation>=45) & (pixels.min(axis=2)<170))
+    kernel = np.ones((max(2,round(height*.006)),max(2,round(width*.09))),np.uint8)
+    strips = cv2.morphologyEx(colored,cv2.MORPH_OPEN,kernel)
+    _,_,statistics,_ = cv2.connectedComponentsWithStats(strips)
+    bands=[]
+    for x,y,w,h,area in statistics[1:]:
+        if not (w>=.15*width and .012*height<h<.053*height and w>5*h and area>=.68*w*h):
+            continue
+        # A photograph can contain a horizontal color band. Keep the typography
+        # test separate, and require a compact left edge and a fading right side.
+        strip = saturation[y:y+h,x:x+w]
+        core = max(1,w//5)
+        strong = float(np.median(strip[:,:core]))
+        pale = float(np.median(strip[:,-core:]))
+        if strong>=pale+20 and strong>=63:
+            bands.append((strong-pale,locations.box([(float(x)/width,float(y)/height),
+                                                   (float(x+w)/width,float(y+h)/height)])))
+    return [band for _,band in sorted(bands,key=lambda item:(-item[0],item[1]['y'],item[1]['x']))]
+
+
+def words_in_line(words, y, tolerance, left, stop):
+    return sorted(((word,box) for word,box in words if left<=box['x']<stop and abs(center((word,box))-y)<=tolerance),
+                  key=lambda word:word[1]['x'])
+
+
+def star_region(image, box, y, height):
+    w,h = image.size
+    region = locations.box([(box['x']-.002,y-.73*height),(right(box)+.004,y+.73*height)])
+    crop = np.asarray(image.crop(tuple(round(p) for p in (region['x']*w,region['y']*h,right(region)*w,bottom(region)*h))))
+    if min(crop.shape)<6:
+        return None
+    _,ink = cv2.threshold(crop,0,255,cv2.THRESH_BINARY_INV|cv2.THRESH_OTSU)
+    contours,_ = cv2.findContours(ink,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    shape = max(contours,key=cv2.contourArea)
+    x,top,width,height = cv2.boundingRect(shape)
+    if not (.7<=width/height<=1.5 and .24<=cv2.contourArea(shape)/(width*height)<=.66):
+        return None
+    tolerance = .025*cv2.arcLength(shape,True)
+    if len(cv2.approxPolyDP(cv2.convexHull(shape),tolerance,True))==5 and 9<=len(cv2.approxPolyDP(shape,tolerance,True))<=12:
+        return locations.box([(region['x']+x/w,region['y']+top/h),(region['x']+(x+width)/w,region['y']+(top+height)/h)])
+    return None
+
+
+def separate_marks(line, image, y, height):
+    name = list(line)
+    marks = []
+    while name:
+        text,box = name[-1]
+        stripped = text.rstrip(TABLE_MARKS)
+        shape = star_region(image,box,y,height) if len(name)>1 and len(text)==1 else None
+        if stripped==text and not shape:
+            break
+        marks.append(shape or box)
+        name.pop()
+        if stripped and not shape:
+            name.append((stripped,box))
+            break
+    return name,marks
+
+
+def corroborate_name(first, second, image, y, height):
+    a, left_marks = separate_marks(first,image,y,height)
+    b, right_marks = separate_marks(second,image,y,height)
+    if not a or not b:
+        return None,[]
+    # A printer's star sometimes looks like a letter in OCR. An explicit star
+    # in the other reading must occupy that same trailing position.
+    for words,markers in ((a,right_marks),(b,left_marks)):
+        text,region = words[-1]
+        if len(words)>1 and markers and len(text)<=1 and any(
+                abs(marker['x']-region['x'])<=.012 for marker in markers):
+            words.pop()
+    a_text,b_text = normalized_ocr(quote(a)),normalized_ocr(quote(b))
+    marks = left_marks or right_marks
+    if a_text==b_text:
+        return a,marks
+    if a_text.replace(' ','')!=b_text.replace(' ',''):
+        return None,marks
+    split = max((a,b),key=len)
+    if all(next_word[1]['x']-right(word[1])>=.16*min(word[1]['height'],next_word[1]['height'])
+           for word,next_word in zip(split,split[1:])):
+        return split,marks
+    return None,marks
+
+
+def fading_grade(image, budget, whole, column, x, y, height, outer):
+    grade_scope = locations.box([(x-.009,y-height*1.07),(min(outer,x+.038),y+height*1.07)])
+    def value(words):
+        candidates = words_in_line(words,y,height*.54,x-.014,min(outer,x+.044))
+        return candidates if len(candidates)==1 and GRADE.fullmatch(candidates[0][0]) else []
+    first, second = value(whole),value(column)
+    if first and second:
+        return (second if normalized_ocr(quote(first))==normalized_ocr(quote(second)) else []),grade_scope,None
+    if first or second:
+        checked,_ = budget.read(image,grade_scope,segmentation='6',contrast=True,scale=2)
+        if checked and (last:=value(checked[0])) and normalized_ocr(quote(last))==normalized_ocr(quote(first or second)):
+            return last,grade_scope,checked[1]
+    return [],grade_scope,None
+
+
+def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
+    left = band['x']-.008
+    letter_stop = band['x']+.033
+    anchors = sorted((item for item in labels if left<=item[1]['x']<letter_stop and
+                      body['y']<=center(item)<bottom(body) and re.fullmatch(SCAN_LABEL,item[0],re.I)),key=center)
+    if not anchors or label(anchors[0][0])!='A':
+        return [],[]
+    entries, holds, previous, prior = [],[],bottom(band),''
+    for printed,box in anchors[:MAX_ROWS]:
+        y,height = center((printed,box)),box['height']
+        if y-previous>max(.036,3.8*height):
+            break
+        previous = y
+        number = label(printed)
+        label_x = right(box)+.004
+        name_stop = grade_x-.016
+        name_scope = locations.box([(left,y-height*1.09),(grade_x-.012,y+height*1.09)])
+        measured = words_in_line(primary,y,height*.57,left,name_stop)
+        second = words_in_line(labels,y,height*.57,left,name_stop)
+        def held(code,region,**details):
+            return {'code':code,'number':printed,'region':region,**details}
+        if number<=prior or not second or second[0][0]!=printed:
+            holds.append(held('lettered_table_row_alignment_unverified',name_scope,quote=quote(second)))
+            continue
+        prior=number
+        label_agrees = bool(measured and normalized_ocr(measured[0][0])==normalized_ocr(printed))
+        name,markers = corroborate_name(second[1:],[word for word in measured if word[1]['x']>=label_x],image,y,height)
+        if not label_agrees or not name:
+            # A bounded row read can resolve a merged word or broken letter in
+            # the full-column OCR. It still has to agree with the label column.
+            check,_ = budget.read(image,name_scope,segmentation='7',contrast=True,scale=2)
+            local = words_in_line(check[0],y,height*.58,left,grade_x-.012) if check else []
+            if local and normalized_ocr(local[0][0])==normalized_ocr(printed):
+                name,markers = corroborate_name(second[1:],local[1:],image,y,height)
+                label_agrees = bool(name)
+        else:
+            check = None
+        if (not label_agrees or not name or not any(c.isalpha() for c in quote(name)) or
+                GRADE.fullmatch(quote(name)) or semantics.placeholder(quote(name)) or len(quote(name))>350):
+            holds.append(held('lettered_table_raster_row_disagrees',name_scope,quote=quote(second)[:500]))
+            continue
+        grade,grade_scope,grade_read = fading_grade(image,budget,primary,grades,grade_x,y,height,right(body))
+        issue = None if grade else held('lettered_table_grade_unverified',grade_scope)
+        if issue:
+            holds.append(issue)
+        selected = {'label':[(printed,box)],'name':name}
+        if grade:
+            selected['grade'] = grade
+        row = [word for cell in selected.values() for word in cell]
+        proof = {'fieldReadingSha256':{**({'name':check[1]} if check else {}),**({'grade':grade_read} if grade_read else {})}}
+        if markers:
+            proof['ancillaryRegions'] = markers
+        entries.append({'number':number,'printedNumber':printed,'header':quote(row),'name':quote(name),
+                        'grade':quote(grade) if grade else None,'description':None,'quality':None,'variants':[],
+                        'rowRegion':bounds(row),'cells':{key:{'text':quote(cell),'region':bounds(cell)} for key,cell in selected.items()},
+                        'fieldHolds':[issue] if issue else [],'rasterProof':proof})
+    for text,box in labels:
+        y = center((text,box))
+        if not (left<=box['x']<letter_stop and body['y']<=y<=previous+.04 and len(text)<=2):
+            continue
+        if any(abs(y-center(anchor))<=box['height']*.68 for anchor in anchors):
+            continue
+        nearby = words_in_line(labels,y,box['height']*.65,letter_stop,grade_x-.015)
+        if nearby and any(c.isalpha() for c in quote(nearby)):
+            holds.append({'code':'lettered_table_label_unverified','region':bounds([(text,box),*nearby]),
+                          'quote':quote([(text,box),*nearby])[:500]})
+    return entries,holds
+
+
+def read_fading_tables(image, budget):
+    """Read printed numbered tables even when the embedded text is unusable."""
+    bands = chromatic_bands(image)
+    if not bands:
+        return [],[]
+    gray = image.convert('L')
+    groups, holds = [],[]
+    for band in bands[:SCAN_PANEL_LIMIT*2]:
+        stop = band['x']+min(.145,band['width']*.85)
+        heading_scope = locations.box([(band['x'],band['y']), (stop,bottom(band))])
+        text,error = budget.read(gray,heading_scope,bar=band,segmentation='7',scale=2)
+        if not text:
+            holds.append({'code':error,'region':band})
+            continue
+        words = sorted(text[0],key=lambda item:item[1]['x'])[:2]
+        heading = quote(words).lstrip('|!¡[ ')
+        match = re.fullmatch(FADING_TITLE,heading,re.I)
+        if not match or not words:
+            continue
+        table = {'rock':match[1].upper(),'printedRock':match[1],'rockName':None,
+                 'heading':heading,'headingRegion':bounds(words),'header':{'text':heading,'region':band},
+                 'layout':FADING_LAYOUT,'headingReadingSha256':text[1]}
+        group = next((items for items in groups if abs(items[0][0]['x']-band['x'])<=.018),None)
+        if group is None:
+            group=[]
+            groups.append(group)
+        group.append((band,table))
+    if len(bands)>SCAN_PANEL_LIMIT*2:
+        holds.append({'code':'lettered_table_scan_panel_limit','region':bands[SCAN_PANEL_LIMIT*2]})
+    panels=[]
+    for group in groups:
+        group.sort(key=lambda item:item[0]['y'])
+        first,last = group[0][0],group[-1][0]
+        left = first['x']-.012
+        stop = min(.99,first['x']+max(.42,1.15*max(item['width'] for item,_ in group)))
+        end = min(.985,bottom(last)+.235)
+        envelope = locations.box([(left,bottom(first)),(stop,end)])
+        full,error = budget.read(gray,envelope,segmentation='11')
+        if not full:
+            holds.append({'code':error,'region':envelope})
+            continue
+        grade_words = [word for word in full[0] if word[1]['x']>=first['x']+.095 and GRADE.fullmatch(word[0])]
+        align = []
+        for word in grade_words:
+            nearby = [other[1]['x'] for other in grade_words if abs(word[1]['x']-other[1]['x'])<=.011]
+            if len(nearby)>=2:
+                align.append((len(nearby),median(nearby)))
+        if not align:
+            holds.append({'code':'lettered_table_raster_columns_unverified','region':envelope})
+            continue
+        count,grade_x = max(align)
+        if any(n==count and abs(x-grade_x)>.018 for n,x in align):
+            holds.append({'code':'lettered_table_ambiguous_columns','region':envelope})
+            continue
+        local_last = [box for _,box in full[0] if last['x']-.01<=box['x']<=last['x']+.033 and
+                      bottom(last)<=box['y'] and .007<=box['height']<=.05]
+        field_end = min(end,max(bottom(box)+2*box['height'] for box in local_last)) if local_last else end
+        name_region = locations.box([(first['x']-.008,envelope['y']),(grade_x-.010,field_end)])
+        grade_region = locations.box([(grade_x-.016,envelope['y']),(min(stop,grade_x+.053),end)])
+        names,name_error = budget.read(gray,name_region,segmentation='6',scale=2,contrast=True)
+        grades,grade_error = budget.read(gray,grade_region,segmentation='6',scale=2,contrast=True)
+        if not names or not grades:
+            holds.append({'code':name_error or grade_error,'region':envelope})
+            continue
+        for i,(band,table) in enumerate(group):
+            last_row = group[i+1][0]['y'] if i+1<len(group) else end
+            body = locations.box([(left,bottom(band)),(stop,last_row)])
+            if not body:
+                continue
+            entries,row_holds = fading_rows(gray,budget,band,body,full[0],names[0],grades[0],grade_x)
+            if entries:
+                table.update(entries=entries,panelRegion=locations.union([band,body]),visualReadingSha256=full[1],
+                             tableColumnReadings={'labelAndName':names[1],'grade':grades[1]})
+                panels.append(table)
+            if not entries and not row_holds:
+                row_holds.append({'code':'lettered_table_no_readable_rows','region':body})
+            holds.extend({**hold,'rock':table['rock'],'heading':table['heading']} for hold in row_holds)
+    duplicates = Counter((panel['rock'],entry['number']) for panel in panels for entry in panel['entries'])
+    for panel in panels:
+        unique = []
+        for entry in panel['entries']:
+            if duplicates[panel['rock'],entry['number']]>1:
+                holds.append({'code':'lettered_table_duplicate_label','rock':panel['rock'],'number':entry['printedNumber'],
+                              'heading':panel['heading'],'quote':entry['header'],'region':entry['rowRegion']})
+            else:
+                unique.append(entry)
+        panel['entries'] = unique
+    return panels,holds
+
+
 def panel_proof(panel):
+    raster = panel.get('layout') in (SCAN_LAYOUT,FADING_LAYOUT)
     proof = {'heading':panel['heading'],'headingRegion':panel['headingRegion'],'header':panel['header'],
-             'secondTextReading':'tesseract-panel' if panel.get('layout')==SCAN_LAYOUT else 'poppler-layout'}
-    if panel.get('layout')==SCAN_LAYOUT:
-        proof.update(sourceLayout=SCAN_LAYOUT,panelRegion=panel['panelRegion'],visualReadingSha256=panel['visualReadingSha256'],
+             'secondTextReading':'tesseract-panel' if raster else 'poppler-layout'}
+    if raster:
+        proof.update(sourceLayout=panel['layout'],panelRegion=panel['panelRegion'],visualReadingSha256=panel['visualReadingSha256'],
                      headingReadingSha256=panel['headingReadingSha256'])
+        if 'tableColumnReadings' in panel:
+            proof['tableColumnReadings'] = panel['tableColumnReadings']
         if 'sectorEvidence' in panel:
             proof['sectorEvidence'] = panel['sectorEvidence']
     return proof
@@ -623,6 +902,7 @@ def compile_tables(page,pages,panels,area,sector):
         cite=fact['citation']
         if node['kind']=='problem':
             proof.update(row=entry['header'],rowRegion=entry['rowRegion'],printedLabel=entry['printedNumber'])
+            proof.update(entry.get('rasterProof',{}))
             if 'labelReadingSha256' in entry:
                 proof['labelReadingSha256'] = entry['labelReadingSha256']
             if cell:=entry['cells'].get(roles.get(fact['field'])):
