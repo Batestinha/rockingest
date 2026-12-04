@@ -206,6 +206,19 @@ class ConsumerTests(unittest.TestCase):
         self.assertNotEqual(other['workId'],blocked['workId'])
         self.assertIsNone(self.pump(broker,shift=2))
 
+    def test_deferral_does_not_authorize_a_second_key_after_retried_dispatch_is_lost(self):
+        self.observe([self.hold(1)])
+        broker = StopBeforeNative()
+        with patch.object(broker,'propose',side_effect=worker.PreDispatchRefusal(
+                'reader_engineering_source_feed_temporarily_unavailable')):
+            deferred = self.pump(broker)
+        due = deferred['retryAt']-self.now
+        with self.assertRaises(worker.BrokerUnavailable):
+            self.pump(broker,shift=due)
+        result = self.pump(broker,route=ROUTE_B,shift=due+1)
+        self.assertEqual(result['reason'],'native_attempt_unconfirmed')
+        self.assertEqual(len(broker.requests),1)
+
     def test_structured_boundary_rejects_foreign_path_and_ambiguous_anchor(self):
         self.observe([self.hold(1)])
         offer = state.claim(self.db,self.ledger,'native',self.now,120)

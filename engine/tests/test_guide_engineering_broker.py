@@ -1,16 +1,24 @@
 """Exercise the engineering broker with fake official clients and exact evidence identities."""
 from contextlib import closing
 from hashlib import sha256
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.parse import parse_qs,urlsplit
 from uuid import UUID,uuid4
+
+from PIL import Image
 
 from rockingest_engine import guide_engineering_broker as broker
 from rockingest_guide_observer import engineering_native_protocol as wire
+
+read_scoped_evidence = broker.evidence_rows
 
 
 class FakeRuntime:
@@ -61,7 +69,7 @@ class FakeRuntime:
 
 class EngineeringBrokerTests(unittest.TestCase):
     def setUp(self):
-        root = Path(self.enterContext(TemporaryDirectory(prefix='reader-native-broker-')))
+        root = self.root = Path(self.enterContext(TemporaryDirectory(prefix='reader-native-broker-')))
         self.runtime = FakeRuntime()
         self.config = {'pauseFile':str(root/'pause')}
         self.db = self.enterContext(closing(sqlite3.connect(root/'state.sqlite')))
@@ -157,3 +165,54 @@ class EngineeringBrokerTests(unittest.TestCase):
         self.assertEqual(self.run_request(case)['reason'],'native_attempt_unconfirmed')
         self.assertEqual(self.runtime.calls,[])
         self.evidence.assert_not_called()
+
+    def test_scoped_evidence_fetch_preserves_bearer_privacy_and_exact_edition_binding(self):
+        request = self.request()
+        hold,ref = request['holds'][0],request['refs'][0]
+        token = 'read-token-fixture-only-0123456789'
+        token_path = self.root/'read.token'
+        token_path.write_text(token)
+        with Image.new('RGB',(16,12),'white') as image, BytesIO() as raw:
+            image.save(raw,format='PNG')
+            frame = raw.getvalue()
+        digest = sha256(frame).hexdigest()
+
+        class SourcePeer(BaseHTTPRequestHandler):
+            def log_message(self,*_):
+                pass
+
+            def do_GET(self):
+                url = urlsplit(self.path)
+                path = (f"/guide-observer/v1/editions/{hold['sourceId']}/{hold['editionId']}/sections/"
+                        f"{hold['inventoryId']}/evidence/{ref['evidenceId']}")
+                if (url.path!=path or parse_qs(url.query)!={'item':[ref['itemKey']],'snapshot':[ref['snapshot']]} or
+                        self.headers['X-Guide-Observer-Token']!=token or
+                        self.headers['X-Guide-Evidence-Capability']!=ref['capability']):
+                    self.send_error(403)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type','image/png')
+                self.send_header('Content-Length',str(len(frame)))
+                self.send_header('X-Evidence-Id',ref['evidenceId'])
+                self.send_header('X-Evidence-Edition-Sha256',self.server.original)
+                self.send_header('X-Evidence-Sha256',digest)
+                self.send_header('X-Evidence-Source-Sha256',digest)
+                self.end_headers()
+                self.wfile.write(frame)
+
+        peer = self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),SourcePeer))
+        peer.original = hold['originalSha256']
+        thread = Thread(target=peer.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join,3)
+        self.addCleanup(peer.shutdown)
+        config = {'feedOrigin':f'http://127.0.0.1:{peer.server_port}','feedTokenFile':str(token_path),'callSeconds':15}
+        records,images,transient = read_scoped_evidence(config,request)
+        self.assertEqual(images,[('image/png',frame)])
+        self.assertEqual(records[0]['bytesSha256'],digest)
+        self.assertEqual(records[0]['readFrame'],{'width':16,'height':12})
+        self.assertFalse(transient)
+        self.assertNotIn(ref['capability'],json.dumps(records))
+        self.assertNotIn(token,json.dumps(records))
+        peer.original = '0'*64
+        self.assertEqual(read_scoped_evidence(config,request),([],[],set()))
