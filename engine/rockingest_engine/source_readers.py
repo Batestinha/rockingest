@@ -26,18 +26,26 @@ def json_member(archive, name, limit=capture.MAX_HTML):
     return json.loads(raw)
 
 
-def sections(archive, manifest):
+def sections(archive, manifest, *, unread=None):
     from .web_sector_reading import cited, sector_identity, table_fields
     sectors,overviews={},set()
     catalogue=[]
     for doc in manifest['documents']:
         if doc.get('alias'):
             continue
-        page=json_member(archive,'sha256/'+doc['inventory'])
-        if page['url']!=doc['url'] or page['language']!=doc['language']:
-            raise ValueError('capture_inventory_identity_mismatch')
+        try:
+            page=json_member(archive,'sha256/'+doc['inventory'])
+            if page['url']!=doc['url'] or page['language']!=doc['language']:
+                raise ValueError('capture_inventory_identity_mismatch')
+            section=sector_identity(page)
+        except (BadZipFile, KeyError, OSError, TypeError, ValueError) as error:
+            if unread is None:
+                raise
+            unread.append({'code':'frozen_website_inventory_unread','url':doc.get('url'),
+                           'inventorySha256':doc.get('inventory'),'reason':str(error)[:160]})
+            continue
         # The default-language edition and translations describe the same placement.
-        if section:=sector_identity(page):
+        if section:
             sectors.setdefault(section,[]).append(doc['url'])
             continue
         types=[set(b['headers']) for b in page['blocks'] if b['kind']=='row']
@@ -284,7 +292,8 @@ def run(job):
                     return companion(db,sha,manifest)
             if manifest.get('recipe')!=WEBSITE:
                 return 'blocked',{'reason':'unsupported_archive_layout','retryOn':'reader_change'}
-            sectors,overviews,catalogue=sections(archive,manifest)
+            unread=[]
+            sectors,overviews,catalogue=sections(archive,manifest,unread=unread if row.get('capture_closed') is False else None)
             urls=sorted(sectors)
             captured_overviews=manifest.get('sectorOverviews',[])
             if not isinstance(captured_overviews,list) or any(
@@ -314,6 +323,7 @@ def run(job):
                 submit(db,row['id'],'website:'+url,section=url,sectorPages=sorted(sectors[url]),
                        overviews=overviews,**companions[url])
         return ('completed' if urls else 'blocked'),{'sections':urls,'overviews':overviews,
+                **({'captureHolds':unread} if unread else {}),
                 **({} if urls else {'reason':'unsupported_website_layout','retryOn':'reader_change'})}
     map_hold=data.get('linkedMapHold')
     if map_hold and not any(page['url']==data['section'] for page in map_hold['pages']):
