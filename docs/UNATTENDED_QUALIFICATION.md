@@ -283,6 +283,22 @@ all five climbs and Rockexplorer accepted it. The candidate failed this
 control. The three-source qualification window remained unopened.
 [Receiver records, original PDFs, duplicate uploads and the incorrect access omission](evidence/ordinary-lettered-pdf-owner-and-access-control-2026-12-04.json).
 
+In the following private build, East Quarry and Blue Terrace finished all
+four ordinary import jobs. Rockexplorer’s public API returned the eight
+expected climbs. Eight adverse observations per guide stopped the verifier,
+including a changed public grade, a missing owner head and new evidence of
+a photo. Physical readiness stayed false. Three fresh negative inputs each
+stopped with a source-page citation and zero deliveries. Upgrading a valid
+existing edition preserved all five receipts and record revisions.
+
+The same upgrade found the access statement in the previously misread
+edition, but its five published climbs still showed the wrong omission.
+On fresh intake, the sentence “Granite Steps is reached through the village”
+was treated as the sector name. Rockexplorer published the incorrect
+access omission for all five climbs. The separate proper name “Sierra de la
+Luna” passed. This candidate stayed on its private branch.
+[Public records, original statements, grade checks and both in-place upgrades](evidence/ordinary-text-pdf-publication-and-existing-edition-upgrade-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.

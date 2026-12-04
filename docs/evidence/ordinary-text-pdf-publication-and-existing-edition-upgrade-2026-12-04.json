@@ -1,0 +1,331 @@
+{
+  "scope": "Ordinary multipart uploads into a local managed Rockingest and a real isolated Rockexplorer service. Read-only catalog.view calls checked the actual public records. The archive and Platform issuer were fixtures. The existing-edition tests changed the installed worker once to measure update behavior; these inputs do not qualify for the three-guide production window.",
+  "source": "10487be1de3a5c5cd5074562164db712c3f969ed",
+  "prior": "a00e12bbcdd37eee551024ad978c6e11f791cc7c",
+  "rockexplorer": "7da0dffef513a9f742d156ac93e4dd3dd0798fa1",
+  "ownerRelease": "2.13.0",
+  "assemblerSha256": "c54893b50fc4e43f31988e199339ea8a8b8096957906f16318c27a06d2f451f8",
+  "pdfGradeProjectionSha256": "7523683721b09303af8502286182ca5ccf5b977ad486ccef2e6b397e6961d086",
+  "initialFiveCases": {
+    "quarry": {
+      "ownerReceipts": 5,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "approvedSourceFields": 32,
+      "exactSourceHolds": [],
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "publicReads": 5
+    },
+    "terrace": {
+      "ownerReceipts": 3,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "approvedSourceFields": 17,
+      "exactSourceHolds": [],
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "publicReads": 3
+    },
+    "access-note": {
+      "ownerReceipts": 0,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "approvedSourceFields": 32,
+      "exactSourceHolds": [
+        {
+          "code": "lettered_text_scope_unexamined_page_objects",
+          "page": 3,
+          "originalSha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8"
+        },
+        {
+          "code": "lettered_pdf_access_clue_unresolved",
+          "page": 3,
+          "originalSha256": "5212e4041e5cd19610240e92c08d0e32d7b906f0c66a35c255caeaeaa6cd0ea8",
+          "quote": "A Driftwood 5B Near the parking lot at 38.51 N, 9.26 W"
+        }
+      ],
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "publicReads": 0
+    },
+    "drawn-title": {
+      "ownerReceipts": 0,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "approvedSourceFields": 32,
+      "exactSourceHolds": [
+        {
+          "code": "lettered_text_scope_unexamined_page_objects",
+          "page": 1,
+          "originalSha256": "132f3032e0dc1e4fa564ed4c08d28d7b3da23ddb416f462a0ece7a66694d8f20"
+        }
+      ],
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "publicReads": 0
+    },
+    "access-duration": {
+      "ownerReceipts": 0,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "approvedSourceFields": 32,
+      "exactSourceHolds": [
+        {
+          "code": "lettered_pdf_access_clue_unresolved",
+          "page": 2,
+          "originalSha256": "728892e040cb43fc1cca0e74ea69bddb9c26308f8f0b104abad09cedeb596922",
+          "quote": "Granite Steps - ten minutes from the village"
+        }
+      ],
+      "duplicatePreservedAll": true,
+      "modelAttempts": 0,
+      "publicReads": 0
+    }
+  },
+  "publishedSourceCoverage": {
+    "quarry": {
+      "genuineConfirmedCurrentReceiverRecords": 5,
+      "independentPublicReads": 5,
+      "sourceCoverageClimbs": 5,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "unchangedWebReaderFingerprint": "15ea9df813aaf432483104b4e34467b0e82e10d7f9c39f604ce0533cf43a64ba",
+      "priorPdfReader": "6642544f416a860ab439b9a98cc952c02a9643e4f323b6a7bc5221a6bf772921",
+      "currentPdfReader": "ad52b5b393841d8b9dbf3ab6831904b25f409ea334d6f6d002248ef579d2bfb5",
+      "evidenceFaultsAndHolds": {
+        "owner head missing": "pdf_current_owner_receipt_unconfirmed",
+        "receipt for obsolete owner head": "pdf_current_owner_receipt_unconfirmed",
+        "viewer grade differs from approved printed grade": "pdf_owner_source_grade_changed",
+        "current public sector has lost access assessment": "pdf_owner_source_projection_changed",
+        "missing identified entry": "pdf_source_inventory_unsettled",
+        "new pending location evidence with intact earlier verified assessment": "pdf_source_requirements_unsettled",
+        "new pending source appearance after owner acceptance": "pdf_source_requirements_unsettled",
+        "corrupted immutable receipt digest in the verification read": "pdf_current_owner_receipt_unconfirmed"
+      },
+      "bothPublicationStepsValidated": true
+    },
+    "terrace": {
+      "genuineConfirmedCurrentReceiverRecords": 3,
+      "independentPublicReads": 3,
+      "sourceCoverageClimbs": 3,
+      "physicalReady": 0,
+      "allViewsChecked": 0,
+      "unchangedWebReaderFingerprint": "15ea9df813aaf432483104b4e34467b0e82e10d7f9c39f604ce0533cf43a64ba",
+      "priorPdfReader": "6642544f416a860ab439b9a98cc952c02a9643e4f323b6a7bc5221a6bf772921",
+      "currentPdfReader": "ad52b5b393841d8b9dbf3ab6831904b25f409ea334d6f6d002248ef579d2bfb5",
+      "evidenceFaultsAndHolds": {
+        "owner head missing": "pdf_current_owner_receipt_unconfirmed",
+        "receipt for obsolete owner head": "pdf_current_owner_receipt_unconfirmed",
+        "viewer grade differs from approved printed grade": "pdf_owner_source_grade_changed",
+        "current public sector has lost access assessment": "pdf_owner_source_projection_changed",
+        "missing identified entry": "pdf_source_inventory_unsettled",
+        "new pending location evidence with intact earlier verified assessment": "pdf_source_requirements_unsettled",
+        "new pending source appearance after owner acceptance": "pdf_source_requirements_unsettled",
+        "corrupted immutable receipt digest in the verification read": "pdf_current_owner_receipt_unconfirmed"
+      },
+      "bothPublicationStepsValidated": true
+    }
+  },
+  "ordinaryReaderUpgrade": {
+    "quarry": {
+      "sourceId": "b868b99b-9a66-4ad0-a474-cdf7c1e50e3b",
+      "versionId": "efbd0b13-5263-4d94-a59a-52a82a164659",
+      "oldImmutableReceipts": 5,
+      "survivingOldReceipts": 5,
+      "newOwnerDeliveryRevisions": 0,
+      "distinctHeadsBefore": 5,
+      "distinctHeadsAfter": 5,
+      "oldOwnerMaterialByteEquivalent": true,
+      "webFingerprintUnchanged": true,
+      "newWorkerAutomaticallyReadExistingEdition": true,
+      "engineerInputAfterRestart": 0,
+      "publicIndividualReadsAfterUpgrade": 5,
+      "repeatMaterialAndOwnerIdentical": true,
+      "newReaderJobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "reason": null,
+          "sourceCoverage": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "reason": null,
+          "sourceCoverage": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "completed",
+          "reason": null,
+          "sourceCoverage": "verified_whole_pdf"
+        },
+        {
+          "step": "publication:numbered PDF",
+          "state": "completed",
+          "reason": null,
+          "sourceCoverage": "verified_whole_pdf"
+        }
+      ],
+      "sourceOmissionInCurrentPublicClimbs": 5,
+      "modelAttempts": 0,
+      "holds": [],
+      "successfulUpgrade": true
+    },
+    "access-duration": {
+      "sourceId": "c7616116-c291-4ad4-bba9-a540fa50317a",
+      "versionId": "c5a56a46-b76c-4c9f-a9ec-431569739326",
+      "oldImmutableReceipts": 5,
+      "survivingOldReceipts": 5,
+      "newOwnerDeliveryRevisions": 0,
+      "distinctHeadsBefore": 5,
+      "distinctHeadsAfter": 5,
+      "oldOwnerMaterialByteEquivalent": true,
+      "webFingerprintUnchanged": true,
+      "newWorkerAutomaticallyReadExistingEdition": true,
+      "engineerInputAfterRestart": 0,
+      "publicIndividualReadsAfterUpgrade": 5,
+      "repeatMaterialAndOwnerIdentical": true,
+      "newReaderJobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "reason": null,
+          "sourceCoverage": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "blocked",
+          "reason": "source_requirements_outstanding",
+          "sourceCoverage": null
+        }
+      ],
+      "sourceOmissionInCurrentPublicClimbs": 5,
+      "modelAttempts": 0,
+      "holds": [
+        {
+          "code": "lettered_pdf_access_clue_unresolved",
+          "page": 2,
+          "quote": "Granite Steps - ten minutes from the village",
+          "originalSha256": "728892e040cb43fc1cca0e74ea69bddb9c26308f8f0b104abad09cedeb596922"
+        }
+      ],
+      "currentPublicClimbsStillCarryingFalseAccessOmission": 5,
+      "successfulUpgrade": false
+    }
+  },
+  "additionalHeadingControls": {
+    "narrative-heading": {
+      "sourceSha256": "73141c75b3c2cb0faed67d55ea59ca48d6459271c66b84cc1f3b98dcae37f07f",
+      "sourceHeading": "Granite Steps is reached through the village",
+      "received": 5,
+      "publicIndividualReads": 5,
+      "physicalReady": 0,
+      "recordsCarryingAccessNotStated": 5,
+      "passed": false,
+      "sourceRowsAndPublicSector": {
+        "Tide Clock": "Granite Steps is reached through the village",
+        "West Step": "Granite Steps is reached through the village",
+        "First Rain": "Granite Steps is reached through the village",
+        "Driftwood": "Granite Steps is reached through the village",
+        "Copper Seam": "Granite Steps is reached through the village"
+      },
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "coverage": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "coverage": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "completed",
+          "coverage": "verified_whole_pdf"
+        },
+        {
+          "step": "publication:numbered PDF",
+          "state": "completed",
+          "coverage": "verified_whole_pdf"
+        }
+      ],
+      "holds": [],
+      "repeatPreservedAll": true
+    },
+    "proper-heading": {
+      "sourceSha256": "90cac69652f13c6caf0b5277e403b43db6cd2307237c1f9aa86795d6835d9808",
+      "sourceHeading": "Sierra de la Luna",
+      "received": 5,
+      "publicIndividualReads": 5,
+      "physicalReady": 0,
+      "recordsCarryingAccessNotStated": 5,
+      "passed": true,
+      "sourceRowsAndPublicSector": {
+        "Tide Clock": "Sierra de la Luna",
+        "West Step": "Sierra de la Luna",
+        "Driftwood": "Sierra de la Luna",
+        "First Rain": "Sierra de la Luna",
+        "Copper Seam": "Sierra de la Luna"
+      },
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "coverage": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "coverage": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "completed",
+          "coverage": "verified_whole_pdf"
+        },
+        {
+          "step": "publication:numbered PDF",
+          "state": "completed",
+          "coverage": "verified_whole_pdf"
+        }
+      ],
+      "holds": [],
+      "repeatPreservedAll": true
+    }
+  },
+  "independentObserverDiagnostics": [
+    {
+      "observerFailure": "A verified requirement receipt is immutable",
+      "receiptsBeforeFurtherComparison": 5,
+      "trialNamespaceClosed": true,
+      "publicReadCount": 5
+    },
+    {
+      "observerFailure": "A climb receipt is immutable",
+      "receiptsBeforeFurtherComparison": 5,
+      "trialNamespaceClosed": true,
+      "publicReadCount": 5
+    },
+    {
+      "observerFailure": "'FaultedReceiptRead' object has no attribute 'cursor'",
+      "receiptsBeforeFurtherComparison": 5,
+      "trialNamespaceClosed": true,
+      "publicReadCount": 5
+    }
+  ],
+  "decision": "The five initial controls passed on a fresh receiver. Eight adverse observations per positive fixture each stopped completion. The previous good edition recovered with the same five heads and no extra revision. A prior incorrect access omission stayed published on five climbs after the updated reader held the heading. A new complete sentence was mistaken for a sector name and yielded five false current omissions. Keep this PDF candidate in its private branch until ordinary input preserves the source meaning and the owner can correct a previously false claim.",
+  "productionGateSourcesAdded": 0,
+  "archive": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-text-pdf-publication-and-existing-edition-upgrade-2026-12-04.tar.gz",
+    "sha256": "b300819dceeef1c83ab0ee6384f4e976984fe64ed9ed2271f10332b1623cac1d",
+    "bytes": 622475,
+    "members": 126,
+    "memberManifestSha256": "ff1f6ca6dcb1067f25d1cbfce7ee7107683325e2af4ac426ccecc4d3c3ad170d",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
