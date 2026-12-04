@@ -353,6 +353,17 @@ and pitch drawings were identical to the preceding comparison. Rockexplorer
 delivery and rendered publication for this climb still awaited ordinary intake.
 [Source-word measurements, digit removal and replay](evidence/cabo-espinhaco-paralelismos-optical-grade-2026-12-04.json).
 
+For Heróis da BD, Espinhaço 24, the number appears on the upper pitch in
+one panorama and the lower pitch in the other. The reader recovered both
+parent drawings and all four pitch drawings. It cited A2 and A3 on each
+photograph, retained the additional upper A2+ on gallery 6 and preserved
+the table’s uncertain free alternative. Erasing 241 pixels inside the
+intermediate orange belay prevented the route from being staged. In fresh
+PostgreSQL databases, the base produced 12 fact revisions and the candidate
+produced 41. Repeating the candidate writes preserved all 41. The ordinary
+URL trial still had to deliver the climb and both pitches to Rockexplorer.
+[Two original photographs, five grade boxes and durable replay](evidence/cabo-espinhaco-herois-interior-aid-2026-12-04.json).
+
 In the packaged importer, Tomatada and Esta via não é para velhos both lost
 their gallery 6 drawings when OCR could not establish the printed grade.
 The first correction recovered Tomatada. Rechecking the actual glyph opening

@@ -1,0 +1,383 @@
+{
+  "scope": "Heróis da BD, Espinhaço 24, both source photographs, all four pitch drawings, two parent drawings, literal table and photograph grade observations and duplicate staging. Candidate preparation used byte-identical earlier canonical owner renditions of the same original panoramas.",
+  "base": "cb6c87474a1f8d49ad1e6ab0963aa2ad2c6c884c",
+  "candidate": "37177c48d656316ec87aa03c2b0295fc3e24c585",
+  "integrated": "2d24bea620d6a90abb1da3b798367b05ef59dc2e",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceMeasurements": {
+    "cabo-espinhaco-interior-aid-number-v1.json": "dfb5a27621cdbefd3bd6345f5538c4bb7bc3192e95046346dc8b13bc64b06926",
+    "cabo-espinhaco-interior-aid-optical-v1.json": "dcfad69f56a2bda7cd6abc9d3a002b649b6f43bcb7e53c39d297d82e3af606aa"
+  },
+  "originalsAndCanonicalRenditions": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-paralelismos-paired-aid-2026-12-04.tar.gz",
+    "sha256": "b02751d1f133c0a8a2c67d8ac5d0db8008a8e22ee66456d8d9f4bae4d462ad17",
+    "bytes": 18395673,
+    "members": 54,
+    "memberManifestSha256": "f556f25a9931c3f1c5ab401703f75f3f2cd98c114cbcd827240e7aa7de51c7d4",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this frozen source edition and all scores against these measurements."
+  },
+  "photographs": {
+    "6": {
+      "priorNumberedLinesPreserved": 15,
+      "newNumberedRoute": "24",
+      "parentDrawing": {
+        "ordered": 2.12,
+        "bothDirections": 2.074,
+        "endpointErrors": [
+          0.622,
+          0.998
+        ]
+      },
+      "twoPitchDrawings": [
+        {
+          "ordered": 1.558,
+          "bothDirections": 1.47,
+          "endpointErrors": [
+            0.622,
+            0.586
+          ]
+        },
+        {
+          "ordered": 2.12,
+          "bothDirections": 2.074,
+          "endpointErrors": [
+            0.586,
+            0.998
+          ]
+        }
+      ],
+      "stationErrorsAtWidth1000": [
+        0.622,
+        0.586,
+        0.998
+      ],
+      "neighbourStationDistances": {
+        "alternativeBottom": 60.31,
+        "adjacentMid": 4.805,
+        "alternativeTop": 16.406
+      },
+      "numberOnPitch": 2,
+      "lowerContact": {
+        "kind": "paintedArrow",
+        "tip": [
+          0.7002774,
+          0.5602335
+        ],
+        "witnessCount": 14
+      },
+      "sourceInkFractions": [
+        0.95376,
+        0.93333
+      ],
+      "words": [
+        {
+          "pitch": 1,
+          "grade": "A2",
+          "box": [
+            0.6793684530135115,
+            0.46174863387978143,
+            0.6878700470623956,
+            0.46994535519125685
+          ],
+          "centreError": 1.582
+        },
+        {
+          "pitch": 2,
+          "grade": "A2+",
+          "box": [
+            0.6499165022013056,
+            0.3476775956284153,
+            0.6625170790951875,
+            0.3558743169398907
+          ],
+          "centreError": 0.561
+        },
+        {
+          "pitch": 2,
+          "grade": "A3",
+          "box": [
+            0.6537118566874146,
+            0.3870673952641166,
+            0.6622134507362988,
+            0.39526411657559196
+          ],
+          "centreError": 0.193
+        }
+      ],
+      "previousReceiverCanonicalJpeg": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+      "candidateCleanJpeg": "f40545dcccf4bc8a695ed9fbad1942edaabb833dcaa67baa34e8bdd0aca6e93c",
+      "sourcePixelChecks": {
+        "words": [
+          {
+            "ordinal": 1,
+            "grade": "A2",
+            "originalWhitePixels": 62,
+            "remainingWhitePixels": 0,
+            "passed": true
+          },
+          {
+            "ordinal": 2,
+            "grade": "A3",
+            "originalWhitePixels": 56,
+            "remainingWhitePixels": 0,
+            "passed": true
+          },
+          {
+            "ordinal": 2,
+            "grade": "A2+",
+            "originalWhitePixels": 63,
+            "remainingWhitePixels": 0,
+            "passed": true
+          }
+        ],
+        "naturalRockMeanRgbErrors": [
+          0.7007,
+          0.6871,
+          0.6803,
+          0.7279,
+          0.7959
+        ],
+        "orangeSourcePixelsNearHandTrace": 744,
+        "survivingOrangePixels": 0,
+        "passed": true
+      }
+    },
+    "7": {
+      "priorNumberedLinesPreserved": 21,
+      "newNumberedRoute": "24",
+      "parentDrawing": {
+        "ordered": 2.889,
+        "bothDirections": 2.837,
+        "endpointErrors": [
+          0.878,
+          0.394
+        ]
+      },
+      "twoPitchDrawings": [
+        {
+          "ordered": 2.408,
+          "bothDirections": 2.352,
+          "endpointErrors": [
+            0.878,
+            0.764
+          ]
+        },
+        {
+          "ordered": 2.889,
+          "bothDirections": 2.837,
+          "endpointErrors": [
+            0.764,
+            0.394
+          ]
+        }
+      ],
+      "stationErrorsAtWidth1000": [
+        0.878,
+        0.764,
+        0.394
+      ],
+      "neighbourStationDistances": {
+        "alternativeBottom": 92.119,
+        "adjacentMid": 9.707,
+        "alternativeTop": 48.508
+      },
+      "numberOnPitch": 1,
+      "lowerContact": {
+        "kind": "paintedNumber",
+        "number": "10"
+      },
+      "sourceInkFractions": [
+        0.96053,
+        0.9717
+      ],
+      "words": [
+        {
+          "pitch": 1,
+          "grade": "A2",
+          "box": [
+            0.4243434764485202,
+            0.4457737321196359,
+            0.4406002501042101,
+            0.45851755526658
+          ],
+          "centreError": 0.415
+        },
+        {
+          "pitch": 2,
+          "grade": "A3",
+          "box": [
+            0.3761984160066694,
+            0.34876462938881664,
+            0.39203834931221343,
+            0.36176853055916774
+          ],
+          "centreError": 0.982
+        }
+      ],
+      "previousReceiverCanonicalJpeg": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+      "candidateCleanJpeg": "21c186f3bd357e29022fee2a7b53849b6faef84f54fbf7c76b479582152f6e36",
+      "sourcePixelChecks": {
+        "words": [
+          {
+            "ordinal": 1,
+            "grade": "A2",
+            "originalWhitePixels": 294,
+            "remainingWhitePixels": 0,
+            "passed": true
+          },
+          {
+            "ordinal": 2,
+            "grade": "A3",
+            "originalWhitePixels": 291,
+            "remainingWhitePixels": 0,
+            "passed": true
+          }
+        ],
+        "naturalRockMeanRgbErrors": [
+          0.6667,
+          0.4898,
+          0.6735,
+          0.449,
+          0.3129
+        ],
+        "orangeSourcePixelsNearHandTrace": 2147,
+        "survivingOrangePixels": 0,
+        "passed": true
+      }
+    }
+  },
+  "controlledOriginalFailure": {
+    "sourceOriginalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+    "cropNative": [
+      4394,
+      1869,
+      4433,
+      1908
+    ],
+    "changedSourcePixels": 241,
+    "mutatedCropSha256": "dd40711275e775183864870e306dab893d2ba738574fbd7bbb954b429b7fb9bf",
+    "original": {
+      "line": true,
+      "issue": null,
+      "stations": [
+        {
+          "point": [
+            0.7049698,
+            0.5510846
+          ],
+          "pigment": "green",
+          "radiusPixels": 15.455
+        },
+        {
+          "point": [
+            0.6702458,
+            0.4307418
+          ],
+          "pigment": "pigment-14",
+          "radiusPixels": 15.455
+        },
+        {
+          "point": [
+            0.6589839,
+            0.2752111
+          ],
+          "pigment": "green",
+          "radiusPixels": 15.455
+        }
+      ],
+      "words": [
+        [
+          "A2"
+        ],
+        [
+          "A2+",
+          "A3"
+        ]
+      ]
+    },
+    "identicalPixelsReanchoredControl": {
+      "line": true,
+      "issue": null,
+      "stations": [
+        {
+          "point": [
+            0.7049698,
+            0.5510846
+          ],
+          "pigment": "green",
+          "radiusPixels": 15.455
+        },
+        {
+          "point": [
+            0.6702458,
+            0.4307418
+          ],
+          "pigment": "pigment-14",
+          "radiusPixels": 15.455
+        },
+        {
+          "point": [
+            0.6589839,
+            0.2752111
+          ],
+          "pigment": "green",
+          "radiusPixels": 15.455
+        }
+      ],
+      "words": [
+        [
+          "A2"
+        ],
+        [
+          "A2+",
+          "A3"
+        ]
+      ]
+    },
+    "afterErasingTheWhiteOpenings": {
+      "line": false,
+      "issue": "aid_contact_itinerary_unverified",
+      "stations": null,
+      "words": null
+    }
+  },
+  "firstControl": "The first mutated-image harness changed its digest without rebinding the original swatch evidence. It held at the numeral check and did not measure station sensitivity. The corrected trial reanchored all unchanged marks and compared the unmodified pixels with both digests before erasing the intermediate station openings. Both runs are in the archive.",
+  "durableDatabase": {
+    "baseline": {
+      "facts": 12,
+      "revisions": 12
+    },
+    "candidate": {
+      "facts": 41,
+      "revisions": 41
+    },
+    "sourceTraceStatesBefore": [
+      "blocked",
+      "blocked"
+    ],
+    "sourceTraceStatesAfter": [
+      "verified",
+      "verified"
+    ],
+    "pitchChildren": 2,
+    "repeatIdentical": true,
+    "printedLowerFree": "6a+",
+    "printedLowerAid": "A2",
+    "printedUpperAid": "A3",
+    "upperFreeAlternativeAsPrinted": "A3 (8C+?)",
+    "separatePhotographedUpperDiscrepancy": "A2+ on gallery 6",
+    "acceptedReceiverClimbsInStageTest": 0
+  },
+  "focusedTests": "All 25 selected integrated tests ran and passed. Eleven finished before the first 235-second watchdog. A second bounded invocation ran the remaining fourteen, including the interrupted original-image test.",
+  "realPublication": "The previous ordinary sector URL result remained 81 of 102 guidebook receipts. This source comparison issued zero new owner receipts.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-herois-interior-number-aid-2026-12-04.tar.gz",
+    "bytes": 1565550,
+    "sha256": "5cbcd8e844bbabb9ca9fd1f7a8f651b36e840dd23565927e16f2c20e04487db5",
+    "members": 38,
+    "memberManifestSha256": "2f50e17ab49356c196b7c4dd9c30c4cccfc6b21c358f0558f3c3ffbf7707f88f",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this frozen source edition and all scores measured against these photographs."
+  }
+}
