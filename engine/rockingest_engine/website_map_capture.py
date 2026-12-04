@@ -5,12 +5,14 @@ import hashlib
 import json
 import socket
 from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import httpx
 
 from . import blobs, capture, linked_maps, source_map_links, website_map_topo
 from .db import canonical
 from .source_imports import failure
+from .web_inventory import inventory
 from .web_sector_reading import normalized, sector_identity
 
 SCHEMA = 'rockingest.linked-map-capture.v1'
@@ -109,11 +111,27 @@ def download(url):
             'sha256':blobs.put(data),'bytes':len(data)}
 
 
+def placement_documents(pages, read):
+    """Use the retained render when an earlier inventory did not recognize galleries."""
+    docs = []
+    for page in pages:
+        prior = json.loads(read(page['inventorySha256']))
+        doc = prior
+        if (not any('galleryItem' in block for block in prior['blocks']) and
+                prior.get('coverage', {}).get('complete') and prior['coverage']['browser']['complete']):
+            doc = inventory(read(page['htmlSha256']),page['url'],original_sha=prior['originalSha256'],
+                            browser=prior['coverage']['browser'])
+        if doc['url']!=page['url'] or doc['language']!=prior['language']:
+            raise ValueError('linked_map_topo_document_mismatch')
+        docs.append(doc)
+    return docs
+
+
 def freeze_topos(evidence, version_id, cached, remaining):
     root = kml_root(blobs.read(evidence['sha256']))
     if not any('<img' in (item.text or '').lower() for item in root.iter(linked_maps.KML+'description')):
         return remaining,None
-    docs = [json.loads(blobs.read(page['inventorySha256'])) for page in evidence['pages']]
+    docs = placement_documents(evidence['pages'],blobs.read)
     candidates,holds = website_map_topo.candidates(root,docs)
     images = []
     limit = min(remaining,website_map_topo.MAX_SECTOR_IMAGES)
@@ -171,9 +189,71 @@ def freeze(documents, version_id, cached):
     return records,None
 
 
-def frozen_companions(archive, manifest, source_sha, sectors):
+def add_topo_supplement(archive, supplement, evidence, data, source_sha):
+    """Join a late receipt to the exact original map, placemark and gallery placement."""
+    from .source_readers import json_member
+
+    seal = json_member(supplement,'manifest.json',limit=64*1024)
+    if (seal.get('schema'),seal.get('sourceArchiveSha256'),seal.get('sectorPage'),seal.get('mapSha256')) != (
+            website_map_topo.SUPPLEMENT,source_sha,evidence['sectorPage'],evidence['sha256']):
+        raise ValueError('linked_map_topo_supplement_scope_mismatch')
+    receipts = seal.get('images')
+    if not isinstance(receipts,list) or not 1<=len(receipts)<=website_map_topo.MAX_SECTOR_IMAGES:
+        raise ValueError('linked_map_topo_capture_limit')
+    members = supplement.infolist()
+    if len(members)!=1+len(receipts) or len({member.filename for member in members})!=len(members):
+        raise ValueError('linked_map_topo_invalid_members')
+
+    def read(sha):
+        member = archive.getinfo('sha256/'+sha)
+        if not 0<member.file_size<=linked_maps.MOST_CAPTURED_PAGE_BYTES:
+            raise ValueError('linked_map_topo_document_limit')
+        raw = archive.read(member)
+        if hashlib.sha256(raw).hexdigest()!=sha:
+            raise ValueError('linked_map_topo_document_digest_mismatch')
+        return raw
+
+    candidates,holds = website_map_topo.candidates(kml_root(data),placement_documents(evidence['pages'],read))
+    images = {image['slot']:image for image in evidence.get('topoImages',[])}
+    received, received_digests = set(), set()
+    for receipt in receipts:
+        if not isinstance(receipt,dict):
+            raise ValueError('linked_map_topo_invalid_receipt')
+        matches = [item for item in candidates if (item['marker'],item['requestedUrl'])==
+                   (receipt.get('marker'),receipt.get('requestedUrl'))]
+        if len(matches)!=1 or matches[0]['slot'] in received:
+            raise ValueError('linked_map_topo_supplement_placement_mismatch')
+        candidate, = matches
+        final_url, captured_at = receipt.get('finalUrl'), receipt.get('capturedAt')
+        try:
+            if (not isinstance(final_url,str) or not final_url.startswith('https://') or len(final_url)>4096 or
+                    not isinstance(captured_at,str) or len(captured_at)>64 or
+                    datetime.fromisoformat(captured_at).utcoffset() is None):
+                raise ValueError
+            capture.normalized_url(final_url)
+        except (ValueError,capture.CaptureError) as error:
+            raise ValueError('linked_map_topo_invalid_receipt') from error
+        raw = website_map_topo.checked_image(supplement,receipt)
+        if receipt['sha256'] in received_digests:
+            raise ValueError('linked_map_topo_invalid_members')
+        merged = {**candidate,**{field:receipt[field] for field in ('finalUrl','capturedAt','sha256','bytes','pixels','media')}}
+        slot = candidate['slot']
+        if slot in images and images[slot]!=merged:
+            raise ValueError('linked_map_topo_supplement_conflicting_capture')
+        received.add(slot)
+        received_digests.add(receipt['sha256'])
+        blobs.put(raw)
+        images[slot] = merged
+    missing = [item for item in candidates if item['slot'] not in images]
+    holds.extend({'code':'linked_map_topo_attachment_not_captured','marker':item['marker'],'slot':item['slot']}
+                 for item in missing)
+    return {**evidence,'topoImages':[images[slot] for slot in sorted(images)],'topoImageHolds':holds}
+
+
+def frozen_companions(archive, manifest, source_sha, sectors, *, topo_supplements=None):
     """Build the existing reader's companion with the sealed archive's SHA, without fetching."""
     result = {}
+    topo_supplements = dict(topo_supplements or {})
     for evidence in manifest.get('linkedMaps', []):
         section = evidence['sectorPage']
         if section not in sectors or section in result:
@@ -196,9 +276,13 @@ def frozen_companions(archive, manifest, source_sha, sectors):
         if len(images)>website_map_topo.MAX_SECTOR_IMAGES:
             raise ValueError('linked_map_topo_capture_limit')
         for image in images:
-            info = archive.getinfo('sha256/'+image['sha256'])
-            if info.file_size != image['bytes'] or not 0 < info.file_size <= website_map_topo.MAX_BYTES:
-                raise ValueError('linked_map_topo_invalid_member_size')
+            blobs.put(website_map_topo.checked_image(archive,image))
+        if supplement_sha:=topo_supplements.pop(section,None):
+            with ZipFile(blobs.path(supplement_sha)) as supplement:
+                evidence = add_topo_supplement(archive,supplement,evidence,data,source_sha)
         companion = {**evidence,'schema':SCHEMA,'sourceArchiveSha256':source_sha}
-        result[section] = {'linkedMap':blobs.bundle(canonical(companion),[raw_sha]), 'linkedMapCapture':evidence}
+        hashes = {raw_sha,*(image['sha256'] for image in evidence.get('topoImages',[]))}
+        result[section] = {'linkedMap':blobs.bundle(canonical(companion),hashes), 'linkedMapCapture':evidence}
+    if topo_supplements:
+        raise ValueError('linked_map_topo_frozen_map_missing')
     return result

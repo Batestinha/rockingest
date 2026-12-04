@@ -4,10 +4,11 @@ from datetime import datetime, timezone
 import hashlib
 from io import BytesIO
 import math
+import re
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageStat, UnidentifiedImageError
 
 from . import blobs, capture, linked_maps
 from .web_sector_reading import caption_rows, cited, normalized, place_name, table_fields
@@ -19,6 +20,9 @@ MAX_SOURCE_IMAGES = 12
 MAX_ROUTES = 64
 MAX_DESCRIPTIONS = 128
 MAX_HOLDS = 16
+SUPPLEMENT = 'rockingest.linked-map-topo-supplement.v1'
+SHA256 = re.compile(r'[0-9a-f]{64}\Z')
+COMPARE_EDGE = 768
 
 
 def roster(caption):
@@ -145,9 +149,9 @@ def candidates(root, docs):
     return accepted,holds
 
 
-def download(url):
-    response = capture.fetch(url,image_limit=MAX_BYTES)
-    data = response.get('data',b'')
+def image_frame(data):
+    if not 0 < len(data) <= MAX_BYTES:
+        raise capture.CaptureError('linked_map_topo_invalid_member_size',3600)
     try:
         with Image.open(BytesIO(data),formats=('JPEG','PNG','WEBP')) as photo:
             w,h = photo.size
@@ -157,5 +161,66 @@ def download(url):
             photo.verify()
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise capture.CaptureError('linked_map_topo_invalid_image',3600) from error
+    return [w,h],media
+
+
+def checked_image(archive, receipt):
+    """Reopen the original bytes and validate the claimed media and native frame."""
+    sha = receipt.get('sha256')
+    if not isinstance(sha,str) or not SHA256.fullmatch(sha):
+        raise ValueError('linked_map_topo_invalid_digest')
+    name = 'sha256/'+sha
+    member = archive.getinfo(name)
+    if type(receipt.get('bytes')) is not int or member.file_size != receipt['bytes'] or not 0 < member.file_size <= MAX_BYTES:
+        raise ValueError('linked_map_topo_invalid_member_size')
+    data = archive.read(member)
+    if hashlib.sha256(data).hexdigest()!=sha:
+        raise ValueError('linked_map_topo_original_digest_mismatch')
+    try:
+        pixels,media = image_frame(data)
+    except capture.CaptureError as error:
+        raise ValueError(error.code) from error
+    if pixels!=receipt.get('pixels') or media!=receipt.get('media'):
+        raise ValueError('linked_map_topo_original_frame_mismatch')
+    return data
+
+
+def compare_renditions(attachment, gallery):
+    """Measure whole-frame image agreement without reusing any route pixels or coordinates."""
+    try:
+        with Image.open(BytesIO(attachment)) as left, Image.open(BytesIO(gallery)) as right:
+            for image in (left,right):
+                if (min(image.size)<128 or image.width*image.height>MAX_PIXELS or
+                        getattr(image,'n_frames',1)!=1 or 'A' in image.getbands() or 'transparency' in image.info):
+                    return None
+            if abs(left.width/left.height/(right.width/right.height)-1)>.003:
+                return None
+            scale = min(1.,COMPARE_EDGE/max(left.size))
+            size = tuple(round(dimension*scale) for dimension in left.size)
+            if min(size)<96:
+                return None
+            attached_frame,gallery_frame = (image.convert('RGB').resize(size,Image.Resampling.BOX) for image in (left,right))
+    except (UnidentifiedImageError,OSError,SyntaxError,Image.DecompressionBombError):
+        return None
+    difference = ImageChops.difference(attached_frame,gallery_frame)
+    mean = max(ImageStat.Stat(difference).mean)
+    worst_tile = 0.
+    for row in range(8):
+        for column in range(12):
+            box = (column*size[0]//12,row*size[1]//8,(column+1)*size[0]//12,(row+1)*size[1]//8)
+            worst_tile = max(worst_tile,*ImageStat.Stat(difference.crop(box)).mean)
+    histogram = difference.histogram()
+    above32 = max(sum(histogram[channel*256+33:(channel+1)*256])/(size[0]*size[1]) for channel in range(3))
+    if mean>4 or worst_tile>8 or above32>.004:
+        return None
+    return {'method':'whole-rendition-rgb-difference-v1','comparisonPixels':list(size),
+            'maximumChannelMean':round(mean,5),'maximumTileChannelMean':round(worst_tile,5),
+            'maximumChannelFractionAbove32':round(above32,6)}
+
+
+def download(url):
+    response = capture.fetch(url,image_limit=MAX_BYTES)
+    data = response.get('data',b'')
+    pixels,media = image_frame(data)
     return {'finalUrl':response['url'],'capturedAt':datetime.now(timezone.utc).isoformat(),
-            'sha256':blobs.put(data),'bytes':len(data),'pixels':[w,h],'media':media}
+            'sha256':blobs.put(data),'bytes':len(data),'pixels':pixels,'media':media}

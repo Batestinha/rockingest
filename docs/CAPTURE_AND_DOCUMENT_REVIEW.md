@@ -165,6 +165,19 @@ duplicates and traversal; encrypted entries, links, devices, nested transports
 and spoofed DOCX packages are rejected. Unsupported entries are recorded as
 skipped. Hash deduplication preserves every capture and archive membership.
 
+An authored placemark image acquired after a website edition was frozen can
+enter as a `rockingest.linked-map-topo-supplement.v1` companion to that edition.
+Its ZIP contains `manifest.json` and one `sha256/<digest>` member for each
+declared original. The manifest binds `sourceArchiveSha256`, `sectorPage` and
+`mapSha256` and lists `images` with the exact KML `marker` and `requestedUrl`,
+the captured `finalUrl` and `capturedAt`, and the image `sha256`, `bytes`,
+`pixels` and `media`. The original marker descriptor records `ordinal`, `name`,
+`point` and `descriptionSha256`. Ordinary discovery checks the parent’s KML and
+captured page placements before waking the same section. Its inventory retains
+both source originals and their URLs when the placemark roster and canonical
+gallery rendition agree. The check covers image association and leaves the
+guide-map, climb location and drawing evidence requirements to their own readers.
+
 ## Fact decisions, repair and delivery
 
 Source review follows the source page sequence, including pages without extracted
