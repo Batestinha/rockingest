@@ -112,7 +112,11 @@ services:
         source: ${GUIDE_BROKER_STATE_DIR:?Set the separate private broker journal directory}
         target: /broker/state
         bind: {create_host_path: false, selinux: Z}
-    networks: [reader, inference, provider]
+    networks:
+      reader: {}
+      inference: {}
+      provider:
+        gw_priority: 1
 
 networks:
   inference:

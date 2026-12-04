@@ -14,6 +14,14 @@ ACTIVITY = 'activity.lock'
 OPERATOR = 'operator.lock'
 
 
+def pause_requested(control):
+    try:
+        (control / PAUSE).stat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 class Gate:
     def __init__(self, path):
         self.path = path
@@ -23,7 +31,7 @@ class Gate:
                 pass
 
     def paused(self):
-        return bool(self.path and (self.path / PAUSE).exists())
+        return bool(self.path and pause_requested(self.path))
 
     @contextmanager
     def permit(self):
@@ -121,8 +129,8 @@ def boundary(control):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return 'draining' if (control / PAUSE).exists() else 'active'
-        return 'drained' if (control / PAUSE).exists() else 'running'
+            return 'draining' if pause_requested(control) else 'active'
+        return 'drained' if pause_requested(control) else 'running'
 
 
 def role_status(status, lease):

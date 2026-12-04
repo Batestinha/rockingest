@@ -10,9 +10,10 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from rockingest_guide_observer import marked_delivery, proposal_protocol as protocol, proposals
+from rockingest_guide_observer import marked_delivery, proposal_protocol as protocol, proposals, supervision
 from test_observer import A, EDITION, HOLD1, SOURCE, catalog, entry, page, sectors, uid
 from test_proposals import capture_row, coverage
 
@@ -70,6 +71,19 @@ class SupervisedWorker(unittest.TestCase):
                 return result
             time.sleep(.05)
         self.fail('supervised process did not reach expected state')
+
+    def test_unreadable_pause_marker_cannot_admit_work(self):
+        gate = supervision.Gate(self.control)
+        original = Path.stat
+
+        def stat(path,*args,**kwargs):
+            if path==self.control/supervision.PAUSE:
+                raise PermissionError('operator marker cannot be checked')
+            return original(path,*args,**kwargs)
+
+        with patch.object(Path,'stat',stat), self.assertRaises(PermissionError):
+            with gate.permit():
+                self.fail('unreadable pause marker admitted an operation')
 
     def test_continuous_observer_and_proposals_drain_restart_and_resume(self):
         entered,release = Event(),Event()
