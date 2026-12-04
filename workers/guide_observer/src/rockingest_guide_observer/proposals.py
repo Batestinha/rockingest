@@ -220,7 +220,8 @@ def website_placements(db,row):
     for item in capture_rows(db,row,(website.KIND,)):
         kind = 'held' if item['targeted'] else 'sample'
         key = protocol.digest([website.CONTRACT,*scope(row),item['key']])
-        case = candidate(item,*scope(row),kind=kind,field=item['field'],key=key,inventory=row['inventory'])
+        case = candidate({**item,'source':{k:item[k] for k in ('slot','panelId') if k in item}},*scope(row),
+                         kind=kind,field=item['field'],key=key,inventory=row['inventory'])
         case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
         case['sourceLocation'] = {'captureItemKey':item['key'],'accountingKey':item['questionKey']}
         placements.append(admission.Placement(case,item,{'reason':case['holdCode'] or 'website_inspection_sample'}))
@@ -391,6 +392,9 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
+    if case['field']=='physicalRock' and case['holdCode']=='physical_rock_unresolved' and (
+            (data.get('source') or (data.get('hold') or {}).get('locator') or {}).get('sourceUrl')):
+        return [],'physical_rock_requires_exact_numbered_scope'
     if case['field'] in website.FIELDS:
         items = capture_rows(db,active,(website.KIND,),keys=(capture_key,))
         if len(items)!=1 or items[0]['questionKey']!=location['accountingKey'] or items[0]['field']!=case['field']:
@@ -535,7 +539,7 @@ def fair_target(db,now):
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
-                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage'),
+                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 

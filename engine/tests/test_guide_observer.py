@@ -110,7 +110,11 @@ class Q:
             assert str(params[1])==EDITION and params[0]==params[2]==self.test.website_sha
             rows = self.test.companions
         elif sql.startswith('SELECT input FROM units') and self.test.website_sha:
-            rows = [{'input':{'entries':[]}}]
+            rows = [{'input':{'entries':self.test.physical_entries}}]
+        elif sql.startswith("SELECT input->'entries' AS entries"):
+            rows = [{'entries':self.test.physical_entries}]
+        elif "kind='source_appearance_trace'" in sql:
+            rows = self.test.physical_traces
         elif 'FROM facts f JOIN' in sql and self.test.website_sha:
             rows = []
         else:
@@ -135,6 +139,8 @@ class GuideObserverAPI(unittest.TestCase):
         self.website_section = 'Arches'
         self.companions = []
         self.assessment = None
+        self.physical_entries = []
+        self.physical_traces = []
         self.capture_closed = self.inventoried = True
         self.text_sha = blobs.put(b'Corner 6A moves right\n')
         self.original = 'd'*64
@@ -457,6 +463,95 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(rendition['galleryProvenance']['sourceUrl'],acquired)
         with Image.open(BytesIO(readback.content)) as shown:
             self.assertEqual((shown.format,shown.size),('JPEG',(16,12)))
+
+    def test_physical_rock_packet_attests_native_row_and_exact_numbered_panel(self):
+        from test_guide_capture_coverage import PHOTO, SECTOR, archive, gallery
+        from rockingest_engine import guide_physical_rock as physical
+        from rockingest_engine.db import canonical, digest
+        from rockingest_engine.web_sector_reading import CATALOGUE_FIELDS
+
+        self.website_section = SECTOR
+        self.capture_closed = False
+        original = sha256(self.raw).hexdigest()
+        raw = b'<html><main>Captured publisher guide</main></html>'
+        source = sha256(raw).hexdigest()
+        names = {'viaNr':'8','sector2':'Arch','route':'Corner','grade':'6A','sector1':'sector','_id':'row-8'}
+        dataset = canonical({'dataItems':[{'id':'row-8','dataCollectionId':'routes','data':names}]})
+        dataset_sha = sha256(dataset).hexdigest()
+        meta = {'browser':{'datasets':[{'blob':dataset_sha}]}}
+        cite = {'stateSha256':dataset_sha,'stateRow':0,'domPath':'table > tr','sourceUrl':SECTOR,
+                'sourceSha256':source,'language':'en','block':'reader-block'}
+        row = {'key':'capture-block','kind':'row','headers':list(CATALOGUE_FIELDS),
+               'cellValues':[names.get(key,'') for key in CATALOGUE_FIELDS.values()],
+               'stateSha256':dataset_sha,'stateRow':0,'domPath':cite['domPath']}
+        photo = {**gallery(0,PHOTO,'Later caption',''), 'domPath':'main > img'}
+        page = {'language':'en','url':SECTOR,'coverage':meta,'alternates':[],'originalSha256':source,
+                'blocks':[row,photo]}
+        inventory = canonical(page)
+        inventory_sha = sha256(inventory).hexdigest()
+        self.website_sha = archive({'documents':[{'url':SECTOR,'language':'en','coverage':meta,'inventory':inventory_sha}],
+                                    'originals':[{'url':PHOTO,'original':original,'image':original}]},
+                                   {source:raw,dataset_sha:dataset,inventory_sha:inventory,original:self.raw})
+        gallery_cite = {'block':photo['key'],'domPath':photo['domPath'],'language':'en','sourceUrl':SECTOR,'sourceSha256':source}
+        panel_box = [0,4,10,12]
+        panel_id = digest([original,panel_box])
+        stroke = {'number':'8','panelId':panel_id,'originalSha256':original,'panelBox':panel_box,
+                  'numeralBox':[2,5,4,7],'printedKeyBox':[1,2,7,3],'points':[[4,10],[4,7],[5,5]],'pigment':'green'}
+        panel = {'slot':1,'originalSha256':original,'imageUrl':PHOTO,'pixels':[16,12],
+                 'panelId':panel_id,'panelBox':panel_box,'legendBox':[0,0,10,4],
+                 'galleryCitations':[gallery_cite],'heading':{'text':'Split face','box':[1,0,8,2],'ocrConfidence':90},
+                 'numeral':{'number':'8','box':stroke['numeralBox'],'pigment':'green'},
+                 'printedLegendRow':{'number':'8','name':'Corner','box':stroke['printedKeyBox']},'solidStroke':stroke}
+        view = {'originalSha256':original,'trace':'verified','traceRequirementId':uid(18),
+                'slot':1,'number':'8','source':gallery_cite,'panel':panel}
+        entry = {'name':'Corner','number':'8','place':'Arch','subjectId':uid(17),'source':cite,
+                 'appearances':[view],'assemblyErrors':[physical.HOLD]}
+        self.physical_entries = [entry]
+        self.physical_traces = [{'id':uid(18),'state':'verified',
+                                 'input':{**panel,'subjectId':uid(17),'number':'8','geometrySha256':'f'*64},
+                                 'receipt':{'originalSha256':original,'geometrySha256':'f'*64}}]
+
+        endpoint = self.section+f'/{INVENTORY}'
+        def packet():
+            listing = self.get(endpoint+'/coverage').json()
+            return next((i for i in listing['items'] if i.get('field')==physical.FIELD),None),listing['snapshot']
+
+        def open_role(question, snapshot, role):
+            ref = next(r for r in question['evidence'] if r['role']==role)
+            return self.evidence(endpoint+'/evidence/'+ref['id'],ref,question['key'],snapshot)
+
+        question,snapshot = packet()
+        self.assertEqual((question['slot'],question['panelId']),(1,panel_id))
+        manifest = open_role(question,snapshot,'inspectionScope').json()
+        proof = manifest['sourceProof']
+        self.assertEqual(proof['publisherRows'][0]['publisherRecord']['sourceRowId'],'row-8')
+        self.assertEqual(proof['panel']['trace']['state'],'confined_to_panel')
+        row_bytes = open_role(question,snapshot,'physicalRockRow')
+        self.assertEqual(row_bytes.json()['name'],'Corner')
+        self.assertEqual(row_bytes.json()['locator']['block'],'capture-block')
+        image = open_role(question,snapshot,'physicalRockSheet')
+        self.assertEqual(image.headers['X-Evidence-Source-Sha256'],original)
+        self.assertEqual(Image.open(BytesIO(image.content)).size,(16,12))
+
+        self.physical_traces.clear()
+        partial,partial_snapshot = packet()
+        partial_proof = open_role(partial,partial_snapshot,'inspectionScope').json()['sourceProof']
+        self.assertEqual(partial_proof['panel']['trace']['state'],'trace_unavailable')
+        self.assertEqual(open_role(question,snapshot,'physicalRockSheet').status_code,409)
+
+        self.physical_traces.append({'id':uid(18),'state':'verified',
+                                     'input':{**panel,'subjectId':uid(17),'number':'8','geometrySha256':'f'*64},
+                                     'receipt':{'originalSha256':original,'geometrySha256':'f'*64}})
+        stroke['points'] = [[4,10],[11,7],[5,5]]
+        crossing,crossing_snapshot = packet()
+        crossing_proof = open_role(crossing,crossing_snapshot,'inspectionScope').json()['sourceProof']
+        self.assertEqual(crossing_proof['panel']['trace']['state'],'leaves_panel')
+
+        panel['printedLegendRow']['name'] = 'Another route'
+        self.assertIsNone(packet()[0])
+        panel['printedLegendRow']['name'] = 'Corner'
+        cite['stateRow'] = 1
+        self.assertIsNone(packet()[0])
 
     def test_scoped_website_assessment_signs_exact_page_map_and_image_roles(self):
         from test_guide_capture_coverage import SECTOR, original_capture

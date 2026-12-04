@@ -127,9 +127,11 @@ class CaptureCases(unittest.TestCase):
         def packet(key,field,held):
             return {'kind':website_assessment.KIND,'key':protocol.digest(key),'field':field,'targeted':held,
                     'questionKey':protocol.digest(['assessment',key]),'place':'Spur','name':'Moon','number':'4',
+                    **({'slot':2,'panelId':'f'*64} if field=='websitePhysicalRock' else {}),
                     'evidence':[signed([key,role],role) for role in (
                         website_assessment.TEXT,website_assessment.MAP,website_assessment.IMAGE,website_assessment.MANIFEST)]}
         items=[packet('map held','websiteGuideMapImage',True),packet('place held','websiteLocation',True),
+               packet('physical held','websitePhysicalRock',True),
                packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
         self.store('A',page('A',A,[]))
         self.capture('A',coverage([*items,capture_row('unrelated','6')]))
@@ -138,6 +140,8 @@ class CaptureCases(unittest.TestCase):
         cases=[json.loads(row[0]) for row in self.db.execute('SELECT case_json FROM proposal_targets')]
         self.assertEqual({case['field'] for case in cases if case['kind']=='held'},set(website_assessment.FIELDS))
         self.assertEqual(sum(case['kind']=='sample' and case['field'] in website_assessment.FIELDS for case in cases),1)
+        physical = next(case for case in cases if case['field']=='websitePhysicalRock')
+        self.assertEqual((physical['slot'],physical['panelId']),(2,'f'*64))
         row=proposals.fair_target(self.db,120)
         case=json.loads(row['case_json'])
         refs,error=proposals.selection(self.db,row,case)

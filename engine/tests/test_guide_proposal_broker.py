@@ -694,6 +694,96 @@ class ProposalBroker(unittest.TestCase):
             self.assertIsNone(stale['output'])
             self.assertEqual(calls,['canary','proposal'])
 
+    def test_physical_rock_proposal_preserves_scope_crossing_abstention_and_replay(self):
+        from rockingest_guide_observer import physical_rock
+
+        case = {**SCOPE,'field':physical_rock.FIELD,'slot':2,'panelId':'a'*64,
+                'sourceLocation':{'captureItemKey':REF['itemKey'],'accountingKey':'4'*64}}
+        archive_item = '8'*64
+        parts = [
+            {'kind':website.TEXT,'sha256':'5'*64,'page':None,'role':physical_rock.ROW,'archiveItemKey':archive_item},
+            {'kind':website.IMAGE,'sha256':'6'*64,'page':None,'role':physical_rock.SHEET,'archiveItemKey':'9'*64},
+        ]
+        for spec in parts:
+            spec['physicalRockItem'] = REF['itemKey']
+        specs = [{**spec,'id':protocol.digest([REF['itemKey'],spec])} for spec in parts]
+        row_fixture = {**DOC,'locator':{'domPath':'table > row','sourceSha256':'5'*64}}
+        panel = {'slot':2,'panelId':'a'*64,'pixels':[32,32],'panelBox':[0,9,24,32],
+                 'heading':{'text':'Moon wall','box':[0,0,9,3]},'number':{'label':'4','box':[9,23,10,26]},
+                 'legend':{'name':'Moon','box':[0,6,12,8]},'originalSha256':'6'*64,
+                 'trace':{'state':'confined_to_panel','geometrySha256':'7'*64,'points':[[9,26],[8,11]],
+                          'sharedLower':{'peerNumber':'3','point':[9,23]}}}
+        identity = {key:case[key] for key in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
+        scope = {'id':'1'*64,'kind':website.MANIFEST,'sha256':'8'*64,'page':None,'role':'inspectionScope'}
+        manifest = {**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':scope['sha256'],
+                    'originals':specs,'originalsSha256':protocol.digest(parts),'questionKey':'4'*64,
+                    'sourceProof':{'panel':panel,'publisherRows':[{'itemKey':archive_item,'locator':row_fixture['locator']}]}}
+        selectors = {spec['id']:spec for spec in [*specs,scope]}
+        refs = [{**REF,'evidenceId':key} for key in selectors]
+        with BytesIO() as raw:
+            Image.new('RGB',(32,32),'green').save(raw,format='PNG')
+            photo = raw.getvalue()
+        calls = []
+        reading = 'rock_surface_along_trace'
+        def reopen(source,edition,inventory,item,evidence,snapshot,capability):
+            spec = selectors[evidence]
+            content = (photo if spec['kind']==website.IMAGE else
+                       protocol.canonical(manifest if spec['kind']==website.MANIFEST else row_fixture))
+            return content,PageHeaders({'Content-Type':'image/png' if spec['kind']==website.IMAGE else 'application/json',
+                'X-Evidence-Source-Sha256':spec['sha256'],'X-Evidence-Edition-Sha256':SOURCE_SHA,
+                'X-Evidence-Representation':spec['kind'],'X-Evidence-Role':spec['role'],'X-Evidence-Page':'0'})
+        def native(route,prompt,schema,images,config,identifier):
+            self.assertEqual(schema,website.schema(case['field']))
+            self.assertEqual(len(images),1)
+            if 'commissioning image' in prompt:
+                calls.append('canary')
+                answer={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':'112345'}]}
+            else:
+                calls.append('proposal')
+                self.assertIn('numberedTraceScope',prompt)
+                self.assertIn('sharedLower',prompt)
+                answer={'observations':[{'evidenceId':spec['id'],'reading':reading if spec['kind']==website.IMAGE
+                                         else 'context_only','detail':'Scoped publisher observation.'} for spec in specs]}
+            return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
+
+        request = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+        with (patch.object(self,'evidence',side_effect=reopen),patch.object(broker,'native',side_effect=native),
+              patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('mark path entered'))):
+            row_fixture['number'] = '5'
+            self.assertEqual(self.post(request).json()['status'],'website_assessment_scope_unavailable')
+            self.assertEqual(calls,[])
+            row_fixture['number'] = '4'
+            result = self.post(request).json()
+            self.assertEqual(result['checks']['photographedSurfaceReading'],'rock_surface_along_trace')
+            self.assertTrue(result['checks']['physicalParentPending'])
+            self.assertEqual(result['checks']['locationDisposition'],'outside_scope')
+            self.assertNotIn('markedOffer',result)
+            self.assertEqual(self.post(request).json(),result)
+            self.assertEqual(calls,['canary','proposal'])
+
+            case['targetKey'] = '2'*64
+            reading = 'cross_face_or_gap'
+            crossed = self.post(request).json()
+            self.assertEqual(crossed['checks']['photographedSurfaceReading'],'cross_face_or_gap')
+            self.assertTrue(crossed['checks']['physicalParentPending'])
+            self.assertEqual(calls,['canary','proposal','proposal'])
+
+            for target,state in [('3','trace_unavailable'),('4','leaves_panel')]:
+                case['targetKey'] = target*64
+                panel['trace'] = {'state':state,'geometrySha256':'7'*64,'points':[[9,26],[26,11]]}
+                result = self.post(request).json()
+                self.assertEqual(result['status'],'physical_rock_scope_partial')
+                self.assertIsNone(result['output'])
+                self.assertEqual(result['checks']['ownerRefusal'],state)
+                self.assertTrue(result['checks']['physicalParentPending'])
+                self.assertEqual(self.post(request).json(),result)
+            self.assertEqual(calls,['canary','proposal','proposal'])
+
+            panel['trace'] = {'state':'trace_unavailable'}
+            stale = self.post(request).json()
+            self.assertEqual(stale['status'],'evidence_changed_before_replay')
+            self.assertIsNone(stale['output'])
+
     def test_website_inspection_rejects_coordinate_and_wrong_media_claims(self):
         manifest={'originals':[{'id':EVIDENCE,'kind':website.MAP}],'scopeSha256':'1'*64,'questionKey':'2'*64}
         observation={'observations':[{'evidenceId':EVIDENCE,'reading':'applicable_map_image','detail':'A linked map.'}]}

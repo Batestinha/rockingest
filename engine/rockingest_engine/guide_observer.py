@@ -514,13 +514,16 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
     from .guide_historical_questions import evidence as question_evidence
-    from . import guide_website_assessment as website
+    from . import guide_physical_rock as physical, guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
         bound = bound_inventory(db,edition,inventory)
         found = coverage(db,row,bound['section'])
         index,reading_basis,limited = current_inputs(db,row,inventory,found)
+        if row['media_type']=='application/zip' and not limited:
+            physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
+            found = [*found,*((item,specs) for item,specs,_ in physical_packets)]
         if bound.get('website_scope_ready'):
             found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
@@ -556,11 +559,20 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         spec = value['evidence']
-        if spec.get('websiteItem'):
-            from .guide_website_assessment import read
-            if not value.get('expiresAt') or spec['websiteItem']!=item:
+        if packet := spec.get('websiteItem') or spec.get('physicalRockItem'):
+            if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
-            data,mime,source_digest = read(db,row,inventory,item,spec)
+            if spec.get('physicalRockItem'):
+                from .guide_capture_coverage import website
+                from .guide_physical_rock import read
+                bound = bound_inventory(db,edition,inventory)
+                entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
+                                     (inventory,edition)).fetchone()['entries']
+                data,mime,source_digest = read(db,row,inventory,bound['section'],item,spec,entries,
+                                                website(row,bound['section'],db))
+            else:
+                from .guide_website_assessment import read
+                data,mime,source_digest = read(db,row,inventory,item,spec)
             return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                 'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                 'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
