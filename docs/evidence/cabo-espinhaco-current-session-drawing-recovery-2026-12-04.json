@@ -1,0 +1,192 @@
+{
+  "scope": "Private Rockexplorer publication of Pregador, Espinhaço number 20, from its two previously rejected native drawings on the retained receiver.",
+  "frozenEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "independentSource": {
+    "path": "scripts/qualification/gold/cabo-espinhaco-pregador-v1.json",
+    "sha256": "11802dd30d186a9871cb4070dc5694dfccac459bafcb15c8dd67c086e150091f"
+  },
+  "code": {
+    "rockdevCommit": "ad1e8cfbd2bb044384001a36db75b916f81a34ef",
+    "migration424Sha256": "a85c0c1a45e7e8efffd2d3e378413e0c65a1de47cd64b6c44da9a8c87142b764",
+    "nativeBinarySha256": "4328ff2a7b79a57fa3840825eb71568b9c28bc3e0bd358163aa713891d9c1892"
+  },
+  "previousTrial": "docs/evidence/cabo-espinhaco-restarted-native-first-replay-2026-12-03.json",
+  "recovery": {
+    "originalAndPreviouslyRejectedCommandsPreserved": 4,
+    "sourceBrushRecordingsReused": 2,
+    "application": "Each authenticated rejection requested one newly verified empty cut in the current native session. Both original recordings then applied once. The receiver published the drawings on their original climb and two original photos.",
+    "commands": [
+      {
+        "original": "01d0e8fc-6c55-4dcb-bbaa-cb3976080834",
+        "previous": "42e5f620-e5fa-42bc-a87a-8357d9d87434",
+        "recovered": "63bdc0b3-d32d-4750-8bcc-3751e8d7d73c",
+        "rejectionEvent": 770,
+        "observedOriginalGeneration": 1796328219,
+        "currentGeneration": 1796341861,
+        "currentEmptyRevision": "0bb04d91-4089-4314-9a35-f4855d6d2770",
+        "operation": "1cf65074-2b21-48cd-ab3b-bccaf7f01e4d",
+        "attempts": 1,
+        "settledAt": "2026-12-03T23:52:12.749302+00:00"
+      },
+      {
+        "original": "d9f46dbb-2962-4a9c-8532-2d6802b6d6d1",
+        "previous": "b4ef8f2f-9dc1-45a0-aedf-3e62f3c16ab2",
+        "recovered": "73c0b8d2-e9a1-4720-9723-55b48b1672c7",
+        "rejectionEvent": 772,
+        "observedOriginalGeneration": 1796328222,
+        "currentGeneration": 1796341862,
+        "currentEmptyRevision": "22d90a12-b5f1-4c29-8ef9-e117f5c2b7a9",
+        "operation": "16486d41-504b-4770-ba42-1991207aeadd",
+        "attempts": 1,
+        "settledAt": "2026-12-03T23:58:23.65857+00:00"
+      }
+    ]
+  },
+  "receiver": {
+    "climbId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+    "physicalCliff": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+    "sectorId": "fa3b69b6-0e27-58f4-a3a6-a7ab2c0d5e72",
+    "point": [
+      -9.493813,
+      38.769387
+    ],
+    "originalDeliveryReceipt": {
+      "id": "089a091f-847c-4816-8ba3-519c9ce700ab",
+      "climbId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+      "through": "1269",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "revision": 1,
+      "operation": "UPSERT",
+      "receivedAt": "2026-12-03T20:23:14.831Z",
+      "revisionId": "f2b71a84-6e54-5d74-9b92-1c1eacfb3cc2",
+      "payloadSha256": "e331868b2ca8c2eebe52558df3506e000863982ad0d44222cfa51ba73b120399",
+      "schemaVersion": 1,
+      "idempotencyKey": "5d7a9852-4650-5b9b-b7ab-13531763bc89"
+    },
+    "finalOwnerImportComplete": true,
+    "fieldsChecked": {
+      "grade": true,
+      "cliffLocation": true,
+      "opener": true,
+      "date": true,
+      "rockMaterial": true,
+      "quality": true,
+      "rebolted": true,
+      "boltConditions": true,
+      "sourceStyle": true,
+      "sourceType": true,
+      "unstatedPitchCount": true
+    },
+    "sourceSupportedUnknowns": {
+      "boltConditions": {
+        "printed": "Unknown",
+        "support": [
+          {
+            "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07"
+          },
+          {
+            "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+          }
+        ]
+      }
+    },
+    "photos": [
+      {
+        "slot": 6,
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "preparation": "d6e9c8c2-4f8e-57ec-91d0-706569f4a063",
+        "projectionSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+        "cleanedSha256": "e97eacc22ef042d0788f70bce67ce65c963f041c259357e1e416b21b4d2f2128",
+        "sourceProjectionRgbMeanAbsoluteError": 0.2898,
+        "ownerPathErrorAt1000": 1.369,
+        "allAdjacentArmCutsCorrect": true,
+        "publication": {
+          "sha256": "abc8243203d6a22113253ca3ac8f4291f7bf03f0c3c4ababdc0bb97a0f4de71b",
+          "revisionId": "64ec9a29-16d9-43e5-9a49-cc59136de9a3",
+          "ownerDisplayNumber": 2,
+          "startError": 0.609,
+          "bottomAnchorError": 0.609,
+          "inkError": 3.859
+        },
+        "nativeRecording": {
+          "recordingSha256": "aeb2279157132fa1f1878fb4188fa8f83da5b3c1f76567fc068e4400840320d3",
+          "nativeLineId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+          "semanticLayer": "ecf381ba-15d4-42a7-ac93-f610b5cda7ea",
+          "appliedOperation": "1cf65074-2b21-48cd-ab3b-bccaf7f01e4d",
+          "verifiedLayerPixels": 1806,
+          "nativeDabs": 50,
+          "orderedTraceError": 1.59518,
+          "maxDabCenterToGuide": 1.6577,
+          "maxGuideToAttributedBrush": 3.81348,
+          "passed": true
+        },
+        "passed": true
+      },
+      {
+        "slot": 7,
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "preparation": "64592036-4146-5c7a-ada0-a30e434eb153",
+        "projectionSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "cleanedSha256": "7b32018a1fe861c141bd7ace9e73549d14bb333f12a9b423520fe7edade2844c",
+        "sourceProjectionRgbMeanAbsoluteError": 0.2968,
+        "ownerPathErrorAt1000": 3.741,
+        "allAdjacentArmCutsCorrect": true,
+        "publication": {
+          "sha256": "a1078893b91e1d197202102adef656a1772a06140cb4eefab2db6ed16945a83d",
+          "revisionId": "08dbe8e9-52a0-46d6-8ab4-3c89f66495e6",
+          "ownerDisplayNumber": 2,
+          "startError": 1.226,
+          "bottomAnchorError": 1.226,
+          "inkError": 5.016
+        },
+        "nativeRecording": {
+          "recordingSha256": "864fbf5ba428edb9a3b5a3b5bbd61ae76fde3319288cc9963c042cd98eed5e1d",
+          "nativeLineId": "557212c6-5a1e-4174-8867-2094afb235a0",
+          "semanticLayer": "25137c52-9ce9-40f3-96d6-32409c8dc5d3",
+          "appliedOperation": "16486d41-504b-4770-ba42-1991207aeadd",
+          "verifiedLayerPixels": 3127,
+          "nativeDabs": 52,
+          "orderedTraceError": 3.93915,
+          "maxDabCenterToGuide": 4.26152,
+          "maxGuideToAttributedBrush": 4.82787,
+          "passed": true
+        },
+        "passed": true
+      }
+    ]
+  },
+  "duplicateOrdinaryUrl": {
+    "submittedAt": "2026-12-04T00:02:45.436172+00:00",
+    "status": 200,
+    "checkedAt": "2026-12-04T00:03:52.060212+00:00",
+    "unchangedOwnerReceipts": 630,
+    "unchangedOwnerHeads": 91,
+    "unchangedNativeRevisions": 326,
+    "modelCalls": 0,
+    "receiptReconciliation": "The 630 accepted envelopes matched the producer by idempotency key and full receipt. Each current owner head matched its latest accepted revision. Authenticated readback of both native recordings also matched an independent read-only SQL export keyed by climb, revision, published PNG and cleaned background."
+  },
+  "guideCount": {
+    "identified": 102,
+    "received": 77,
+    "allSourceFieldsAndViewsCheckedOnCurrentReceiver": 1,
+    "previouslyCheckedOnThisReceiver": 0,
+    "newGuideReceipts": 0
+  },
+  "engineeringConditions": [
+    "The existing receiver was reopened on a private copy and migrated after two terminal rejections from the preceding trial.",
+    "The host handed off to a queued WABP release after finishing the active cuts. The first operational observer used a process-list format incompatible with the installed Docker daemon. Its replacement verified each private container ID and parked PostgreSQL last.",
+    "Another private verifier attempt could not traverse the staged script directory. The directory permission was corrected and the same receiver was checked after readmission. A brief heavy-lock conflict caused no service start or replay."
+  ],
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-current-session-drawing-recovery-2026-12-04.tar.gz",
+    "sha256": "eae913c50d0742e7e85ecdfebcaf80006f07bdec68a9c0b81f2b88a1f3dc9bac",
+    "bytes": 26254187,
+    "members": 54,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the historical rejected commands and the qualification of automatic recovery for these drawings."
+  }
+}
