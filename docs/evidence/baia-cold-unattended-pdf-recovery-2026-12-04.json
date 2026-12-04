@@ -1,0 +1,272 @@
+{
+  "scope": "Fresh isolated Rockingest and real Rockexplorer service chain, ordinary Baía PDF upload, managed fault injection, independent original-guide and native receiver comparison, followed by ordinary upload of the same bytes.",
+  "candidate": "96fb93233fe7fbf892983dc1fcc38dc748bb02e7",
+  "source": {
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "source": "097fcc1f-b539-4fc7-badb-75681905e019",
+    "version": "a0601945-9eba-4358-b7f2-b8f37c03e788",
+    "registeredPackageSha256": "20b93505902c70bfc895498729052c0df7dde827fb163dc4e25a3d5b0c2b7b62",
+    "configurationSha256": "750d23af39114528d0fa346a498a6703ce3105cd251ab0690a89c983e854274c"
+  },
+  "initial": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-04T08:36:03.843178+00:00"
+  },
+  "firstIntake": {
+    "startedAt": "2026-12-04T08:36:04.204884+00:00",
+    "finishedAt": "2026-12-04T08:36:04.509969+00:00",
+    "source": "097fcc1f-b539-4fc7-badb-75681905e019",
+    "version": "a0601945-9eba-4358-b7f2-b8f37c03e788",
+    "requestId": "a052bebe-0206-4729-b75b-0d2131e6b87c",
+    "upload": "08b9b911-6b21-4e65-a3e2-6aa351c3775a",
+    "reply": {
+      "capture": {
+        "id": "097fcc1f-b539-4fc7-badb-75681905e019",
+        "filename": "Baía do Mexilhoeiro.pdf",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+    },
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "reader": "19138f6699007554d02da52b1ed50a212bbedfe0cd79719622104e42bde1290d",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ]
+  },
+  "repeatIntake": {
+    "startedAt": "2026-12-04T09:16:59.616353+00:00",
+    "finishedAt": "2026-12-04T09:16:59.925873+00:00",
+    "source": "097fcc1f-b539-4fc7-badb-75681905e019",
+    "version": "a0601945-9eba-4358-b7f2-b8f37c03e788",
+    "requestId": "6cee8b7f-70af-44b6-aaec-c7cd521df737",
+    "upload": "29b1485d-d15a-43b2-ad7c-62712b5a9ef0",
+    "reply": {
+      "capture": {
+        "id": "097fcc1f-b539-4fc7-badb-75681905e019",
+        "filename": "Baía do Mexilhoeiro.pdf",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+    },
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "reader": "19138f6699007554d02da52b1ed50a212bbedfe0cd79719622104e42bde1290d",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ]
+  },
+  "workerFault": {
+    "attempt": "6085be82-326c-4e71-be22-b32a07a820bc",
+    "exitCode": 137,
+    "priorAcknowledged": 70,
+    "interruptedReceipt": {
+      "climbId": "87bffa92-d532-5403-aebb-12fbe808006d",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "154e24d7-24da-41ef-b1b4-eb046a814fe6",
+      "idempotencyKey": "6b1c0b2b-842c-5d98-a5a7-c0f02efc3d9a",
+      "operation": "UPSERT",
+      "payloadSha256": "b83db1a9bdccf32e9ba3368f5560230e43ad52da7181c32f975cb0d5ffbab459",
+      "receivedAt": "2026-12-04T08:45:40.329Z",
+      "revision": 1,
+      "revisionId": "7977e5d2-827f-52f1-abed-dc261dc55ea1",
+      "schemaVersion": 1,
+      "through": "164"
+    },
+    "acceptedAt": "2026-12-04T08:45:40.866439+00:00",
+    "replacementAt": "2026-12-04T08:45:42.043934+00:00",
+    "acknowledgedAt": "2026-12-04T08:45:44.113805+00:00",
+    "secondsFromRestartToAcknowledgement": 2.07,
+    "containerBeforeAndAfter": "0097d758ad55f7f6f7406f351668bbff3d9f0c6d18ccd5808e5cfb70b9375664",
+    "beforePID": 857192,
+    "replacementPID": 918073
+  },
+  "verifierFault": {
+    "attempt": "5d9efd2f-5a4e-457d-95ac-02f0ca1996f4",
+    "originalDeadlineUnix": 1796379961.4704764,
+    "stageWhenKilled": "photos_verified",
+    "killedAt": "2026-12-04T09:15:55.689479+00:00",
+    "restartObservedAt": "2026-12-04T09:16:08.216653+00:00",
+    "samePhotoFiles": true,
+    "sameAttempt": true,
+    "audits": 2,
+    "nativeAttempts": 1,
+    "cutRechecks": 0,
+    "lastChange": "Target drawing changed after collection; collect its current revision",
+    "beforePID": 857184,
+    "replacementPID": 1096717
+  },
+  "verification": {
+    "guide": {
+      "pages": 20,
+      "rocks": 34,
+      "photoPanels": 64,
+      "numberedClimbs": 140,
+      "fieldReferenceRows": 797,
+      "referenceTextDiscrepancies": [],
+      "sourceReadingSha256": "392c956680ed85f3047bfea67af1c9eaf252ff92bdbab56ffa4bf21f35680b8b",
+      "numberedInventoryMatches": true,
+      "printedPhotoComparisons": {
+        "expected": 142,
+        "counts": {
+          "matched": 142,
+          "extra": 0
+        },
+        "discrepancies": []
+      }
+    },
+    "owner": {
+      "expected": 140,
+      "ownerImports": 141,
+      "correct": 140,
+      "missing": 0,
+      "duplicated": 0,
+      "incorrect": 0,
+      "unexpected": 0,
+      "ownerComplete": 118,
+      "verifiedSourceNameOmissions": 22
+    },
+    "variants": [
+      {
+        "name": "Americanóide",
+        "climbId": "a9a4e380-49be-5eea-a011-f72c2306b2e6",
+        "grade": {
+          "system": "Font",
+          "value": "7B+"
+        },
+        "variantOf": "530312df-4979-5e15-aed6-022f55b4bb4d",
+        "parentName": "Portuguesóide",
+        "drawings": 0,
+        "omissions": [
+          {
+            "element": "line",
+            "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+            "sourceDocumentId": "a0601945-9eba-4358-b7f2-b8f37c03e788",
+            "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+            "assessmentId": "d6454b40-f690-525d-b864-861c8153c007",
+            "evidenceSha256": "e621b911169037e275c795b6ea77f9c160bc0ab01589f565e140c60d4daf39e7"
+          }
+        ]
+      }
+    ],
+    "context": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": true
+    },
+    "maps": true,
+    "photos": {
+      "numberedPassed": 140,
+      "appearances": 142,
+      "issues": [],
+      "auditSha256": "000111e5a5af8ef98245151a74298cacaa24ff2685b217b0e3432bcf429238d3"
+    },
+    "sourceAppearancesWithNativeRecording": 142,
+    "attachedPublicationProofs": 142,
+    "distinctPublishedRecordings": 64,
+    "distinctPNGDigests": 151,
+    "nativeDrawingRevisions": 317,
+    "ownerReceipts": 141,
+    "matchedProducerAcknowledgements": 141,
+    "unsettledDrawingReconciles": 0,
+    "findings": []
+  },
+  "replyIdentities": {
+    "versions": {
+      "count": 1,
+      "identical": true
+    },
+    "heads": {
+      "count": 141,
+      "identical": true
+    },
+    "drawings": {
+      "count": 317,
+      "identical": true
+    },
+    "proofs": {
+      "count": 142,
+      "identical": true
+    },
+    "jobs": {
+      "count": 4,
+      "identical": true
+    }
+  },
+  "engineeringInterventionsAfterIntake": 0,
+  "managedFaults": 2,
+  "productionAutomaticImports": "retired",
+  "independentSourceScore": "passed",
+  "elapsedThroughRepeatUploadSeconds": 2455.721,
+  "throughRepeatUploadUtc": "2026-12-04T09:16:59.925873+00:00",
+  "window": "The registered Baía recovery control qualifies one source in isolation. The formal 48-hour clock requires three independent whole-source references and a single frozen candidate; it has not started.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-cold-unattended-pdf-recovery-2026-12-04.tar.gz",
+    "sha256": "3bb14477f17756658cb3291b4edb9a91b475b14dd623c72afccb5371ce9a45e4",
+    "bytes": 2058555,
+    "members": 71,
+    "memberManifestSha256": "473f024948f792be0ffe02fff0068eaaefaea9aec403aed10a4613bc116e2a8e",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "disposal": {
+    "closedAt": "2026-12-04T09:22:58.402093+00:00",
+    "unit": "rk-baia-l8rxta9w-att4-dispose",
+    "invocation": "aa459fdc20ef433cbc89dfc9d1229370",
+    "unitResult": "success",
+    "absentContainers": {
+      "archive": "fa121b251d390f682fe296ebd3795642e47de6cadcf6d12ff24c59391e070a42",
+      "catalog": "dc4ec937a225d26b2044cbf45c5755a16c560b4372eaeb060f5b55baff272e3c",
+      "compose-verifier": "e282519646b6b5da0967c2a24a1f7297da0d1a0232cd82ed3eef47fa4552b88a",
+      "compose-worker": "0097d758ad55f7f6f7406f351668bbff3d9f0c6d18ccd5808e5cfb70b9375664",
+      "drawing-revision-producer": "572d012e3f96e7a187bfed4a6ac5e6bb2a5e1a8fc8a8cbf4ef9bcb7e1a6163c6",
+      "drawpile-command-agent": "fad4267f2a10d805e568278a8b1802f05a13f67fd022d46a83d6b39ee7b15423",
+      "drawpile-outbox-worker": "bdb4297b86cf14ec2827de3dee5c977c3bc2879bd849854c4a89bd931d5db329",
+      "drawpile-server": "6b0c9c80d4359c969ad0e7183f7ac14ef5e9a21121302d65e9f16f1672cd2fbe",
+      "engine": "2429e6ca3d062f1296d8a7a87a179a41d117357b01f5f7342a8e226cfc2fab5a",
+      "geography": "236c643d06a8bc80611fa6abaea57da198b2d86a824974181d843295aa214e3d",
+      "media-gateway": "8dd7a867db487f62b0e918ba7f5586b168c7dbf8b10ac0fb06740572985770ba",
+      "navigation": "647e27134da34a777849f057dfac60ef3ad20bb70c0b78e7de9d7f53b98a2cc8",
+      "owner": "13780028623a0b24890b7c8c98e76b878034fee12bf8d5af6b56f59ca4e1c3fc",
+      "pg": "9ca2caf0676e2c3a8c5bc6ca525a74db7a6fc9cee2d92be8fe47258734df5235",
+      "platform": "91d84305d9201ea156082cfd03ef7f820a486d0e902689e2a44497ca52230aa1",
+      "recording-provider": "64cae0fe254b1d0164269d7e3c2a0c1065a5c721f37feef43d8efdce13522dfe",
+      "rockdev": "a1f454a2211f31d737426125ced82fbf18cd035e29270b380f1a2bcae4d367ef"
+    },
+    "absentNetwork": "d78ac903848a2e381c71a45a3a18477ec7723ef03784377ebd25404ff5846a96",
+    "absentStaging": "/srv/topomare-hot/staging/rk-baia-l8rxta9w-att4"
+  }
+}

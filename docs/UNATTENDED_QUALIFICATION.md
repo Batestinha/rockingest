@@ -200,6 +200,24 @@ subsequently reused one audit and its six input files across five simulated
 needed to pass both faults and replay unattended.
 [Registered failure, independent content comparison and retry regression](evidence/baia-cold-recovery-and-published-media-2026-12-04.json).
 
+On December 4 the cold Baía recovery control passed. An ordinary PDF upload
+at 08:36 UTC started with empty producer, owner and drawing databases.
+Rockexplorer committed climb 71 while its producer acknowledgement was still
+pending. Docker replaced the killed worker, which acknowledged that exact
+receipt 2.07 seconds after reentry. All 140 numbered climbs and the named
+variant reached Rockexplorer with one receipt each.
+
+The verifier was killed after comparing the photos. Its replacement recovered
+the same attempt and deadline, detected a drawing that had changed, and
+checked the current publication. It matched 797 fields, 34 mapped boulders
+and 142 appearances with their native recordings, including the 22 climbs
+for which the source omits a name. The repeat upload at 09:16 UTC preserved
+the edition, 141 owner deliveries, 317 drawing revisions, 142 appearance
+proofs and four jobs. The run required zero engineering interventions after
+intake. The full three-source window still requires the Cabo and Albarracín
+references and a single frozen candidate.
+[Independent source comparison, both crashes and replay identities](evidence/baia-cold-unattended-pdf-recovery-2026-12-04.json).
+
 RockDev's first recovery attempt for Pregador reached the native drawing
 server on both photos. Both replay commands used snapshots verified before
 the server reopened its sessions. The server rejected the commands before
