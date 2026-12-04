@@ -1,0 +1,453 @@
+"""Observe deterministic guide holds over the dedicated read API."""
+import argparse
+from contextlib import closing
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import sys
+from threading import Event
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from uuid import UUID
+
+PREFIX = '/guide-observer/v1'
+MAX_BODY = 540 * 1024
+MAX_EVIDENCE = 1024 * 1024
+SHA = re.compile(r'[a-f0-9]{64}\Z')
+NAME = re.compile(r'[a-z0-9_]{1,120}\Z')
+
+
+def packed(value):
+    return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False)
+
+
+class FeedError(Exception):
+    def __init__(self,status,reason):
+        super().__init__(reason)
+        self.status,self.reason = status,reason
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+
+class Feed:
+    def __init__(self,origin,token_file,timeout):
+        address = urlsplit(origin)
+        if (address.scheme not in ('http','https') or not address.hostname or address.username is not None
+                or address.password is not None or address.path not in ('','/') or address.query or address.fragment):
+            raise ValueError('feed_origin_invalid')
+        with token_file.open('rb') as stream:
+            token = stream.read(1024).strip()
+        if not re.fullmatch(rb'[!-~]{32,256}',token):
+            raise ValueError('feed_token_invalid')
+        self.origin = origin.rstrip('/')
+        self.header = {'X-Guide-Observer-Token':token.decode('ascii')}
+        self.timeout = timeout
+        self.opener = build_opener(ProxyHandler({}),NoRedirect())
+
+    def body(self,response,limit,deadline):
+        data = bytearray()
+        while time.monotonic()<deadline:
+            chunk = response.read1(min(65536,limit+1-len(data)))
+            if not chunk:
+                return bytes(data)
+            data.extend(chunk)
+            if len(data)>limit:
+                raise FeedError(422,'feed_response_too_large')
+        raise FeedError(0,'feed_response_deadline')
+
+    def request(self,path,params,limit,*,capability=None):
+        headers = self.header if capability is None else {**self.header,'X-Guide-Evidence-Capability':capability}
+        request = Request(self.origin+PREFIX+path+'?'+urlencode(params),headers=headers)
+        deadline = time.monotonic()+self.timeout
+        try:
+            with self.opener.open(request,timeout=self.timeout) as response:
+                return self.body(response,limit,deadline),response.headers
+        except HTTPError as error:
+            with closing(error):
+                try:
+                    code = json.loads(self.body(error,4096,deadline)).get('error')
+                except (ValueError,TypeError,AttributeError,OSError,FeedError):
+                    code = None
+                raise FeedError(error.code,code if isinstance(code,str) and NAME.fullmatch(code) else 'feed_http_error') from None
+        except (URLError,TimeoutError,OSError):
+            raise FeedError(0,'feed_transport_error') from None
+
+    def page(self,base,offset,snapshot,limit):
+        args = {'offset':offset,'limit':limit}
+        if snapshot:
+            args['snapshot'] = snapshot
+        raw,_ = self.request(base,args,MAX_BODY)
+        try:
+            data = json.loads(raw)
+            items = data['items']
+            basis = data['snapshot']
+            total,following = data['total'],data['nextOffset']
+            if (not isinstance(items,list) or len(items)>limit or not isinstance(basis,str) or not SHA.fullmatch(basis)
+                    or type(total) is not int or total<offset+len(items)
+                    or following is not None and (type(following) is not int or following!=offset+len(items) or
+                                                  following<=offset or following>=total)
+                    or following is None and offset+len(items)!=total
+                    or snapshot is not None and basis!=snapshot):
+                raise ValueError('invalid_page')
+            return data
+        except (ValueError,KeyError,TypeError,AttributeError):
+            raise FeedError(422,'feed_page_invalid') from None
+
+    def evidence(self,source,edition,inventory,item,evidence,snapshot,capability):
+        from hashlib import sha256
+        if not all(SHA.fullmatch(value) for value in (item,evidence,snapshot)):
+            raise ValueError('invalid_evidence_identity')
+        url = f'/editions/{UUID(source)}/{UUID(edition)}/sections/{UUID(inventory)}/evidence/{evidence}'
+        raw,headers = self.request(url,{'item':item,'snapshot':snapshot},MAX_EVIDENCE,capability=capability)
+        if (headers.get('X-Evidence-Id')!=evidence or headers.get('X-Evidence-Sha256')!=sha256(raw).hexdigest()
+                or not SHA.fullmatch(headers.get('X-Evidence-Source-Sha256','')) or
+                headers.get_content_type() not in ('image/jpeg','image/webp','image/png','text/plain','application/json')):
+            raise FeedError(409,'feed_evidence_digest_mismatch')
+        return raw,headers
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS discovery(
+    key TEXT PRIMARY KEY, source TEXT, edition TEXT, cursor INTEGER NOT NULL DEFAULT 0, snapshot TEXT,
+    next_at INTEGER NOT NULL DEFAULT 0, last_scan INTEGER NOT NULL DEFAULT 0,
+    catalog_seen TEXT, status TEXT NOT NULL DEFAULT 'active', error TEXT);
+CREATE TABLE IF NOT EXISTS sections(
+    source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, inventory TEXT NOT NULL,
+    cursor INTEGER NOT NULL DEFAULT 0, snapshot TEXT, next_at INTEGER NOT NULL DEFAULT 0,
+    last_scan INTEGER NOT NULL DEFAULT 0, last_success INTEGER, catalog_seen TEXT,
+    last_complete INTEGER, item_count INTEGER,
+    status TEXT NOT NULL DEFAULT 'active', failures INTEGER NOT NULL DEFAULT 0, error TEXT,
+    PRIMARY KEY(source,edition,section));
+CREATE TABLE IF NOT EXISTS holds(
+    key TEXT PRIMARY KEY, source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL,
+    first_seen INTEGER NOT NULL, last_progress INTEGER NOT NULL, last_attempt INTEGER,
+    next_eligible INTEGER NOT NULL, state TEXT NOT NULL, observation TEXT NOT NULL, seen_snapshot TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS hold_scope ON holds(source,edition,section,state);
+CREATE INDEX IF NOT EXISTS hold_age ON holds(state,first_seen,key);
+CREATE TABLE IF NOT EXISTS history(
+    id INTEGER PRIMARY KEY, hold_key TEXT NOT NULL REFERENCES holds(key), at INTEGER NOT NULL,
+    disposition TEXT NOT NULL, observation TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS observed_evidence(
+    source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, item_key TEXT NOT NULL, id TEXT NOT NULL,
+    item_kind TEXT NOT NULL, snapshot TEXT NOT NULL, locator TEXT NOT NULL, capability TEXT NOT NULL,
+    PRIMARY KEY(source,edition,section,item_key,id));
+CREATE INDEX IF NOT EXISTS evidence_scope ON observed_evidence(source,edition,section,snapshot,item_kind);
+"""
+
+
+def database(path):
+    db = sqlite3.connect(path)
+    db.row_factory = sqlite3.Row
+    db.execute('PRAGMA foreign_keys=ON')
+    db.execute('PRAGMA journal_mode=WAL')
+    db.executescript(SCHEMA)
+    db.execute("INSERT OR IGNORE INTO discovery(key) VALUES('catalog')")
+    db.commit()
+    return db
+
+
+def scope(row):
+    return row['source'],row['edition'],row['section']
+
+
+def observation_fields(value):
+    return {key:field for key,field in value.items() if key not in ('inventoryId','readerBasis')}
+
+
+def due(db,table,now):
+    if table not in ('sections','discovery'):
+        raise ValueError('invalid_poll_scope')
+    return db.execute(f"""SELECT * FROM {table} WHERE status='active' AND next_at<=?
+        ORDER BY last_scan,next_at,{('source,edition,section' if table=='sections' else 'key')} LIMIT 1""",(now,)).fetchone()
+
+
+def section_updates(db,row,page,now):
+    if (str(UUID(page['sourceId'])),str(UUID(page['editionId'])),page['section'],str(UUID(page['inventoryId'])))!=(
+            *scope(row),row['inventory']) or not SHA.fullmatch(page['originalSha256']):
+        raise FeedError(422,'feed_section_identity_changed')
+    basis = page['snapshot']
+    known = {}
+    for item in page['items']:
+        key = item['key']
+        if not SHA.fullmatch(key):
+            raise FeedError(422,'feed_item_identity_invalid')
+        context = {'itemKey':key,'kind':item['kind'],'sourceSubjectId':item.get('sourceSubjectId'),
+                   'place':item.get('place'),'number':item.get('number'),'name':item.get('name'),
+                   'editionSha256':page['originalSha256'],'readerBasis':page['readerBasis'],
+                   'inventoryId':row['inventory'],'ownerReceipt':item.get('ownerReceipt')}
+        evidence = []
+        for spec in item['evidence']:
+            evidence_id = spec['id']
+            capability = spec['capability']
+            if not SHA.fullmatch(evidence_id) or not isinstance(capability,str) or not 1<=len(capability)<=7000:
+                raise FeedError(422,'feed_evidence_identity_invalid')
+            locator = {name:value for name,value in spec.items() if name!='capability'}
+            evidence.append(locator)
+            db.execute("""INSERT INTO observed_evidence(source,edition,section,item_key,id,item_kind,snapshot,locator,capability)
+              VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(source,edition,section,item_key,id) DO UPDATE SET
+               snapshot=excluded.snapshot,locator=excluded.locator,capability=excluded.capability,item_kind=excluded.item_kind
+              WHERE (observed_evidence.snapshot,observed_evidence.locator,observed_evidence.capability)
+                   IS NOT (excluded.snapshot,excluded.locator,excluded.capability)""",
+              (*scope(row),key,evidence_id,item['kind'],basis,packed(locator),capability))
+        for view in [None,*item.get('appearances',[])]:
+            appearance = {key:value for key,value in view.items() if key not in ('holds','publicationCheck')} if view else None
+            evidence_for = [spec for spec in evidence if not view or spec.get('appearanceKey') in (None,view['key'])]
+            for hold in (view or item)['holds']:
+                key = hold['key']
+                if not SHA.fullmatch(key) or not isinstance(hold['code'],str):
+                    raise FeedError(422,'feed_hold_identity_invalid')
+                record = packed({**context,'hold':hold,'appearance':appearance,'evidence':evidence_for})
+                if key in known and known[key]!=record:
+                    raise FeedError(422,'feed_hold_identity_conflict')
+                known[key] = record
+    order = (*scope(row),basis)
+    for key,observation in known.items():
+        previous = db.execute('SELECT * FROM holds WHERE key=?',(key,)).fetchone()
+        if previous is not None and scope(previous)!=scope(row):
+            raise FeedError(422,'feed_hold_scope_conflict')
+        disposition = None
+        if previous is None:
+            db.execute("""INSERT INTO holds(key,source,edition,section,first_seen,last_progress,next_eligible,
+                state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,'open',?,?)""",
+                (key,*scope(row),now,now,now,observation,basis))
+            disposition = 'observed'
+        elif previous['state']!='open' or previous['observation']!=observation:
+            prior = json.loads(previous['observation'])
+            current = json.loads(observation)
+            unchanged = observation_fields(prior)==observation_fields(current)
+            db.execute("""UPDATE holds SET state='open',observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
+                       (observation,basis,previous['last_progress'] if unchanged and previous['state']=='open' else now,key))
+            if previous['state']!='open':
+                disposition = 'reopened'
+            elif not unchanged:
+                disposition = 'changed'
+            elif (prior['inventoryId'],prior['readerBasis'])!=(current['inventoryId'],current['readerBasis']):
+                disposition = 'reobserved'
+        elif previous['seen_snapshot']!=basis:
+            db.execute('UPDATE holds SET seen_snapshot=? WHERE key=?',(basis,key))
+        if disposition:
+            db.execute('INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)',
+                       (key,now,disposition,observation))
+    if page['nextOffset'] is None:
+        # Positive observations are durable page by page. Absence is recorded
+        # only after the next stable, complete inventory has been traversed.
+        disappeared = db.execute("""SELECT key,observation FROM holds
+            WHERE (source,edition,section)=(?,?,?) AND state='open' AND seen_snapshot<>?""",order).fetchall()
+        db.executemany("UPDATE holds SET state='not_reported',last_progress=? WHERE key=?",
+                       ((now,h['key']) for h in disappeared))
+        db.executemany("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'not_reported',?)",
+                       ((h['key'],now,h['observation']) for h in disappeared))
+
+
+def discover_editions(db,results,now):
+    for entry in results['items']:
+        source,edition = str(UUID(entry['sourceId'])),str(UUID(entry['editionId']))
+        key = f'{source}/{edition}'
+        status = 'active' if entry['state'] in ('ready','awaiting_inventory') else entry['state']
+        if status not in ('active','edition_not_sealed','edition_missing','edition_superseded'):
+            raise FeedError(422,'feed_edition_state_invalid')
+        db.execute("""INSERT INTO discovery(key,source,edition,catalog_seen,status)
+            VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET catalog_seen=excluded.catalog_seen,status=excluded.status
+            WHERE discovery.catalog_seen<>excluded.catalog_seen OR discovery.status<>excluded.status""",
+                   (key,source,edition,results['snapshot'],status))
+        if status!='active':
+            db.execute("UPDATE sections SET status=? WHERE source=? AND edition=? AND status<>?",(status,source,edition,status))
+    if results['nextOffset'] is None:
+        db.execute("""UPDATE discovery SET status='scope_unavailable'
+            WHERE source IS NOT NULL AND catalog_seen IS NOT ? AND status='active'""",(results['snapshot'],))
+        db.execute("""UPDATE sections SET status='scope_unavailable' WHERE status='active' AND EXISTS(
+          SELECT 1 FROM discovery d WHERE d.source=sections.source AND d.edition=sections.edition AND d.status='scope_unavailable')""")
+
+
+def discover_sections(db,row,results):
+    if (str(UUID(results['sourceId'])),str(UUID(results['editionId'])))!=(row['source'],row['edition']):
+        raise FeedError(422,'feed_edition_identity_changed')
+    for section in results['items']:
+        name, inventory = section['section'],str(UUID(section['inventoryId']))
+        if not isinstance(name,str) or not 1<=len(name)<=2048:
+            raise FeedError(422,'feed_section_identity_invalid')
+        db.execute("""INSERT INTO sections(source,edition,section,inventory,catalog_seen)
+          VALUES(?,?,?,?,?) ON CONFLICT(source,edition,section) DO UPDATE SET
+          inventory=excluded.inventory,catalog_seen=excluded.catalog_seen,status='active',
+          cursor=CASE WHEN sections.inventory=excluded.inventory THEN sections.cursor ELSE 0 END,
+          snapshot=CASE WHEN sections.inventory=excluded.inventory THEN sections.snapshot END,
+          next_at=CASE WHEN sections.inventory=excluded.inventory AND sections.status='active' THEN sections.next_at ELSE 0 END
+          WHERE sections.inventory<>excluded.inventory OR sections.status<>'active'
+                OR sections.catalog_seen IS NOT excluded.catalog_seen""",
+          (row['source'],row['edition'],name,inventory,results['snapshot']))
+    if results['nextOffset'] is None:
+        db.execute("""UPDATE sections SET status='section_unavailable' WHERE source=? AND edition=? AND catalog_seen IS NOT ?
+            AND status='active'""",(row['source'],row['edition'],results['snapshot']))
+
+
+def cursor_after(page,now,interval):
+    following = page['nextOffset']
+    if following is None:
+        return 0,None,now+interval
+    return following,page['snapshot'],now
+
+
+def catalog_step(db,feed,row,now,interval):
+    source,edition = row['source'],row['edition']
+    path = f'/editions/{source}/{edition}/sections' if source else '/editions'
+    try:
+        page = feed.page(path,row['cursor'],row['snapshot'],16)
+        with db:
+            if source:
+                discover_sections(db,row,page)
+            else:
+                discover_editions(db,page,now)
+            db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=NULL WHERE key=?""",
+                       (*cursor_after(page,now,interval),now,row['key']))
+    except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
+        issue = error if isinstance(error,FeedError) else FeedError(422,'feed_catalog_invalid')
+        with db:
+            reset = issue.status==409
+            db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=? WHERE key=?""",
+                       (0 if reset else row['cursor'],None if reset else row['snapshot'],
+                        now+interval,now,issue.reason,row['key']))
+
+
+def section_step(db,feed,row,now,interval):
+    source,edition,section = scope(row)
+    path = f'/editions/{source}/{edition}/sections/{row["inventory"]}/items'
+    try:
+        page = feed.page(path,row['cursor'],row['snapshot'],10)
+        with db:
+            section_updates(db,row,page,now)
+            db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,last_success=?,failures=0,error=NULL
+                WHERE (source,edition,section)=(?,?,?)""",(*cursor_after(page,now,interval),now,now,source,edition,section))
+            if page['nextOffset'] is None:
+                db.execute("""UPDATE sections SET last_complete=?,item_count=? WHERE (source,edition,section)=(?,?,?)""",
+                           (now,page['total'],source,edition,section))
+    except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
+        issue = error if isinstance(error,FeedError) else FeedError(422,'feed_inventory_invalid')
+        with db:
+            reset = issue.status==409
+            failures = min(row['failures']+1,12)
+            db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,failures=?,error=?
+                WHERE (source,edition,section)=(?,?,?)""",(0 if reset else row['cursor'],None if reset else row['snapshot'],
+                    now+min(3600,interval*2**min(6,failures-1)),now,failures,issue.reason,source,edition,section))
+            if issue.reason in ('inventory_superseded','edition_superseded','guide_observer_edition_unknown'):
+                db.execute("UPDATE discovery SET next_at=0 WHERE key IN ('catalog',?)",(source+'/'+edition,))
+
+
+def report(db,now,overdue):
+    totals = [dict(row) for row in db.execute('SELECT state,count(*) AS count FROM holds GROUP BY state ORDER BY state')]
+    opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND first_seen<=?",(now-overdue,)).fetchone()[0]
+    stalled = db.execute("SELECT count(*) FROM holds WHERE state='open' AND last_progress<=?",(now-overdue,)).fetchone()[0]
+    overdue_holds = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,h.section,h.first_seen,h.last_progress,
+          h.last_attempt,h.next_eligible,s.status AS section_status,json_extract(h.observation,'$.hold.code') AS code
+        FROM holds h LEFT JOIN sections s ON (s.source,s.edition,s.section)=(h.source,h.edition,h.section)
+        WHERE h.state='open' AND h.first_seen<=? ORDER BY h.first_seen,h.key LIMIT 100""",(now-overdue,))]
+    scopes = [dict(row) for row in db.execute("""SELECT source,edition,section,failures,error,status,last_success FROM sections
+        WHERE error IS NOT NULL OR status<>'active' ORDER BY last_success LIMIT 100""")]
+    catalogs = [dict(row) for row in db.execute("""SELECT key,status,error,last_scan FROM discovery
+        WHERE error IS NOT NULL OR status<>'active' ORDER BY last_scan LIMIT 100""")]
+    coverage = dict(db.execute("""SELECT count(*) AS knownSections,count(last_complete) AS observedSections,
+        coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
+    return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
+            'feedIssues':scopes,'catalogIssues':catalogs}
+
+
+def run(db,feed,stop,*,interval,batch,overdue,once):
+    previous = None
+    while not stop.is_set():
+        # Alternate discovery and section work strictly. A failing section gets
+        # bounded backoff and cannot consume another section's request slot.
+        for _ in range(batch):
+            now = int(time.time())
+            if stop.is_set():
+                break
+            if row := due(db,'discovery',now):
+                catalog_step(db,feed,row,now,interval)
+            if row := due(db,'sections',now):
+                section_step(db,feed,row,now,interval)
+        result = report(db,int(time.time()),overdue)
+        changed = packed({key:value for key,value in result.items() if key!='at'})
+        if once or changed!=previous:
+            print(packed(result),flush=True)
+            previous = changed
+        if once:
+            return
+        stop.wait(interval)
+
+
+def bounded(lo,hi):
+    def value(text):
+        number = int(text)
+        if not lo<=number<=hi:
+            raise argparse.ArgumentTypeError(f'expected {lo} through {hi}')
+        return number
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--state',type=Path,required=True,help='Private sidecar SQLite file')
+    parser.add_argument('--origin',help='Pinned observer HTTP origin on the isolated network')
+    parser.add_argument('--token-file',type=Path,help='Observer token only')
+    parser.add_argument('--poll-seconds',type=bounded(5,3600),default=30)
+    parser.add_argument('--timeout-seconds',type=bounded(1,20),default=8)
+    parser.add_argument('--batch',type=bounded(1,16),default=4,help='Discovery and section request slots per poll')
+    parser.add_argument('--overdue-seconds',type=bounded(60,30*86400),default=3600)
+    parser.add_argument('--once',action='store_true',help='Perform one bounded polling turn')
+    parser.add_argument('--status',action='store_true',help='Read local alarms without HTTP or writes')
+    parser.add_argument('--evidence',nargs=2,metavar=('HOLD_KEY','EVIDENCE_ID'),help='Read exact scoped bytes on stdout')
+    args = parser.parse_args()
+    if args.status:
+        with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            print(packed(report(db,int(time.time()),args.overdue_seconds)))
+        return
+    if not args.origin or not args.token_file:
+        parser.error('--origin and --token-file are required to poll')
+    feed = Feed(args.origin,args.token_file,args.timeout_seconds)
+    if args.evidence:
+        key,evidence_id = args.evidence
+        with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            row = db.execute("SELECT * FROM holds WHERE key=? AND state='open'",(key,)).fetchone()
+            if not row:
+                parser.error('unknown open hold')
+            data = json.loads(row['observation'])
+            if evidence_id not in {spec['id'] for spec in data['evidence']}:
+                parser.error('unknown evidence for the hold')
+            selected = db.execute("""SELECT capability FROM observed_evidence WHERE
+               (source,edition,section,item_key,id,snapshot)=(?,?,?,?,?,?)""",
+               (*scope(row),data['itemKey'],evidence_id,row['seen_snapshot'])).fetchone()
+        if not selected:
+            parser.error('evidence handle is stale')
+        try:
+            raw,_ = feed.evidence(row['source'],row['edition'],data['inventoryId'],data['itemKey'],evidence_id,
+                                  row['seen_snapshot'],selected['capability'])
+        except FeedError as error:
+            parser.error(f'evidence read rejected ({error.reason})')
+        sys.stdout.buffer.write(raw)
+        return
+    os.umask(0o077)
+    stop = Event()
+    for caught in (signal.SIGTERM,signal.SIGINT):
+        signal.signal(caught,lambda *_:stop.set())
+    args.state.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+    with args.state.with_name(args.state.name+'.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error('another sidecar owns this state file')
+        with closing(database(args.state)) as db:
+            run(db,feed,stop,interval=args.poll_seconds,
+                batch=args.batch,overdue=args.overdue_seconds,once=args.once)
+
+
+if __name__=='__main__':
+    main()

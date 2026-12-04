@@ -1,5 +1,8 @@
 """Edition-scoped read API for a separately operated guide observer."""
 from contextlib import contextmanager
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from binascii import Error as Base64Error
+from hashlib import sha256
 import hmac
 import json
 import os
@@ -16,13 +19,16 @@ from .guide_observer_evidence import MAX_SPECS, evidence_bytes, evidence_specs, 
 
 PREFIX = '/guide-observer/v1'
 TOKEN_HEADER = 'x-guide-observer-token'
+CAPABILITY_HEADER = 'x-guide-evidence-capability'
 GRANT_FILE = 'ENGINE_GUIDE_OBSERVER_GRANT_FILE'
 MAX_GRANTS = 64
+MAX_DISCOVERED = 512
 MAX_INVENTORY = 12 * 1024**2
 MAX_ENTRIES = 600
 MAX_ITEMS = 1200
 MAX_PAGE_BYTES = 512 * 1024
 MAX_ITEM_BYTES = 96 * 1024
+MAX_CAPABILITY = 7000
 router = APIRouter(prefix=PREFIX)
 
 
@@ -39,13 +45,14 @@ def grants():
     if len(raw) > 32 * 1024:
         raise ValueError('observer_configuration_limit')
     result = json.loads(raw)
-    if not isinstance(result, dict) or set(result)-{'token','editions','sources','originals'}:
+    if not isinstance(result, dict) or set(result)-{'token','evidenceSigningKey','editions','sources','originals','intakeActors'}:
         raise ValueError('observer_configuration_invalid')
     token = result.get('token')
-    allowed,sources,originals = (result.get(key,[]) for key in ('editions','sources','originals'))
-    if (not isinstance(token, str) or not re.fullmatch(r'[!-~]{32,256}', token) or
-            not all(isinstance(group,list) for group in (allowed,sources,originals)) or
-            not 1 <= sum(map(len,(allowed,sources,originals))) <= MAX_GRANTS or not all(map(sha,originals))):
+    signing = result.get('evidenceSigningKey')
+    allowed,sources,originals,actors = groups = [result.get(key,[]) for key in ('editions','sources','originals','intakeActors')]
+    if (not isinstance(token, str) or not re.fullmatch(r'[!-~]{32,256}', token) or not sha(signing) or signing==token or
+            not all(isinstance(group,list) for group in groups) or
+            not 1 <= sum(map(len,groups)) <= MAX_GRANTS or not all(map(sha,originals))):
         raise ValueError('observer_configuration_invalid')
     pairs = set()
     for entry in allowed:
@@ -55,8 +62,9 @@ def grants():
         if pair in pairs:
             raise ValueError('observer_configuration_duplicate')
         pairs.add(pair)
-    return token.encode('ascii'), {'editions':tuple(sorted(pairs)),
+    return token.encode('ascii'), {'signingKey':bytes.fromhex(signing),'editions':tuple(sorted(pairs)),
                                   'sources':tuple(sorted({str(UUID(value)) for value in sources})),
+                                  'intakeActors':tuple(sorted({str(UUID(value)) for value in actors})),
                                   'originals':tuple(sorted(set(originals)))}
 
 
@@ -90,26 +98,34 @@ def identity(source, edition):
     return {'sourceId':str(source),'editionId':str(edition)}
 
 
+EDITION_COLUMNS = """SELECT v.id,v.source_id,v.current,v.sha256,v.original_blob,v.capture_closed,v.media_type,
+    s.retired_at,s.actor_id,s.parent_id, EXISTS(SELECT 1 FROM source_import_sections i WHERE i.version_id=v.id) AS inventoried
+    FROM versions v JOIN sources s ON s.id=v.source_id """
+
+
 def edition_row(db, source, edition):
-    row = db.execute("""SELECT v.id,v.source_id,v.current,v.sha256,v.original_blob,v.capture_closed,v.media_type,
-        s.retired_at, EXISTS(SELECT 1 FROM source_import_sections i WHERE i.version_id=v.id) AS inventoried
-        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.source_id=%s AND v.id=%s""",
+    return db.execute(EDITION_COLUMNS+"WHERE v.source_id=%s AND v.id=%s",
         (source,edition)).fetchone()
+
+
+def edition_state(row):
     if row is None:
-        return None, 'edition_missing'
+        return 'edition_missing'
     if row['retired_at'] or not row['current']:
-        return row, 'edition_superseded'
+        return 'edition_superseded'
     if not sha(row['sha256']) or row['sha256'] != row['original_blob'] or not row['capture_closed']:
-        return row, 'edition_not_sealed'
-    return row, 'ready' if row['inventoried'] else 'awaiting_inventory'
+        return 'edition_not_sealed'
+    return 'ready' if row['inventoried'] else 'awaiting_inventory'
 
 
 def current(db, request, source, edition):
     grant = request.state.guide_observer_grant
-    row,status = edition_row(db,source,edition)
+    row = edition_row(db,source,edition)
+    actor = row and row['parent_id'] is None and str(row['actor_id']) in grant['intakeActors']
     if ((str(source),str(edition)) not in grant['editions'] and str(source) not in grant['sources'] and
-            not (row and row['sha256']==row['original_blob'] and row['sha256'] in grant['originals'])):
+            not (row and row['sha256']==row['original_blob'] and row['sha256'] in grant['originals']) and not actor):
         raise HTTPException(404, 'guide_observer_edition_unknown')
+    status = edition_state(row)
     if status not in ('ready','awaiting_inventory'):
         raise HTTPException(404 if row is None else 409, status)
     return row
@@ -121,21 +137,23 @@ def window(items, offset, limit):
 
 
 @router.get('/editions')
-def editions(request: Request, offset: int = Query(0, ge=0, le=2*MAX_GRANTS), limit: int = Query(16, ge=1, le=32),
+def editions(request: Request, offset: int = Query(0, ge=0, le=MAX_GRANTS+MAX_DISCOVERED), limit: int = Query(16, ge=1, le=32),
              snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     grant = request.state.guide_observer_grant
     rows = []
     with reading() as db:
-        discovered = db.execute("""SELECT v.source_id,v.id FROM versions v JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND (v.source_id=ANY(%s::uuid[]) OR
-            (v.sha256=ANY(%s::text[]) AND v.sha256=v.original_blob)) ORDER BY v.source_id,v.id LIMIT %s""",
-            (list(grant['sources']),list(grant['originals']),MAX_GRANTS+1)).fetchall() if grant['sources'] or grant['originals'] else []
-        if len(discovered)>MAX_GRANTS:
+        discovered = db.execute(EDITION_COLUMNS+"""WHERE v.current AND s.retired_at IS NULL AND
+            (v.source_id=ANY(%s::uuid[]) OR (v.sha256=ANY(%s::text[]) AND v.sha256=v.original_blob) OR
+             (s.parent_id IS NULL AND s.actor_id=ANY(%s::uuid[]))) ORDER BY v.source_id,v.id LIMIT %s""",
+            (list(grant['sources']),list(grant['originals']),list(grant['intakeActors']),MAX_DISCOVERED+1)).fetchall()
+        if len(discovered)>MAX_DISCOVERED:
             raise HTTPException(422,'guide_observer_edition_limit')
-        allowed = sorted(set(grant['editions']) | {(str(row['source_id']),str(row['id'])) for row in discovered})
-        for source, edition in allowed:
-            row,status = edition_row(db,source,edition)
-            rows.append({**identity(source,edition),'state':status,
+        allowed = {(str(row['source_id']),str(row['id'])):row for row in discovered}
+        for pair in grant['editions']:
+            if pair not in allowed:
+                allowed[pair] = edition_row(db,*pair)
+        for (source,edition),row in sorted(allowed.items()):
+            rows.append({**identity(source,edition),'state':edition_state(row),
                          'originalSha256':row['sha256'] if row else None,'mediaType':row['media_type'] if row else None})
     basis = digest(rows)
     if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
@@ -175,6 +193,67 @@ def bound_inventory(db, edition, inventory):
     if bound['bytes'] > MAX_INVENTORY or bound['count'] > MAX_ENTRIES:
         raise HTTPException(422, 'guide_observer_inventory_limit')
     return bound
+
+
+def current_inventory(db,edition,inventory):
+    row = db.execute("""SELECT 1 FROM source_import_sections WHERE version_id=%s AND inventory_id=%s""",
+                     (edition,inventory)).fetchone()
+    if row is None:
+        raise HTTPException(409,'inventory_superseded')
+
+
+def encode(part):
+    return urlsafe_b64encode(part).rstrip(b'=').decode('ascii')
+
+
+def sign(request,value):
+    data = canonical(value)
+    key = request.state.guide_observer_grant['signingKey']
+    return encode(data)+'.'+hmac.digest(key,data,'sha256').hex()
+
+
+def open_capability(request):
+    token = request.headers.get(CAPABILITY_HEADER,'')
+    if not token or len(token)>MAX_CAPABILITY:
+        raise HTTPException(403,'guide_observer_evidence_capability_required')
+    try:
+        body,mac = token.split('.')
+        data = urlsafe_b64decode(body+'='*(-len(body)%4))
+        key = request.state.guide_observer_grant['signingKey']
+        if not sha(mac) or not hmac.compare_digest(hmac.digest(key,data,'sha256').hex(),mac):
+            raise ValueError('bad signature')
+        return json.loads(data)
+    except (ValueError,TypeError,Base64Error):
+        raise HTTPException(403,'guide_observer_evidence_capability_invalid') from None
+
+
+def evidence_scope(row,inventory,item,evidence_ref,snapshot):
+    return [str(row['source_id']),str(row['id']),row['sha256'],str(inventory),item,evidence_ref,snapshot]
+
+
+def signed_item(request,row,inventory,snapshot,item):
+    output = dict(item)
+    refs = []
+    for spec in item['evidence']:
+        bound = evidence_scope(row,inventory,item['key'],spec['id'],snapshot)
+        value = {'scope':bound,'evidence':spec,'climbId':item.get('climbId'),'ownerReceipt':item.get('ownerReceipt')}
+        capability = sign(request,value)
+        if len(capability)>MAX_CAPABILITY:
+            raise HTTPException(422,'guide_observer_evidence_locator_limit')
+        refs.append({**spec,'capability':capability})
+    output['evidence'] = refs
+    return output
+
+
+def verify_receipt(db,edition,value):
+    if not value['climbId']:
+        return
+    ack = db.execute("""SELECT payload_sha256,revision FROM climb_outbox WHERE version_id=%s AND climb_id=%s
+      AND state='delivered' AND receipt->>'payloadSha256'=payload_sha256 ORDER BY revision DESC LIMIT 1""",
+      (edition,value['climbId'])).fetchone()
+    owner = {'payloadSha256':ack['payload_sha256'],'revision':ack['revision']} if ack else None
+    if owner!=value['ownerReceipt']:
+        raise HTTPException(409,'guide_observer_owner_receipt_changed')
 
 
 def locator(value):
@@ -320,10 +399,13 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
         row,bound,index,current_snapshot = visible(db,request,source,edition,inventory,snapshot)
     selected, size = [],0
     for item,_ in list(index.values())[offset:offset+limit]:
-        size += len(canonical(item)) + 1
+        proposed = signed_item(request,row,inventory,current_snapshot,item)
+        size += len(canonical(proposed)) + 1
         if size>MAX_PAGE_BYTES:
+            if not selected:
+                raise HTTPException(422,'guide_observer_item_detail_limit')
             break
-        selected.append(item)
+        selected.append(proposed)
     stop = offset+len(selected)
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'readerBasis':bound['basis'],'stage':bound['stage'],'snapshot':current_snapshot,'items':selected,
@@ -334,11 +416,13 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
 def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evidence_id: str,
              item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
     with reading() as db:
-        row,_,index,_ = visible(db,request,source,edition,inventory,snapshot)
-        spec = index.get(item,({},{}))[1].get(evidence_id)
-        if not spec:
+        row = current(db,request,source,edition)
+        current_inventory(db,edition,inventory)
+        value = open_capability(request)
+        if value['scope']!=evidence_scope(row,inventory,item,evidence_id,snapshot):
             raise HTTPException(404, 'guide_observer_evidence_unknown')
-        data,mime,source_digest = evidence_bytes(db,row,spec)
-    from hashlib import sha256
+        verify_receipt(db,edition,value)
+        data,mime,source_digest = evidence_bytes(db,row,value['evidence'])
     return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
-                    'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id})
+                    'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
+                    'X-Evidence-Representation':value['evidence']['kind']})

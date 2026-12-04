@@ -24,6 +24,7 @@ def uid(n):
 
 
 SOURCE, EDITION, INVENTORY, FOREIGN, OLD, SUBMITTED, CATALOG_EDITION = (uid(i) for i in range(1,8))
+ACTOR, FRESH, FRESH_EDITION, OUTSIDER, OUTSIDER_EDITION = (uid(i) for i in range(41,46))
 SOURCE_SHA = 'b'*64
 OBSERVER = 'observer-read-token-example-01234'
 ADMIN = 'engine-write-credential-example-01'
@@ -57,28 +58,39 @@ class Q:
         self.test = test
         self.commands = []
 
+    def edition(self,ids):
+        owners = {(SOURCE,EDITION):None,(FOREIGN,OLD):None,(SUBMITTED,CATALOG_EDITION):None,
+                  (FRESH,FRESH_EDITION):ACTOR,(OUTSIDER,OUTSIDER_EDITION):uid(71)}
+        if ids not in owners:
+            return None
+        sha = SOURCE_SHA if ids[0] in (SOURCE,SUBMITTED) else 'a'*64
+        return {'id':ids[1],'source_id':ids[0],'current':ids[1]!=OLD,'sha256':sha,'original_blob':sha,
+                'actor_id':owners[ids],'parent_id':None,'capture_closed':True,'media_type':'application/pdf',
+                'retired_at':None,'inventoried':True}
+
     def execute(self,sql,params=()):
         self.commands.append((sql,params))
         if sql.startswith('SET TRANSACTION'):
             rows = []
         elif 'current_setting(' in sql:
             rows = [{'lane':self.test.lane}]
-        elif 'SELECT v.id,v.source_id' in sql:
-            ids = tuple(map(str,params))
-            if ids == (SOURCE,EDITION) or ids in {(FOREIGN,OLD),(SUBMITTED,CATALOG_EDITION)}:
-                rows = [{'id':ids[1],'source_id':ids[0],'current':ids[1]!=OLD,'sha256':SOURCE_SHA if ids[0]!=FOREIGN else 'a'*64,
-                         'original_blob':SOURCE_SHA if ids[0]!=FOREIGN else 'a'*64,
-                         'capture_closed':True,'media_type':'application/pdf','retired_at':None,'inventoried':True}]
-            else:
-                rows = []
         elif 'v.source_id=ANY' in sql:
-            rows = [{'source_id':SUBMITTED,'id':CATALOG_EDITION}]
+            self.test.assertEqual(params[2],[ACTOR])
+            rows = [self.edition((SUBMITTED,CATALOG_EDITION)),self.edition((FRESH,FRESH_EDITION))]
+        elif 'SELECT v.id,v.source_id' in sql:
+            row = self.edition(tuple(map(str,params)))
+            rows = [row] if row else []
         elif 'SELECT section,inventory_id,updated_at' in sql:
             rows = [{'section':'Arches','inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
         elif 'octet_length(u.input' in sql:
             rows = [{'section':'Arches','basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
         elif 'SELECT 1 FROM units' in sql:
             rows = [{'exists':1}] if str(params[0])==OLD else []
+        elif 'SELECT 1 FROM source_import_sections' in sql:
+            rows = [{'exists':1}] if str(params[1])==INVENTORY else []
+        elif 'SELECT payload_sha256,revision FROM climb_outbox' in sql:
+            ack = self.test.source['entries'][0]['ownerReceipt']
+            rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
         elif 'FROM pages p' in sql:
             rows = [{'id':uid(30),'number':5,'sha256':self.test.text_sha,'blob':self.test.text_sha,'captured_sha':self.test.text_sha}]
         else:
@@ -91,9 +103,9 @@ class GuideObserverAPI(unittest.TestCase):
         self.temp = self.enterContext(TemporaryDirectory(prefix='guide-observer-'))
         path = Path(self.temp)
         grant = path/'grant.json'
-        grant.write_text(json.dumps({'token':OBSERVER,'editions':[{'sourceId':SOURCE,'editionId':EDITION},
+        grant.write_text(json.dumps({'token':OBSERVER,'evidenceSigningKey':'59'*32,'editions':[{'sourceId':SOURCE,'editionId':EDITION},
                                                                 {'sourceId':FOREIGN,'editionId':OLD}],
-                                     'originals':[SOURCE_SHA]}))
+                                     'originals':[SOURCE_SHA],'intakeActors':[ACTOR]}))
         admin = path/'admin'
         admin.write_text(ADMIN)
         self.enterContext(patch.dict(os.environ,{'ENGINE_GUIDE_OBSERVER_GRANT_FILE':str(grant),'ENGINE_TOKEN_FILE':str(admin),
@@ -111,7 +123,7 @@ class GuideObserverAPI(unittest.TestCase):
             yield self.db
 
         self.enterContext(patch.object(guide_observer,'connect',connect))
-        projection = self.enterContext(patch.object(guide_observer.source_appearances,'report',side_effect=lambda *a,**k:deepcopy(self.source)))
+        self.projection = self.enterContext(patch.object(guide_observer.source_appearances,'report',side_effect=lambda *a,**k:deepcopy(self.source)))
         self.client = TestClient(api.app)
         self.headers = {'X-Guide-Observer-Token':OBSERVER}
         self.root = guide_observer.PREFIX
@@ -120,6 +132,10 @@ class GuideObserverAPI(unittest.TestCase):
 
     def get(self,path,**query):
         return self.client.get(path,headers=self.headers,params=query)
+
+    def evidence(self,target,spec,item,snapshot,capability=None):
+        return self.client.get(target,headers={**self.headers,'X-Guide-Evidence-Capability':
+            spec['capability'] if capability is None else capability},params={'item':item,'snapshot':snapshot})
 
     def test_only_dedicated_get_boundary_and_dynamic_scope(self):
         for headers in ({},{'X-Engine-Token':ADMIN,'X-Engine-Actor':SOURCE}):
@@ -131,8 +147,11 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(self.get('/pages/'+SOURCE+'/image').status_code,403)
         editions = self.get(self.root+'/editions').json()['items']
         self.assertEqual({(row['sourceId'],row['editionId'],row['state']) for row in editions},
-                         {(SOURCE,EDITION,'ready'),(FOREIGN,OLD,'edition_superseded'),(SUBMITTED,CATALOG_EDITION,'ready')})
+                         {(SOURCE,EDITION,'ready'),(FOREIGN,OLD,'edition_superseded'),
+                          (SUBMITTED,CATALOG_EDITION,'ready'),(FRESH,FRESH_EDITION,'ready')})
         self.assertEqual(self.get(f'{self.root}/editions/{SUBMITTED}/{CATALOG_EDITION}/sections').status_code,200)
+        self.assertEqual(self.get(f'{self.root}/editions/{FRESH}/{FRESH_EDITION}/sections').status_code,200)
+        self.assertEqual(self.get(f'{self.root}/editions/{OUTSIDER}/{OUTSIDER_EDITION}/sections').status_code,404)
         self.assertEqual(self.get(f'{self.root}/editions/{FOREIGN}/{OLD}/sections').json()['error'],'edition_superseded')
         self.assertEqual(self.get(f'{self.root}/editions/{FOREIGN}/{EDITION}/sections').status_code,404)
         self.lane = 'products'
@@ -155,23 +174,27 @@ class GuideObserverAPI(unittest.TestCase):
                          [['shared_finish_ambiguous'],['appearance_publication_unverified']])
         prepare = next(v for v in corner['evidence'] if v['kind']=='source-crop')
         target = self.section+f'/{INVENTORY}/evidence/'+prepare['id']
-        data = self.get(target,item=corner['key'],snapshot=feed['snapshot'])
+        calls = self.projection.call_count
+        data = self.evidence(target,prepare,corner['key'],feed['snapshot'])
         self.assertEqual((data.status_code,data.content),(200,self.raw))
         self.assertEqual(data.headers['X-Evidence-Sha256'],sha256(self.raw).hexdigest())
         self.assertEqual(data.headers['X-Evidence-Source-Sha256'],self.original)
         text = next(v for v in corner['evidence'] if v['kind']=='page-text')
-        self.assertEqual(self.get(self.section+f'/{INVENTORY}/evidence/'+text['id'],item=corner['key'],
-                                  snapshot=feed['snapshot']).content,b'Corner 6A moves right\n')
-        self.assertEqual(self.get(target,item='0'*64,snapshot=feed['snapshot']).status_code,404)
-        self.assertEqual(self.get(self.section+f'/{INVENTORY}/evidence/'+self.crop,item=corner['key'],
-                                  snapshot=feed['snapshot']).status_code,404)
+        self.assertEqual(self.evidence(self.section+f'/{INVENTORY}/evidence/'+text['id'],text,corner['key'],
+                                      feed['snapshot']).content,b'Corner 6A moves right\n')
+        self.assertEqual(self.get(target,item=corner['key'],snapshot=feed['snapshot']).status_code,403)
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot'],capability='impostor').status_code,403)
+        self.assertEqual(self.evidence(target,prepare,'0'*64,feed['snapshot']).status_code,404)
+        self.assertEqual(self.evidence(self.section+f'/{INVENTORY}/evidence/'+self.crop,prepare,corner['key'],
+                                      feed['snapshot']).status_code,404)
         image = next(v for v in corner['evidence'] if v['kind']=='source-image')
-        missing = self.get(self.section+f'/{INVENTORY}/evidence/'+image['id'],item=corner['key'],snapshot=feed['snapshot'])
+        missing = self.evidence(self.section+f'/{INVENTORY}/evidence/'+image['id'],image,corner['key'],feed['snapshot'])
         self.assertEqual((missing.status_code,missing.json()['error']),(404,'evidence_bytes_not_retained'))
         blobs.path(self.crop).write_bytes(b'changed')
-        self.assertEqual(self.get(target,item=corner['key'],snapshot=feed['snapshot']).json()['error'],'evidence_digest_mismatch')
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot']).json()['error'],'evidence_digest_mismatch')
         self.source['entries'][0]['ownerReceipt']['revision'] = 4
-        self.assertEqual(self.get(target,item=corner['key'],snapshot=feed['snapshot']).json()['error'],'guide_observer_snapshot_changed')
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot']).json()['error'],'guide_observer_owner_receipt_changed')
+        self.assertEqual(calls,self.projection.call_count)
         self.assertEqual(self.get(self.section+f'/{OLD}/items').json()['error'],'inventory_superseded')
         self.assertIn('READ ONLY',self.db.commands[0][0])
 
@@ -199,6 +222,21 @@ class GuideObserverAPI(unittest.TestCase):
             evidence.read_blob(ref,limit=20)
         self.assertIsNone(evidence.image_spec({'originalSha256':'a'*64,'crop':{
             'sha256':ref,'sourceOriginalSha256':self.original,'sourcePixelBox':[0,0,9,9],'pixels':[9,9]}},None,self.original))
+
+    def test_large_original_has_a_verified_whole_frame_preview(self):
+        with BytesIO() as raw:
+            pixels = bytes((i*73 ^ i//41) % 256 for i in range(1200*900*3))
+            with Image.frombytes('RGB',(1200,900),pixels) as source:
+                source.save(raw,'PNG',compress_level=0)
+            original = raw.getvalue()
+        self.assertGreater(len(original),evidence.MAX_EVIDENCE_BYTES)
+        ref = blobs.put(original)
+        value,mime,checksum = evidence.evidence_bytes(self.db,{'media_type':'application/zip'},
+                                                       {'kind':'source-preview','originalSha256':ref})
+        self.assertEqual((mime,checksum),('image/jpeg',ref))
+        with Image.open(BytesIO(value)) as shown:
+            self.assertEqual(shown.size,(1200,900))
+        self.assertLess(len(value),evidence.MAX_EVIDENCE_BYTES)
 
 
 class ReadbackFixtures(unittest.TestCase):

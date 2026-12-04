@@ -1,0 +1,33 @@
+name: ${GUIDE_OBSERVER_PROJECT:?Choose the observer project name}
+
+services:
+  observer:
+    profiles: [guide-observer]
+    image: ${GUIDE_OBSERVER_PYTHON_IMAGE:?Set a local Python 3.11+ image}
+    pull_policy: never
+    init: true
+    read_only: true
+    user: "${GUIDE_OBSERVER_UID:?Set the local observer UID}:${GUIDE_OBSERVER_GID:?Set the local observer GID}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "on-failure:5"
+    entrypoint: [python, -B, /observer/main.py]
+    command:
+      - --origin
+      - ${GUIDE_OBSERVER_ORIGIN:?Set the isolated engine origin}
+      - --token-file
+      - /observer/token
+      - --state
+      - /observer/state/holds.sqlite
+      - --poll-seconds
+      - ${GUIDE_OBSERVER_POLL_SECONDS:-30}
+    volumes:
+      - ./src/rockingest_guide_observer/__main__.py:/observer/main.py:ro,Z
+      - ${GUIDE_OBSERVER_TOKEN_FILE:?Set the read credential file}:/observer/token:ro,Z
+      - ${GUIDE_OBSERVER_STATE_DIR:?Set the private sidecar directory}:/observer/state:rw,Z
+    networks: [reader]
+
+networks:
+  reader:
+    external: true
+    name: ${GUIDE_OBSERVER_NETWORK:?Set the isolated reader network}
