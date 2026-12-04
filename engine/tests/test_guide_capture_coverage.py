@@ -22,9 +22,9 @@ PHOTO = 'https://static.wixstatic.com/media/original.png'
 FROZEN = 'https://static.wixstatic.com/media/frozen.png'
 
 
-def image(color):
+def image(color,fmt='PNG'):
     with BytesIO() as data:
-        Image.new('RGB',(16,12),color).save(data,'PNG')
+        Image.new('RGB',(16,12),color).save(data,fmt)
         return data.getvalue()
 
 
@@ -43,13 +43,17 @@ def gallery(index,image_url,title,caption):
         'declaredUrl':image_url}}
 
 
-def original_capture(*,with_photo=False):
+def original_capture(*,with_photo=False,object_url=PHOTO,renditions=()):
     frozen = image('green')
     frozen_sha = sha256(frozen).hexdigest()
     media = {frozen_sha:frozen}
     originals = [{'url':FROZEN,'original':frozen_sha,'image':frozen_sha}]
     if with_photo:
-        originals.append({'url':PHOTO,'original':frozen_sha,'image':frozen_sha})
+        originals.append({'url':object_url,'original':frozen_sha,'image':frozen_sha})
+    for acquisition,raw in renditions:
+        image_sha = sha256(raw).hexdigest()
+        media[image_sha] = raw
+        originals.append({'url':acquisition,'original':image_sha,'image':frozen_sha})
     documents = []
     raw = b'<html><main>Captured publisher guide</main></html>'
     source_sha = sha256(raw).hexdigest()
@@ -59,7 +63,7 @@ def original_capture(*,with_photo=False):
             ('fr',TRANSLATION,[{'language':'x-default','url':SECTOR}],'Escalade'),
             ('pt',SIBLING,[{'language':'x-default','url':SIBLING}],'Unrelated')):
         page = {'language':language,'url':url,'coverage':{},'alternates':alternates,'originalSha256':source_sha,
-                'blocks':[gallery(0,PHOTO,title,'Climbing below the ridge.'),gallery(1,FROZEN,'Frozen','')]}
+                'blocks':[gallery(0,object_url,title,'Climbing below the ridge.'),gallery(1,FROZEN,'Frozen','')]}
         body = canonical(page)
         inventory = sha256(body).hexdigest()
         media[inventory] = body
@@ -160,6 +164,31 @@ class IndependentCoverage(unittest.TestCase):
         self.assertEqual({r['originalSha256'] for r in variants},{frozen,original})
         self.assertTrue(all(sha256(companions.reopen(r['galleryProvenance'])).hexdigest()==r['originalSha256']
                             for r in variants))
+
+    def test_exact_publisher_renditions_distinguish_sizes_and_conflicting_raw_bodies(self):
+        self.enterContext(patch.dict(os.environ,{'ENGINE_EVIDENCE_DIR':self.enterContext(TemporaryDirectory())}))
+        object_url = 'https://static.wixstatic.com/media/object.gif'
+        fit = object_url+'/v1/fit/'
+        resized = ((fit+'w_873,h_617,q_90,enc_avif,quality_auto/object.gif', image('blue','GIF')),
+                   (fit+'w_300,h_212,q_88/object.gif',image('white')),
+                   (fit+'h_617,w_873,q_90,enc_avif,quality_auto/object.gif',image('red')),
+                   ('https://static.wixstatic.com/media/unrelated.gif/v1/fit/w_873,h_617/object.gif',image('black')))
+        for with_photo in (False,True):
+            root,frozen = original_capture(object_url=object_url,renditions=resized,with_photo=with_photo)
+            edition = {'id':'current','sha256':root,'original_blob':root,'media_type':'application/zip'}
+            data,refs = next((item,refs) for item,refs in coverage.coverage(Registration(),edition,SECTOR)
+                             if item['kind']=='gallery' and item['slot']==1)
+            self.assertEqual(data['originalSha256'],frozen if with_photo else None)
+            self.assertEqual(data['originalStatus'],'bound' if with_photo else 'capture_original_not_retained')
+            self.assertEqual(data['renditionStatus'],'ambiguous')
+            self.assertEqual(sorted(r['publisherTransform']['width'] for r in data['renditions']),[300,873,873])
+            self.assertEqual(sorted(r['status'] for r in data['renditions']),
+                             ['bound','capture_rendition_ambiguous','capture_rendition_ambiguous'])
+            available = [r for r in refs if r['kind']==companions.RENDITION_PREVIEW]
+            self.assertEqual({r['renditionSha256'] for r in available},{sha256(raw).hexdigest() for _,raw in resized[:3]})
+            for ref in available:
+                self.assertEqual(ref['galleryProvenance']['normalizedArchiveSha256s'],[frozen])
+                self.assertEqual(sha256(companions.reopen(ref['galleryProvenance'])).hexdigest(),ref['renditionSha256'])
 
     @unittest.skipUnless(os.environ.get('GUIDE_CAPTURE_RAVINA') and os.environ.get('GUIDE_CAPTURE_ESPINHACO'),
                          'requires retained original capture ZIPs')

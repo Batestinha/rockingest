@@ -239,11 +239,11 @@ def evidence_bytes(db, edition, spec):
         scope={key:spec[key] for key in ('field','slot','number','accountingKey','originalSha256','basis','numbering','candidateAreas')}
         return canonical({'kind':kind,**scope}),'application/json',scope['originalSha256']
     if provenance:=spec.get('galleryProvenance'):
-        from .guide_capture_companions import VARIANT_PREVIEW, reopen
-        if kind not in ('source-preview',VARIANT_PREVIEW) or provenance['originalSha256']!=spec['originalSha256']:
+        from .guide_capture_companions import RENDITION_PREVIEW, VARIANT_PREVIEW, archived_sha, reopen
+        ref = archived_sha(spec)
+        if kind not in ('source-preview',VARIANT_PREVIEW,RENDITION_PREVIEW) or archived_sha(provenance)!=ref:
             raise HTTPException(409,'evidence_capture_digest_mismatch')
-        ref = spec['originalSha256']
-        return preview(reopen(provenance),ref),'image/jpeg',ref
+        return preview(reopen(provenance),ref,retained_gallery=True),'image/jpeg',ref
     if kind=='source-preview':
         ref = spec['originalSha256']
         raw = source_image(edition,ref,MAX_SOURCE_IMAGE)
@@ -261,14 +261,20 @@ def evidence_bytes(db, edition, spec):
     raise HTTPException(404,'guide_observer_evidence_unknown')
 
 
-def preview(raw, verified_sha=None):
+def gallery_media(raw):
+    head = raw[:capture.SNIFF_BYTES]
+    return 'image/gif' if head.startswith((b'GIF87a',b'GIF89a')) else capture.sniffed_media(head)
+
+
+def preview(raw, verified_sha=None, *, retained_gallery=False):
+    mime = gallery_media(raw) if retained_gallery else capture.sniffed_media(raw[:capture.SNIFF_BYTES])
+    if mime not in ('image/jpeg','image/png','image/webp') and not (retained_gallery and mime=='image/gif'):
+        raise HTTPException(409,'evidence_media_type_mismatch')
     fingerprint = verified_sha or sha256(raw).hexdigest()
     with _PREVIEW_LOCK:
         if encoded := _PREVIEWS.get(fingerprint):
             _PREVIEWS.move_to_end(fingerprint)
             return encoded
-    if not capture.sniffed_media(raw[:capture.SNIFF_BYTES]) in ('image/jpeg','image/png','image/webp'):
-        raise HTTPException(409,'evidence_media_type_mismatch')
     try:
         with Image.open(BytesIO(raw)) as image:
             if (max(image.size)>20_000 or image.width*image.height>40_000_000 or

@@ -433,7 +433,8 @@ def selection(db,row,case):
         sparse.sort(key=lambda ref:ref['kind'] in ('source-image','source-preview','source-crop','page-image'))
     output, chosen, images = [],set(),set()
     for ref in sparse:
-        if (ref['evidenceId'] in chosen or ref['kind'] in ('unavailable','source-image','source-variant-preview') or
+        if (ref['evidenceId'] in chosen or ref['kind'] in (
+                'unavailable','source-image','source-variant-preview','source-rendition-preview') or
                 capture_key and ref['snapshot']!=active['complete_snapshot']):
             continue
         if ref['kind'] in ('source-preview','source-crop','page-image'):

@@ -55,11 +55,45 @@ def same_sector(url,section):
 
 
 def originals(manifest):
-    found = defaultdict(set)
+    found = defaultdict(lambda:defaultdict(set))
     for item in manifest.get('originals',[]):
         if isinstance(item,dict) and item.get('image') and isinstance(item.get('url'),str) and sha(item.get('original')):
-            found[item['url']].add(item['original'])
+            acquisition = found[item['url']][item['original']]
+            if sha(item['image']) and item['image']!=item['original']:
+                acquisition.add(item['image'])
     return found
+
+
+def stored_image(archive,member_counts,ref):
+    name = 'sha256/'+ref
+    member = archive.NameToInfo.get(name)
+    return bool(member and member_counts[name]==1 and 0<member.file_size<=companions.MAX_SOURCE_IMAGE)
+
+
+def frozen_provenance(parent,url,ref,encodings,*,rendition=False):
+    distinctive = 'renditionSha256' if rendition else 'originalSha256'
+    source = {'kind':'frozenArchive','archiveSha256':parent,'sourceUrl':url,distinctive:ref,'status':'bound'}
+    if encodings:
+        source['normalizedArchiveSha256s'] = sorted(encodings)
+    return source
+
+
+def publisher_renditions(archive,member_counts,parent,object_url,transforms,bodies):
+    found = []
+    identities = defaultdict(set)
+    for url,transform in transforms.get(object_url,()):
+        identity = digest(transform)
+        for ref,encodings in sorted(bodies[url].items()):
+            captured = frozen_provenance(parent,url,ref,encodings,rendition=True)
+            captured['publisherTransform'] = transform
+            identities[identity].add(ref)
+            if not stored_image(archive,member_counts,ref):
+                captured['status'] = 'capture_rendition_unverified'
+            found.append((identity,captured))
+    for key,captured in found:
+        if captured['status']=='bound' and len(identities[key])>1:
+            captured['status'] = 'capture_rendition_ambiguous'
+        yield captured
 
 
 def published_scope(page,section):
@@ -207,20 +241,28 @@ def website(edition,section,db=None):
     return website_capture(str(edition['id']),section,path,companions.marker(path),edition['original_blob'],registrations,overflow)
 
 
-def gallery_sources(archive,member_counts,parent,section,locator,report,gallery,primary,unique,bodies,registered,overflow):
+def gallery_sources(archive,member_counts,parent,section,locator,report,gallery,primary,unique,bodies,transforms,registered,overflow):
     if report['slot'] is None:
         return {'originalStatus':'capture_gallery_placement_unverified'},[]
-    pictures = [{'kind':'frozenArchive','archiveSha256':parent,'sourceUrl':url,'originalSha256':ref,'status':'bound'}
-                for url in sorted(companions.media_urls(gallery))
-                for ref in sorted(bodies.get(url,()))]
+    media_urls = companions.media_urls(gallery)
+    renditions = list(publisher_renditions(archive,member_counts,parent,companions.publisher_object(gallery),transforms,bodies))
+    rendition_urls = {r['sourceUrl'] for r in renditions}
+    pictures = [frozen_provenance(parent,url,ref,encodings) for url in sorted(media_urls-rendition_urls)
+                for ref,encodings in sorted(bodies.get(url,{}).items())]
     supplemental = list(companions.candidates(gallery,primary,unique,section,registered))
+    if not pictures and not supplemental:
+        # A capture of the exact archived display URL is still the input read
+        # by a legacy placement. Keep its explicit transformation provenance.
+        for version in renditions:
+            if version['sourceUrl'] not in media_urls:
+                continue
+            prior = {k:v for k,v in version.items() if k!='renditionSha256'}
+            pictures.append({**prior,'originalSha256':version['renditionSha256']})
     for pic in pictures:
         # Presence and size are cheap. If a separate capture could conflict,
         # verify the original member before comparing the two raw identities.
         try:
-            name = 'sha256/'+pic['originalSha256']
-            member = archive.getinfo(name)
-            if member_counts[name]!=1 or not 0<member.file_size<=companions.MAX_SOURCE_IMAGE:
+            if not stored_image(archive,member_counts,pic['originalSha256']):
                 raise invalid('coverage_original_byte_limit')
             if supplemental or len(pictures)>1:
                 companions.image_bytes(archive,pic['originalSha256'])
@@ -249,12 +291,28 @@ def gallery_sources(archive,member_counts,parent,section,locator,report,gallery,
         provenance.update(originalSha256=selected['originalSha256'],originalProvenance=selected)
     if len(variants)>1 or variants and not selected:
         provenance['originalVariants'] = variants[:companions.MAX_COMPANIONS]
+        if len(variants)>companions.MAX_COMPANIONS:
+            provenance['additionalOriginalVariants'] = len(variants)-companions.MAX_COMPANIONS
+    if renditions:
+        provenance['renditions'] = renditions[:companions.MAX_COMPANIONS]
+        provenance['renditionStatus'] = 'ambiguous' if any(r['status']=='capture_rendition_ambiguous' for r in renditions) else (
+            'bound' if any(r['status']=='bound' for r in renditions) else 'capture_rendition_unverified')
+        if len(renditions)>companions.MAX_COMPANIONS:
+            provenance['additionalRenditions'] = len(renditions)-companions.MAX_COMPANIONS
     specs = []
     candidates = [selected] if selected else verified[:companions.MAX_COMPANIONS]
     for candidate in candidates:
         specs.append({'kind':'source-preview' if selected else companions.VARIANT_PREVIEW,
                       'originalSha256':candidate['originalSha256'],'slot':report['slot'],'galleryProvenance':candidate,
                       'section':section,'locator':locator,'representation':{'frame':'full-original','maximumEdge':1280}})
+    for rendition in renditions[:companions.MAX_COMPANIONS]:
+        if rendition['status']=='capture_rendition_unverified' or (
+                selected and rendition['sourceUrl']==selected['sourceUrl'] and
+                rendition['renditionSha256']==selected['originalSha256']):
+            continue
+        specs.append({'kind':companions.RENDITION_PREVIEW,'renditionSha256':rendition['renditionSha256'],
+                      'slot':report['slot'],'galleryProvenance':rendition,'section':section,'locator':locator,
+                      'representation':{'frame':'publisher-rendition','maximumEdge':1280}})
     return provenance,specs
 
 
@@ -263,6 +321,10 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
     with ZipFile(path) as archive:
         manifest = json_member(archive,'manifest.json',MAX_MANIFEST)
         bodies = originals(manifest)
+        transforms = defaultdict(list)
+        for url in sorted(bodies):
+            if transform:=companions.rendition_url(url):
+                transforms[transform['publisherObjectUrl']].append((url,transform))
         member_counts = Counter(info.filename for info in archive.infolist())
         registered = tuple(companions.archives(parent,section,registrations))
         result = []
@@ -324,7 +386,8 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
                     placement = gallery.get('index'),gallery.get('slug')
                     peers = primary_gallery.get(placement,[]) if all(isinstance(v,(int,str)) for v in placement) else []
                     proven,extra = gallery_sources(archive,member_counts,parent,section,loc,report,gallery,
-                        peers[0] if len(peers)==1 else None, bool(peers and len(local[placement])==1),bodies,registered,overflow)
+                        peers[0] if len(peers)==1 else None, bool(peers and len(local[placement])==1),
+                        bodies,transforms,registered,overflow)
                     report.update(proven)
                     evidence.extend(extra)
                 entry = {'key':key,'kind':kind,'locator':loc,'originalSha256':original,**report}
@@ -338,7 +401,8 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
         if not result:
             raise HTTPException(404,'coverage_sector_capture_not_retained')
         gallery_basis = digest([[item['key'],item.get('originalProvenance'),item.get('originalVariants'),
-                                 item.get('originalStatus'),item.get('captureProvenance')] for item,_ in result
+                                 item.get('originalStatus'),item.get('captureProvenance'),item.get('renditions')]
+                                for item,_ in result
                                 if item['kind']=='gallery' or item.get('captureProvenance')])
         for _,refs in result:
             for ref in refs:

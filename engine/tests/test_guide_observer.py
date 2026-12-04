@@ -351,6 +351,32 @@ class GuideObserverAPI(unittest.TestCase):
         blobs.path(companion).unlink()
         self.assertEqual(reopen(photo).json()['error'],'coverage_gallery_evidence_stale')
 
+    def test_exact_publisher_gif_rendition_has_separate_authenticated_preview(self):
+        from test_guide_capture_coverage import SECTOR, image, original_capture
+
+        obj = 'https://static.wixstatic.com/media/object.gif'
+        acquired = obj+'/v1/fit/w_873,h_617,q_90,enc_avif,quality_auto/object.gif'
+        raw = image('navy','GIF')
+        self.website_sha,normalized = original_capture(object_url=obj,renditions=[(acquired,raw)])
+        self.website_section = SECTOR
+        url = self.section+f'/{INVENTORY}'
+        response = self.get(url+'/coverage').json()
+        item = next(i for i in response['items'] if i['kind']=='gallery' and i['slot']==1)
+        self.assertIsNone(item['originalSha256'])
+        self.assertEqual(item['originalStatus'],'capture_original_not_retained')
+        self.assertEqual(item['renditionStatus'],'bound')
+        self.assertFalse(any(r['kind']=='source-preview' for r in item['evidence']))
+        rendition = next(r for r in item['evidence'] if r['kind']=='source-rendition-preview')
+        readback = self.evidence(url+'/evidence/'+rendition['id'],rendition,item['key'],response['snapshot'])
+        self.assertEqual(readback.status_code,200)
+        self.assertEqual(readback.headers['X-Evidence-Archive-Sha256'],self.website_sha)
+        self.assertEqual(readback.headers['X-Evidence-Source-Sha256'],sha256(raw).hexdigest())
+        self.assertEqual(rendition['galleryProvenance']['normalizedArchiveSha256s'],[normalized])
+        self.assertEqual(rendition['galleryProvenance']['publisherTransform']['publisherObjectUrl'],obj)
+        self.assertEqual(rendition['galleryProvenance']['sourceUrl'],acquired)
+        with Image.open(BytesIO(readback.content)) as shown:
+            self.assertEqual((shown.format,shown.size),('JPEG',(16,12)))
+
 
     def test_importer_capture_modules_load_without_the_sidecar_package(self):
         top=Path(__file__).resolve().parents[2]

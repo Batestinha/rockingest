@@ -2,18 +2,26 @@
 from collections import Counter
 from functools import lru_cache
 from hashlib import file_digest
+import re
+from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 
-from . import blobs, capture
+from . import blobs
 from .guide_observer_evidence import MAX_SOURCE_IMAGE, sha
+from .web_gallery import IMAGE_SLUG, MEDIA_ORIGIN
 
 SCHEMA = 'rockingest.cabo-gallery-supplement.v1'
 MAX_COMPANIONS = 12
 MAX_COMPANION_BYTES = 512 * 1024**2
 MAX_IMAGES = 128
 VARIANT_PREVIEW = 'source-variant-preview'
+RENDITION_PREVIEW = 'source-rendition-preview'
+WIX_RENDITION_PATH = re.compile(r'/media/([^/]+)/v1/(fit|fill)/([^/]+)/([^/]+)')
+WIX_DIMENSION = re.compile(r'([wh])_([1-9][0-9]{0,4})')
+WIX_SETTING = re.compile(r'(q)_(?:[1-9][0-9]?|100)|(enc)_(?:avif|webp|jpe?g|png|gif)|(quality)_auto|'
+                         r'(al)_(?:c|t|b|l|r|tl|tr|bl|br)|(usm)(?:_[0-9]{1,2}(?:\.[0-9]{1,4})?){3}')
 
 
 def marker(path):
@@ -57,8 +65,9 @@ def image_bytes(archive,ref,expected_bytes=None):
     raw = member_bytes(archive,'sha256/'+ref,MAX_SOURCE_IMAGE)
     if expected_bytes is not None and len(raw)!=expected_bytes:
         raise HTTPException(409,'coverage_companion_image_size_mismatch')
-    mime = capture.sniffed_media(raw[:capture.SNIFF_BYTES])
-    if mime not in ('image/jpeg','image/webp','image/png'):
+    from .guide_observer_evidence import gallery_media
+    mime = gallery_media(raw)
+    if mime not in ('image/jpeg','image/webp','image/png','image/gif'):
         raise HTTPException(409,'evidence_media_type_mismatch')
     return raw
 
@@ -130,6 +139,52 @@ def media_urls(gallery):
             if isinstance(gallery.get(key),str) and 0<len(gallery[key])<=2048}
 
 
+def publisher_object(gallery):
+    slug = gallery.get('slug')
+    if isinstance(slug,str) and IMAGE_SLUG.fullmatch(slug) and gallery.get('declaredUrl')==MEDIA_ORIGIN+slug:
+        return MEDIA_ORIGIN+slug
+    return None
+
+
+def rendition_url(url):
+    """Prove the exact publisher object and a bounded Wix transformation."""
+    if len(url)>1024:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if (parts.scheme,parts.netloc,parts.query,parts.fragment)!=('https','static.wixstatic.com','',''):
+        return None
+    match = WIX_RENDITION_PATH.fullmatch(parts.path)
+    if not match:
+        return None
+    slug,operation,parameters,name = match.groups()
+    if not IMAGE_SLUG.fullmatch(slug) or name!=slug or len(parameters)>320:
+        return None
+    settings,tags,dimensions = [],set(),{}
+    for token in parameters.split(','):
+        if size:=WIX_DIMENSION.fullmatch(token):
+            tag = size.group(1)
+            dimensions[tag] = int(size.group(2))
+        elif setting:=WIX_SETTING.fullmatch(token):
+            tag = next(g for g in setting.groups() if g)
+        else:
+            return None
+        if tag in tags:
+            return None
+        tags.add(tag)
+        settings.append(token)
+    if dimensions.keys()!={'w','h'} or max(dimensions.values())>20_000:
+        return None
+    return {'publisherObjectUrl':MEDIA_ORIGIN+slug,'operation':operation,
+            'width':dimensions['w'],'height':dimensions['h'],'settings':sorted(settings)}
+
+
+def archived_sha(provenance):
+    return provenance.get('renditionSha256') or provenance.get('originalSha256')
+
+
 def candidates(gallery,primary,placement_unique,section,registered):
     """Slot, publisher media URL and the primary gallery title must agree exactly."""
     slot = gallery['index']+1
@@ -156,7 +211,7 @@ def candidates(gallery,primary,placement_unique,section,registered):
 
 def reopen(provenance,limit=MAX_SOURCE_IMAGE):
     # No loose blob or other archive may stand in for the selected original.
-    ref = provenance['originalSha256']
+    ref = archived_sha(provenance)
     if not sha(ref):
         raise HTTPException(409,'evidence_digest_unverified')
     from .guide_capture_coverage import member_bytes
