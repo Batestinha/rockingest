@@ -47,7 +47,7 @@ def scan_pdf(sheets, style, *, paint=None):
             # The string in the image is independent of the embedded OCR; None omits a layer.
             inverted = any(x0<=x<=x1 and y0<y<y1 and color=='#304253' for (x0,y0,x1,y1),color in bars or [])
             if printed is not None:
-                font = ImageFont.truetype(str(FONTS/SCAN_FONTS[style]),size*SCALE)
+                font = ImageFont.truetype(str(FONTS/(ink[1] if len(ink)>1 else SCAN_FONTS[style])),size*SCALE)
                 draw.text((x*SCALE,y*SCALE),printed,font=font,fill=ink[0] if ink else 'white' if inverted else 'black',anchor='ls')
             if embedded is not None:
                 text.append(f'BT /F1 {size} Tf 3 Tr {x} {HEIGHT-y} Td ({embedded}) Tj ET')
