@@ -79,8 +79,12 @@ def observation(db, version, owner):
                 if route["labelDrawn"] and route["climbId"] in info["expectedClimbIds"]:
                     publications.setdefault(route["climbId"],set()).add((item["versionId"],item["sha256"]))
                     drawn.setdefault(route["climbId"],set()).update(originals.get(info.get("photoSha256"),{None}))
-    return {"sourceVersion": str(version["id"]), "sourceSha256": version["sha256"],
+    result = {"sourceVersion": str(version["id"]), "sourceSha256": version["sha256"],
             "ownerContentSha256": digest({"sourceId": owner["sourceId"], "imports": imports, "records": records}),
             "publishedDrawings":{cid:sorted(drawings) for cid,drawings in publications.items()},
             "drawnSourcePhotos":{cid:sorted(values,key=lambda v:v or '') for cid,values in drawn.items()},
             "verifiedOmissions": verified_omissions(db, owner, version["id"], version["sha256"])}
+    if version.get('media_type')=='application/zip':
+        from .documentary_publication import owner_heads
+        result['documentaryHeads'] = owner_heads(owner)
+    return result

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from rockingest_engine import climb_assembly, climb_assets, climb_topos, source_appearances
-from website_documentary_photos import documentary_captions, record_documentary_receipts, stage_documentary
+from website_documentary_photos import documentary_captions, stage_documentary
 from website_photo_sources import checked_plates
 
 
@@ -204,23 +204,11 @@ class DocumentaryProducerTests(unittest.TestCase):
         self.assertIn(unknown,failures[1])
         self.assertEqual(list(plates),[2])
 
-    def test_media_progress_requires_matching_owner_photo_without_a_drawing(self):
+    def test_media_progress_does_not_count_an_old_stage_receipt(self):
         db = Producer(self)
         _,photo = materialize(db)
-        [attachment],_ = climb_assets.photos(db,uid(7))
-        row = {'subjectId':uid(5),'climbId':uid(55),'documentaryPhotos':[photo],'appearances':[],
+        row = {'subjectId':uid(5),'climbId':uid(55),'documentaryPhotos':[dict(photo,status='received')],'appearances':[],
                'place':'Ridge','number':'31'}
-        record = {'id':uid(55),'sources':[{'sourceId':uid(2),'subjectId':uid(5)}],
-                  'media':[attachment['media']],'climb':{'drawings':[]}}
-        owner = {'sourceId':uid(2),'records':[{'record':record}],'imports':[{'id':uid(55)}]}
-        self.assertEqual(record_documentary_receipts([row],owner),1)
-        self.assertEqual(photo['status'],'received')
-        record['climb']['drawings'].append({'photoId':photo['assetId']})
-        self.assertEqual(record_documentary_receipts([row],owner),0)
-        self.assertEqual(photo['status'],'documented')
-        record['climb']['drawings'].clear()
-        record['media'][0]['attribution'] = 'Someone else'
-        self.assertEqual(record_documentary_receipts([row],owner),0)
 
         class ReportDb:
             def execute(self,sql,_):
@@ -235,7 +223,8 @@ class DocumentaryProducerTests(unittest.TestCase):
                 return Result(rows)
 
         report = source_appearances.report(ReportDb(),uid(2))
-        self.assertEqual(report['documentaryMedia'],{'documented':1,'supplied':1,'received':0,'holds':1})
+        self.assertEqual(report['documentaryMedia'],{'documented':1,'supplied':1,'received':0,'pending':1,
+                                                      'sourceUnresolved':1,'holds':1})
         self.assertEqual(report['allViewsChecked'],0)
         self.assertEqual(report['unresolvedSourceReadings'],0)
 
