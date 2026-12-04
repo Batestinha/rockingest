@@ -414,6 +414,103 @@ def inventory_swatch_numerals(rows, checked, plates):
                                                    for r in entry["table"]]}
 
 
+def inventory_side_legends(rows, entries, plates, documents, primary):
+    """Use a named diagram key's own identity, without renumbering catalogue rows."""
+    from website_side_legend import identity_method
+
+    targets={(row["place"],row["number"],row["name"]):row for row in rows if not row.get("sourceRowKey")}
+    places={place for place,_,_ in targets}
+    holds=[]
+    for slot,plate in plates.items():
+        reading=plate["reading"]
+        if not (key:=reading.get("sideLegend")):
+            continue
+        sha=key["originalSha256"]
+        gallery=plate["gallery"]
+        sources={}
+        scopes=[]
+        for doc in documents:
+            matches=[block for block in doc["blocks"] if (item:=block.get("galleryItem")) and
+                     all(item.get(f)==gallery.get(f) for f in ("index","slug","assetUrl"))]
+            if len(matches)!=1:
+                continue
+            block,=matches
+            source=cited(block,doc)
+            if (source.get("sourceUrl")!=doc["url"] or not source.get("sourceSha256") or
+                    source["sourceSha256"]!=doc.get("originalSha256")):
+                continue
+            sources[doc["url"]]=source
+            title=f" {normalized(block['galleryItem'].get('title') or '')} "
+            scopes.append({place for place in places if f" {normalized(place)} " in title})
+        base={"slot":slot,"originalSha256":sha,"imageUrl":plate["original"]["url"],"pixels":key["pixels"],
+              "recipe":key["recipe"],"placements":list(sources.values())}
+        if (gallery["index"]!=slot-1 or not gallery.get("assetUrl") or gallery["assetUrl"]!=base["imageUrl"] or
+                plate["original"]["original"]!=sha or reading.get("originalSha256")!=sha or
+                reading["pixels"]!=key["pixels"] or primary not in sources or len(sources)!=len(documents) or
+                len({source["language"] for source in sources.values()})!=len(documents)):
+            holds.append({**base,"code":"historical_side_legend_placement_unverified"})
+            continue
+        if len(scopes[0])!=1 or any(scope!=scopes[0] for scope in scopes):
+            holds.append({**base,"code":"historical_side_legend_subsector_unverified"})
+            continue
+        place,=scopes[0]
+        base["place"]=place
+        if issue:=key.get("issue"):
+            holds.append({**base,"code":issue})
+
+        def proof(cite):
+            return cite.get("language"),cite.get("sourceUrl"),cite.get("sourceSha256")
+
+        sources_scope={proof(cite) for cite in sources.values()}
+        members=[entry for entry in entries if entry["place"]==place and entry.get("name") and
+                 len(entry["table"])==len(documents) and {proof(r["citation"]) for r in entry["table"]}==sources_scope and
+                 all(r.get("publisherRecord",{}).get("sourceRowId") for r in entry["table"]) and
+                 len({r["publisherRecord"]["sourceRowId"] for r in entry["table"]})==1]
+        numbers=Counter(row["number"] for row in key["rows"] if row["number"])
+
+        def held_identity(printed, candidates):
+            issue={**base,"code":"historical_side_legend_identity_unverified","printedKeyRow":printed,
+                   "candidateNumbers":list(dict.fromkeys(entry["label"] for entry in candidates))}
+            holds.append(issue)
+            for entry in candidates:
+                row=targets.get((place,entry["label"],entry["name"]))
+                if row is not None:
+                    coverage={**issue,"possibleSourceRow":row["source"]}
+                    pending=row.setdefault("appearanceHolds",[])
+                    if coverage not in pending:
+                        pending.append(coverage)
+
+        tentative=[]
+        for printed in key["rows"]:
+            if not printed.get("name"):
+                holds.append({**base,"code":"historical_side_legend_row_unreadable","printedKeyRow":printed})
+                continue
+            matches=[(entry,method) for entry in members if (method:=identity_method(printed,entry))]
+            if len(matches)!=1:
+                held_identity(printed,[entry for entry,_ in matches])
+                continue
+            entry,method=matches[0]
+            tentative.append((printed,(place,entry["label"],entry["name"]),entry,method))
+        claimed=Counter(identity for _,identity,_,_ in tentative)
+        corroborated=sum(method!="nominal_ending_with_exact_word_and_printed_grade" and claimed[identity]==1
+                         for _,identity,_,method in tentative)
+        for printed,identity,entry,method in tentative:
+            target=targets.get(identity)
+            if (target is None or claimed[identity]!=1 or
+                    (method=="nominal_ending_with_exact_word_and_printed_grade" and corroborated<2)):
+                held_identity(printed,[entry])
+                continue
+            source=sources[primary]
+            if any(view["slot"]==slot and view.get("sideLegend") for view in target["appearances"]):
+                continue
+            number=printed["number"] if numbers[printed["number"]]==1 else None
+            target["appearances"].append({"slot":slot,"number":number,"quote":printed["text"],"source":source,
+                "trace":"awaiting_reader","sideLegend":{**base,"printedKeyRow":printed,"identityMethod":method,
+                "catalogueNumber":entry["label"],"catalogue":[{"citation":row["citation"],"name":row["fields"]["Route Name"],
+                "grade":row["fields"]["Grade"],"publisherRecord":row["publisherRecord"]} for row in entry["table"]]}})
+    return holds
+
+
 def record_traces(db, version, rows, plates, bindings, subjects):
     for row in rows:
         key=(row["place"],row["number"],row["name"])
@@ -422,6 +519,17 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             row["assemblyErrors"]=["source_row_identity_unverified"]
         for view in row["appearances"]:
             slot,number=view["slot"],view["number"]
+            if key_reading:=view.get("sideLegend"):
+                printed=key_reading["printedKeyRow"]
+                issue={"code":("historical_side_legend_stroke_and_endpoints_unverified" if number else
+                               "historical_side_legend_drawing_number_unverified"),
+                       "originalSha256":key_reading["originalSha256"],"printedKeyRow":printed}
+                basis={**key_reading,"source":view["source"],"subjectId":row["subjectId"],"number":number}
+                proof=source_appearances.trace(db,version,digest([key,slot,"side-legend",printed["rowBox"]]),
+                                               basis,None,[issue])
+                view.update(originalSha256=basis["originalSha256"],trace="blocked",visibility="unresolved",
+                            traceRequirementId=proof,issues=[issue])
+                continue
             if panel := view.get("panel"):
                 issue = {"code": "composite_panel_trace_unverified", "panelId": panel["panelId"],
                          "panelBox": panel["panelBox"], "numeralBox": panel["numeral"]["box"]}
@@ -562,7 +670,7 @@ def record_preparations(rows, preparations):
     held={key(p):p for p in preparations.get("held",[])}
     for row in rows:
         for view in row["appearances"]:
-            if view.get("overlaidKey") or (view.get("panel") and view.get("trace")!="verified"):
+            if view.get("sideLegend") or view.get("overlaidKey") or (view.get("panel") and view.get("trace")!="verified"):
                 continue
             if result:=ready.get(key(view)):
                 view["cleanPhoto"]={"verificationId":result["verificationId"],"assetId":result["cleanedAsset"]}
