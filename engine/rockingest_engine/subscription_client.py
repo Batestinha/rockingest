@@ -124,10 +124,13 @@ def openai_subscription(
     prompt: str, *, timeout_seconds: int, cwd: Path | None, run_id: str,
     model_override: str, reasoning_effort: str | None = None,
     output_schema: Path | None = None, images: tuple[Path, ...] = (),
-    credential_file: str, artifact_output: bool = False,
+    credential_file: str, artifact_output: bool = False, tool_free: bool = False,
 ) -> str:
     cwd = cwd or Path.cwd()
-    prompt=SHELL_EXECUTION_POLICY+'\n'+prompt
+    if tool_free and artifact_output:
+        raise ValueError('tool_free_subscription_requires_native_json')
+    if not tool_free:
+        prompt=SHELL_EXECUTION_POLICY+'\n'+prompt
     command = ["codex"]
     model = model_override
     child = codex_child_process_config()
@@ -136,7 +139,7 @@ def openai_subscription(
         isolated_root.chmod(0o711)
         artifact_path=None;artifact_body=None;artifact_hash=None
         input_path=cwd/'task-input.json';task=None;diagnostics=None;native_images=images
-        if output_schema is not None and input_path.is_file():
+        if not tool_free and output_schema is not None and input_path.is_file():
             # Render before ownership transfer: the controller has no write
             # override into child-owned scratch. Everything is disposable.
             task=json.loads(input_path.read_text())
@@ -145,7 +148,7 @@ def openai_subscription(
         if artifact_output and output_schema is not None:
             from . import native_artifact
             artifact_path=native_artifact.prepare_workspace(scratch,child)
-        else:
+        elif not tool_free:
             prepare_codex_workspace(scratch, child, writable=True)
             if output_schema is not None:
                 prompt+='\n'+DIRECT_ANSWER_POLICY
@@ -233,11 +236,15 @@ diagnostics, never source markings or approval. The original source still determ
             output_schema=native_schema,
             images=native_images,
             canonical_auth_path=Path(credential_file),
-            scratch=scratch,
+            scratch=None if tool_free else scratch,
         )
+        if tool_free:
+            flags = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent',
+                     'incremental_tools','shell_snapshot')
+            args[-1:-1] = [part for feature in flags for part in ('-c',f'features.{feature}=false')]
         if images and artifact_path is not None:
             prompt = IMAGE_INSPECTION_POLICY + f"Image scratch directory: {scratch}\n\n" + prompt
-        elif images:
+        elif images and not tool_free:
             prompt = f"Source images are read-only. Image scratch directory, if a crop is needed: {scratch}\n\n" + prompt
         process: subprocess.Popen[str] | None = None
         try:
