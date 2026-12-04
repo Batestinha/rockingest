@@ -672,7 +672,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     stop = offset+len(selected)
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'captureClosed':row['capture_closed'],'coverageRecipe':RECIPE,'snapshot':basis,'items':selected,
-            **({'pdfNameGrantRenewal':renewal,'pdfNameGrantWindowSeconds':WEBSITE_CAPABILITY_WINDOW} if pdf_name_grants else {}),
+            **({'pdfNameGrantWindowStart':renewal-WEBSITE_CAPABILITY_WINDOW} if pdf_name_grants else {}),
             'total':len(found),'nextOffset':stop if stop<len(found) else None}
 
 

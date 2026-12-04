@@ -9,7 +9,7 @@ import re
 import subprocess
 import unicodedata
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
 from . import proposal_protocol as protocol, review
 from .__main__ import FeedError, packed, scope
@@ -18,6 +18,7 @@ KIND = 'pdfTableName'
 POLICY = 'pdf-table-name-raster-v1'
 LABEL, NAME, TEXT = 'printed-row-label', 'printed-name-cell', 'table-text'
 HEADING = 'printed-table-heading'
+CELL_PADDING = 12
 MAX_PER_SCAN = 8
 NAME_CONFIDENCE = (88,80)
 
@@ -93,6 +94,22 @@ def dark_pixels(raw):
         if image.format!='PNG' or image.width>1224 or image.height>224:
             raise ValueError('pdf_name_raster_frame_invalid')
         return ImageOps.autocontrast(image.convert('L'),cutoff=1).point([255 if v<110 else 0 for v in range(256)])
+
+
+def heading_reading(raw,language):
+    # A colored heading can have light print. Tesseract needs the interior
+    # polarity corrected separately from the white border on a signed cell.
+    with Image.open(BytesIO(raw)) as image:
+        pad = CELL_PADDING
+        if image.format!='PNG' or not (2*pad<image.width<=1224 and 2*pad<image.height<=224):
+            raise ValueError('pdf_name_raster_frame_invalid')
+        inside = image.convert('L').crop((pad,pad,image.width-pad,image.height-pad))
+        if ImageStat.Stat(inside).median[0]<150:
+            adjusted = ImageOps.autocontrast(ImageOps.invert(inside),cutoff=1)
+            output = BytesIO()
+            ImageOps.expand(adjusted,border=pad,fill=255).save(output,format='PNG')
+            raw = output.getvalue()
+    return coherent(raw,language,(7,13),75,canon)
 
 
 def whitespace_between(ink,left,right):
@@ -226,7 +243,7 @@ def inspect(db,feed,row,item,language,previous=None):
         if not {'eng',*language.split('+')}<=installed_languages():
             return {**checks,'state':'unverified','reason':'pdf_name_raster_language_unavailable'}
         if HEADING in reads:
-            heading = coherent(reads[HEADING],language,(7,13),75,canon)
+            heading = heading_reading(reads[HEADING],language)
             if not heading or heading[0].casefold()!=canon(refs[HEADING]['cell']['text']).casefold():
                 return {**checks,'state':'unverified','reason':'pdf_name_raster_table_heading_unverified'}
         anchor = coherent(reads[LABEL],'eng',(7,10),85,label)
@@ -251,6 +268,8 @@ def inspect(db,feed,row,item,language,previous=None):
 
 
 def record(db,row,item,key,result,now):
+    result = {**result,'originalSha256':row['original_sha'],'outputSnapshot':row['output_snapshot'],
+              'row':{k:item[k] for k in ('locator','number','name','retention','textOrigin','sourceBasis') if k in item}}
     db.execute('INSERT INTO pdf_name_checks VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING',
                (key,*scope(row),item['key'],row['inventory'],row['capture_snapshot'],now,result['state'],packed(result)))
     if result['state'] not in ('mismatch','match'):
@@ -305,8 +324,11 @@ def step(db,feed,now,language='spa+por+eng'):
                                       (*scope(row),KIND))}
     ranked = sorted(candidates,key=lambda item:protocol.digest([POLICY,row['original_sha'],item['key']]))
     urgent = [item for item in ranked if item['key'] in known]
-    attention = [item for item in ranked if item.get('attention') or item['status']!='bound']
-    planned = {item['key']:item for item in (*urgent,*attention[:MAX_PER_SCAN-3],*ranked[:3])}
+    sample = ranked[:3]
+    reserved = {item['key'] for item in (*urgent,*sample)}
+    attention = [item for item in ranked if item['key'] not in reserved and (
+                 item.get('attention') or item['status']!='bound')]
+    planned = {item['key']:item for item in (*urgent,*attention[:MAX_PER_SCAN-3],*sample)}
     for item in planned.values():
         key = protocol.digest([row['basis'],*scope(row),item['key']])
         if key in prior:

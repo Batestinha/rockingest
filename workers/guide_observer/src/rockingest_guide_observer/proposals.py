@@ -85,8 +85,8 @@ def install_pending_scans(db):
 def same_completed_capture(db,row,page):
     if row['cursor'] or not row['complete_snapshot'] or page['snapshot']!=row['complete_snapshot']:
         return False
-    renewal,window = page.get('pdfNameGrantRenewal'),page.get('pdfNameGrantWindowSeconds')
-    if type(renewal) is int and type(window) is int and row['last_scan']<renewal-window:
+    renewal = page.get('pdfNameGrantWindowStart')
+    if type(renewal) is int and row['last_scan']<renewal:
         return False
     # Observe one returned capability before skipping a warm scan so a
     # signing-key rotation or website grant renewal refreshes every page.

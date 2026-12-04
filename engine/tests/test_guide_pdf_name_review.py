@@ -75,16 +75,17 @@ class PDFNameReview(unittest.TestCase):
             return {'x':left/image.width,'y':top/image.height,'width':(right-left)/image.width,
                     'height':(bottom-top)/image.height}
 
-        def cell(x,y,printed,observed):
+        def cell(x,y,printed,observed,*,ink='black'):
             extent = draw.textbbox((x,y),printed,font=font)
-            draw.text((x,y),printed,font=font,fill='black')
+            draw.text((x,y),printed,font=font,fill=ink)
             start = sum(map(len,text))
             text.extend((observed,' '))
             box = region(*extent)
             spans.append({'start':start,'end':start+len(observed),'box':box,'rotation':0})
             return {'text':observed,'region':box}
 
-        heading = cell(70,50,'Boulder 14','Boulder 14')
+        draw.rectangle((64,45,635,84),fill=(35,117,127))
+        heading = cell(70,50,'Boulder 14','Boulder 14',ink='white')
         for y,mark,visible,name,observed_mark in ((105,'A','Puerta Clara','PuertaClara','A'),
                   (185,'B','España bonita','España bonita','B'),(265,'D','La manana','Lamanana','C')):
             label = cell(70,y,mark,observed_mark)
