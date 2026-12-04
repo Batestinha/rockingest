@@ -23,9 +23,8 @@ observer must continue running independently. Bound a poll with `--once`,
 required for mutating commands. Creating that file pauses new work. Use
 `replay --after SEQUENCE --limit COUNT [--work-id ID]` with `--state` to read
 the retained event stream in order. Continue from `nextAfter` while `more` is
-true. The default allowlist is `physical_rock_unresolved`,
-`climb_location_not_established`, `numbered_panel_trace_unverified`,
-`appearance_trace_blocked`, and `appearance_trace_awaiting_reader`.
+true. Use `status` to count current work items and evidence groups by triage
+and workflow state.
 
 Each engineering item binds the observed hold to the exact source, edition,
 original, sector and row or placement. The work ID and first-seen time survive
@@ -35,11 +34,23 @@ evidence by hold and evidence ID with the current capability. A current
 observed transport receipt is explicitly unreviewed. A hold disappearing from
 the observer is recorded as no current observation.
 
+Every current hold is accounted for. The coordinator uses the edition's
+catalogued media type and source evidence to identify a gate-supported reader
+format. Older ledgers can use unambiguous PDF page or captured DOM descriptors.
+Known reader capabilities include physical context, line tracing, printed-route
+attachment, grades and legends. Unknown hold kinds, unsupported formats,
+missing evidence, and owner or review prerequisites remain visible in triage.
+When multiple sector-level holds share the same gate selector, preserve every
+witness and require an independent selector before claiming any of them.
+
 Run `claim --worker WORKER [--lease-seconds SECONDS]` with the same global
 arguments to get one request, or `null` when no work is available. Repeating
 the claim as that worker returns the same active offer. The earliest first-seen
 time and work ID order competing items. An expired offer can be assigned again
 with a new generation. A substantial change in evidence invalidates the offer.
+An offer may include up to seven related items with the same reader capability,
+source format and evidence anchor. Claim them under the same lease where
+possible. Each row or placement still has its own ID and outcome history.
 
 For `submit --response FILE`, copy `contract`, `workId`, `claimant`,
 `generation` and `offerSha256` from the offer. Use `outcome: "no_code"` and
@@ -51,8 +62,9 @@ entry for each target, in target order. Use the independent checker's sector
 IDs. For each target, the coordinator compares the row, view and hold code
 with a current observer hold and binds the relevant work ID and original.
 A submitted candidate is unreviewed. The response retains both commits, the
-exact gate request digest, and the deterministic branch name. Repeating the
-same response returns the existing submission.
+exact gate request digest, and the deterministic branch name. Related holds
+included in a submission are linked to that candidate. Repeating the same
+response returns the existing submission.
 
 ## Independent result and review branch
 

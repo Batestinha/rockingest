@@ -3,27 +3,24 @@ import argparse
 from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import signal
 import sqlite3
+import stat
 import sys
 from threading import Event
 import time
 
 from .__main__ import SHA, bounded, packed
+from . import engineering_triage
 
 CONTRACT = 'rockingest.reader-engineering.v1'
 GATE_CONTRACT = 'rockingest.reader-engineering-gate.v1'
 FORMATS = frozenset(('numbered_pdf', 'website'))
-ELIGIBLE = frozenset((
-    'physical_rock_unresolved', 'climb_location_not_established',
-    'numbered_panel_trace_unverified', 'appearance_trace_blocked', 'appearance_trace_awaiting_reader',
-))
 OID = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 WORKER = re.compile(r'[a-zA-Z0-9_-]{1,64}\Z')
-SOURCE_QUERY = '''SELECT h.*,s.inventory,s.status AS section_status FROM holds h
-    LEFT JOIN sections s USING(source,edition,section)'''
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS intake (singleton INTEGER PRIMARY KEY CHECK(singleton=1), after_key TEXT NOT NULL);
 INSERT OR IGNORE INTO intake VALUES(1,'');
@@ -34,6 +31,10 @@ CREATE TABLE IF NOT EXISTS work (
  lease_until INTEGER, offer TEXT, submission TEXT);
 CREATE INDEX IF NOT EXISTS engineering_due ON work(available,state,first_seen,id);
 CREATE INDEX IF NOT EXISTS engineering_claimant ON work(claimant,state);
+CREATE TABLE IF NOT EXISTS work_profiles (
+ work_id TEXT PRIMARY KEY REFERENCES work(id), triage TEXT NOT NULL, group_id TEXT,
+ linked_work TEXT REFERENCES work(id));
+CREATE INDEX IF NOT EXISTS engineering_group ON work_profiles(group_id,triage,work_id);
 CREATE TABLE IF NOT EXISTS events (
  sequence INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT NOT NULL REFERENCES work(id),
  at INTEGER NOT NULL, kind TEXT NOT NULL, details TEXT NOT NULL);
@@ -79,19 +80,26 @@ def event(db, work_id, now, kind, details):
                (work_id, now, kind, packed(details)))
 
 
+def source_query(ledger):
+    metadata = ledger.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='observed_editions'").fetchone()
+    media = 'e.media_type,e.original_sha256' if metadata else 'NULL AS media_type,NULL AS original_sha256'
+    editions = 'LEFT JOIN observed_editions e ON e.source=h.source AND e.edition=h.edition' if metadata else ''
+    return f'''SELECT h.*,s.inventory,s.status AS section_status,{media} FROM holds h
+        LEFT JOIN sections s USING(source,edition,section) {editions}'''
+
+
 def active(row, data):
-    return (row['state']=='open' and row['section_status']=='active' and
-            row['inventory']==data['inventoryId'] and data['hold']['code'] in ELIGIBLE)
+    return row['state']=='open' and row['section_status']=='active' and row['inventory']==data['inventoryId']
 
 
-def observation(row, data):
+def observation(ledger, row, data):
     hold = data['hold']
     view = data.get('appearance')
     # Keep run/snapshot provenance, but exclude it from the durable work identity.
     identifier = digest([CONTRACT, row['source'], row['edition'], data['editionSha256'],
                          row['section'], data['itemKey'], view['key'] if view else None, row['key']])
     owner = data.get('ownerReceipt')
-    return {
+    seen = {
         'id':identifier, 'holdKey':row['key'], 'itemKey':data['itemKey'], 'itemKind':data['kind'],
         'sourceId':row['source'], 'editionId':row['edition'], 'originalSha256':data['editionSha256'],
         'section':row['section'], 'firstSeen':row['first_seen'], 'inventoryId':data['inventoryId'],
@@ -104,6 +112,21 @@ def observation(row, data):
         'evidence':[{key:value for key,value in spec.items() if key!='capability'} for spec in data['evidence']],
         'ownerStatus':'observed_receipt_unreviewed' if owner else 'no_observed_owner_receipt',
     }
+    triage = engineering_triage.classify(seen,row['media_type'],row['original_sha256'])
+    if triage['status']=='reader_ready' and seen['itemKind']!='entry':
+        # The existing gate can select a sector-level hold only by its code.
+        # Multiple live witnesses with that code stay visible for independent triage.
+        same = ledger.execute('''SELECT key FROM holds WHERE (source,edition,section,state)=(?,?,?,'open')
+            AND json_extract(observation,'$.kind')<>'entry' AND json_extract(observation,'$.hold.code')=?
+            AND json_extract(observation,'$.inventoryId')=? LIMIT 2''',
+            (row['source'],row['edition'],row['section'],hold['code'],row['inventory'])).fetchall()
+        if len(same)!=1:
+            triage['status'] = 'independent_selector_required'
+    if triage['status']=='reader_ready' and seen['itemKind']=='entry' and not all(
+            isinstance(seen['row'][field],str) and seen['row'][field] for field in ('place','number')):
+        triage['status'] = 'independent_selector_required'
+    seen['triage'] = triage
+    return seen
 
 
 def substantive(data):
@@ -114,7 +137,7 @@ def intake(db, ledger, now, limit):
     """Sweep by the observer's indexed hold key, with no writes to the observer."""
     with transaction(db):
         cursor = db.execute('SELECT after_key FROM intake').fetchone()[0]
-        rows = ledger.execute(SOURCE_QUERY+' WHERE h.key>? ORDER BY h.key LIMIT ?', (cursor,limit)).fetchall()
+        rows = ledger.execute(source_query(ledger)+' WHERE h.key>? ORDER BY h.key LIMIT ?', (cursor,limit)).fetchall()
         count = 0
         for row in rows:
             data = json.loads(row['observation'])
@@ -122,10 +145,11 @@ def intake(db, ledger, now, limit):
             prior = db.execute('SELECT * FROM work WHERE hold_key=?',(row['key'],)).fetchone()
             if not available and prior is None:
                 continue
-            seen = observation(row,data)
+            seen = observation(ledger,row,data)
             if prior is None:
                 db.execute('INSERT INTO work(id,hold_key,first_seen,available,observation) VALUES(?,?,?,?,?)',
                            (seen['id'],row['key'],row['first_seen'],available,packed(seen)))
+                store_profile(db,seen)
                 event(db,seen['id'],now,'opened',seen)
                 count += 1
                 continue
@@ -135,6 +159,7 @@ def intake(db, ledger, now, limit):
             if prior['available']==available and substantive(previous)==substantive(seen):
                 continue
             db.execute('UPDATE work SET available=?,observation=? WHERE id=?',(available,packed(seen),seen['id']))
+            store_profile(db,seen)
             kind = ('observation_changed' if prior['available']==available else
                     'reported_again' if available else 'no_current_observation')
             event(db,seen['id'],now,kind,seen)
@@ -145,13 +170,40 @@ def intake(db, ledger, now, limit):
         return count
 
 
+def store_profile(db, seen):
+    triage = seen['triage']
+    db.execute('''INSERT INTO work_profiles(work_id,triage,group_id) VALUES(?,?,?)
+        ON CONFLICT(work_id) DO UPDATE SET triage=excluded.triage,group_id=excluded.group_id
+        WHERE (work_profiles.triage,work_profiles.group_id) IS NOT (excluded.triage,excluded.group_id)''',
+        (seen['id'],triage['status'],triage['groupId']))
+
+
 def current(ledger, key):
-    row = ledger.execute(SOURCE_QUERY+' WHERE h.key=?',(key,)).fetchone()
+    row = ledger.execute(source_query(ledger)+' WHERE h.key=?',(key,)).fetchone()
     if row is not None:
         data = json.loads(row['observation'])
         if active(row,data):
-            return observation(row,data)
+            return observation(ledger,row,data)
     return None
+
+
+def claimable(seen):
+    return seen is not None and seen['triage']['status']=='reader_ready'
+
+
+def related_holds(db, ledger, item, group):
+    rows = db.execute("""SELECT w.id,w.hold_key FROM work_profiles p JOIN work w ON w.id=p.work_id
+        WHERE p.group_id=? AND p.triage='reader_ready' AND w.state='queued' AND w.available=1 AND w.id<>?
+        ORDER BY w.first_seen,w.id LIMIT 7""",(group,item)).fetchall()
+    related, size = [], 0
+    for row in rows:
+        seen = current(ledger,row['hold_key'])
+        if claimable(seen) and seen['triage']['groupId']==group:
+            size += len(packed(seen).encode())
+            if size>512*1024:
+                break
+            related.append(seen)
+    return related
 
 
 def claim(db, ledger, worker, now, lease):
@@ -163,22 +215,31 @@ def claim(db, ledger, worker, now, lease):
         if alive is not None:
             seen = current(ledger,alive['hold_key'])
             offer = json.loads(alive['offer'])
-            if seen is not None and substantive(seen)==substantive(offer['observation']):
+            if claimable(seen) and substantive(seen)==substantive(offer['observation']):
                 return offer
             db.execute("UPDATE work SET state='queued',claimant=NULL,lease_until=NULL,offer=NULL WHERE id=?",(alive['id'],))
             event(db,alive['id'],now,'claim_observation_superseded',{'generation':alive['generation']})
-        candidates = db.execute("""SELECT * FROM work WHERE available=1 AND
-            (state='queued' OR (state='claimed' AND lease_until<=?)) ORDER BY first_seen,id LIMIT 32""",(now,)).fetchall()
+        candidates = db.execute("""SELECT w.* FROM work w JOIN work_profiles p ON p.work_id=w.id
+            WHERE w.available=1 AND p.triage='reader_ready' AND
+              (w.state='queued' OR (w.state='claimed' AND w.lease_until<=?)) AND NOT EXISTS (
+                SELECT 1 FROM work_profiles peer JOIN work busy ON busy.id=peer.work_id
+                WHERE peer.group_id=p.group_id AND peer.triage='reader_ready' AND busy.available=1
+                  AND busy.state='claimed' AND busy.lease_until>?)
+            ORDER BY w.first_seen,w.id LIMIT 32""",(now,now)).fetchall()
         for item in candidates:
             seen = current(ledger,item['hold_key'])
             if seen is None:
                 db.execute('UPDATE work SET available=0 WHERE id=?',(item['id'],))
                 event(db,item['id'],now,'no_current_observation',{'holdKey':item['hold_key']})
                 continue
+            if not claimable(seen):
+                store_profile(db,seen)
+                continue
             if seen['id']!=item['id']:
                 raise EngineeringError('observer_hold_identity_changed')
             offer = {'contract':CONTRACT,'workId':item['id'],'claimant':worker,'generation':item['generation']+1,
-                     'leaseUntil':now+lease,'ageSeconds':max(0,now-item['first_seen']), 'observation':seen}
+                     'leaseUntil':now+lease,'ageSeconds':max(0,now-item['first_seen']),'observation':seen,
+                     'relatedHolds':related_holds(db,ledger,item['id'],seen['triage']['groupId'])}
             offer['offerSha256'] = digest(offer)
             db.execute("""UPDATE work SET state='claimed',claimant=?,generation=?,lease_until=?,offer=? WHERE id=?""",
                        (worker,offer['generation'],offer['leaseUntil'],packed(offer),item['id']))
@@ -220,10 +281,13 @@ def declared_targets(db, ledger, work_id, declaration, affected):
         if (not matches(SHA,item_id) or item_id in ids or scope_id not in sectors or format_name not in formats or
                 target['scope']!=scope_id or scope_formats.get(scope_id,format_name)!=format_name):
             raise EngineeringError('reader_target_declaration_invalid')
-        found = db.execute('SELECT hold_key FROM work WHERE id=?',(item_id,)).fetchone()
+        found = db.execute('''SELECT w.hold_key,w.state FROM work w JOIN work_profiles p ON p.work_id=w.id
+                            WHERE w.id=? AND p.triage='reader_ready' ''',(item_id,)).fetchone()
         seen = current(ledger,found['hold_key']) if found is not None else None
-        if seen is None or seen['id']!=item_id:
-            raise EngineeringError('declared_hold_no_current_observation')
+        if not claimable(seen) or seen['id']!=item_id or seen['triage']['format']!=format_name:
+            raise EngineeringError('declared_hold_no_current_reader_observation_in_format')
+        if item_id!=work_id and found['state']!='queued':
+            raise EngineeringError('declared_hold_already_has_engineering_outcome')
         row, view = seen['row'],seen['appearance']
         locator = [view.get('slot'),view.get('page'),view.get('panelId')] if view else None
         selectors_for_row = (None,) if seen['itemKind']!='entry' else (
@@ -265,7 +329,7 @@ def submit(db, ledger, request, now):
             raise EngineeringError('claim_expired_or_replaced')
         offer = json.loads(item['offer'])
         seen = current(ledger,item['hold_key'])
-        if offer['offerSha256']!=request['offerSha256'] or seen is None or (
+        if offer['offerSha256']!=request['offerSha256'] or not claimable(seen) or (
                 substantive(seen)!=substantive(offer['observation'])):
             raise EngineeringError('claim_observation_superseded')
         result = {'contract':CONTRACT,'workId':work_id,'generation':item['generation'],
@@ -275,6 +339,12 @@ def submit(db, ledger, request, now):
             affected = declared_targets(db,ledger,work_id,changes,request['affected'])
             result.update(changes=changes,affected=affected,branch=candidate_branch(work_id,changes['candidate']),
                           gateRequestSha256=digest(changes),reviewStatus='unreviewed')
+            for other in affected:
+                if other['workId']==work_id:
+                    continue
+                db.execute("UPDATE work SET state='linked_candidate' WHERE id=?",(other['workId'],))
+                db.execute('UPDATE work_profiles SET linked_work=? WHERE work_id=?',(work_id,other['workId']))
+                event(db,other['workId'],now,'linked_candidate',{'workId':work_id,'submissionSha256':request_sha})
         else:
             result.update(reason=request['reason'],reviewStatus='no_code')
         db.execute('UPDATE work SET state=?,submission=? WHERE id=?',(outcome,packed(result),work_id))
@@ -299,8 +369,20 @@ def replay(db, after, limit, work_id=None):
     return {'contract':CONTRACT,'records':records,'nextAfter':records[-1]['sequence'] if records else after,'more':more}
 
 
+def status(db):
+    groups = db.execute('''SELECT coalesce(p.triage,'not_triaged') AS triage,w.state,w.available,
+        count(*) AS workItems,count(DISTINCT p.group_id) AS distinctGroups
+        FROM work w LEFT JOIN work_profiles p ON p.work_id=w.id
+        GROUP BY p.triage,w.state,w.available ORDER BY p.triage,w.state,w.available''').fetchall()
+    return {'contract':CONTRACT,'accounting':[dict(record) for record in groups]}
+
+
 def read_document(path):
-    with path.open('rb') as stream:
+    descriptor = os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(descriptor,'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size>1024*1024:
+            raise EngineeringError('engineering_document_size_or_type_invalid')
         raw = stream.read(1024*1024+1)
     if len(raw)>1024*1024:
         raise EngineeringError('engineering_document_too_large')
@@ -322,7 +404,7 @@ def main():
     parser.add_argument('--state',required=True,type=Path)
     parser.add_argument('--ledger',type=Path,help='Read-only observer holds.sqlite')
     parser.add_argument('--enable',action='store_true')
-    parser.add_argument('--pause-file',type=Path,help='Existing file pauses engineering intake and claims')
+    parser.add_argument('--pause-file',type=Path,help='Existing file pauses engineering state changes')
     operations = parser.add_subparsers(dest='operation',required=True)
     serve = operations.add_parser('watch')
     serve.add_argument('--once',action='store_true')
@@ -337,11 +419,13 @@ def main():
     history.add_argument('--after',type=bounded(0,2**63-1),default=0)
     history.add_argument('--limit',type=bounded(1,32),default=16)
     history.add_argument('--work-id')
+    operations.add_parser('status')
     args = parser.parse_args()
+    os.umask(0o077)
     try:
-        if args.operation=='replay':
+        if args.operation in ('replay','status'):
             with closing(readonly(args.state)) as db:
-                print(packed(replay(db,args.after,args.limit,args.work_id)))
+                print(packed(replay(db,args.after,args.limit,args.work_id) if args.operation=='replay' else status(db)))
             return
         if args.ledger is None or args.ledger.resolve()==args.state.resolve():
             parser.error('a separate --ledger and --state are required')
