@@ -1,0 +1,181 @@
+{
+  "sourcePhoto": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+  "pixels": [
+    4732,
+    3139
+  ],
+  "referenceEdition": "23838636aec9bf6361ffdea067b46878db348eeb30bb1bcfb2b885f35b50adb4",
+  "scope": "Independent control from the first Força na Verga original. Each literal was read from the photograph, with component extents measured inside a manually bounded source window.",
+  "marks": [
+    {
+      "label": "1",
+      "printed": "6b+",
+      "glyphBoxes": [
+        [
+          850,
+          1818,
+          884,
+          1869
+        ],
+        [
+          890,
+          1813,
+          923,
+          1869
+        ],
+        [
+          928,
+          1835,
+          961,
+          1869
+        ]
+      ],
+      "box": [
+        850,
+        1813,
+        961,
+        1869
+      ],
+      "measurementWindow": [
+        845,
+        1806,
+        968,
+        1877
+      ]
+    },
+    {
+      "label": "2",
+      "printed": "6c",
+      "glyphBoxes": [
+        [
+          1150,
+          2022,
+          1184,
+          2073
+        ],
+        [
+          1189,
+          2040,
+          1212,
+          2073
+        ]
+      ],
+      "box": [
+        1150,
+        2022,
+        1212,
+        2073
+      ],
+      "measurementWindow": [
+        1143,
+        2014,
+        1220,
+        2081
+      ]
+    },
+    {
+      "label": "3",
+      "printed": "6c+",
+      "glyphBoxes": [
+        [
+          1564,
+          2166,
+          1597,
+          2218
+        ],
+        [
+          1602,
+          2184,
+          1625,
+          2218
+        ],
+        [
+          1631,
+          2184,
+          1664,
+          2217
+        ]
+      ],
+      "box": [
+        1564,
+        2166,
+        1664,
+        2218
+      ],
+      "measurementWindow": [
+        1556,
+        2159,
+        1671,
+        2226
+      ]
+    },
+    {
+      "label": "4",
+      "printed": "6b",
+      "glyphBoxes": [
+        [
+          1944,
+          2101,
+          1978,
+          2152
+        ],
+        [
+          1984,
+          2095,
+          2016,
+          2152
+        ]
+      ],
+      "box": [
+        1944,
+        2095,
+        2016,
+        2152
+      ],
+      "measurementWindow": [
+        1936,
+        2088,
+        2025,
+        2161
+      ]
+    },
+    {
+      "label": "5",
+      "printed": "6b",
+      "glyphBoxes": [
+        [
+          3197,
+          2405,
+          3232,
+          2457
+        ],
+        [
+          3238,
+          2400,
+          3271,
+          2456
+        ]
+      ],
+      "box": [
+        3197,
+        2400,
+        3271,
+        2457
+      ],
+      "measurementWindow": [
+        3190,
+        2393,
+        3278,
+        2463
+      ]
+    }
+  ],
+  "conflictingTableGrade": [
+    {
+      "label": "4",
+      "table": "6b+",
+      "photo": "6b"
+    }
+  ],
+  "negativeProbe": "A suffix-only crop, an adjacent patch of natural rock and a cut across the first digit do not independently establish a complete grade."
+}
