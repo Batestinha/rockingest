@@ -514,13 +514,16 @@ def run(args):
     map_hold = getattr(args,"linked_map_hold",None)
     map_capture = getattr(args,"linked_map_capture",None)
     pinned_pages = {page["url"] for page in (map_capture or map_hold or {}).get("pages", [])}
+    scope_urls = getattr(args,"sector_page_urls",None)
+    frozen_only = not version["capture_closed"]
     with ZipFile(blobs.path(args.sha256)) as archive:
+        from rockingest_engine.source_readers import json_member
+        manifest = json_member(archive,"manifest.json")
         manifest_bytes = archive.read("manifest.json")
-        manifest = json.loads(manifest_bytes)
         records = [(i, r) for i, r in enumerate(manifest["documents"], 1) if not r.get("alias") and
-                   (r["url"] in pinned_pages if pinned_pages else
+                   (r["url"] in (scope_urls or pinned_pages) if scope_urls or pinned_pages else
                     urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path))]
-        docs = [(i, captured(archive, r)) for i, r in records]
+        docs = [(i, captured(archive, r, frozen_only=True) if frozen_only else captured(archive,r)) for i, r in records]
         overview_paths = {v for path in args.overview_path for v in (path,"/en"+path)}
         overviews = [(i,captured(archive,r)) for i,r in enumerate(manifest["documents"],1)
                      if not r.get("alias") and urlsplit(r["url"]).netloc == target.netloc
@@ -538,8 +541,9 @@ def run(args):
         raise ValueError("Missing primary-language page")
     linked_map = args.linked_map
     checked_map = None
+    map_attachments = []
     if linked_map:
-        from website_linked_map import MapEvidenceError, check_map
+        from website_linked_map import MapEvidenceError, check_map, read_topo_attachments
         headings = [b["text"] for b in primary[1]["blocks"] if b["kind"]=="heading" and len(b["headings"])==1]
         with ZipFile(blobs.path(args.sha256)) as archive:
             try:
@@ -548,18 +552,39 @@ def run(args):
             except MapEvidenceError as error:
                 map_hold = {**(map_capture or {}),"code":error.code,"reason":str(error)}
                 linked_map = None
+            else:
+                map_attachments,attachment_holds = read_topo_attachments(linked_map,checked_map,archive,docs,manifest['originals'])
+                readings['unresolvedLegends'].extend(attachment_holds)
     if map_hold:
         readings["unresolvedLegends"].append(map_hold)
+    sector_overviews = getattr(args,"sector_overview_images",())
+    capture_scope = None
+    sector_subject_id = None
+    if frozen_only:
+        from rockingest_engine import website_sector_capture
+        with ZipFile(blobs.path(args.sha256)) as archive, (
+                ZipFile(linked_map) if checked_map and map_attachments else nullcontext()) as map_bundle:
+            capture_scope = website_sector_capture.build(archive,manifest,version,args.sector_url,docs,checked_map,
+                map_bundle=map_bundle,map_attachments=map_attachments,
+                overview_images=sector_overviews)
+        readings["unresolvedLegends"].extend(capture_scope["holds"])
     inventory=inventory_rows(readings,args.sector_url)
     documentary_holds = []
     identities,geometry,source_rocks={},{},{}
     from rockingest_engine.source_imports import reader_revision
     with args.linked_map.open("rb") if args.linked_map else nullcontext() as linked:
-        inventory_basis=digest([args.sha256,args.gallery_supplement_sha256,
-                                hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')])
+        basis=[args.sha256,args.gallery_supplement_sha256,
+               hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')]
+    if capture_scope:
+        basis.append(capture_scope["evidenceSha256"])
+    elif sector_overviews:
+        basis.append(sector_overviews)
+    inventory_basis=digest(basis)
     def save_inventory(db, stage):
+        scoped = {"capture_scope":capture_scope,"sector_subject_id":sector_subject_id} if capture_scope else {}
         source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
-                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds)
+                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds,
+                                     map_attachments=map_attachments,**scoped)
     with connect() as db:
         save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
@@ -695,6 +720,9 @@ def run(args):
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
                                               authored_sources)
+        if capture_scope:
+            sector_subject_id = context["sector"]["sourceSubjectId"] if context else None
+            website_sector_capture.stage_images(db,version,capture_scope)
         restrictions = restriction_readings(archive, docs, sector_id)
         if restrictions:
             original = restrictions[args.sector_url]
@@ -934,6 +962,8 @@ def run(args):
             from website_linked_map import read_map
             facts, map_audit = read_map(linked_map, version, archive, docs, page, context,
                                         readings["tableClimbs"], db, checked=checked_map)
+            if map_attachments:
+                map_audit['topoAttachments'] = map_attachments
             for entity, field, origin, value, cite in facts:
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
@@ -1048,6 +1078,7 @@ def run(args):
               "historicalSideLegends":[{"slot":slot,**key} for slot,p in plates.items()
                                        if (key:=p["reading"].get("sideLegend"))],
               "registeredSourceSettings": settings,
+              **({"sectorCapture":capture_scope} if capture_scope else {}),
               "supplementalGalleryPages": supplemental_pages,
               "documentaryMedia":{"documented":len(documentary),"supplied":counts[climb_assets.DOCUMENTARY_PHOTO],
                                   "received":document_progress.get("documentaryMedia",{}).get("received",0),

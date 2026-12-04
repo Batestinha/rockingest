@@ -1,0 +1,111 @@
+from io import BytesIO
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from zipfile import ZipFile
+
+from PIL import Image
+
+from read_sector_website import captured
+from rockingest_engine import blobs, climb_assessment, original_signals, web_documents
+from rockingest_engine import website_sector_capture as sector
+from rockingest_engine.db import canonical, stable_id
+
+
+PRIMARY = 'https://guide.test/sector'
+OTHER = 'https://guide.test/another-sector'
+IMAGE = 'https://guide.test/overview.jpg'
+SHORT = 'https://maps.app.goo.gl/example'
+VERSION = {'id':'edition','source_id':'source','capture_closed':False,'media_type':'application/zip'}
+
+
+class FrozenSectorCaptureTests(TestCase):
+    def setUp(self):
+        evidence = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict('os.environ',{'ENGINE_EVIDENCE_DIR':evidence}))
+
+    def archive(self, sections, originals=()):
+        hashes, records = set(), []
+        for url, assets in sections.items():
+            data = f'''<html lang="pt"><head><link rel="alternate" hreflang="x-default" href="{url}"></head>
+                <body><main><h1>Sector</h1>{assets}
+                <table><thead><tr><th>#</th><th>Sub Sector</th><th>Route Name</th><th>Grade</th></tr></thead>
+                <tbody><tr><td>1</td><td>Face</td><td>Traverse</td><td>6a</td></tr></tbody></table></main></body></html>'''
+            ref = blobs.put(data.encode())
+            inv = web_documents.capture_page({'url':url,'blob':ref})['inventoryBlob']
+            hashes.update((ref,inv))
+            records.append({'url':url,'language':'pt','inventory':inv})
+        manifest = {'recipe':'website-guidebook-v4','documents':records,'originals':list(originals)}
+        sha = blobs.bundle(canonical(manifest),hashes | {x['original'] for x in originals})
+        return {**VERSION,'sha256':sha,'original_blob':sha}, manifest
+
+    def test_scoped_missing_resources_do_not_hide_a_complete_sibling(self):
+        version, manifest = self.archive({PRIMARY:f'<img src="{IMAGE}"><a href="{SHORT}">Map</a>',OTHER:''})
+        with ZipFile(blobs.path(version['sha256'])) as archive:
+            with patch.object(web_documents, 'needs_browser', side_effect=AssertionError('live capture')):
+                primary, other = [(i,captured(archive,record,frozen_only=True)) for i,record in enumerate(manifest['documents'])]
+            first = sector.build(archive,manifest,version,PRIMARY,[primary],None)
+            second = sector.build(archive,manifest,version,OTHER,[other],None)
+        self.assertFalse(first['complete'])
+        self.assertEqual({(hold['code'], hold['url']) for hold in first['holds']},
+                         {('sector_capture_unread_link',SHORT),('sector_capture_missing_image',IMAGE)})
+        self.assertTrue(second['complete'])
+        self.assertFalse(version['capture_closed'])
+
+    def test_exact_late_image_changes_scope_without_rebinding_original(self):
+        version, manifest = self.archive({PRIMARY:f'<img src="{IMAGE}"><a href="{IMAGE}">Overview</a>'})
+        image = BytesIO()
+        Image.new('RGB',(16,16)).save(image,'JPEG')
+        ref = blobs.put(image.getvalue())
+        overview = {'url':IMAGE,'sha256':ref,'section':PRIMARY,'sourceArchiveSha256':version['sha256'],
+                    'pageUrls':[PRIMARY],'supplementSha256':'b'*64, 'requestedUrl':IMAGE, 'finalUrl':IMAGE,
+                    'redirectUrls':[IMAGE]}
+        with ZipFile(blobs.path(version['sha256'])) as archive:
+            docs = [(1,captured(archive,manifest['documents'][0],frozen_only=True))]
+            old = sector.build(archive,manifest,version,PRIMARY,docs,None)
+            wrong = sector.build(archive,manifest,version,PRIMARY,docs,None,overview_images=[{**overview,'pageUrls':[OTHER]}])
+            new = sector.build(archive,manifest,version,PRIMARY,docs,None,overview_images=[overview])
+            self.assertEqual(new,sector.build(archive,manifest,version,PRIMARY,docs,None,overview_images=[overview]))
+        self.assertEqual(old,wrong)
+        self.assertFalse(old['complete'])
+        self.assertTrue(new['complete'])
+        self.assertNotEqual(old['evidenceSha256'],new['evidenceSha256'])
+        self.assertEqual(new['originalSha256'],old['originalSha256'])
+        self.assertEqual(new['images'][0]['acquisition']['supplementSha256'],'b'*64)
+
+    def test_existing_planner_records_both_ordinary_questions_for_an_open_zip(self):
+        version = {**VERSION,'sha256':'a'*64,'original_blob':'a'*64}
+        page = {'id':stable_id(VERSION['id'],'published-page',PRIMARY),'number':1,'sha256':'a'*64,'url':PRIMARY,
+                'image_blob':None,'text':'Sector','title':'Sector'}
+        account = {'schema':sector.SCHEMA,'section':PRIMARY,'evidenceSha256':'c'*64,'originalSha256':version['sha256'],
+                   'complete':False,'holds':[{'code':'sector_capture_missing_image','url':IMAGE}],
+                   'images':[],'pages':[{'url':PRIMARY,'sha256':page['sha256'],'links':[]}]}
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = [page]
+        db.execute.return_value.fetchone.return_value = None
+        for kind, element in (('SECTOR','guidebook_map'),('ROUTE','location')):
+            candidate = {'id':'place','subjectId':'subject','records':[{'fields':{'kind':kind}}],
+                         'missing':[element],'dependencies':['subject'],'_foreground':True}
+            with (patch.object(sector,'current',return_value=account),
+                  patch('rockingest_engine.climb_omission_evidence.questions',return_value=[]),
+                  patch.object(climb_assessment,'foreground_unit',return_value='work-id') as create,
+                  patch('rockingest_engine.climb_requirements.require', return_value={'state':'pending','reason':None}),
+                  patch('rockingest_engine.climb_preparation.reopen_superseded')):
+                self.assertIsNone(climb_assessment.omissions(db,version,candidate))
+            data = create.call_args.args[4]
+            self.assertEqual((create.call_args.args[2],data['elements']),('climb_assess',[element]))
+            self.assertFalse(data['sourceCaptureClosed'])
+            self.assertEqual(data['sectorCapture']['holds'],account['holds'])
+            assessment = {'element':element,'status':'ABSENT','reason':'Single available page','pageIds':[page['id']]}
+            with patch.object(climb_assessment,'foreground_unit') as verify, patch.object(climb_assessment,'audit') as audit:
+                climb_assessment.commit(db,{'id':'work','kind':'climb_assess','input':data},
+                                        {'assessments':[assessment]},dispatch=False)
+            verify.assert_not_called()
+            self.assertEqual(audit.call_args.args[-1]['absenceRefused'],['sector_capture_evidence_incomplete'])
+
+    def test_sector_access_pin_does_not_position_same_named_rock(self):
+        found = {'kind':'my_map','map':{'markers':[{'name':'Same Name','kind':'place'}]}}
+        identity = original_signals.location_identity({'name':'Route'},['Same Name'])
+        self.assertTrue(original_signals.refused('location',[{'id':'page','originalLinks':[found]}],identity))
+        self.assertEqual(original_signals.refused('location',[
+            {'id':'page','originalLinks':[{**found,'targetScope':'sector'}]}],identity),[])

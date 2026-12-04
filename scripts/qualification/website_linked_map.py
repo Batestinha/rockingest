@@ -6,7 +6,7 @@ from collections import defaultdict
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from rockingest_engine import blobs, linked_maps, map_access, source_map_links
+from rockingest_engine import blobs, linked_maps, map_access, source_map_links, website_map_topo
 from rockingest_engine.web_sector_reading import normalized, place_name
 from rockingest_engine.website_map_capture import download_url, kml_root, my_maps, sector_marker
 from read_website_photos import body
@@ -95,6 +95,65 @@ def check_map(bundle, version, archive, docs, sector_url, sector_name, table_ent
         if len(point) != 2 or not all(math.isfinite(n) for n in point) or abs(point[0]) > 180 or abs(point[1]) > 90:
             raise MapEvidenceError("linked_map_invalid_features", "Invalid WGS84 feature in source map")
     return capture, found, agreements, primary_link, data
+
+
+def read_topo_attachments(bundle, checked, archive, docs, originals):
+    """Inventory a placemark rendition with its own URL and native frame."""
+    capture,found,_,_,data = checked
+    images = capture.get('topoImages',[])
+    holds = list(capture.get('topoImageHolds',[]))
+    if not images:
+        return [],holds
+    if ('capturedSourceVersionId' not in capture or not isinstance(images,list) or
+            len(images)>website_map_topo.MAX_SECTOR_IMAGES or
+            any(not isinstance(image,dict) or type(image.get('slot')) is not int or
+                not isinstance(image.get('marker'),dict) or not isinstance(image.get('sha256'),str) for image in images) or
+            len({image['slot'] for image in images})!=len(images)):
+        return [],[*holds,{'code':'linked_map_topo_capture_unverified','mapSha256':capture['sha256']}]
+    ordered = {doc['url']:doc for _,doc in docs}
+    pages = [ordered[page['url']] for page in capture['pages']]
+    primary = ordered[capture['sectorPage']]
+    expected,_ = website_map_topo.candidates(kml_root(data),pages)
+    provenance = ('marker','requestedUrl','slot','slug','galleryPages','routes')
+    attachments = []
+    with ZipFile(bundle) as companion:
+        for image in images:
+            slot,marker = image['slot'],image['marker']
+            basis = {'mapSha256':capture['sha256'],'sourceArchiveSha256':capture['sourceArchiveSha256'],
+                     'sectorPage':capture['sectorPage'],'slot':slot,'marker':marker,
+                     'mapScope':found.get('scope','named_places'),'attachmentSha256':image['sha256']}
+            matches = [item for item in expected if all(item[key]==image.get(key) for key in provenance)]
+            if len(matches)!=1:
+                holds.append({**basis,'code':'linked_map_topo_gallery_unresolved'})
+                continue
+            gallery = [item for block in primary['blocks'] if (item:=block.get('galleryItem')) and
+                       (item['index']+1,item['slug'])==(slot,image['slug'])]
+            sources = [item for item in originals if len(gallery)==1 and item.get('image') and
+                       item['url']==gallery[0]['assetUrl']]
+            if len(sources)!=1:
+                holds.append({**basis,'code':'linked_map_topo_canonical_gallery_original_missing'})
+                continue
+            original, = sources
+            gallery_sha = original['original']
+            try:
+                if not isinstance(gallery_sha,str) or not website_map_topo.SHA256.fullmatch(gallery_sha) or not 0<archive.getinfo(
+                        'sha256/'+gallery_sha).file_size<=website_map_topo.MAX_BYTES:
+                    raise ValueError('linked_map_topo_gallery_original_limit')
+                raw_gallery = body(archive,gallery_sha)
+                raw_attachment = website_map_topo.checked_image(companion,image)
+            except (KeyError,OSError,ValueError) as error:
+                holds.append({**basis,'code':'linked_map_topo_original_unverified','reason':type(error).__name__})
+                continue
+            check = ({'method':'identical_original_sha256'} if gallery_sha==image['sha256'] else
+                     website_map_topo.compare_renditions(raw_attachment,raw_gallery))
+            if not check:
+                holds.append({**basis,'code':'linked_map_topo_gallery_rendition_unverified','gallerySha256':gallery_sha})
+                continue
+            attachments.append({**basis,'attachment':{key:image[key] for key in ('sha256','requestedUrl','finalUrl',
+                               'pixels','bytes','media','capturedAt')},'canonicalGallery':{'sha256':gallery_sha,
+                               'url':original['url'],'slug':image['slug'],'citations':image['galleryPages']},
+                               'galleryAgreement':check,'printedRoster':image['routes']})
+    return attachments,holds
 
 
 def read_map(bundle, version, archive, docs, page, context, table_entries, db, *, checked=None):

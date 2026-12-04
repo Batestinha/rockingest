@@ -1425,6 +1425,20 @@ def proof(db, body, *, recent=True):
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
         assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
         if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise EvidenceChanged('omissions')
+    if not version_row['capture_closed'] and version_row['media_type']=='application/zip':
+        from .website_sector_capture import current as current_sector
+        for record in row['payload']['records']:
+            fields = record['fields']
+            maps = fields.get('container', {}).get('guideMaps', {})
+            if fields['kind'] != 'SECTOR' or maps.get('status') != 'ABSENT':
+                continue
+            scope = current_sector(db,version_row,{'records':[record]})
+            verification = db.execute('''SELECT input->'sectorCapture' AS scope FROM units WHERE id=%s
+                AND version_id=%s AND kind='climb_verify_absence' AND receipt->>'absenceVerified'='true' ''',
+                (maps['assessment']['assessmentId'],row['version_id'])).fetchone()
+            if (not scope or not scope['complete'] or not verification or not verification['scope'] or
+                    verification['scope']['evidenceSha256'] != scope['evidenceSha256']):
+                raise EvidenceChanged('sector_map_omission')
     if candidate['candidate'].get('requirementProofs') is not None:
         from .climb_requirements import proofs
         expected=candidate['candidate']['requirementProofs']

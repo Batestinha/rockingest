@@ -10,8 +10,12 @@ from rockingest_engine import blobs, web_documents
 from rockingest_engine.web_sector_reading import published_pitch_links, published_rows, read_sector
 
 
-def captured(archive, record):
-    previous = json.loads(archive.read("sha256/" + record["inventory"]))
+def captured(archive, record, *, frozen_only=False):
+    if frozen_only:
+        from rockingest_engine.website_sector_capture import frozen_page
+        previous = frozen_page(archive, record)
+    else:
+        previous = json.loads(archive.read("sha256/" + record["inventory"]))
     for sha in filter(None, (record["inventory"], previous["originalSha256"], previous.get("assembledHtmlSha256"))):
         if blobs.put(archive.read("sha256/" + sha)) != sha:
             raise ValueError("Mismatched archive member")

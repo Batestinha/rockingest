@@ -48,6 +48,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_decimal_boulders','website_cross_view_wall','website_wall_paint',
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
+    'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture',
     'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
     'website_authored_cliff',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
@@ -101,17 +102,33 @@ def check_lane(db):
         raise RuntimeError('deterministic_imports_require_qualification_database')
 
 
+def scoped_components(db, version, source_sha, inputs):
+    components=db.execute("""SELECT input,receipt FROM units WHERE version_id=%s AND kind='source_sector_capture_component'
+        AND input->>'section'=%s AND input->>'sourceArchiveSha256'=%s AND receipt IS NOT NULL
+        ORDER BY input_key LIMIT 3""",(version,inputs['section'],source_sha)).fetchall()
+    if len(components)>2 or len({item['input']['role'] for item in components})!=len(components):
+        raise ValueError('conflicting_scoped_sector_capture_components')
+    for item in components:
+        if item['input']['role']=='linkedMapTopoSupplement':
+            inputs.pop('linkedMapHold',None)
+        inputs.update(item['receipt']['inputs'])
+
+
 def submit(db, version, step='discover', *, approval=None, **inputs):
     row=db.execute('SELECT id,sha256,source_id,media_type FROM versions WHERE id=%s AND current FOR SHARE',(version,)).fetchone()
     if not row:
         raise ValueError('current_source_version_required')
     media='application/pdf' if row['media_type']=='application/pdf' else 'application/zip'
+    # Lock before reading newly registered source components so a concurrent
+    # discovery refresh cannot submit a stale copy of this sector's inputs.
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(version)+step,))
+    if step.startswith('website:') and inputs.get('section')==step[len('website:'):]:
+        scoped_components(db,version,row['sha256'],inputs)
     data={'step':step,'reader':reader_revision(media),'sha256':row['sha256'],**inputs}
     basis=digest(data)
     key=stable_id(version,'source-import',basis)
     # A byte-identical intake is a retry of the existing source input, even
     # when the service now contains a different reader.
-    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(version)+step,))
     if approval is None:
         retained=db.execute("""SELECT id FROM source_import_runs
             WHERE version_id=%s AND input->>'step'=%s AND state<>'superseded'
