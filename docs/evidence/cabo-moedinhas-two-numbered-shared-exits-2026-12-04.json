@@ -1,0 +1,230 @@
+{
+  "routeNumbers": [
+    "7",
+    "8"
+  ],
+  "subsector": "Moedinhas",
+  "scope": "Original image, source PostgreSQL and signed assembler tests. No receiver called in these tests.",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "frozenReference": {
+    "path": "scripts/qualification/gold/cabo-moedinhas-shared-top-7-8-v1.json",
+    "sha256": "33e8b39f67ae85cbd6db8975ae49ae98e08fb95ee36b9145de94fec58dcfbdad",
+    "commit": "d40a6f5726115bc1360a263bec6e8db7df30f322",
+    "toleranceAtWidth1000": 7
+  },
+  "reader": "a0f020f3a0c28df04ccc9dc465c6aa38a2a6b6b4",
+  "campaignIntegration": "86fd41887e8669d35f42e1ffae1d176b8db00753",
+  "plates": [
+    {
+      "slot": 9,
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "preservedExistingLines": [
+        "4"
+      ],
+      "routes": {
+        "7": {
+          "sourceName": "Dança dos ventos",
+          "hadLine": false,
+          "hasLine": false,
+          "boundNumeral": false,
+          "absentByNumberedCensus": true
+        },
+        "8": {
+          "sourceName": null,
+          "hadLine": false,
+          "hasLine": false,
+          "boundNumeral": false,
+          "absentByNumberedCensus": true
+        }
+      }
+    },
+    {
+      "slot": 10,
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "preservedExistingLines": [
+        "1",
+        "9"
+      ],
+      "routes": {
+        "7": {
+          "sourceName": "Dança dos ventos",
+          "hadLine": false,
+          "hasLine": true,
+          "boundNumeral": true,
+          "parentErrorAt1000": 2.8863,
+          "sharedErrorAt1000": 1.8288,
+          "wrongBranchClearanceAt1000": 17.3032,
+          "grade": "7C+",
+          "gradeBox": [
+            0.7852408307556341,
+            0.7100766057748968,
+            0.8236853733981441,
+            0.7312905126694166
+          ],
+          "otherFootRejected": true,
+          "sharedOnlyRejected": true
+        },
+        "8": {
+          "sourceName": null,
+          "hadLine": false,
+          "hasLine": true,
+          "boundNumeral": true,
+          "parentErrorAt1000": 5.6227,
+          "sharedErrorAt1000": 1.8288,
+          "wrongBranchClearanceAt1000": 24.8975,
+          "grade": "6C+",
+          "gradeBox": [
+            0.8550596553247901,
+            0.5680612846199175,
+            0.8935041979673001,
+            0.5886859163229228
+          ],
+          "otherFootRejected": true,
+          "sharedOnlyRejected": true
+        }
+      }
+    },
+    {
+      "slot": 11,
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "preservedExistingLines": [
+        "9"
+      ],
+      "routes": {
+        "7": {
+          "sourceName": "Dança dos ventos",
+          "hadLine": false,
+          "hasLine": true,
+          "boundNumeral": true,
+          "parentErrorAt1000": 2.909,
+          "sharedErrorAt1000": 4.4897,
+          "wrongBranchClearanceAt1000": 37.8503,
+          "grade": "7C+",
+          "gradeBox": [
+            0.575197889182058,
+            0.7289227166276346,
+            0.6130167106420404,
+            0.7494145199063232
+          ],
+          "otherFootRejected": true,
+          "sharedOnlyRejected": true
+        },
+        "8": {
+          "sourceName": null,
+          "hadLine": false,
+          "hasLine": true,
+          "boundNumeral": true,
+          "parentErrorAt1000": 2.7474,
+          "sharedErrorAt1000": 4.4897,
+          "wrongBranchClearanceAt1000": 54.2475,
+          "grade": "6C+",
+          "gradeBox": [
+            0.6134564643799473,
+            0.642271662763466,
+            0.6521547933157432,
+            0.6633489461358314
+          ],
+          "otherFootRejected": true,
+          "sharedOnlyRejected": true
+        }
+      }
+    }
+  ],
+  "baseSourceCounts": {
+    "facts": 39,
+    "distinctRevisions": 39,
+    "ownerReceipts": 0
+  },
+  "candidateSourceCounts": {
+    "facts": 51,
+    "distinctRevisions": 51,
+    "ownerReceipts": 0
+  },
+  "newFieldsInTheExcerpt": {
+    "topo_line": 4,
+    "source_photo_grade": 4,
+    "grade": 4
+  },
+  "stagedAppearances": [
+    {
+      "number": "7",
+      "databaseName": "Dança dos ventos",
+      "appearances": [
+        {
+          "slot": 9,
+          "trace": "absent",
+          "visibility": "absent",
+          "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "requirement": "3d8eff22-08ea-5424-9df4-da04bc82034d",
+          "verifiedReceipt": true,
+          "state": "absent"
+        },
+        {
+          "slot": 10,
+          "trace": "verified",
+          "visibility": "visible",
+          "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "requirement": "954929fb-153a-58bf-87db-851bc9762009",
+          "verifiedReceipt": true,
+          "state": "verified"
+        },
+        {
+          "slot": 11,
+          "trace": "verified",
+          "visibility": "visible",
+          "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "requirement": "3b756948-88d3-5a0c-9c50-3f8a2855afcd",
+          "verifiedReceipt": true,
+          "state": "verified"
+        }
+      ],
+      "storedRootLines": 2
+    },
+    {
+      "number": "8",
+      "databaseName": null,
+      "appearances": [
+        {
+          "slot": 9,
+          "trace": "absent",
+          "visibility": "absent",
+          "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "requirement": "dd71dd73-d73e-5694-a119-42023860ca32",
+          "verifiedReceipt": true,
+          "state": "absent"
+        },
+        {
+          "slot": 10,
+          "trace": "verified",
+          "visibility": "visible",
+          "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "requirement": "6802138a-92cc-5511-a797-aa5ba517801e",
+          "verifiedReceipt": true,
+          "state": "verified"
+        },
+        {
+          "slot": 11,
+          "trace": "verified",
+          "visibility": "visible",
+          "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "requirement": "835bd4df-5b6f-5b9e-9cca-dd3ff874f2ee",
+          "verifiedReceipt": true,
+          "state": "verified"
+        }
+      ],
+      "storedRootLines": 2
+    }
+  ],
+  "repeatUnchanged": true,
+  "signedAssemblerAndOriginalRegressionChecks": 5,
+  "knownReceiverAttribution": "The last ordinary Espinhaço ledger had neither Moedinhas 7 nor 8 among its 77 received guidebook entries.",
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-two-numbered-shared-exits-2026-12-04.tar.gz",
+    "sha256": "4e0081b8a6cb664a883b9595f1dd4e2a91fa86a308c33909ee3a43a338290da3",
+    "members": 30,
+    "bytes": 3630953,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain the original photographs and checks for subsequent receiver comparisons."
+  }
+}
