@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from numbered_web_photo import glyph_bitmap, verified_number
+from rockingest_engine.web_sector_reading import cited
 from website_ascending_stations import recover_stations
 from website_description_sheets import words
 from website_pitch_views import glyph_shape
@@ -82,8 +83,9 @@ def stroke_distances(reading,box):
     return sorted(distances)
 
 
-def apply_sheet_evidence(plates, entries, bindings, original_rgb):
+def apply_sheet_evidence(plates, entries, bindings, original_rgb, *, documents=(), originals=()):
     links=defaultdict(dict)
+    wanted=defaultdict(set)
     for entry in entries:
         rows=bindings.get((entry["place"],entry["label"]),[])
         if len(rows)!=1 or not rows[0]["grade"]:
@@ -91,8 +93,31 @@ def apply_sheet_evidence(plates, entries, bindings, original_rgb):
         for ref in entry["legends"]:
             if grade_key(ref["grade"])==grade_key(rows[0]["grade"]):
                 links[ref["slot"]][ref["label"]]=rows[0]
+                wanted[ref["slot"]].add(ref["slug"])
+    holds=[]
     for slot,by_number in links.items():
-        reading=plates[slot]["reading"]
+        plate=plates.get(slot)
+        if plate is None:
+            placements=[]
+            for doc in documents:
+                for block in doc["blocks"]:
+                    item=block.get("galleryItem") or {}
+                    if item.get("index")==slot-1 and item.get("slug") in wanted[slot]:
+                        placements.append({**cited(block,doc),"assetUrl":item.get("assetUrl")})
+            urls={p["assetUrl"] for p in placements if p.get("assetUrl")}
+            checksums={o["original"] for o in originals if o.get("url") in urls and o.get("original")}
+            hold={"code":"description_sheet_photo_unavailable","slot":slot,
+                  "reason":"The cited gallery photograph is missing from this capture. Its description sheet is retained.",
+                  "placements":placements,"citedSheetRows":[{"catalogueNumber":n,"sheetNumber":row["number"],
+                     "sheetSlot":row["slot"],"sheetOriginalSha256":row["originalSha256"],"box":row["box"]}
+                     for n,row in sorted(by_number.items())]}
+            if len(urls)==1:
+                hold["imageUrl"]=next(iter(urls))
+            if len(urls)==1 and len(checksums)==1:
+                hold["originalSha256"]=next(iter(checksums))
+            holds.append(hold)
+            continue
+        reading=plate["reading"]
         check=reading.get("singlePitchCheck")
         if not check or check["originalSha256"]!=reading["originalSha256"] or reading.get("panorama"):
             continue
@@ -140,3 +165,4 @@ def apply_sheet_evidence(plates, entries, bindings, original_rgb):
                 word,=items
                 located[n]=dict(grade=word["text"],box=word["box"],descriptionSheet=by_number[n]["originalSha256"],
                                 sheetNumber=by_number[n]["number"])
+    return holds

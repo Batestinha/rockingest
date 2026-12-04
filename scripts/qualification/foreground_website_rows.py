@@ -51,7 +51,7 @@ from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import (inventory_composite_panels, inventory_overlaid_keys, inventory_rows, inventory_swatch_numerals,
+from website_entry_inventory import (inventory_composite_panels, inventory_overlaid_keys, inventory_rows, inventory_side_legends, inventory_swatch_numerals,
                                      inventory_uncaptioned_panoramas, record_preparations, record_traces)
 
 
@@ -589,14 +589,18 @@ def run(args):
             inventory_composite_panels(inventory,checked,composite_plates,[d for _,d in docs],args.sector_url))
         readings["unresolvedLegends"].extend(
             inventory_overlaid_keys(inventory,checked,plates,[d for _,d in docs],args.sector_url))
+        readings["unresolvedLegends"].extend(
+            inventory_side_legends(inventory,checked,plates,[d for _,d in docs],args.sector_url))
         sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
-        apply_sheet_evidence(plates,checked,sheets,original_rgb)
+        readings["unresolvedLegends"].extend(apply_sheet_evidence(
+            plates,checked,sheets,original_rgb,documents=[d for _,d in docs],originals=manifest["originals"]))
         for item in inventory:
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
         inventory_swatch_numerals(inventory,checked,plates)
-        if composite_plates or any(plate["reading"].get("overlaidKey") for plate in plates.values()):
+        if composite_plates or any(plate["reading"].get("overlaidKey") or plate["reading"].get("sideLegend")
+                                   for plate in plates.values()):
             with connect() as db:
                 save_inventory(db,0)
         if args.photo_audit_dir:
@@ -978,6 +982,8 @@ def run(args):
               "unresolvedPhotoReadings":[{"slot":slot,"originalSha256":p["reading"]["originalSha256"],
                                           "issues":p["reading"]["sourceHolds"]} for slot,p in plates.items()
                                          if p["reading"].get("sourceHolds")],
+              "historicalSideLegends":[{"slot":slot,**key} for slot,p in plates.items()
+                                       if (key:=p["reading"].get("sideLegend"))],
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
               "documentaryMedia":{"documented":len(documentary),"supplied":counts[climb_assets.DOCUMENTARY_PHOTO],

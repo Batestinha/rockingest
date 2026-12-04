@@ -32,10 +32,18 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
     with Image.open(io.BytesIO(raw)) as photo:
         out = {"pixels":list(photo.size)}
         if not (legend := list(caption_rows(gallery["caption"]))):
-            if getattr(photo,"n_frames",1)==1 and 360<=photo.width<=1800 and 280<=photo.height<=1450:
-                from website_overlaid_key import read
-                if key:=read(np.asarray(photo.convert("RGB")),original_sha):
-                    return {**out,"reading":"overlaid_photo_key","overlaidKey":key}
+            if getattr(photo,"n_frames",1)==1:
+                w,h=photo.size
+                rgb=None
+                if 360<=w<=1800 and 280<=h<=1450:
+                    from website_overlaid_key import read
+                    rgb=np.asarray(photo.convert("RGB"))
+                    if key:=read(rgb,original_sha):
+                        return {**out,"reading":"overlaid_photo_key","overlaidKey":key}
+                if min(w,h)>=350 and w*h<=22_000_000 and 1.16<=w/h<=2.6:
+                    from website_side_legend import read
+                    if key:=read(rgb if rgb is not None else np.asarray(photo.convert("RGB")),original_sha):
+                        return {**out,"reading":"historical_side_legend","sideLegend":key}
             return {**out, "reading":"no_numbered_text_legend"}
         rgb = np.asarray(photo.convert("RGB"))
     reading = numbered_routes(rgb,printed_discs(rgb),original_sha=original_sha,legend=legend,placement=gallery["slug"])
