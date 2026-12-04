@@ -1,0 +1,128 @@
+{
+  "candidate": "4be92912a2a91750471ee9087ecdd1cf94bb1789",
+  "intake": {
+    "startedAt": "2026-12-04T04:48:44.973275+00:00",
+    "finishedAt": "2026-12-04T04:48:45.755866+00:00",
+    "source": "167606ff-37a0-4b35-81a5-63cb15f16761",
+    "version": "c0e7ebb9-fbc9-4026-91c4-a2cf4bd98c8e",
+    "requestId": "aaa6b0cd-d9fb-48e6-bc39-579daaa5735e",
+    "upload": "8596dbe0-6a4f-421e-8717-166177c8c929",
+    "reply": {
+      "capture": {
+        "id": "167606ff-37a0-4b35-81a5-63cb15f16761",
+        "filename": "Baía do Mexilhoeiro.pdf",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+    },
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "reader": "51ed7e848cd6ea8a13bfabb50b638d0c2cae40f89bc819e940c02084958ea641",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ]
+  },
+  "verifierAttempt": "b1a08278-d0c0-44a8-958d-cb38ba909bd0",
+  "workerAttempt": "1b649b4d-9356-4bb0-b490-d66e6afed2df",
+  "preIntake": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-04T04:48:44.564218+00:00"
+  },
+  "ownerReceiptsMatched": 71,
+  "expectedClimbs": 141,
+  "unreceived": 70,
+  "distinctClimbs": 71,
+  "maxOwnerRevision": 1,
+  "acknowledgedBeforeCrash": 70,
+  "ownerAcceptedBeforeAck": "2026-12-04T05:14:10.383266+00:00",
+  "processExit": 137,
+  "workerRestartCount": 1,
+  "restartSeconds": 1.1601,
+  "reconciledReceiptId": "d481b567-6622-5ac7-a9b1-ddab5e94aed1",
+  "reconciledAt": "2026-12-04T05:14:14.463877+00:00",
+  "secondsFromRestartToReconciledReceipt": 2.3433,
+  "ownerAndProducerAgreeIncludingInterruptedDelivery": true,
+  "nativeDrawingsWhenCaptured": 73,
+  "verifiedNativeDrawingsWhenCaptured": 73,
+  "independentAppearancesCompleted": 0,
+  "sourceFactRevisions": 1299,
+  "modelAttempts": 0,
+  "workers": [
+    {
+      "startedAt": "2026-12-04T04:48:46.209658+00:00",
+      "finishedAt": "2026-12-04T05:07:02.343976+00:00",
+      "sourceId": "167606ff-37a0-4b35-81a5-63cb15f16761",
+      "versionId": "c0e7ebb9-fbc9-4026-91c4-a2cf4bd98c8e",
+      "status": "incomplete",
+      "elapsedSeconds": 1096.13,
+      "error": {
+        "phase": "assemble approved source observations",
+        "type": "OperationalError",
+        "reason": "consuming input failed: server closed the connection unexpectedly\n\tThis probably means the server terminated abnormally\n\tbefore or while processing the request.",
+        "detail": null
+      }
+    },
+    {
+      "startedAt": "2026-12-04T05:14:14.231152+00:00",
+      "finishedAt": "2026-12-04T05:23:31.530198+00:00",
+      "sourceId": "167606ff-37a0-4b35-81a5-63cb15f16761",
+      "versionId": "c0e7ebb9-fbc9-4026-91c4-a2cf4bd98c8e",
+      "status": "incomplete",
+      "elapsedSeconds": 557.3,
+      "error": {
+        "phase": "verify guide context",
+        "type": "TimeoutExpired",
+        "reason": "Command '['tesseract', 'stdin', 'stdout', '--psm', '7']' timed out after 7 seconds",
+        "detail": null
+      }
+    }
+  ],
+  "sourceRun": {
+    "state": "blocked",
+    "attempts": 3,
+    "next": null,
+    "retryOn": "source_reader_or_publication_change",
+    "phase": "verify guide context",
+    "type": "TimeoutExpired",
+    "actualError": "Command '['tesseract', 'stdin', 'stdout', '--psm', '7']' timed out after 7 seconds",
+    "blockedAt": "2026-12-04T05:23:31.642581+00:00"
+  },
+  "hostHandoffs": 2,
+  "handoffEffects": "The first freeze spanned an idle PostgreSQL transaction; a new worker attempt resumed automatically. The second freeze spanned the recovered worker's optical context-reading phase. The elapsed-time deadline expired at thaw. This run measures both a genuine lost acknowledgement and the handling of an external host pause.",
+  "verifierFailure": {
+    "type": "ValueError",
+    "reason": "numbered_pdf held: Command '['tesseract', 'stdin', 'stdout', '--psm', '7']' timed out after 7 seconds"
+  },
+  "preparationFailure": "The observer attempted to park a verifier which was already restarting after recording the terminal source hold. Its docker top check failed. The worker had already been parked.",
+  "sourceComplete": false,
+  "replayCompleted": false,
+  "unattendedGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-managed-context-timeout-2026-12-04.tar.gz",
+    "sha256": "4c56d81095e45c68b13a1d9985b5faeff221d39b76d58db8c1246315b2b16fbf",
+    "bytes": 574135,
+    "members": 54,
+    "memberManifestSha256": "4985d689dbf97bb7992aa638d44821041e3692681c33f5317ff25f9bf7b11025",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this failed registered attempt and its recovery regression."
+  }
+}

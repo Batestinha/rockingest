@@ -71,6 +71,20 @@ producer, each at revision one. The test used a controlled receiver and
 source extractor. The complete Baía guide still requires a new managed trial.
 [Process timing, database evidence and replay checks](evidence/baia-real-assembler-timeout-2026-12-03.json).
 
+The December 4 trial started with an empty receiver and accepted the same
+Baía PDF through ordinary upload. Rockexplorer committed delivery 71 before
+its acknowledgement reached the worker. Docker restarted the worker in 1.16
+seconds. After another 2.34 seconds, Rockingest recorded the missing receipt
+against that same owner revision. All 71 producer receipts matched 71 distinct
+Rockexplorer climbs, each at revision one. The trial yielded twice for WABP.
+The second pause overlapped map-reading OCR. On resumption its seven-second
+deadline expired, and the worker put the source on indefinite hold. Seventy
+climbs remained undelivered. The native service had verified 73 drawings at
+capture. Independent photo comparison and duplicate-upload replay had yet to
+run. The verifier recorded a failure, and the trial was ineligible for the
+48-hour gate.
+[Registered upload, recovery timestamps and terminal readbacks](evidence/baia-managed-context-timeout-2026-12-04.json).
+
 RockDev's first recovery attempt for Pregador reached the native drawing
 server on both photos. Both replay commands used snapshots verified before
 the server reopened its sessions. The server rejected the commands before
