@@ -16,6 +16,38 @@ MAX_IMAGES = 8
 MAX_REFS = 14
 
 
+def image_provenance(image, page_urls, map_sha):
+    from .website_sector_overview import digest as is_sha, https_url, same_asset
+
+    flat = image.get('supplementSha256')
+    acquisition = image.get('acquisition')
+    linked_map = image.get('mapSha256')
+    provenance = {key:image[key] for key in ('mapSha256','pageUrls') if key in image}
+    if not any(key in image for key in ('supplementSha256','acquisition','mapSha256')):
+        return provenance
+    pages = image.get('pageUrls')
+    if (not isinstance(pages,list) or not pages or not all(isinstance(url,str) and url in page_urls for url in pages) or
+            not https_url(image.get('url')) or 'supplementSha256' in image and not is_sha(flat)):
+        return None
+    if 'mapSha256' in image and (not is_sha(linked_map) or linked_map!=map_sha or
+                                 'acquisition' in image or 'supplementSha256' in image):
+        return None
+    if 'acquisition' in image:
+        if not isinstance(acquisition,dict) or set(acquisition)-{'requestedUrl','finalUrl','redirectUrls','supplementSha256'}:
+            return None
+        requested,final,hops = (acquisition.get(key) for key in ('requestedUrl','finalUrl','redirectUrls'))
+        enrolled = acquisition.get('supplementSha256')
+        if (not isinstance(hops,list) or not 1<=len(hops)<=8 or hops[0]!=requested or hops[-1]!=final or
+                not same_asset(image['url'],requested) or not all(same_asset(requested,hop) for hop in hops) or
+                'supplementSha256' in acquisition and not is_sha(enrolled) or flat and flat!=enrolled):
+            return None
+        provenance['acquisition'] = acquisition
+        flat = enrolled
+    if flat:
+        provenance['supplementSha256'] = flat
+    return provenance
+
+
 def packets(db, edition, inventory):
     from .website_sector_capture import SCHEMA
 
@@ -50,10 +82,13 @@ def packets(db, edition, inventory):
                           'inventorySha256':page['inventorySha256']})
     if scope['mapSha256']:
         originals.append({'kind':MAP,'role':'linkedMap','page':None,'sha256':scope['mapSha256']})
+    page_urls = {page['url'] for page in scope['pages']}
     for image in scope['images']:
+        provenance = image_provenance(image,page_urls,scope['mapSha256'])
+        if provenance is None:
+            return []
         originals.append({'kind':IMAGE,'page':None,'sha256':image['sha256'],'url':image['url'],
-                          'role':'placemarkImage' if image.get('mapSha256') else 'publisherImage',
-                          **{k:image[k] for k in ('supplementSha256','mapSha256','pageUrls') if k in image}})
+                          'role':'placemarkImage' if image.get('mapSha256') else 'publisherImage',**provenance})
     common = {'contract':CONTRACT,'sourceId':str(edition['source_id']),'editionId':str(edition['id']),
               'inventoryId':str(inventory),'editionSha256':edition['sha256'],'section':bound['section'],
               'scopeSha256':scope['evidenceSha256'],'complete':True}
@@ -93,11 +128,14 @@ def packets(db, edition, inventory):
                 elif original['sha256']==proof['sheet'] and role=='publisherImage':
                     role = 'titledCliffSheet'
             specs.append({**original,'role':role,'websiteItem':item_key,'scopeSha256':scope['evidenceSha256']})
+        originals_sha = digest(specs)
         specs.append({'kind':MANIFEST,'role':'inspectionScope','page':None,'sha256':scope['evidenceSha256'],
+                      'originalsSha256':originals_sha,
                       'websiteItem':item_key,'scopeSha256':scope['evidenceSha256']})
         identity = {'key':item_key,'kind':KIND,'field':field,'name':name,'number':number,'place':place,
                     'questionKey':job['dependency'],'scopeSha256':scope['evidenceSha256'],'targeted':job['pending']}
         manifest = {**common,**{k:identity[k] for k in ('field','name','number','place','questionKey')},
+                    'originalsSha256':originals_sha,
                     'pageLinks':{page['url']:page['links'] for page in scope['pages']},
                     'sourceProof':proof,'originals':[{'id':digest([item_key,spec]),**spec} for spec in specs[:-1]]}
         output[subject] = identity,specs,manifest

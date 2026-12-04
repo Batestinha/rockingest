@@ -1,15 +1,20 @@
 from io import BytesIO
+from copy import deepcopy
+import json
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 from PIL import Image
+from fastapi import HTTPException
 
 from read_sector_website import captured
 from rockingest_engine import blobs, climb_assessment, original_signals, source_readers, web_documents
 from rockingest_engine import website_sector_capture as sector
-from rockingest_engine.db import canonical, stable_id
+from rockingest_engine import guide_website_assessment as signed
+from rockingest_engine.db import canonical, digest, stable_id
+from rockingest_guide_observer import website_assessment as consumer
 
 
 PRIMARY = 'https://guide.test/sector'
@@ -83,6 +88,74 @@ class FrozenSectorCaptureTests(TestCase):
         self.assertNotEqual(old['evidenceSha256'],new['evidenceSha256'])
         self.assertEqual(new['originalSha256'],old['originalSha256'])
         self.assertEqual(new['images'][0]['acquisition']['supplementSha256'],'b'*64)
+
+    def test_acquisition_roundtrips_from_ordinary_scope_through_signed_roles_and_consumer(self):
+        original = 'https://static.wixstatic.com/media/object.jpg'
+        rendition = original+'/v1/fit/w_800,h_600/object.jpg'
+        version, source_manifest = self.archive({PRIMARY:f'<img src="{original}"><a href="{rendition}">Overview</a>'})
+        bodies = []
+        for colour in ('red','blue'):
+            raw=BytesIO()
+            Image.new('RGB',(16,16),colour).save(raw,'JPEG')
+            bodies.append(blobs.put(raw.getvalue()))
+        supplement = 'b'*64
+        proof = {'requestedUrl':original,'finalUrl':rendition,'redirectUrls':[original,rendition]}
+        overview = {'url':original,'sha256':bodies[0],'section':PRIMARY,'sourceArchiveSha256':version['sha256'],
+                    'pageUrls':[PRIMARY],'supplementSha256':supplement,**proof,
+                    'renditions':[{'url':rendition,'sha256':bodies[1],'requestedUrl':rendition,
+                                   'finalUrl':rendition,'redirectUrls':[rendition]}]}
+        with ZipFile(blobs.path(version['sha256'])) as archive:
+            doc=captured(archive,source_manifest['documents'][0],frozen_only=True)
+            scope=sector.build(archive,source_manifest,version,PRIMARY,[(1,doc)],None,overview_images=[overview])
+        self.assertTrue(scope['complete'])
+        bound={'section':PRIMARY,'capture':scope,'entries':[],'sector_subject':'sector'}
+        page={'url':PRIMARY,'number':1,'sha256':doc['originalSha256'],'text':'\n'.join(block['text'] for block in doc['blocks'])}
+        db=Mock()
+        db.execute.side_effect=lambda sql,args: Mock(fetchone=lambda: page if sql.startswith('SELECT url,') else bound,
+            fetchall=lambda:[{'element':'guidebook_map','name':'Sector','subjects':['sector'],
+                              'dependency':'a'*64,'pending':True}])
+        edition={**version,'media_type':'application/zip','source_id':'source'}
+        item,specs,manifest = signed.packets(db,edition,'inventory')[0]
+        transaction=[]
+        for spec in specs:
+            ref=digest([item['key'],spec])
+            raw,mime,source_sha=signed.read(db,edition,'inventory',item['key'],{'id':ref,**spec})
+            transaction.append({'evidenceId':ref,'itemKey':item['key'],'kind':'image' if mime=='image/jpeg' else 'websiteData',
+                                'sourceSha256':source_sha,'representation':spec['kind'],
+                                'websiteRole':spec['role'],'websitePage':spec['page'],
+                                **({'websiteData':json.loads(raw)} if mime=='application/json' else {})})
+        case={k:manifest[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
+        case['sourceLocation']={'captureItemKey':item['key'],'accountingKey':item['questionKey']}
+        observed=consumer.binding(case,transaction)
+        self.assertEqual(observed,manifest)
+        self.assertEqual({row['sha256']:row['supplementSha256'] for row in observed['originals'] if 'acquisition' in row},
+                         dict.fromkeys(bodies,supplement))
+        lead=next(row for row in observed['originals'] if row['url']==original)
+        self.assertEqual(lead['acquisition'],{**proof,'supplementSha256':supplement})
+
+        def rekey(changes):
+            changed=deepcopy(transaction)
+            new=changed[-1]['websiteData']
+            image=next(row for row in new['originals'] if row['id']==lead['id'])
+            previous=image.pop('id')
+            changes(image)
+            image['id']=digest([item['key'],image])
+            next(row for row in changed if row['evidenceId']==previous)['evidenceId']=image['id']
+            new['originalsSha256']=digest([{key:value for key,value in row.items() if key!='id'} for row in new['originals']])
+            return changed
+
+        self.assertIsNotNone(consumer.binding(case,rekey(lambda image:image.pop('acquisition'))))
+        self.assertIsNone(consumer.binding(case,rekey(lambda image:image.update(supplementSha256='f'*64))))
+        self.assertIsNone(consumer.binding(case,rekey(lambda image:image['acquisition'].update(
+            redirectUrls=[original,'https://static.wixstatic.com/media/foreign.jpg',rendition]))))
+        stale={key:value for key,value in specs[-1].items() if key!='originalsSha256'}
+        with self.assertRaises(HTTPException) as error:
+            signed.read(db,edition,'inventory',item['key'],{'id':digest([item['key'],stale]),**stale})
+        self.assertEqual(error.exception.detail,'website_assessment_scope_stale')
+        answer={'observations':[{'evidenceId':row['id'],'reading':'other_source_image' if row['kind']==consumer.IMAGE
+                                  else 'context_only','detail':'Source inspected.'} for row in manifest['originals']]}
+        _,checks=consumer.audit(case,answer,manifest)
+        self.assertEqual(next(row['acquisition'] for row in checks['originalsOpened'] if row['id']==lead['id']),lead['acquisition'])
 
     def test_existing_planner_records_both_ordinary_questions_for_an_open_zip(self):
         version = {**VERSION,'sha256':'a'*64,'original_blob':'a'*64}
