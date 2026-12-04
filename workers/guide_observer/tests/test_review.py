@@ -296,6 +296,48 @@ class ReviewState(unittest.TestCase):
         summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
         self.assertIn({'field':'style','reason':'current_native_output_unverified','count':1},summary['unverified'])
 
+    def test_acknowledged_classification_witness_detects_historic_omission_and_tracks_correction(self):
+        row = published_row('2',grade='6a')
+        row.update(located_publisher_row(row))
+        publisher = row.pop('publisherRecord')
+        ordinary = {**row['locator'],'block':'71'}
+        proof = {'status':'bound','sourceSubjectId':'known-subject','publisherRecord':publisher,
+                 'ordinaryLocator':ordinary,'columns':[{'column':4,'label':'Style','quote':'Adventure'}]}
+        row['reviewClassifications'] = proof
+        before = published_output(row,classifications=[],grade='6b')
+        before.update(source=ordinary,climbId='known-climb',ownerReceipt={'payloadSha256':'9'*64,'revision':1})
+        self.capture([row])
+        self.output([before])
+        findings = self.reconcile()
+        self.assertEqual(set(findings),{'style'})
+        report = json.loads(findings['style']['observation'])['hold']['detail']
+        self.assertEqual(report['currentAssertion']['value'],[])
+        self.assertIn('same_native_climb_and_archived_publisher_classification',
+                      [check['check'] for check in report['checks'] if isinstance(check,dict) and 'check' in check])
+        resolved = published_output(row,payloadSha256='7'*64,revision=2,grade='6b')
+        resolved.update(source=ordinary,climbId='known-climb',ownerReceipt={'payloadSha256':'7'*64,'revision':2})
+        self.output([resolved],snapshot='2'*64,now=130)
+        fixed = self.reconcile(130)['style']
+        self.assertEqual((fixed['key'],fixed['state'],fixed['first_seen']),(findings['style']['key'],'resolved',100))
+
+    def test_classification_witness_rejects_foreign_missing_and_changed_evidence(self):
+        row = published_row('2')
+        row.update(located_publisher_row(row))
+        ordinary = {**row['locator'],'block':'71'}
+        proof = {'status':'bound','sourceSubjectId':'known-subject','publisherRecord':row.pop('publisherRecord'),
+                 'ordinaryLocator':ordinary,'columns':[{'column':4,'label':'Style','quote':'Adventure'}]}
+        row['reviewClassifications'] = proof
+        target = published_output(row,classifications=[])
+        target.update(source=ordinary,climbId='known-climb',ownerReceipt={'payloadSha256':'9'*64,'revision':1})
+        key = review.native_locator(ordinary)
+        self.assertEqual(review.classification_binding(row,True,{key:[target]})[0],target)
+        for candidates in ([],[target,target],[{**target,'sourceSubjectId':'same-name-elsewhere'}],
+                           [{**target,'ownerReceipt':None}],[{**target,'climbId':'pitch-child'}],
+                           [{**target,'source':{**ordinary,'block':'unrelated'}}]):
+            self.assertIsNone(review.classification_binding(row,True,{key:candidates})[0])
+        self.assertIsNone(review.classification_binding(row,None,{key:[target]})[0])
+        self.assertIsNone(review.classification_binding(row,True,{('wrong-sector',*key[1:]):[target]})[0])
+
     def test_exact_sample_needed_before_a_proposal_becomes_a_finding(self):
         source = {'key':'a'*64,'kind':'pdfPage','locator':{'page':5,'pageId':'native-page','expectedTextSha256':'5'*64},
                   'evidence':[signed('native-page-text','page-text')],

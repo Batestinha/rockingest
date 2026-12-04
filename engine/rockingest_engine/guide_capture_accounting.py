@@ -10,7 +10,7 @@ from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
 from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
-ACCOUNTING_VERSION = 'guide-capture-source-scopes-v5'
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v6'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 FIELDS = {
@@ -74,10 +74,10 @@ def verified_publisher(item,record):
     return bool(identity and identity==publisher_id(record) and record.get('datasetSha256') in proof.get('datasetShas',()))
 
 
-def review_row(item,index):
+def review_row(item,index,classification=None):
     """Bind the archived publisher row to a current inventory subject."""
     native = native_key(item['locator'])
-    publisher = item.get('publisherRecord')
+    publisher = (classification or item).get('publisherRecord')
     if not native or not publisher_id(publisher) or not publisher.get('datasetShas') or not all(
             sha(ref) for ref in publisher['datasetShas']):
         return None
@@ -89,8 +89,16 @@ def review_row(item,index):
         return {'status':'native_output_row_unavailable'}
     row, = rows
     subject = str(row['subjectId'])
-    exact = [f for f in index['native_facts'].get(native,()) if verified_publisher(item,f['publisher'])]
-    if any(f['subject']!=subject for f in exact):
+    facts = index['native_facts'].get(native,())
+    exact = [f for f in facts if verified_publisher(classification or item,f['publisher'])]
+    competing = exact
+    if classification:
+        # A pitch may cite its route's row without becoming the catalogue
+        # subject. Require its same-edition entity binding and immediate parent.
+        cited = {f['id'] for f in exact}
+        competing = [f for f in facts if f.get('kind') in ('route','pitch','problem') or f['id'] in cited]
+        competing = [f for f in competing if not (f.get('kind')=='pitch' and f.get('parent')==subject)]
+    if any(f['subject']!=subject for f in competing):
         return {'status':'ambiguous_native_subject'}
     locator = row['source']
     witness = {'status':'bound','sourceSubjectId':subject,'publisherRecord':publisher,
@@ -99,10 +107,25 @@ def review_row(item,index):
     pending = {check.get('element') for check in row.get('pendingWork',[]) if isinstance(check,dict)}
     if parked:=[field for field,elements in sorted(HOLD_FIELDS.items()) if pending & elements]:
         witness['parkedFields'] = parked
-    if exact:
-        selected = min(exact,key=lambda f:f['id'])
+    if root_facts := [f for f in exact if f['subject']==subject]:
+        selected = min(root_facts,key=lambda f:f['id'])
         witness.update(factRevisionId=selected['id'],datasetSha256=selected['publisher']['datasetSha256'])
     return witness
+
+
+def review_classifications(item,index):
+    from .semantics import placeholder
+
+    proof = item.get('_publisherClassifications')
+    name = item.get('name')
+    if not proof or not name or placeholder(name) or name.strip().casefold() in ('sem nome','—','–'):
+        return None
+    anchor = (item['locator']['sourceUrl'],publisher_id(proof['publisherRecord']))
+    if index['classification_rows'][anchor]!=1:
+        return None
+    witness = review_row(item,index,proof)
+    if witness and witness['status']=='bound':
+        return {**witness,'columns':proof['columns']}
 
 
 def belongs_to_cell(fact,label):
@@ -426,11 +449,18 @@ def current_inputs(db,edition,inventory,found):
     pdf_input = edition['media_type']=='application/pdf'
     urls = sorted({item['locator']['sourceUrl'] for item,_ in found if item['locator'].get('sourceUrl')})
     facts = db.execute("""SELECT f.field,f.value,r.id,r.payload->>'sourceSubjectId' AS subject,
+           coalesce(r.payload->>'subjectKind',f.subject_kind) AS kind,
+           CASE WHEN pitch_binding.source_subject_id::text=r.payload->>'sourceSubjectId'
+                THEN pitch_parent.source_subject_id::text END AS parent,
            f.citation->>'pageId' AS page_id,f.citation->>'sourceText' AS quote,
            f.citation#>'{locator,sourceBlock}' AS block,f.citation#>>'{locator,sourceColumn}' AS source_column,
            f.citation#>'{locator,publisherRecord}' AS publisher,
            f.citation#>>'{locator,sourceSha256}' AS text_sha,f.citation#>'{locator,documentaryPhoto}' AS photo
        FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.fact_id=f.id
+       LEFT JOIN entities pitch ON pitch.key=f.subject_key AND pitch.version_id=f.version_id AND pitch.kind='pitch'
+       LEFT JOIN source_entity_bindings pitch_binding ON pitch_binding.entity_key=pitch.key
+       LEFT JOIN entities route ON route.key=pitch.parent_key AND route.version_id=f.version_id AND route.kind='route'
+       LEFT JOIN source_entity_bindings pitch_parent ON pitch_parent.entity_key=route.key
        WHERE f.version_id=%s AND f.ready AND NOT f.removed AND NOT f.superseded AND NOT f.uncertain
          AND r.sha256=f.fact_sha256 AND r.payload->>'sourceVersionId'=%s AND r.payload->>'operation'='upsert'
          AND r.payload->'value'=f.value AND r.payload->'citation'=f.citation
@@ -446,6 +476,8 @@ def current_inputs(db,edition,inventory,found):
     index['entries']=entries
     index['review_galleries']=guide_review_source.index(found)
     index['native_rows']=Counter(native_key(item['locator']) for item in table_rows)
+    index['classification_rows']=Counter((item['locator']['sourceUrl'],publisher_id(proof['publisherRecord']))
+                                         for item in table_rows if (proof:=item.get('_publisherClassifications')))
     for item in table_rows:
         if (group:=item.get('publisherLanguageGroup')) and (identity:=publisher_id(item.get('publisherRecord'))):
             index['publisher_rows'][group,identity].append(item)
@@ -459,7 +491,7 @@ def current_inputs(db,edition,inventory,found):
         identity = str(f['id'])
         if key := block_key(f['block']):
             reading={'id':identity,'field':f['field'],'value':f['value'],'column':f['source_column'],
-                     'subject':f['subject'],'publisher':f.get('publisher')}
+                     'subject':f['subject'],'publisher':f.get('publisher'),'kind':f.get('kind'),'parent':f.get('parent')}
             index['blocks'][key].append(reading)
             if native:=native_key(f['block']):
                 index['native_facts'][native].append(reading)
@@ -487,22 +519,26 @@ def current_inputs(db,edition,inventory,found):
                     and receipt.get('originalSha256')==source['originalSha256']
                     and sha(receipt.get('geometrySha256')) and receipt['geometrySha256']==source.get('geometrySha256')):
                 index['panels'][source['page']].append(r)
-    basis = digest([str(inventory),[str(f['id']) for f in facts],[(str(r['id']),r['state']) for rs in index['panels'].values() for r in rs]])
+    basis = digest([str(inventory),[(str(f['id']),f.get('parent')) for f in facts],
+                    [(str(r['id']),r['state']) for rs in index['panels'].values() for r in rs]])
     return index,basis,limit
 
 
 def account(item,index,limited):
     renderer = {'tableRow':table,'gallery':gallery,'pdfPage':pdf}.get(item['kind'])
+    out = {k:v for k,v in item.items() if k not in ('_capture','_publisherClassifications')}
     if limited:
-        return {k:v for k,v in item.items() if k!='_capture'} | {'accounting':[
+        return out | {'accounting':[
             disposition(item,'sourceCoverage','coverage_hold','current_reading_index_limit')]}
     result = renderer(item,index) if renderer else [
         disposition(item,'attachment' if item['kind']=='uncataloguedImage' else 'sourceCoverage','coverage_hold',
                     item['status'] if item['status']!='captured' else 'section_capture_has_no_exact_reading')]
-    out = {k:v for k,v in item.items() if k!='_capture'} | {'accounting':result}
+    out['accounting'] = result
     if item['kind']=='gallery' and 'review_galleries' in index and (
             proof:=guide_review_source.documentary(item,index['review_galleries'])):
         out['reviewSource'] = proof
     if item['kind']=='tableRow' and (witness:=review_row(item,index)):
         out['reviewRow'] = witness
+    if item['kind']=='tableRow' and (witness:=review_classifications(item,index)):
+        out['reviewClassifications'] = witness
     return out

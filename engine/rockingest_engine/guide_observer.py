@@ -475,7 +475,7 @@ def visible(db, request, source, edition, inventory, expected):
     row = current(db,request,source,edition)
     bound = bound_inventory(db,edition,inventory)
     index = ledger(db,row,bound)
-    snapshot = digest([str(inventory),list(item for item,specs in index.values())])
+    snapshot = digest([str(inventory),'guide-observer-acknowledged-records-v2',list(item for item,specs in index.values())])
     if expected is not None and snapshot != expected:
         raise HTTPException(409, 'guide_observer_snapshot_changed')
     return row,bound,index,snapshot

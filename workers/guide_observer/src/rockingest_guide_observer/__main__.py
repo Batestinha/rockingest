@@ -198,7 +198,7 @@ def section_updates(db,row,page,now):
                    'editionSha256':page['originalSha256'],'readerBasis':page['readerBasis'],
                    'inventoryId':row['inventory'],'ownerReceipt':item.get('ownerReceipt')}
         open_issues = bool(item['holds']) or any(view['holds'] for view in item.get('appearances',[]))
-        projected = {k:item[k] for k in ('reviewOutput',) if k in item}
+        projected = {k:item[k] for k in ('climbId','reviewOutput') if k in item} if 'reviewOutput' in item else {}
         db.execute("""INSERT INTO observed_items VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(source,edition,section,item_key) DO UPDATE SET snapshot=excluded.snapshot,
             inventory=excluded.inventory,document=excluded.document

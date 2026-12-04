@@ -4,6 +4,7 @@ from functools import lru_cache
 from hashlib import sha256
 from os import stat
 import json
+import re
 from urllib.parse import urlsplit
 from zipfile import BadZipFile, ZipFile
 
@@ -21,6 +22,9 @@ MAX_ITEMS = 2200
 MAX_COLUMNS = 64
 MAX_CELL = 3000
 MAX_PDF_PAGES = 201
+HTML_SPACES = re.compile(r'[\t\n\f\r ]+')
+ROW_IDENTITY_COLUMNS = frozenset(('#','Sub Sector','Route Name'))
+CLASSIFICATION_COLUMNS = ('Style','Type')
 
 
 def invalid(code):
@@ -235,6 +239,62 @@ def publisher_binding(item,rows):
     return {**proof,'datasetShas':sorted({p['datasetSha256'] for p in matches})}
 
 
+def publisher_classifications(item,rows):
+    """Preserve literal cells when another field differs only in HTML whitespace."""
+    from .web_sector_reading import CATALOGUE_FIELDS
+
+    if item.get('kind')!='tableRow' or item.get('status')!='captured':
+        return None
+    cells = {c['label']:c for c in item.get('cells',())}
+    if len(cells)!=len(item.get('cells',())) or not CATALOGUE_FIELDS.keys()<=cells.keys():
+        return None
+    candidates = rows.get((item.get('place'),item.get('number')),())
+    # Do not let a matching presentation row select between duplicate publisher
+    # records. Every retained witness for the printed identity must agree.
+    identities = {(p['collection'],p['sourceSectorId'],p['sourceRowId']) for _,p in candidates}
+    if len(identities)!=1:
+        return None
+    if any(not all(cells[k]['text']==values[k].strip() if k in ROW_IDENTITY_COLUMNS else
+                   rendered_cell(cells[k]['text'])==rendered_cell(values[k]) for k in CATALOGUE_FIELDS)
+           for values,_ in candidates):
+        return None
+    columns = [{'column':cells[k]['column'],'label':k,'quote':cells[k]['text']} for k in CLASSIFICATION_COLUMNS
+               if all(cells[k]['text']==v[k].strip() for v,_ in candidates)]
+    if columns:
+        return {'publisherRecord':dict(zip(('collection','sourceSectorId','sourceRowId'),identities.pop(),strict=True))
+                | {'datasetShas':sorted({p['datasetSha256'] for _,p in candidates})},'columns':columns}
+
+
+def rendered_cell(text):
+    return HTML_SPACES.sub(' ',text).strip(' ') if isinstance(text,str) else text
+
+
+def rendered_row(cells):
+    exact = ROW_IDENTITY_COLUMNS.union(CLASSIFICATION_COLUMNS)
+    return [(v['column'],v['label'],v['status'],v['text'] if v['label'] in exact else rendered_cell(v['text'])) for v in cells]
+
+
+def native_row(block):
+    state,ordinal,path = block.get('stateSha256'),block.get('stateRow'),block.get('domPath')
+    return (state,ordinal,path) if sha(state) and type(ordinal) is int and ordinal>=0 and path else None
+
+
+def retained_classification_rows(archive,page):
+    from .web_inventory import inventory as capture_inventory
+
+    original,rendition = page['originalSha256'],page.get('assembledHtmlSha256')
+    if not sha(rendition):
+        return {}
+    member_bytes(archive,'sha256/'+original,MAX_SOURCE_HTML)
+    raw = member_bytes(archive,'sha256/'+rendition,MAX_SOURCE_HTML)
+    rendered = capture_inventory(raw,page['url'],original_sha=original,browser=page['coverage'].get('browser'))
+    rows = defaultdict(list)
+    for block in rendered['blocks']:
+        if block['kind']=='row' and (key:=native_row(block)):
+            rows[key].append(rendered_row(contents(block)[1].get('cells',[])))
+    return rows
+
+
 def website(edition,section,db=None):
     path = blobs.path(edition['original_blob'])
     registrations,overflow = companions.registrations(db,edition,section)
@@ -345,6 +405,7 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
                 publisher = publisher_rows(archive,page,record)
             except (HTTPException,OSError,ValueError,TypeError,KeyError,AttributeError):
                 publisher = {}
+            rendered_rows = None
             try:
                 recovered = gallery_rows(archive,inventory,page)
             except (HTTPException,OSError,ValueError,TypeError,KeyError):
@@ -395,6 +456,14 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
                     entry['publisherRecord'] = proof
                     entry['publisherLanguageGroup'] = next((alt['url'] for alt in page.get('alternates',[])
                                                              if alt.get('language')=='x-default'),None)
+                if proof:=publisher_classifications(entry,publisher):
+                    if rendered_rows is None:
+                        try:
+                            rendered_rows = retained_classification_rows(archive,page)
+                        except (HTTPException,OSError,ValueError,TypeError,KeyError):
+                            rendered_rows = {}
+                    if rendered_rows.get(native_row(block))==[rendered_row(entry['cells'])]:
+                        entry['_publisherClassifications'] = proof
                 result.append((entry,evidence))
                 if len(result)>MAX_ITEMS:
                     raise HTTPException(422,'coverage_item_limit')

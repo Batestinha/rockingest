@@ -226,6 +226,28 @@ class Accounting(unittest.TestCase):
         unverified = accounting.account(row,scoped([row],{'entries':[old_block_wrong_native]}),False)
         self.assertEqual(unverified['reviewRow']['status'],'native_output_row_unavailable')
 
+    def test_classification_witness_distinguishes_bound_pitches_from_competing_climb(self):
+        publisher = {'collection':'Import445','sourceSectorId':'sector','sourceRowId':'route-2'}
+        retain = {**publisher,'datasetShas':['4'*64]}
+        columns = [{'column':6,'label':'Style','quote':'Adventure'}]
+        row = {'kind':'tableRow','key':'pt','locator':{**CITE,'block':'53'},'name':'Normal',
+               'cells':[{'column':6,'label':'Style','text':'Adventure','status':'captured'}],
+               'publisherRecord':retain,'_publisherClassifications':{'publisherRecord':retain,'columns':columns}}
+        cat = {'entries':[{'subjectId':'route','source':CITE}]}
+        child = fact('child','grade','6a',subject='pitch',kind='pitch',parent='route',
+                     publisher={**publisher,'datasetSha256':'4'*64})
+        projected = accounting.account(row,scoped([row],cat,[child]),False)
+        self.assertEqual(projected['reviewRow']['status'],'ambiguous_native_subject')
+        self.assertEqual(projected['reviewClassifications']['columns'],columns)
+        self.assertNotIn('_publisherClassifications',projected)
+        wrong = [{**child,'parent':'neighbor'},{**child,'parent':None},{**child,'kind':'route'},{**child,'kind':'route','publisher':None}]
+        for competing in wrong:
+            with self.subTest(competing=competing):
+                self.assertNotIn('reviewClassifications',accounting.account(row,scoped([row],cat,[competing]),False))
+        self.assertNotIn('reviewClassifications',accounting.account({**row,'name':'Proj.'},scoped([row],cat,[child]),False))
+        repeated = {**row,'locator':{**row['locator'],'domPath':'table > tr.next'}}
+        self.assertNotIn('reviewClassifications',accounting.account(row,scoped([row,repeated],cat,[child]),False))
+
     @unittest.skipUnless(os.environ.get('GUIDE_ESP_FACTS') and os.environ.get('GUIDE_CAPTURE_ESPINHACO'),
                          'requires the ordinary exported current facts and retained archive')
     def test_actual_espinhaco_current_facts_survive_regenerated_inventory_ids(self):
