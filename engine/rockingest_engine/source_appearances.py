@@ -37,7 +37,7 @@ def inventory(db, version, section, entries, unresolved, *, basis, stage, docume
 
 
 def report(db, source, version=None, *, offset=0, limit=50, section=None):
-    edition = db.execute('''SELECT id FROM versions WHERE source_id=%s AND
+    edition = db.execute('''SELECT id,sha256 FROM versions WHERE source_id=%s AND
         ((%s::uuid IS NULL AND current) OR id=%s)''',(source,version,version)).fetchone()
     if not edition:
         raise LookupError('source_version_not_found')
@@ -45,7 +45,8 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
     sections=db.execute('''SELECT u.input,s.updated_at FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
         WHERE s.version_id=%s AND (%s::text IS NULL OR s.section=%s) ORDER BY s.section''',(version,section,section)).fetchall()
     rows=[{**entry,'section':s['input']['section']} for s in sections for entry in s['input']['entries']]
-    deliveries={r['climb_id']:r for r in db.execute('''SELECT DISTINCT ON (climb_id) climb_id,payload_sha256,revision
+    deliveries={r['climb_id']:r for r in db.execute('''SELECT DISTINCT ON (climb_id) climb_id,payload_sha256,revision,
+        receipt->>'revisionId' AS revision_id,receipt->>'operation' AS operation
         FROM climb_outbox WHERE version_id=%s AND state='delivered' AND receipt->>'payloadSha256'=payload_sha256
         ORDER BY climb_id,revision DESC''',(version,))}
     checks={(r['resource_key'],r['input']['preparation'],r['input']['payloadSha256']):r['receipt']
@@ -60,6 +61,20 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
     observed = (latest or {}).get('publication_observation') or {}
     if observed.get('sourceVersion')!=str(version):
         observed={}
+    documentary = [row for row in rows if row.get('documentaryPhotos')]
+    if documentary:
+        from .documentary_publication import photo_status, sealed_media
+        heads = (observed.get('documentaryHeads') or {}) if edition.get('sha256') and observed.get('sourceSha256')==edition['sha256'] else {}
+        sealed = sealed_media(db,source,version,edition.get('sha256'),deliveries,heads,documentary)
+        for row in documentary:
+            row['documentaryPhotos'] = [dict(photo) for photo in row['documentaryPhotos']]
+            for photo in row['documentaryPhotos']:
+                status,reason = photo_status(row,photo,deliveries,heads,sealed)
+                photo['status'] = status
+                if reason:
+                    photo['statusReason'] = reason
+                else:
+                    photo.pop('statusReason',None)
     groups={}
     for row in rows:
         delivery=deliveries.get(row.get('climbId'))
@@ -104,12 +119,17 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
             summaries[-1]['documentaryMediaHolds'] = holds
     jobs=db.execute("""SELECT input->>'step' step,state,attempts,due_at,outcome,updated_at FROM source_import_runs
         WHERE version_id=%s AND state<>'superseded' ORDER BY updated_at""",(version,)).fetchall()
-    documentary = [photo for row in rows for photo in row.get('documentaryPhotos',())]
+    photos = [photo for row in documentary for photo in row['documentaryPhotos']]
     media_holds = sum(len(s.get('documentaryMediaHolds',())) for s in summaries)
+    unknown_media = {(s['section'],hold.get('slot'),hold.get('code')) for s in summaries
+                     for hold in s.get('documentaryMediaHolds',())}
+    unknown_media.update((row['section'],photo.get('slot'),photo['statusReason']) for row in documentary
+                         for photo in row['documentaryPhotos'] if photo['status']=='held')
     return {'versionId':str(version),'identified':len(groups),'received':sum(any(r['ownerReceipt'] for r in g) for g in groups.values()),
             'allViewsChecked':sum(all(r['allViewsChecked'] for r in g) for g in groups.values()),'runs':jobs,
             'unresolvedSourceReadings':sum(len(s['unresolved']) for s in summaries),'overviewPlacements':overview_count,
             'entries':rows[offset:offset+limit],'totalEntries':len(rows),'sections':summaries,
-            **({'documentaryMedia':{'documented':len(documentary),'supplied':sum(bool(p.get('assetId')) for p in documentary),
-                                     'received':sum(p['status']=='received' for p in documentary),
-                                     'holds':media_holds}} if documentary or media_holds else {})}
+            **({'documentaryMedia':{'documented':len(photos),'supplied':sum(bool(p.get('assetId')) for p in photos),
+                                     'received':sum(p['status']=='received' for p in photos),
+                                     'pending':sum(p['status']=='pending' for p in photos),
+                                     'sourceUnresolved':len(unknown_media),'holds':media_holds}} if photos or media_holds else {})}

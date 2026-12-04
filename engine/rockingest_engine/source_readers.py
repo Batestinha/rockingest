@@ -120,10 +120,17 @@ def run(job):
     if data['step'].startswith('publication:'):
         snapshot=climb_assembly.snapshot(str(row['source_id']))
         with connect() as db:
-            climb_assembly.reconcile_inventory(db,row,snapshot)
+            climb_assembly.reconcile_inventory(db,row,snapshot,publication_job=job.get('id'))
             progress=source_appearances.report(db,row['source_id'],row['id'],section=data['section'],limit=0)
         counts={key:progress[key] for key in ('identified','received','allViewsChecked','unresolvedSourceReadings')}
+        documentary=progress.get('documentaryMedia')
+        if documentary:
+            counts['documentaryMedia']=documentary
         if counts['identified'] and counts['identified']==counts['allViewsChecked'] and not counts['unresolvedSourceReadings']:
+            if documentary and documentary['pending']:
+                return 'blocked',{**counts,'reason':'documentary_receiver_media_pending','retryOn':'publication_comparison'}
+            if documentary and documentary['sourceUnresolved']:
+                return 'blocked',{**counts,'reason':'documentary_source_media_unresolved','retryOn':'source_or_reader_change'}
             return 'completed',counts
         return 'blocked',{**counts,'reason':'publication_comparison_required','retryOn':'publication_comparison'}
     if data['step']=='pdf_publication':

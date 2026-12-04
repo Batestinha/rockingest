@@ -45,7 +45,7 @@ from website_boulder_exits import recover_common_exits
 from website_repeated_boulders import recover_repeated_boulders
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_station_spans import register_station_spans
-from website_documentary_photos import documentary_captions, record_documentary_receipts, stage_documentary
+from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
@@ -924,9 +924,9 @@ def run(args):
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
-        documentary_received = record_documentary_receipts(inventory,after)
         save_inventory(db,3)
         climb_assembly.reconcile_inventory(db,version,after)
+        document_progress = source_appearances.report(db,args.source_id,args.version_id,section=args.sector_url,limit=0) if documentary else {}
         provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
             WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
             count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled FROM provider_spend_entries e
@@ -940,7 +940,7 @@ def run(args):
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
               "documentaryMedia":{"documented":len(documentary),"supplied":counts[climb_assets.DOCUMENTARY_PHOTO],
-                                  "received":documentary_received,
+                                  "received":document_progress.get("documentaryMedia",{}).get("received",0),
                                   "holds":documentary_holds},
               "nameChecks": name_checks,
               "locationChecks": location_checks,

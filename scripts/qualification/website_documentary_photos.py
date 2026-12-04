@@ -183,27 +183,3 @@ def stage_documentary(db, version, entity, subject, photo, plate, raw_archive, o
     fields_for(db,version,unit,entity,subject,cite,{climb_assets.DOCUMENTARY_PHOTO:value},counts,
                placement="gallery:"+str(photo["slot"]))
     return {**proof,"assetId":asset,"attribution":value["attribution"]}
-
-
-def record_documentary_receipts(rows, owner):
-    received = 0
-    imports = {row["id"] for row in owner["imports"]}
-    records = {row["record"]["id"]:row["record"] for row in owner["records"] if row["record"]["id"] in imports}
-    for row in rows:
-        if not (photos := row.get("documentaryPhotos")):
-            continue
-        record = records.get(row.get("climbId")) or {}
-        attributed = any(source["sourceId"]==owner["sourceId"] and source["subjectId"]==row["subjectId"]
-                         for source in record.get("sources",()))
-        drawn = {draw["photoId"] for draw in (record.get("climb") or {}).get("drawings",())}
-        media = {(m["assetId"],m["sha256"],m.get("attribution")) for m in record.get("media",())
-                 if m["kind"]=="PHOTO" and m.get("provider")=="CATALOG" and m.get("status")=="READY" and
-                 not m.get("imageView") and m["id"] not in drawn and m["assetId"] not in drawn}
-        for photo in photos:
-            if not photo.get("assetId"):
-                continue
-            matched = attributed and (photo["assetId"],photo["assetSha256"],photo["attribution"]) in media
-            photo["status"] = "received" if matched else "documented"
-            if matched:
-                received += 1
-    return received
