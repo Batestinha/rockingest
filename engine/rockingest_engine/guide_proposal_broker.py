@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS canaries(route TEXT PRIMARY KEY,expires INTEGER NOT N
 CREATE TABLE IF NOT EXISTS route_wait(route TEXT PRIMARY KEY,next_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS source_derivations(job TEXT NOT NULL,policy TEXT NOT NULL,reading TEXT NOT NULL,
     PRIMARY KEY(job,policy));
+CREATE TABLE IF NOT EXISTS proposal_deferrals(job TEXT NOT NULL,sha256 TEXT NOT NULL,receipt TEXT NOT NULL,
+    PRIMARY KEY(job,sha256));
 """
 app = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 _WORK = Lock()
@@ -294,12 +296,15 @@ def native(route,prompt,schema,images,config,identifier):
     return content,usage
 
 
+def budget_full(db,config,now):
+    spent = db.execute('SELECT count(*) FROM calls WHERE started>=?',(protocol.budget_reset(now)-86400,)).fetchone()[0]
+    return spent>=config['dailyAttempts']
+
+
 def call(db,config,job,route,prompt,schema,images,kind):
     now = int(time())
-    boundary = now-now%86400
-    spent = db.execute('SELECT count(*) AS attempts FROM calls WHERE started>=?',(boundary,)).fetchone()
-    if spent['attempts']>=config['dailyAttempts']:
-        raise Refusal(429,'proposal_provider_attempt_budget')
+    if budget_full(db,config,now):
+        raise Refusal(429,protocol.BUDGET_REASON)
     if route['access']=='api':
         # A local daily counter cannot authorize spending on a shared monthly
         # account. This broker has no authority to reserve that budget.
@@ -474,6 +479,7 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None)
     with db:
         db.execute("""INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
             id=excluded.id,receipt=excluded.receipt""",(route['route'],now+CANARY_SECONDS,receipt['attemptId'],value))
+        db.execute('UPDATE calls SET receipt=? WHERE id=?',(value,receipt['attemptId']))
     return receipt['attemptId']
 
 
@@ -633,6 +639,25 @@ def park_physical_rock(db,key,manifest,records):
     return receipt
 
 
+def job_attempts(db,key):
+    return [json.loads(row['receipt']) if row['receipt'] else
+            {'attemptId':row['id'],'kind':row['kind'],'status':'unconfirmed'}
+            for row in db.execute('SELECT * FROM calls WHERE job=? ORDER BY started,id',(key,))]
+
+
+def save_deferral(db,key,now,input_sha,records,reason,next_at,metadata):
+    receipt = {'key':key,'status':protocol.DEFERRED,'reason':reason,'nextEligibleAt':next_at,
+               'inputSha256':input_sha,'provider':None,'attempts':job_attempts(db,key),
+               'evidence':evidence_receipt(records),**metadata}
+    encoded = protocol.canonical(receipt).decode()
+    with db:
+        db.execute("""INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)
+             ON CONFLICT(key) DO UPDATE SET status=excluded.status,receipt=excluded.receipt""",
+                   (key,now,input_sha,protocol.DEFERRED,encoded))
+        db.execute('INSERT OR IGNORE INTO proposal_deferrals VALUES(?,?,?)',(key,protocol.digest(receipt),encoded))
+    return receipt
+
+
 def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
     key = protocol.proposal_key(case,refs)
     line=case['field']==line_protocol.FIELD
@@ -661,10 +686,17 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                     raise Refusal(409,'proposal_retained_evidence_changed')
                 return source_result(db,case,refs,saved,reopened,skips)
             structured_attempt = 1
+            resuming = False
+            legacy_budget = False
             if prior:
                 if prior['status']=='running' or not prior['receipt']:
                     raise Refusal(409,'proposal_native_attempt_unconfirmed')
                 saved = json.loads(prior['receipt'])
+                legacy_budget = (prior['status']=='provider_unavailable' and saved.get('key')==key
+                                 and protocol.legacy_budget_refusal(saved) and not job_attempts(db,key))
+                resuming = prior['status']==protocol.DEFERRED or legacy_budget
+                if resuming and retry_of and not numbered_visual:
+                    raise Refusal(409,'proposal_retry_predecessor_unavailable')
                 if (numbered_visual and retry_of and
                         (saved.get('historicalUpgrade') or {}).get('previousAttemptId')!=retry_of):
                     raise Refusal(409,'proposal_historical_legacy_attempt_unavailable')
@@ -680,14 +712,22 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                                    if physical or generic_rock else
                                    {'checks':{'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_changed'}}
                                    if website_field else {})}
-                if numbered_visual or website_field:
+                if prior['status']==protocol.DEFERRED:
+                    if (saved.get('key')!=key or saved.get('inputSha256')!=prior['input_sha'] or not saved.get('evidence')
+                            or type(saved.get('nextEligibleAt')) is not int
+                            or job_attempts(db,key)!=saved.get('attempts')):
+                        raise Refusal(409,'proposal_deferral_unverified')
+                    if saved['nextEligibleAt']>int(time()):
+                        return saved
+                elif not resuming and (numbered_visual or website_field):
                     return saved
-                prior_attempt = (saved.get('provider') or {}).get('attemptId')
-                prior_number = saved.get('structuredAttempt',1)
-                if (saved['status']!='provider_structured_output_invalid' or not retry_of or retry_of!=prior_attempt or
-                        prior_number>=MAX_STRUCTURED_ATTEMPTS or not saved.get('checks',{}).get('retryable',True)):
-                    return source_result(db,case,refs,saved,reopened,skips)
-                structured_attempt = prior_number+1
+                if not resuming:
+                    prior_attempt = (saved.get('provider') or {}).get('attemptId')
+                    prior_number = saved.get('structuredAttempt',1)
+                    if (saved['status']!='provider_structured_output_invalid' or not retry_of or retry_of!=prior_attempt or
+                            prior_number>=MAX_STRUCTURED_ATTEMPTS or not saved.get('checks',{}).get('retryable',True)):
+                        return source_result(db,case,refs,saved,reopened,skips)
+                    structured_attempt = prior_number+1
             elif retry_of and not numbered_visual:
                 raise Refusal(409,'proposal_retry_predecessor_unavailable')
             records,images,skips = acquire_evidence(config,case,refs)
@@ -741,13 +781,40 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 schema=protocol.SCHEMA
             prompt = instructions+'\n'+protocol.canonical(context).decode()
             now = int(time())
+            input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
+            if resuming and input_sha!=prior['input_sha']:
+                raise Refusal(409,'proposal_deferred_evidence_changed')
+            metadata = {'historicalStrategy':historical_native.CONTRACT} if numbered_visual else {}
+            if upgrade:
+                metadata['historicalUpgrade'] = upgrade
+            if website_field:
+                metadata['websiteAssessment'] = website.CONTRACT
+            if legacy_budget:
+                with db:
+                    db.execute('INSERT OR IGNORE INTO proposal_deferrals VALUES(?,?,?)',
+                               (key,protocol.digest(saved),prior['receipt']))
+
+            def defer(reason,next_at):
+                attempts = job_attempts(db,key)
+                if not all(protocol.successful_canary(attempt) for attempt in attempts):
+                    return None
+                return save_deferral(db,key,now,input_sha,records,reason,next_at,metadata)
+
             available = routing(commissioned(config,time()),key)
-            rested = {row['route'] for row in db.execute('SELECT route FROM route_wait WHERE next_at>?',(now,))}
+            rested = {row['route']:row['next_at'] for row in
+                      db.execute('SELECT route,next_at FROM route_wait WHERE next_at>?',(now,))}
+            deadlines = [rested[active] for route in available
+                         if (active:=profile_route(route,line,numbered_visual,website_field)['route']) in rested]
             available = [route for route in available if
                          profile_route(route,line,numbered_visual,website_field)['route'] not in rested][:MAX_ROUTE_TRIES]
             if not available:
+                if deadlines and (receipt:=defer(protocol.ROUTE_WAIT_REASON,min(deadlines))):
+                    return receipt
                 raise Refusal(503,'proposal_commissioned_route_unavailable')
-            input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
+            if budget_full(db,config,now):
+                if receipt:=defer(protocol.BUDGET_REASON,protocol.budget_reset(now)):
+                    return receipt
+                raise Refusal(429,protocol.BUDGET_REASON)
             def begin_job():
                 with db:
                     db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
@@ -830,20 +897,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                            'evidence':evidence_receipt(records),'skippedEvidence':skips,'provider':{**meta,'canaryId':canary_id}}
                 break
             if receipt is None:
+                if (budget_full(db,config,int(time())) and any(f['reason']==protocol.BUDGET_REASON for f in failures)
+                        and (receipt:=defer(protocol.BUDGET_REASON,protocol.budget_reset(int(time()))))):
+                    return receipt
                 if numbered_visual and not started:
                     raise Refusal(503,'proposal_historical_canary_unavailable')
                 receipt = {'key':key,'status':'provider_unavailable','provider':None,'skippedEvidence':skips,'routeFailures':failures,
                            **({'checks':physical_rock.pending('provider_unavailable')} if physical or generic_rock else
                               {'checks':{'linePending':True}} if line or numbered_visual else {})}
-            if numbered_visual:
-                receipt['historicalStrategy']=historical_native.CONTRACT
-                if upgrade:
-                    receipt['historicalUpgrade']=upgrade
-            if website_field:
-                receipt['websiteAssessment']=website.CONTRACT
-            receipt['attempts'] = [json.loads(row['receipt']) if row['receipt'] else
-                                   {'attemptId':row['id'],'kind':row['kind'],'status':'unconfirmed'}
-                                   for row in db.execute('SELECT * FROM calls WHERE job=? ORDER BY started,id',(key,))]
+            receipt.update(metadata,attempts=job_attempts(db,key))
             with db:
                 db.execute('UPDATE jobs SET status=?,receipt=? WHERE key=?',
                            (receipt['status'],protocol.canonical(receipt).decode(),key))

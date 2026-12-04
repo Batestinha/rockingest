@@ -27,7 +27,7 @@ from PIL import Image
 
 from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_observer_evidence
 from rockingest_engine import guide_proposal_broker as broker
-from rockingest_guide_observer import historical_native, pdf_recheck, supervision, website_assessment as website
+from rockingest_guide_observer import historical_native, pdf_recheck, proposals, supervision, website_assessment as website
 from rockingest_guide_observer import proposal_protocol as protocol
 
 
@@ -641,6 +641,132 @@ class ProposalBroker(unittest.TestCase):
         self.assertNotIn('fixture.',response.text)
         with open(self.config['state'],'rb') as raw:
             self.assertNotIn(b'fixture.',raw.read())
+
+    def test_daily_cap_defers_exact_job_even_when_its_canary_consumes_last_slot(self):
+        now = int(broker.time())+1
+        self.config['dailyAttempts'] = 1
+        with patch.object(broker,'time',return_value=now) as clock:
+            refused = self.post().json()
+            deadline = (now//86400+1)*86400
+            self.assertEqual((refused['status'],refused['reason'],refused['nextEligibleAt']),
+                             ('proposal_deferred','proposal_provider_attempt_budget',deadline))
+            self.assertEqual(self.calls,['canary'])
+            self.assertEqual(self.post().json(),refused)
+            self.assertEqual(len(refused['attempts']),1)
+            self.assertNotIn('markedOffer',refused)
+            self.document = {**DOC,'changed': True}
+            self.assertEqual(self.post().json()['status'],'evidence_changed_before_replay')
+            self.assertEqual(self.calls,['canary'])
+            self.document = DOC
+            clock.return_value = deadline
+            # Commission enough budget for a new canary too if the earlier one
+            # expired while the operation waited for the UTC day to roll over.
+            self.config['dailyAttempts'] = 2
+            result = self.post().json()
+            self.assertEqual((result['key'],result['status']),(refused['key'],'literal_supported'))
+            self.assertEqual(self.post().json(),result)
+        self.assertEqual(self.calls.count('proposal'),1)
+        with closing(broker.db_state(self.config)) as state:
+            self.assertEqual(state.execute('SELECT count(*) FROM jobs').fetchone()[0],1)
+            self.assertEqual(state.execute('SELECT count(*) FROM proposal_deferrals').fetchone()[0],1)
+
+    def test_existing_budget_only_receipt_reopens_only_under_identical_evidence_and_no_calls(self):
+        now = int(broker.time())+1
+        key = protocol.proposal_key(SCOPE,[REF])
+        self.config['dailyAttempts'] = 1
+        stored = {'key':key,'status':'provider_unavailable','provider':None,'attempts':[],
+                  'routeFailures':[{'route':'old-route','reason':'proposal_provider_attempt_budget'}]}
+        with closing(broker.db_state(self.config)) as state, state:
+            state.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES (?,?,?,?,?,?)',
+                          ('other-call','other-job','old-route',now,'proposal',0))
+        with patch.object(broker,'time',return_value=now) as clock:
+            self.assertEqual(self.post().json().get('attempts'),[])
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('UPDATE jobs SET status=?,receipt=? WHERE key=?',
+                              (stored['status'],protocol.canonical(stored).decode(),key))
+                state.execute('DELETE FROM proposal_deferrals WHERE job=?',(key,))
+                state.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES (?,?,?,?,?,?)',
+                              ('unconfirmed',key,'old-route',now,'proposal',0))
+            clock.return_value = (now//86400+1)*86400
+            self.config['dailyAttempts'] = 2
+            self.assertEqual(self.post().json(),stored)
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('DELETE FROM calls WHERE id=?',('unconfirmed',))
+            self.document = {**DOC,'changed':True}
+            self.assertEqual(self.post().json(),{'error':'proposal_deferred_evidence_changed'})
+            self.assertEqual(self.calls,[])
+            self.document = DOC
+            self.assertEqual(self.post().json()['status'],'literal_supported')
+        self.assertEqual(self.calls,['canary','proposal'])
+        with closing(broker.db_state(self.config)) as state:
+            self.assertEqual(json.loads(state.execute('SELECT receipt FROM proposal_deferrals WHERE job=?',
+                                                      (key,)).fetchone()[0]),stored)
+
+    def test_commissioned_route_wait_defers_until_its_actual_deadline(self):
+        now = int(broker.time())+1
+        route = broker.commissioned(self.config,now)[0]['route']
+        with closing(broker.db_state(self.config)) as state, state:
+            state.execute('INSERT INTO route_wait VALUES(?,?)',(route,now+420))
+        with patch.object(broker,'time',return_value=now) as clock:
+            first = self.post().json()
+            self.assertEqual((first['status'],first['reason'],first['nextEligibleAt']),
+                             ('proposal_deferred','proposal_routes_temporarily_throttled',now+420))
+            clock.return_value = now+419
+            self.assertEqual(self.post().json(),first)
+            self.assertEqual(self.calls,[])
+            clock.return_value += 1
+            self.assertEqual(self.post().json()['status'],'literal_supported')
+        self.assertEqual(self.calls,['canary','proposal'])
+
+    def test_worker_restarts_and_resumes_budget_deferred_http_job(self):
+        now = int(broker.time())+1
+        self.config['dailyAttempts'] = 1
+        path = Path(self.config['state']).with_name('observer.sqlite')
+        scope = tuple(SCOPE[k] for k in ('sourceId','editionId','section'))
+        inventory, target = SCOPE['inventoryId'], SCOPE['targetKey']
+        snapshot, item, evidence = (REF[k] for k in ('snapshot','itemKey','evidenceId'))
+        observation = {'inventoryId':inventory,'itemKey':item,'evidence':[{'id':evidence}]}
+        with closing(proposals.proposal_db(path)) as worker, worker:
+            worker.execute('INSERT INTO sections(source,edition,section,inventory,last_complete) VALUES (?,?,?,?,?)',
+                           (*scope,inventory,now))
+            worker.execute('INSERT INTO capture_scans(source,edition,section,inventory,complete_snapshot) VALUES (?,?,?,?,?)',
+                           (*scope,inventory,snapshot))
+            worker.execute('INSERT INTO holds VALUES (?,?,?,?,?,?,NULL,?,\'open\',?,?)',
+                           (target,*scope,now,now,now,protocol.canonical(observation).decode(),snapshot))
+            worker.execute('INSERT INTO observed_evidence VALUES (?,?,?,?,?,?,?,?,?)',
+                           (*scope,item,evidence,'entry',snapshot,'{"kind":"capture-block"}',REF['capability']))
+            proposals.target(worker,SCOPE,now)
+        with closing(broker.db_state(self.config)) as state, state:
+            state.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES (?,?,?,?,?,?)',
+                          ('other-call','other-job','test-route',now,'proposal',0))
+
+        posts=[]
+        class HttpBroker:
+            def propose(peer,case,refs):
+                posts.append(protocol.proposal_key(case,refs))
+                response = self.post({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+                self.assertEqual(response.status_code,200,response.text)
+                return response.json()
+
+        http = HttpBroker()
+        deadline = (now//86400+1)*86400
+        with patch.object(broker,'time',return_value=now) as clock:
+            with closing(proposals.proposal_db(path)) as worker:
+                self.assertEqual(proposals.run_one(worker,http,now,30),'proposal_deferred')
+            self.assertEqual(self.calls,[])
+            with closing(proposals.proposal_db(path)) as worker:
+                self.assertIsNone(proposals.run_one(worker,http,deadline-1,30))
+                self.assertEqual(len(posts),1)
+                clock.return_value=deadline
+                self.config['dailyAttempts']=2
+                self.assertEqual(proposals.run_one(worker,http,deadline,30),'literal_supported')
+                self.assertEqual([r['status'] for r in proposals.export(worker,0,10)['records']],
+                                 ['proposal_deferred','literal_supported'])
+                self.assertEqual(worker.execute('SELECT first_seen,runs FROM proposal_targets').fetchone()[:],(now,1))
+                self.assertIsNone(proposals.run_one(worker,http,deadline+60,30))
+            self.assertEqual(self.post().json()['key'],posts[0])
+        self.assertEqual(posts,[posts[0],posts[0]])
+        self.assertEqual(self.calls,['canary','proposal'])
 
     def test_website_packet_requires_every_attested_role_and_never_issues_mark(self):
         case={**SCOPE,'name':None,'number':None,'field':'websiteGuideMapImage',
