@@ -659,6 +659,8 @@ class ProposalBroker(unittest.TestCase):
             photo=raw.getvalue()
         calls=[]
         changed=False
+        malformed=False
+        location_detail=None
         def reopen(source,edition,inventory,item,evidence,snapshot,capability):
             spec=selectors[evidence]
             role='differentRole' if changed and spec['kind']==website.IMAGE else spec['role']
@@ -668,14 +670,19 @@ class ProposalBroker(unittest.TestCase):
                 'X-Evidence-Representation':spec['kind'],'X-Evidence-Role':role,'X-Evidence-Page':str(spec['page'] or 0)})
         def native(route,prompt,schema,images,config,identifier):
             self.assertEqual(schema,website.schema(case['field']))
-            self.assertEqual(len(images),1)
+            self.assertEqual(len(images),2 if case['field']=='websiteLocation' and 'commissioning image' not in prompt else 1)
             if 'commissioning image' in prompt:
                 calls.append('canary')
                 answer={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':'112345'}]}
             else:
                 calls.append('proposal')
-                answer={'observations':[{'evidenceId':s['id'],'reading':'other_source_image' if s['kind']==website.IMAGE
+                if malformed:
+                    return '{"observations":[],"observations":["private response marker"]}',{'input_tokens':20,'output_tokens':12}
+                image_reading = 'unresolved' if case['field']=='websiteLocation' else 'other_source_image'
+                answer={'observations':[{'evidenceId':s['id'],'reading':image_reading if s['kind']==website.IMAGE
                                          else 'context_only','detail':'Publisher evidence reviewed.'} for s in specs]}
+                if location_detail:
+                    answer['observations'][-1].update(reading='individual_position_evidence',detail=location_detail)
             return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
         with (patch.object(self,'evidence',side_effect=reopen),patch.object(broker,'native',side_effect=native),
               patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('mark path entered'))):
@@ -685,6 +692,7 @@ class ProposalBroker(unittest.TestCase):
             request={'contract':protocol.CONTRACT,'case':case,'evidence':refs}
             result=self.post(request).json()
             self.assertEqual(result['status'],'website_assessment_observed')
+            self.assertNotIn('rejection',result['checks'])
             self.assertEqual(result['checks']['ownerRefusal'],'ai_absence_cannot_authorize_owner_mark')
             self.assertNotIn('markedOffer',result)
             self.assertEqual(self.post(request).json(),result)
@@ -693,6 +701,41 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(stale['status'],'evidence_changed_before_replay')
             self.assertIsNone(stale['output'])
             self.assertEqual(calls,['canary','proposal'])
+            changed=False
+            malformed=True
+            request['case']['targetKey']='a'*64
+            invalid=self.post(request)
+            self.assertEqual(invalid.json()['status'],'website_assessment_invalid_reading')
+            diagnosis=invalid.json()['checks']['rejection']
+            self.assertEqual(diagnosis['reason'],'native_json_duplicate_key')
+            self.assertEqual(diagnosis['counts'],{'expectedObservations':3,'validatedObservations':0})
+            self.assertNotIn('sourceProofSha256',diagnosis['inputScope'])
+            self.assertNotIn('private response marker',invalid.text)
+            self.assertEqual(calls,['canary','proposal','proposal'])
+
+            case.update(field='websiteLocation',name='Moon',number='4',targetKey='b'*64)
+            malformed=False
+            location_detail='Position 38.794778, -9.490703'
+            specs[:]=[{**specs[0],'sha256':'5'*64},{**specs[0],'id':'4'*64,'sha256':'a'*64,'page':2},
+                      specs[1],{**specs[2],'role':'numberedCliffPhoto'},
+                      {**specs[2],'id':'5'*64,'sha256':'b'*64,'role':'titledCliffSheet'}]
+            manifest.update(field=case['field'],name=case['name'],number=case['number'],sourceProof={
+                'proofSha256':'6'*64,'routeName':'Moon','rockName':'Arches','pt':'5'*64,'en':'a'*64,
+                'map':'6'*64,'photo':'7'*64,'sheet':'b'*64})
+            selectors.update({s['id']:s for s in specs})
+            refs[:]=[{**REF,'evidenceId':key} for key in selectors]
+            location=self.post(request)
+            self.assertEqual(location.json()['status'],'website_assessment_invalid_reading')
+            self.assertEqual(location.json()['checks']['rejection']['reason'],'coordinate_detail')
+            self.assertEqual(location.json()['checks']['rejection']['inputScope']['sourceProofSha256'],
+                             protocol.digest(manifest['sourceProof']))
+            self.assertNotIn('38.794778',location.text)
+            location_detail=None
+            case['targetKey']='c'*64
+            valid=self.post(request).json()
+            self.assertEqual(valid['status'],'website_assessment_observed')
+            self.assertNotIn('rejection',valid['checks'])
+            self.assertEqual(calls,['canary','proposal','proposal','canary','proposal','proposal'])
 
     def test_generic_website_physical_read_reopens_separate_row_and_original_before_proposing(self):
         case = {**SCOPE,'field':'physicalRock','holdCode':'physical_rock_unresolved'}
@@ -753,6 +796,7 @@ class ProposalBroker(unittest.TestCase):
                  'legend':{'name':'Moon','box':[0,6,12,8]},'originalSha256':'6'*64,
                  'trace':{'state':'confined_to_panel','geometrySha256':'7'*64,'points':[[9,26],[8,11]],
                           'sharedLower':{'peerNumber':'3','point':[9,23]}}}
+        verified_trace=deepcopy(panel['trace'])
         identity = {key:case[key] for key in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
         scope = {'id':'1'*64,'kind':website.MANIFEST,'sha256':'8'*64,'page':None,'role':'inspectionScope'}
         manifest = {**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':scope['sha256'],
@@ -765,14 +809,20 @@ class ProposalBroker(unittest.TestCase):
             photo = raw.getvalue()
         calls = []
         reading = 'rock_surface_along_trace'
+        invalid=False
+        change_after_attempt=False
+        role_changed=False
         def reopen(source,edition,inventory,item,evidence,snapshot,capability):
             spec = selectors[evidence]
             content = (photo if spec['kind']==website.IMAGE else
                        protocol.canonical(manifest if spec['kind']==website.MANIFEST else row_fixture))
             return content,PageHeaders({'Content-Type':'image/png' if spec['kind']==website.IMAGE else 'application/json',
                 'X-Evidence-Source-Sha256':spec['sha256'],'X-Evidence-Edition-Sha256':SOURCE_SHA,
-                'X-Evidence-Representation':spec['kind'],'X-Evidence-Role':spec['role'],'X-Evidence-Page':'0'})
+                'X-Evidence-Representation':spec['kind'],
+                'X-Evidence-Role':'wrong role' if role_changed and spec['kind']==website.IMAGE else spec['role'],
+                'X-Evidence-Page':'0'})
         def native(route,prompt,schema,images,config,identifier):
+            nonlocal role_changed
             self.assertEqual(schema,website.schema(case['field']))
             self.assertEqual(len(images),1)
             if 'commissioning image' in prompt:
@@ -784,6 +834,9 @@ class ProposalBroker(unittest.TestCase):
                 self.assertIn('sharedLower',prompt)
                 answer={'observations':[{'evidenceId':spec['id'],'reading':reading if spec['kind']==website.IMAGE
                                          else 'context_only','detail':'Scoped publisher observation.'} for spec in specs]}
+                if invalid:
+                    answer['observations'][-1].update(evidenceId='0'*64,detail='https://private.example/token 38.794778, -9.490703')
+                role_changed = change_after_attempt
             return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
 
         request = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
@@ -824,15 +877,65 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(stale['status'],'evidence_changed_before_replay')
             self.assertIsNone(stale['output'])
 
+            case['targetKey'] = '5'*64
+            panel['trace'] = verified_trace
+            invalid = True
+            response = self.post(request)
+            rejected = response.json()
+            self.assertEqual(rejected['status'],'website_assessment_invalid_reading')
+            self.assertIsNone(rejected['output'])
+            self.assertTrue(rejected['checks']['physicalParentPending'])
+            attempt_id = rejected['provider']['attemptId']
+            self.assertEqual(rejected['checks']['rejection'],{
+                'attemptId':attempt_id,'reason':'evidence_id_outside_scope',
+                'counts':{'expectedObservations':2,'validatedObservations':1,'submittedObservations':2,
+                          'submittedCountCapped':False},
+                'inputScope':{'scopeSha256':manifest['scopeSha256'],'questionKey':manifest['questionKey'],
+                              'sourceProofSha256':protocol.digest(manifest['sourceProof']),'captureSnapshot':REF['snapshot'],
+                              'manifestEvidence':{'itemKey':REF['itemKey'],'evidenceId':scope['id'],
+                                                  'readSha256':protocol.digest(manifest)}}})
+            for value in ('0'*64,'https://private.example','38.794778','-9.490703','Moon wall','fixture.'):
+                self.assertNotIn(value,response.text)
+            with closing(broker.db_state(self.config)) as state:
+                durable = state.execute('SELECT receipt FROM calls WHERE id=?',(attempt_id,)).fetchone()
+                self.assertEqual(json.loads(durable['receipt'])['validationReason'],'evidence_id_outside_scope')
+            self.assertEqual(self.post(request).json(),rejected)
+            role_changed = True
+            replay = self.post(request).json()
+            self.assertEqual(replay['status'],'evidence_changed_before_replay')
+            self.assertNotIn('rejection',replay['checks'])
+
+            role_changed = False
+            change_after_attempt = True
+            case['targetKey'] = '6'*64
+            after = self.post(request).json()
+            self.assertEqual(after['status'],'evidence_changed_before_audit')
+            self.assertNotIn('rejection',after['checks'])
+            self.assertIsNone(after['output'])
+            self.assertEqual(calls,['canary','proposal','proposal','proposal','proposal'])
+
     def test_website_inspection_rejects_coordinate_and_wrong_media_claims(self):
         manifest={'originals':[{'id':EVIDENCE,'kind':website.MAP}],'scopeSha256':'1'*64,'questionKey':'2'*64}
         observation={'observations':[{'evidenceId':EVIDENCE,'reading':'applicable_map_image','detail':'A linked map.'}]}
         result,checks=website.audit({'field':'websiteGuideMapImage'},observation,manifest)
         self.assertIsNone(result)
         self.assertEqual(checks['status'],'website_assessment_invalid_reading')
+        self.assertEqual(checks['rejection']['reason'],'reading_not_allowed_for_evidence_role')
         observation['observations'][0].update(reading='individual_position_evidence',detail='Position 38.794778, -9.490703')
-        result,_=website.audit({'field':'websiteLocation'},observation,manifest)
+        result,checks=website.audit({'field':'websiteLocation'},observation,manifest)
         self.assertIsNone(result)
+        self.assertEqual(checks['rejection']['reason'],'coordinate_detail')
+        self.assertNotIn('38.794778',json.dumps(checks))
+        observation['observations'][0]['detail']='https://private.example/ref'
+        _,checks=website.audit({'field':'websiteLocation'},observation,manifest)
+        self.assertEqual(checks['rejection']['reason'],'protected_detail')
+        self.assertNotIn('private.example',json.dumps(checks))
+        overflow={'observations':observation['observations']*(website.MAX_REFS+17)}
+        _,checks=website.audit({'field':'websiteLocation'},overflow,manifest)
+        self.assertEqual(checks['status'],'website_assessment_incomplete_citations')
+        self.assertEqual(checks['rejection']['counts'],{
+            'expectedObservations':1,'validatedObservations':0,'submittedObservations':website.MAX_REFS,
+            'submittedCountCapped':True})
 
     def test_independent_canary_must_pass_and_vision_is_required(self):
         self.canary_answer={'code':'000000'}

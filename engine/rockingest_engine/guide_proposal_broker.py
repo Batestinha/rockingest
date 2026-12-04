@@ -617,6 +617,16 @@ def evidence_receipt(records):
                                          'readFrame','websiteRole','websitePage') if key in record} for record in records]
 
 
+def website_rejection_scope(manifest, refs, reopened):
+    evidence, = [record for record in reopened if record['representation']==website.MANIFEST]
+    source = {'scopeSha256':manifest['scopeSha256'],'questionKey':manifest['questionKey'],
+              'captureSnapshot':refs[0]['snapshot'],
+              'manifestEvidence':{key:evidence[key] for key in ('itemKey','evidenceId','readSha256')}}
+    if proof := manifest.get('sourceProof'):
+        source['sourceProofSha256'] = protocol.digest(proof)
+    return source
+
+
 def park_physical_rock(db,key,manifest,records):
     trace = manifest['sourceProof']['panel']['trace']['state']
     status = 'physical_rock_scope_partial'
@@ -774,8 +784,12 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 if website_field:
                     try:
                         answer,checks = website.audit(case,strict_json(raw),website_manifest)
-                    except (AgentError,ValueError,TypeError):
-                        answer,checks = None,{'status':'website_assessment_invalid_reading','retryable':False}
+                    except AgentError as error:
+                        reason = {'agent_output_too_large':'native_json_size_limit',
+                                  'agent_duplicate_json_key':'native_json_duplicate_key'}.get(error.error_code,'native_json_invalid')
+                        answer,checks = website.rejected(reason,len(website_manifest['originals']))
+                    except (ValueError,TypeError):
+                        answer,checks = website.rejected('reading_structure_invalid',len(website_manifest['originals']))
                     if not answer:
                         checks.update(ownerDisposition='refused',ownerRefusal='source_inspection_incomplete')
                         if physical:
@@ -788,6 +802,12 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         if physical:
                             checks.update(physical_rock.pending('source_inspection_scope_changed'))
                         skips.extend(fresh_skips)
+                    elif not answer:
+                        checks['rejection'].update(attemptId=meta['attemptId'],
+                                                   inputScope=website_rejection_scope(website_manifest,refs,reopened))
+                        meta.update(outcome=checks['status'],validationReason=checks['rejection']['reason'])
+                        with db:
+                            db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
                 else:
                     answer,checks = validated_answer(raw,records,structured_attempt,line=line,
                                                     historical_field=case['field'] if numbered_visual else None)

@@ -269,6 +269,50 @@ class CaptureCases(unittest.TestCase):
         self.db.execute('DELETE FROM observed_evidence WHERE id=?',(refs[0]['evidenceId'],))
         self.assertEqual(proposals.selection(self.db,row,case),([], 'website_assessment_scope_unavailable'))
 
+    def test_website_rejection_and_changed_source_do_not_close_or_starve_other_holds(self):
+        requested = {
+            'websitePhysicalRock':'website_assessment_invalid_reading',
+            'websiteLocation':'evidence_changed_before_audit',
+            'websiteGuideMapImage':'website_assessment_observed'}
+        first = {**entry(HOLD1,'physical_rock_unresolved'),'evidence':[]}
+        second = {**entry('2'*64,'pending_work:location'),'evidence':[]}
+        self.store('A',page('A',A,[first,second]),now=91)
+        holds = [tuple(row) for row in self.db.execute('SELECT key,first_seen,state FROM holds ORDER BY key')]
+        evidence = []
+        for field in requested:
+            evidence.append({'kind':website_assessment.KIND,'key':protocol.digest(field),'field':field,
+                             'targeted':True,'questionKey':protocol.digest([field,'question']),'place':'Spur',
+                             'name':'Moon','number':'4','evidence':[signed(field,website_assessment.MANIFEST)]})
+        self.capture('A',coverage(evidence))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+
+        calls = []
+
+        class Broker:
+            def propose(the,selected,refs):
+                field = selected['field']
+                calls.append(field)
+                self.assertEqual(len(refs),1)
+                self.assertEqual(refs[0]['itemKey'],selected['sourceLocation']['captureItemKey'])
+                status = requested[field]
+                checks = {'ownerDisposition':'refused','retryable':False}
+                if field=='websitePhysicalRock':
+                    checks['rejection'] = {'reason':'evidence_id_outside_scope','attemptId':str(UUID(int=20))}
+                return {'key':protocol.proposal_key(selected,refs),'status':status,'provider':None,
+                        'output':None if field!='websiteGuideMapImage' else {'observations':[]},'checks':checks}
+
+        for now in range(120,128):
+            proposals.run_one(self.db,Broker(),now,30)
+        self.assertCountEqual(calls,requested.keys())
+        records={r['case']['field']:r for r in proposals.export(self.db,0,10)['records']}
+        self.assertEqual({field:record['status'] for field,record in records.items()},requested)
+        self.assertEqual(records['websitePhysicalRock']['checks']['rejection']['reason'],'evidence_id_outside_scope')
+        self.assertNotIn('rejection',records['websiteLocation']['checks'])
+        self.assertIsNotNone(records['websiteGuideMapImage']['output'])
+        self.assertEqual([tuple(row) for row in self.db.execute('SELECT key,first_seen,state FROM holds ORDER BY key')],holds)
+        self.assertTrue(all(age==91 and state=='open' for _,age,state in holds))
+
     def test_blinds_the_requested_answer_keeps_literal_source_and_box_is_partial(self):
         case={'field':'name','place':'Spur','name':'Inferred wrong name','number':'4'}
         selected=[{'evidenceId':'f'*64,'kind':'tableRow','parts':[

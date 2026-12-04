@@ -167,26 +167,59 @@ def context(case, manifest, records):
     return context
 
 
+def rejected(reason, expected, *, submitted=None, checked=0, incomplete=False):
+    """Keep structural numbers only. The reader's ids, labels and text are never echoed."""
+    counts = {'expectedObservations':expected,'validatedObservations':checked}
+    if submitted is not None:
+        counts.update(submittedObservations=min(submitted,MAX_REFS),submittedCountCapped=submitted>MAX_REFS)
+    return None, {'status':'website_assessment_incomplete_citations' if incomplete else 'website_assessment_invalid_reading',
+                  'retryable':False,'rejection':{'reason':reason,'counts':counts}}
+
+
+def observation_error(field, row, expected, retained):
+    from . import proposal_protocol as protocol
+
+    if not isinstance(row,dict) or set(row)!={'evidenceId','reading','detail'}:
+        return 'observation_shape'
+    identifier, reading, detail = row['evidenceId'], row['reading'], row['detail']
+    if not protocol.checksum(identifier):
+        return 'evidence_id_format'
+    if identifier not in expected:
+        return 'evidence_id_outside_scope'
+    if identifier in retained:
+        return 'duplicate_evidence_id'
+    if reading not in LABELS[field]:
+        return 'reading_outside_enum'
+    if not isinstance(detail,str):
+        return 'detail_type'
+    if not 1<=len(detail)<=600:
+        return 'detail_length'
+    if protocol.protected(detail):
+        return 'protected_detail'
+    if COORDINATES.search(detail):
+        return 'coordinate_detail'
+    if (field=='websiteGuideMapImage' and reading in ('applicable_map_image','other_source_image') and
+            expected[identifier]['kind']!=IMAGE):
+        return 'reading_not_allowed_for_evidence_role'
+
+
 def audit(case, answer, manifest):
     from . import proposal_protocol as protocol
 
     field = case['field']
     expected = {spec['id']:spec for spec in manifest['originals']}
-    observations = answer.get('observations') if isinstance(answer,dict) and set(answer)=={'observations'} else None
-    if not isinstance(observations,list) or len(observations)!=len(expected):
-        return None, {'status':'website_assessment_incomplete_citations','retryable':False}
+    if not isinstance(answer,dict) or set(answer)!={'observations'}:
+        return rejected('answer_shape',len(expected),incomplete=True)
+    observations = answer['observations']
+    if not isinstance(observations,list):
+        return rejected('observations_not_array',len(expected),incomplete=True)
+    if len(observations)!=len(expected):
+        return rejected('observation_count_mismatch',len(expected),submitted=len(observations),incomplete=True)
     retained = {}
     for row in observations:
-        if not isinstance(row,dict) or set(row)!={'evidenceId','reading','detail'}:
-            return None, {'status':'website_assessment_invalid_reading','retryable':False}
-        identifier, reading, detail = row['evidenceId'], row['reading'], row['detail']
-        if (not protocol.checksum(identifier) or identifier not in expected or identifier in retained or
-                reading not in LABELS[field] or not isinstance(detail,str) or not 1<=len(detail)<=600 or
-                protocol.protected(detail) or COORDINATES.search(detail) or
-                field=='websiteGuideMapImage' and reading in ('applicable_map_image','other_source_image') and
-                expected[identifier]['kind']!=IMAGE):
-            return None, {'status':'website_assessment_invalid_reading','retryable':False}
-        retained[identifier] = {**row,'detail':protocol.sanitized(detail)}
+        if reason := observation_error(field,row,expected,retained):
+            return rejected(reason,len(expected),submitted=len(observations),checked=len(retained))
+        retained[row['evidenceId']] = {**row,'detail':protocol.sanitized(row['detail'])}
     positive = LABELS[field][0]
     readings = {row['reading'] for row in retained.values()}
     if 'unresolved' in readings or any(row['reading']=='context_only' and expected[ref]['kind']==IMAGE
