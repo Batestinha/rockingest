@@ -6,8 +6,8 @@ import cv2
 import numpy as np
 
 from numbered_web_photo import verified_number
-from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
-from website_rock_faces import ink_on_one_surface, surface_samples, titled_place
+from rockingest_engine.web_sector_reading import caption_rows, cited, described_rocks, normalized, place_name, table_fields
+from website_rock_faces import agrees, ink_on_one_surface, surface_samples, titled_place
 
 
 def route_positions(reading):
@@ -182,3 +182,113 @@ def observed_rocks(docs, entries, plates, bindings, named, faces, original_rgb):
             item["hold"]="photographed_together_existing_rock_identity_unresolved"
         observations.append(item)
     return resolved,observations
+
+
+def _single_number_citations(entry, view, plate, documents):
+    """Bind the one verified trace to both intact publisher row and photo placements."""
+    number,slot = entry["label"],view["slot"]
+    sha = view.get("originalSha256") or ""
+    photo,gallery = plate["reading"],plate["gallery"]
+    if (view.get("number")!=number or view.get("visibility")!="visible" or not view.get("traceRequirementId") or
+            not re.fullmatch(r"[a-f0-9]{64}",sha) or photo.get("originalSha256")!=sha or
+            plate["original"].get("original")!=sha or plate.get("renumbered") or
+            [m["label"] for m in photo.get("marks",()) if verified_number(m)]!=[number] or
+            [line["label"] for line in photo.get("lines",())]!=[number]):
+        return []
+    table = entry["table"]
+    refs = [ref for ref in entry["legends"] if ref["slot"]==slot]
+    if (len(table)!=2 or len(refs)!=2 or entry.get("identityHold") or
+            table[0]["fields"]!=table[1]["fields"] or
+            any(not row.get("publisherRecord",{}).get("sourceRowId") for row in table) or
+            len({(row["publisherRecord"]["sourceRowId"],row["publisherRecord"].get("collection"),
+                  row["publisherRecord"].get("sourceSectorId")) for row in table})!=1 or
+            any(ref.get("embeddedKey") or ref["label"]!=number or ref["slug"]!=gallery["slug"] for ref in refs)):
+        return []
+    tables = {row["citation"]["sourceUrl"]:row for row in table}
+    legends = {ref["citation"]["sourceUrl"]:ref for ref in refs}
+    if tables.keys()!=documents.keys() or legends.keys()!=documents.keys() or view["source"] not in [r["citation"] for r in refs]:
+        return []
+
+    def checked_block(cite,doc,blocks):
+        block = blocks.get(cite["block"])
+        return block if block and cited(block,doc)==cite else None
+
+    result = []
+    for url,(doc,blocks) in sorted(documents.items(),key=lambda item:item[1][0]["language"]):
+        row,ref = tables[url],legends[url]
+        fields = row["fields"]
+        row_block = checked_block(row["citation"],doc,blocks)
+        placement = checked_block(ref["citation"],doc,blocks)
+        if not (row_block and row_block["kind"]=="row" and table_fields(row_block)==fields and placement and
+                fields.get("#")==number and fields.get("Sub Sector")==entry["place"] and fields.get("Type","").casefold()=="boulder"):
+            return []
+        image = placement.get("galleryItem") or {}
+        if image.get("index")!=slot-1 or any(image.get(key)!=gallery[key] for key in ("slug","title","caption")):
+            return []
+        legend = list(caption_rows(image["caption"]))
+        if len(legend)!=1:
+            return []
+        [line] = legend
+        if (any(line[key]!=ref[key] for key in ("label","name","grade","quote")) or view["quote"]!=ref["quote"] or
+                not agrees((number,normalized(line["name"] or ""),line["grade"]),
+                           (number,normalized(entry["name"] or ""),fields["Grade"]))):
+            return []
+        result.append({"table":row["citation"],"gallery":ref["citation"],"quote":ref["quote"]})
+    return result
+
+
+def record_single_number_rock_holds(rows, docs, entries, plates, named, point_rosters, map_sha):
+    """Explain held physical identity without proposing a parent or a coordinate."""
+    by_row = defaultdict(list)
+    for entry in entries:
+        by_row[entry["place"],entry["label"],entry["name"]].append(entry)
+    documents = {doc["url"]:(doc,{b["key"]:b for b in doc["blocks"]}) for doc in docs}
+    bilingual = len(docs)==len(documents)==2 and {d["language"] for d in docs}=={"en","pt"}
+    candidates = defaultdict(list)
+    for item in sorted(named,key=lambda p:(p["subsection"],p["name"],p["slot"])):
+        candidates[item["subsection"]].append({
+            "name":item["name"],"slot":item["slot"],"originalSha256":item["originalSha256"],
+            "galleryCitations":item["editions"],"printedNumbers":item["routes"][:16]})
+    groups = defaultdict(list)
+    for marker in point_rosters:
+        if map_sha and marker["mapSha256"]==map_sha:
+            groups[place_name(marker["markerName"])].append(marker)
+    map_rows = {}
+    for row in rows:
+        for view in row["appearances"]:
+            view.pop("physicalRockObservation",None)
+        if (not bilingual or not row.get("subjectId") or row.get("rock") or
+                "physical_rock_unresolved" not in row.get("assemblyErrors",())):
+            continue
+        place,number = row["place"],row["number"]
+        matching_rows = by_row.get((place,number,row["name"]),())
+        if len(matching_rows)!=1:
+            continue
+        [entry] = matching_rows
+        for view in row["appearances"]:
+            plate = plates.get(view["slot"])
+            if view.get("trace")!="verified" or not plate or not (bindings:=_single_number_citations(entry,view,plate,documents)):
+                continue
+            clean = view.get("cleanPhoto") or {}
+            proof = {
+                "hold":"single_number_physical_identity_unresolved","number":number,"slot":view["slot"],
+                "originalSha256":view["originalSha256"],"title":plate["gallery"]["title"],
+                "publisherRowId":entry["table"][0]["publisherRecord"]["sourceRowId"],
+                "traceRequirementId":view["traceRequirementId"],"publisherPlacements":bindings,
+                "lastVerified":"numbered_trace_and_clean_photo" if clean.get("verificationId") and clean.get("assetId") else "numbered_trace",
+                "nextEvidence":"A publisher statement tying this numbered line to a distinct rock, or a match of the route-bearing surface in this photograph to an already established rock.",
+                "namedCandidates":candidates[place][:8],
+            }
+            if len(groups[place_name(place)])==1:
+                marker, = groups[place_name(place)]
+                if place not in map_rows:
+                    map_rows[place] = list(caption_rows(marker["description"]))
+                listed = map_rows[place]
+                matching = [item for item in listed if item["label"]==number]
+                if (len({item["label"] for item in listed})>1 and len(matching)==1 and
+                        agrees((number,normalized(matching[0]["name"] or ""),matching[0]["grade"]),
+                               (number,normalized(entry["name"] or ""),entry["table"][0]["fields"]["Grade"]))):
+                    proof["mapScope"] = {"kind":"subsection_roster","mapSha256":map_sha,"markerName":marker["markerName"],
+                                         "placemarkOrdinal":marker["ordinal"],"listedNumberCount":len({item["label"] for item in listed}),
+                                         "quote":matching[0]["quote"]}
+            view["physicalRockObservation"] = proof

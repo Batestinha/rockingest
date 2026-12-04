@@ -36,7 +36,7 @@ from website_embedded_legend import bind_keys, register_scans, additional_views,
 from website_pitch_variants import refine_featured
 from website_arrow_stations import recover_itineraries
 from website_sheet_annotations import apply_sheet_evidence
-from website_observed_rocks import observed_rocks
+from website_observed_rocks import observed_rocks, record_single_number_rock_holds
 from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_station_branches import recover_branches
@@ -504,6 +504,7 @@ def run(args):
     cross_listings, table_grades = [], {}
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
     supplemental_pages, unnamed_by_subject = [], {}
+    map_rosters = []
     multipitch, pitch_views = {}, {}
     checked_drawings = {}
     # Image/OCR work can take minutes. Finish it before opening the native
@@ -577,7 +578,7 @@ def run(args):
                 if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
                     item["sharedRockObservation"]=observation
         unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
-                                linked_map,boulders=named_boulders,overviews=overviews)
+                                linked_map,boulders=named_boulders,overviews=overviews,point_rosters=map_rosters)
         for row in inventory:
             if proof:=unnamed.get((row["place"],row["number"])):
                 row["sourceNameOmission"]=proof
@@ -879,6 +880,8 @@ def run(args):
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
+        record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
+                                        (map_audit or {}).get("sha256"))
         save_inventory(db,3)
         climb_assembly.reconcile_inventory(db,version,after)
         provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
