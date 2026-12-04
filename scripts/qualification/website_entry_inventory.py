@@ -265,6 +265,17 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
                 bound_numbers.add(number)
                 if printed_row := binding.get("printedLegendRow"):
                     observed.append(printed_row)
+                    strokes = [stroke for stroke in panel.get("solidStrokes", ()) if
+                               (stroke["number"],stroke["originalSha256"],stroke["panelId"],stroke["panelBox"],
+                                stroke["numeralBox"],stroke["printedKeyBox"],stroke["pigment"]) ==
+                               (number,sheet["originalSha256"],panel["id"],panel["box"],marks[0]["box"],
+                                printed_row["box"],marks[0].get("pigment"))]
+                    if len(strokes)==1:
+                        binding["solidStroke"] = strokes[0]
+                        quote = number
+                trace_issue = next((h for h in panel.get("solidStrokeHolds", ()) if h["number"]==number),None)
+                if trace_issue:
+                    binding["solidStrokeHold"] = trace_issue
                 target[0]["appearances"].append({"slot": slot, "number": number, "quote": quote,
                     "source": source, "trace": "awaiting_reader", "panel": {**panel_basis, "numeral": marks[0],
                     "legendBox": legend["box"], "heading": heading, **binding}})
@@ -340,11 +351,19 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 if panel["numeral"].get("colourKey"):
                     issue.update(reason="complete_stroke_and_endpoints_unverified",
                                  nearbyPigmentBox=panel["numeral"]["nearbyPigmentBox"], legendBox=panel["legendBox"])
+                if hold := panel.get("solidStrokeHold"):
+                    issue.update(reason=hold["reason"], printedKeyBox=hold["printedKeyBox"])
+                geometry=(bindings.get((row["subjectId"],slot,number,panel["panelId"]))
+                          if panel.get("solidStroke") else None)
+                issues=[] if geometry else [issue]
                 basis = {**panel, "source": view["source"], "subjectId": row["subjectId"], "number": number}
                 proof = source_appearances.trace(db, version, digest([key, slot, panel["panelId"], number]),
-                                                basis, None, [issue])
-                view.update(originalSha256=panel["originalSha256"], trace="blocked", visibility="visible",
-                            traceRequirementId=proof, issues=[issue])
+                                                basis, geometry, issues)
+                view.update(originalSha256=panel["originalSha256"], trace="verified" if geometry else "blocked",
+                            visibility="visible", traceRequirementId=proof, issues=issues)
+                if geometry:
+                    view["photoHold"] = {"reason":"historical_panel_clean_background_unverified",
+                                         "inputSha256":digest([basis,geometry])}
                 continue
             photo=plates.get(slot,{}).get("reading",{})
             if evidence:=view.get("unregisteredPanorama"):

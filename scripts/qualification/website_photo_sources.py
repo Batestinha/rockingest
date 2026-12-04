@@ -277,6 +277,37 @@ def register_photo(db, version, archive, plate):
     return result, unit
 
 
+def composite_fields(photo, view, name):
+    """Stage the source line and the exact panel crop while it awaits clean preparation."""
+    from website_composite_strokes import RECIPE
+
+    panel=view["panel"]
+    proof=panel.get("solidStroke")
+    if not proof or (proof["recipe"],proof["number"],proof["panelId"],proof["originalSha256"]) != (
+            RECIPE,view["number"],panel["panelId"],photo["sha256"]):
+        return None
+    width,height=panel["pixels"]
+    left,top,right,bottom=panel["panelBox"]
+    if (proof["panelBox"]!=panel["panelBox"] or proof["numeralBox"]!=panel["numeral"]["box"]
+            or not all(left < x < right and top < y < bottom for x,y in proof["points"])
+            or len(proof["points"])<2 or proof["points"][0]!=proof["stationStart"]["centre"]
+            or proof["points"][-1]!=proof["stationFinish"]["centre"]):
+        return None
+
+    def normalized_points(points):
+        return [{"x":x/width,"y":y/height} for x,y in points]
+
+    x,y,X,Y=panel["numeral"]["box"]
+    cite=semantics.citation(photo,view["number"],{"x":x/width,"y":y/height,"width":(X-x)/width,"height":(Y-y)/height})
+    cite["locator"].update(gallerySlot=view["slot"],sourceBlock=view["source"],printedLabel=view["number"],
+                           sourceOriginalSha256=photo["sha256"],sourcePanel=panel)
+    values={"imageSha256":photo["image_blob"],"meaning":name,"label":view["number"]}
+    return cite, {
+        "rock_photo":{**values,"geometry":{"type":"box","points":normalized_points(((left,top),(right,bottom)))}},
+        "topo_line":{**values,"geometry":{"type":"polyline","points":normalized_points(proof["points"])}},
+    }
+
+
 def ink_coverage(rgb, points, colour, pigment=None):
     channel = {"red": 0, "green": 1, "blue": 2}.get(colour)
     if (channel is None and pigment is None) or len(points) < 2 or any(
