@@ -42,6 +42,8 @@ rows were parked, and one additional climb appears only in a photo legend.
 
 On 4 December the first live Ravina shadow run returned four correct, source-grounded table readings on four blinded questions. The six ordinary hold selections cleared zero holds. A private Ravina run still had zero owner receipts. No marked delivery or frozen three-source qualification window started. [Registered questions and independently checked native pilot](evidence/sidecar-ravina-first-native-pilot-2026-12-04.json).
 
+The three-source read-only trial evaluated all 84 registered cases. Of 63 with an independently known positive answer, 56 produced supported readings and 37 also passed the product's check. Two full and four partial Moedinhas traces agreed with the original photographs. The four Baía PDF and three Ravina historical drawing probes still lacked scoped drawing inputs. The ordinary selector yielded one literal pass in six selections. The study issued zero owner receipts. Its Espinhaço input contained 20 of the publisher's 43 gallery originals. The 48-hour complete-source qualification window is still pending. [Per-source and per-kind evidence, ordinary selections and independent measurements](evidence/sidecar-three-source-native-qualification-2026-12-04.json).
+
 On 4 December the retained Espinhaço edition reached **88 of 102 guidebook
 receipts** after ordinary URL submission. Moedinhas 5 received its first owner
 revision. Its lines on photos 9 and 10 passed source tracing. Photo 11 retained

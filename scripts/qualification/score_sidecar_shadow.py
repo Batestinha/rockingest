@@ -14,10 +14,10 @@ KINDS = {
     'description':'printed_description', 'captionName':'caption_name',
     'documentaryAttachment':'documentary_attachment', 'physicalRock':'physical_rock',
     'photoPanelName':'photo_panel_name', 'historicalKeyRow':'historical_key_row',
-    'sourceLineExtent':'source_line_extent',
+    'sourceLineExtent':'source_line_extent', 'routeLine':'source_line_extent',
     'pdfName':'printed_name', 'pdfGrade':'printed_grade', 'pdfDescription':'printed_description',
-    'documentaryAttribution':'documentary_attachment', 'panelHeading':'photo_panel_name',
-    'printedKey':'historical_key_row',
+    'documentaryAttribution':'documentary_attachment', 'panelHeadingForNumber':'photo_panel_name',
+    'legendRowForNumber':'historical_key_row',
 }
 POSITIVE = {'literal','contains','source_omission'}
 REJECTED = {'failed_deterministic_check','evidence_changed_before_audit','conflicting_source_values',
@@ -107,7 +107,7 @@ def pdf_entry_agrees(case,original_text,quote,support):
     return support in quote or (case['kind']!='printed_description' and quote in support)
 
 
-def source_matches(case,ref,evidence,loc,pdf_pages):
+def source_matches(case,ref,evidence,loc,pdf_pages,visual_regions=None):
     body=evidence['body']
     if 'page' in ref:
         page=ref['page']
@@ -120,6 +120,9 @@ def source_matches(case,ref,evidence,loc,pdf_pages):
         return pdf_entry_agrees(case,body['text'],norm(loc['quote']),norm(ref['sourceQuote']))
     if evidence['source']!=ref['original']:
         return False
+    if 'box' in ref and body.get('kind')=='visualRead':
+        from shadow_source_regions import box_matches
+        return box_matches(case,ref,evidence,loc,visual_regions or {})
     if 'column' in ref:
         return (body.get('kind')=='tableRow' and norm(body.get('place'))==norm(ref['subsector'])
                 and body.get('number')==ref['rowNumber'] and
@@ -135,11 +138,6 @@ def source_matches(case,ref,evidence,loc,pdf_pages):
                    re.match(r'^\s*'+re.escape(str(ref['rowNumber']))+r'(?:\s|[.)\-:])',t)]
             return len(lines)==1 and quote in lines[0] and norm(body['caption']).count(quote)==1
         return norm(body['caption'])==norm(ref['caption']) and quote in norm(body['caption'])
-    if body.get('kind')=='visualWitness' and ref.get('slot')==body.get('slot'):
-        # An independently measured visual read binds the actual model box to
-        # original coordinates. An arbitrary box or the right image alone gives no credit.
-        return any(v.get('box')==loc.get('box') and v.get('nativeWitness')==ref and v.get('accepted') is True
-                   for v in body.get('measuredCitations',[]))
     return False
 
 
@@ -189,6 +187,8 @@ def request_key(case,refs):
 
 def native_observation(record,ledger,scoped_items):
     saved = ledger['nativeJobs'].get(record['key'])
+    historical=ledger.get('nativeJobHistory',{}).get(record['key'],{})
+    saved=historical.get(receipt_digest(record),saved)
     if not saved or saved.get('receiptSha256')!=receipt_digest(record) or saved.get('inputSha256')!=record.get('inputSha256'):
         return False
     refs={v['evidenceId']:v['itemKey'] for v in record.get('evidence',[])}
@@ -206,12 +206,16 @@ def native_observation(record,ledger,scoped_items):
     attempt=ledger['attempts'].get(provider.get('attemptId'))
     if not attempt or not canary or not canary.get('visionAndStructured'):
         return False
+    if record['case'].get('field')=='routeLine' and canary.get('lineContract')!='rockingest.guide-line-proposal.v1':
+        return False
     keys=('provider','model','route')
-    return (record['key']==attempt['job'] and attempt['kind']=='proposal' and attempt.get('outcome')=='completed'
+    observed=(attempt.get('outcome')=='completed' or attempt.get('outcome')=='provider_structured_output_invalid'
+              and record.get('status')=='provider_structured_output_invalid' and not record.get('output'))
+    return (record['key']==attempt['job'] and attempt['kind']=='proposal' and observed
             and all(provider.get(k) and provider[k]==attempt.get(k)==canary.get(k) for k in keys))
 
 
-def disposition(case,records,index,ledger,scoped_items,pdf_pages):
+def disposition(case,records,index,ledger,scoped_items,pdf_pages,visual_regions,traces):
     native=[r for r in records if native_observation(r,ledger,scoped_items)]
     outcome={'matches':len(records),'nativeResults':len(native),'attemptIds':sorted({r['provider']['attemptId'] for r in native})}
     if not native:
@@ -219,6 +223,15 @@ def disposition(case,records,index,ledger,scoped_items,pdf_pages):
     kind=case['comparison']
     observed=set()
     for record in native:
+        if record.get('status')=='provider_structured_output_invalid':
+            observed.add('invalid_output')
+            continue
+        if record['case']['field']=='routeLine':
+            from shadow_source_traces import assess
+            assessment=assess(case,record,index,traces)
+            observed.add(assessment['result'])
+            outcome.setdefault('traceMeasurements',[]).append(assessment)
+            continue
         output=record.get('output') or {}
         decision=output.get('decision')
         asserted=decision in ('propose','source_omission') or (decision=='partial' and output.get('value') is not None)
@@ -228,7 +241,7 @@ def disposition(case,records,index,ledger,scoped_items,pdf_pages):
         document=record['case']['field']=='documentaryAttribution' and isinstance(case.get('expected'),list)
         projected=documentary_identity(case,output,reads) if document else None
         value_matches=same_value(case,{'decision':decision,'value':projected}) if document else same_value(case,output)
-        grounded=any(source_matches(case,ref,w,loc,pdf_pages) for w,loc in reads for ref in case['witnesses'])
+        grounded=any(source_matches(case,ref,w,loc,pdf_pages,visual_regions) for w,loc in reads for ref in case['witnesses'])
         if kind=='unscorable':
             result='unscorable_assertion' if asserted else 'unscorable_no_assertion'
         elif kind=='requires_more_evidence':
@@ -246,6 +259,10 @@ def disposition(case,records,index,ledger,scoped_items,pdf_pages):
         else:
             result='independently_supported_pending_product_check'
         observed.add(result)
+    if 'invalid_output' in observed and len(observed)>1:
+        outcome['additionalInvalidAttempts']=sum(r.get('status')=='provider_structured_output_invalid' for r in native)
+        if outcome['additionalInvalidAttempts']:
+            observed.remove('invalid_output')
     if len(observed)==1:
         return {**outcome,'result':observed.pop()}
     return {**outcome,'result':'conflicting_proposals','dispositions':sorted(observed)}
@@ -254,12 +271,14 @@ def disposition(case,records,index,ledger,scoped_items,pdf_pages):
 def summarize(rows):
     counts=Counter(r['result'] for r in rows)
     positive=[r for r in rows if r['comparison'] in POSITIVE]
-    assertions={'incorrect','correct_value_without_validated_support','attribution_without_validated_catalogue_subject','independently_supported_and_product_checked',
+    assertions={'incorrect','incorrect_geometry','unsupported_full_extent','supported_fragment_of_complete_source',
+                'geometry_without_validated_evidence','correct_value_without_validated_support','attribution_without_validated_catalogue_subject','independently_supported_and_product_checked',
                 'independently_supported_pending_product_check'}
     asserted=sum(r['result'] in assertions for r in positive)
     correct=sum(r['result'].startswith('independently_supported_') for r in positive)
     tried=sum(bool(r['nativeResults']) for r in positive)
     return {'registered':len(rows),'positiveReferenceCases':len(positive),'casesWithNativeOutput':sum(bool(r['nativeResults']) for r in rows),
+            'confirmedNativeAttempts':len({a for r in rows for a in r['attemptIds']}),
             'positiveCasesAttempted':tried,'unscorableWithoutReference':sum(r['comparison']=='unscorable' for r in rows),
             'knownEvidenceInsufficient':sum(r['comparison']=='requires_more_evidence' for r in rows),
             'positiveAssertions':asserted,'independentlySupported':correct,'productChecked':counts['independently_supported_and_product_checked'],
@@ -268,7 +287,7 @@ def summarize(rows):
             'supportedShareOfRegisteredPositives':correct/len(positive) if positive else None,'outcomes':dict(sorted(counts.items()))}
 
 
-def score(cases,records,witnesses,ledger,pdf_pages=None):
+def score(cases,records,witnesses,ledger,pdf_pages=None,visual_regions=None,traces=None):
     editions={};index={};scoped_items=defaultdict(set)
     for witness in witnesses:
         edition,source=witness['editionSha256'],witness['source']
@@ -282,20 +301,24 @@ def score(cases,records,witnesses,ledger,pdf_pages=None):
             scoped_items[edition,r['evidence']].add(r['key'])
     unique={}
     for r in records:
-        if r['key'] in unique and r!=unique[r['key']]:
-            raise ValueError('different receipts for the same proposal')
-        unique[r['key']]=r
+        key=r['key'],(r.get('provider') or {}).get('attemptId')
+        if key in unique and r!=unique[key]:
+            raise ValueError('different receipts for the same native attempt')
+        unique[key]=r
     matched=set();rows=[];buckets=defaultdict(list)
     for c in cases['cases']:
         matches=[r for r in unique.values() if fits(c,r,editions)]
-        matched.update(r['key'] for r in matches)
+        matched.update((r['key'],(r.get('provider') or {}).get('attemptId')) for r in matches)
         row={k:c[k] for k in ('id','source','kind','cohort','subject','comparison')}
-        row.update(disposition(c,matches,index,ledger,scoped_items,pdf_pages or {}));rows.append(row)
+        row.update(disposition(c,matches,index,ledger,scoped_items,pdf_pages or {},visual_regions or {},traces or {}));rows.append(row)
         buckets[(c['source'],c['cohort'],c['kind'])].append(row)
-    extra=[r for r in unique.values() if r['key'] not in matched]
+    extra=[r for key,r in unique.items() if key not in matched]
     return {'schema':'rockingest.independent-sidecar-shadow-score.v1','overall':summarize(rows),'byKind':[
         {'source':src,'cohort':cohort,'kind':field,**summarize(group)} for (src,cohort,field),group in sorted(buckets.items())],
-        'outOfSample':{'distinctProposals':len(extra),'byField':dict(Counter(r['case'].get('field') for r in extra))},
+        'outOfSample':{'distinctProposals':len({r['key'] for r in extra}),
+                       'confirmedNativeAttempts':sum(native_observation(r,ledger,scoped_items) for r in extra),
+                       'byStatus':dict(Counter(r.get('status') for r in extra)),
+                       'byField':dict(Counter(r['case'].get('field') for r in extra))},
         'cases':rows}
 
 
@@ -303,12 +326,17 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('cases','provider-ledger','output'):
         parser.add_argument('--'+name,required=True,type=Path)
-    for name in ('witness','export','pdf-original'):
+    for name in ('witness','export','pdf-original','visual-regions','visual-original','trace-photo'):
         parser.add_argument('--'+name,action='append',type=Path,default=[])
+    parser.add_argument('--trace-controls',type=Path)
     args=parser.parse_args()
     checks=read(args.cases)
     records=[r for p in args.export for r in read(p)['records']]
-    report=score(checks,records,[read(p) for p in args.witness],read(args.provider_ledger),pdf_page_hashes(args.pdf_original))
+    from shadow_source_regions import read_regions
+    regions=read_regions(args.visual_regions,args.visual_original) if args.visual_regions else {}
+    from shadow_source_traces import read_traces
+    traces=read_traces(args.trace_controls,args.trace_photo) if args.trace_controls else {}
+    report=score(checks,records,[read(p) for p in args.witness],read(args.provider_ledger),pdf_page_hashes(args.pdf_original),regions,traces)
     report['referenceSha256']=sha256(args.cases.read_bytes()).hexdigest()
     with args.output.open('x') as out:
         json.dump(report,out,ensure_ascii=False,indent=2);out.write('\n')

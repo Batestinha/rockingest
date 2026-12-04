@@ -80,6 +80,21 @@ class IndependentScore(unittest.TestCase):
         self.witness['reads'][0]['body']['number']='12'
         self.assertEqual(self.assessment()['cases'][0]['result'],'no_confirmed_native_result')
 
+    def test_native_malformed_attempt_and_bound_retry_are_both_counted(self):
+        broken=copy.deepcopy(self.receipt)
+        broken['provider']['attemptId']='previous'
+        broken.update(output=None,status='provider_structured_output_invalid',checks={'status':'provider_structured_output_invalid'})
+        self.ledger['attempts']['previous']={**self.ledger['attempts']['attempt'],'outcome':broken['status']}
+        self.ledger['nativeJobHistory']={broken['key']:{receipt_digest(broken):{
+            'receiptSha256':receipt_digest(broken),'inputSha256':broken['inputSha256']}}}
+        report=score({'cases':[self.case]},[broken,self.receipt],[self.witness],self.ledger)
+        self.assertEqual(report['overall']['confirmedNativeAttempts'],2)
+        self.assertEqual(report['overall']['productChecked'],1)
+        self.assertEqual(report['cases'][0]['additionalInvalidAttempts'],1)
+        broken['output']={'decision':'propose','value':'unwitnessed','citations':[]}
+        report=score({'cases':[self.case]},[broken,self.receipt],[self.witness],self.ledger)
+        self.assertEqual(report['overall']['confirmedNativeAttempts'],1)
+
     def test_pdf_read_is_bound_to_document_page_subject_and_entire_source_quote(self):
         text='Boulder E’\r\n1. A - IV **\r\nLONG left description\r\nBoulder G\r\n1. B - IV **'
         page_hash=sha256(text.encode()).hexdigest()

@@ -1,0 +1,18 @@
+{
+  "schema": "rockingest.independent-original-text-citations.v1",
+  "registeredBefore": "Second-round Ravina native questions about known legend rows or their panel headings",
+  "original": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+  "frame": [720, 540],
+  "slot": 2,
+  "minimumCitedFractionOfGlyphPixels": 0.8,
+  "pixelRoundingAllowance": 2,
+  "maximumBoxAreaRelativeToTextRow": 2.4,
+  "regions": [
+    {"kind": "photo_panel_name", "numbers": ["1"], "referenceBox": [0, 434, 388, 529], "inkBox": [5, 455, 226, 481], "pigment": "white"},
+    {"kind": "photo_panel_name", "numbers": ["13", "14", "15"], "referenceBox": [409, 9, 720, 100], "inkBox": [413, 10, 485, 33], "pigment": "white"},
+    {"kind": "historical_key_row", "numbers": ["13"], "referenceBox": [415, 36, 674, 49], "inkBox": [415, 36, 674, 49], "pigment": "red"},
+    {"kind": "historical_key_row", "numbers": ["14"], "referenceBox": [415, 49, 556, 63], "inkBox": [415, 49, 556, 63], "pigment": "cyan"},
+    {"kind": "historical_key_row", "numbers": ["15"], "referenceBox": [415, 63, 551, 76], "inkBox": [415, 63, 551, 76], "pigment": "yellow"}
+  ],
+  "scope": "Native pixels on the original sheet, measured independently from the printed text and colour. A citation must cover the text it transcribes. A whole-sheet box or a box centred on a different row earns no credit. A supported historical title or legend does not establish a physical parent or a drawn route."
+}

@@ -64,3 +64,20 @@ The first live Ravina proposal run used the commissioned OpenAI subscription. Th
 The first three-source accounting check matched 2,424 Espinhaço table cells, 384 Ravina table cells and all 487 captured Baía text lines to their originals. It also checked the published gallery placements in both languages and all 66 embedded Baía object frames. Espinhaço exposed a defect in the coverage report. A regenerated inventory block identifier hid matches to current readings even when the native page, pagination state, DOM path and row agreed. The three-photo archive used for this check contains a subset of the original gallery images. [Independent source comparisons](evidence/sidecar-three-source-capture-accounting-2026-12-04.json).
 
 The corrected capture report tied 1,039 Espinhaço cells per language to current import facts. The checker reopened the publisher datasets for each route identity and compared each cited literal. Across both languages, 172 cells still lacked a unique reading and 22 printed question-mark grades retained their uncertainty. Ravina had 158 Portuguese and 140 English cell matches. On Baía the same check exposed broken paragraph boundaries and a project-only entry missing from semantic review. These measurements added zero owner receipts. [Bilingual field bindings and original-photo controls](evidence/sidecar-verified-bilingual-field-bindings-2026-12-04.json).
+
+The next live trial used the production-commissioned subscription in isolation. The sidecar received questions scoped to a source, climb and field. Its answers carried their own page, row or original-photo citations. The independent checker reopened the cited bytes and verified the provider receipt for each attempt. Of 63 questions with independently known positive answers, 56 produced supported readings. The product also checked 37. The six ordinary selections produced one checked literal, one abstention, two missing-evidence holds and two invalid outputs. [Source editions, per-kind results and native attempt evidence](evidence/sidecar-three-source-native-qualification-2026-12-04.json).
+
+| Source and question | Independently supported | Also checked by the product |
+| --- | ---: | ---: |
+| Baía names, grades, descriptions and explicit unnamed entries | 11 of 11 | 11 |
+| Espinhaço printed grades, styles and types | 6 of 6 | 6 |
+| Espinhaço attributed action photos | 12 of 12 | 0 |
+| Moedinhas drawn routes on three photographs | 2 complete and 4 partial of 6 | 0 |
+| Ravina modern caption names, grades and types | 20 of 20 | 20 |
+| Ravina historical legend rows | 1 of 3 | 0 |
+| Ravina historical panel headings | 0 of 4 | 0 |
+| Ravina previously established cliff, used as a control | 0 of 1 | 0 |
+
+The same trial recorded five cases requiring more evidence and sixteen without an independent answer. These include four unresolved Moedinhas rocks and fifteen unresolved Ravina cliffs. Two Ravina physical-parent assertions still lack independent support. Four Baía PDF line probes and three Ravina historical line probes had no scoped drawing target. All new drawings remained pending and the trial issued zero owner receipts. [Abstentions, unavailable targets, and per-photo measurements](evidence/sidecar-three-source-native-qualification-2026-12-04.json).
+
+A separate audit checked every Baía description proposed for repair against the PDF, the frozen field reference and the current importer fact. The importer already had all seven right. Five observer passages ended before the final source line, dropping exposure or exit information. Both other passages contained the repeated description “Slab”. A matching fragment cannot authorize a replacement. A second audit on the three capture ledgers found 953 evidence-bearing placements that would wait indefinitely after the first work budget drained. The repaired sidecar admitted all 953 in batches of four or fewer and kept every placement’s original age. [Original passages, queue-drain simulation and test results](evidence/sidecar-three-source-native-qualification-2026-12-04.json).

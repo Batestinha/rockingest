@@ -1,0 +1,1363 @@
+{
+  "schema": "rockingest.three-source-independent-native-shadow.v1",
+  "date": "2026-12-04",
+  "readOnlyRelease": "a9882fab15fc05df096f6b7ac02ff6038b644902",
+  "status": "Read-only isolated qualification completed. Zero owner deliveries and zero complete sources in the formal 48-hour window.",
+  "study": "The 84 pre-registered cases used existing independent Baía, Espinhaço and Ravina references. Seven additional PDF and historical drawing probes tested target availability. The private observer received natural questions and source evidence only. A separate checker reopened original PDFs, tables and photographs and verified each broker attempt and evidence digest.",
+  "inputBoundary": "Espinhaço used a separately identified 20-of-43-originals edition, with the three prior Moedinhas photos and the 17 publisher originals in the approved supplement. The latest full ordinary URL trial has 88 of 102 current climb receipts and 17 fully checked across their numbered views. Ravina has zero of 16. The shadow study added zero.",
+  "sources": {
+    "Baía": {
+      "editionSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "ordinaryIntakeSubjects": 141,
+      "sourceHoldsObserved": 266,
+      "automaticSelections": [
+        {
+          "field": "pdfDescription",
+          "state": "provider_structured_output_invalid"
+        },
+        {
+          "field": "pdfGrade",
+          "state": "literal_supported"
+        }
+      ],
+      "targetedQuestions": 15,
+      "withoutCurrentScopedEvidenceTarget": 4
+    },
+    "Espinhaço": {
+      "editionSha256": "eafc86f2baf0b90be7d14de33a719eb7a06b87b4a24d0910eb54662c48ba3530",
+      "ordinaryIntakeSubjects": 102,
+      "sourceHoldsObserved": 403,
+      "automaticSelections": [
+        {
+          "field": "captionName",
+          "state": "evidence_unavailable"
+        },
+        {
+          "field": "photoMembership",
+          "state": "evidence_unavailable"
+        }
+      ],
+      "targetedQuestions": 30,
+      "withoutCurrentScopedEvidenceTarget": 4
+    },
+    "Ravina": {
+      "editionSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "ordinaryIntakeSubjects": 16,
+      "sourceHoldsObserved": 64,
+      "automaticSelections": [
+        {
+          "field": "documentaryAttribution",
+          "state": "abstained"
+        },
+        {
+          "field": "printedKey",
+          "state": "provider_structured_output_invalid"
+        }
+      ],
+      "targetedQuestions": 46,
+      "withoutCurrentScopedEvidenceTarget": 4
+    }
+  },
+  "perKind": [
+    {
+      "source": "Baía",
+      "cohort": "explicit_source_omission",
+      "kind": "printed_name",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_description",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 3,
+      "productChecked": 3,
+      "outcomes": {
+        "independently_supported_and_product_checked": 3
+      }
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_grade",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 3,
+      "productChecked": 3,
+      "outcomes": {
+        "independently_supported_and_product_checked": 3
+      }
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_name",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 3,
+      "productChecked": 3,
+      "outcomes": {
+        "independently_supported_and_product_checked": 3
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "parked",
+      "kind": "physical_rock",
+      "registered": 4,
+      "positiveReferenceCases": 0,
+      "confirmedNativeAttempts": 0,
+      "independentlySupported": 0,
+      "productChecked": 0,
+      "outcomes": {
+        "unattempted": 4
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "parked",
+      "kind": "source_line_extent",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 3,
+      "productChecked": 0,
+      "outcomes": {
+        "independently_supported_pending_product_check": 3
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "received_appearance",
+      "kind": "source_line_extent",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 3,
+      "productChecked": 0,
+      "outcomes": {
+        "independently_supported_pending_product_check": 3
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "received_attachment",
+      "kind": "documentary_attachment",
+      "registered": 12,
+      "positiveReferenceCases": 12,
+      "confirmedNativeAttempts": 12,
+      "independentlySupported": 12,
+      "productChecked": 0,
+      "outcomes": {
+        "independently_supported_pending_product_check": 12
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_grade",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_style",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_type",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "unassigned_documentary_photo",
+      "kind": "documentary_attachment",
+      "registered": 2,
+      "positiveReferenceCases": 0,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 0,
+      "productChecked": 0,
+      "outcomes": {
+        "held_for_evidence": 1,
+        "unscorable_no_assertion": 1
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "conflicting_printed_editions",
+      "kind": "historical_key_row",
+      "registered": 3,
+      "positiveReferenceCases": 3,
+      "confirmedNativeAttempts": 3,
+      "independentlySupported": 1,
+      "productChecked": 0,
+      "outcomes": {
+        "independently_supported_pending_product_check": 1,
+        "invalid_output": 2
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "independently_measured_face",
+      "kind": "photo_panel_name",
+      "registered": 4,
+      "positiveReferenceCases": 4,
+      "confirmedNativeAttempts": 4,
+      "independentlySupported": 0,
+      "productChecked": 0,
+      "outcomes": {
+        "invalid_output": 4
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked",
+      "kind": "physical_rock",
+      "registered": 15,
+      "positiveReferenceCases": 0,
+      "confirmedNativeAttempts": 15,
+      "independentlySupported": 0,
+      "productChecked": 0,
+      "outcomes": {
+        "invalid_output": 5,
+        "unscorable_assertion": 2,
+        "unscorable_no_assertion": 8
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "caption_name",
+      "registered": 16,
+      "positiveReferenceCases": 16,
+      "confirmedNativeAttempts": 16,
+      "independentlySupported": 16,
+      "productChecked": 16,
+      "outcomes": {
+        "independently_supported_and_product_checked": 16
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "printed_grade",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "printed_type",
+      "registered": 2,
+      "positiveReferenceCases": 2,
+      "confirmedNativeAttempts": 2,
+      "independentlySupported": 2,
+      "productChecked": 2,
+      "outcomes": {
+        "independently_supported_and_product_checked": 2
+      }
+    },
+    {
+      "source": "Ravina",
+      "cohort": "reader_catch_up_control",
+      "kind": "physical_rock",
+      "registered": 1,
+      "positiveReferenceCases": 1,
+      "confirmedNativeAttempts": 0,
+      "independentlySupported": 0,
+      "productChecked": 0,
+      "outcomes": {
+        "unattempted": 1
+      }
+    }
+  ],
+  "referenceScore": {
+    "registered": 84,
+    "positiveReferenceCases": 63,
+    "casesWithNativeOutput": 79,
+    "confirmedNativeAttempts": 79,
+    "positiveCasesAttempted": 62,
+    "unscorableWithoutReference": 16,
+    "knownEvidenceInsufficient": 5,
+    "positiveAssertions": 56,
+    "independentlySupported": 56,
+    "productChecked": 37,
+    "supportedShareOfPositiveAttempts": 0.9032258064516129,
+    "accuracyAmongPositiveAssertions": 1.0,
+    "supportedShareOfRegisteredPositives": 0.8888888888888888,
+    "outcomes": {
+      "held_for_evidence": 1,
+      "independently_supported_and_product_checked": 37,
+      "independently_supported_pending_product_check": 19,
+      "invalid_output": 11,
+      "unattempted": 5,
+      "unscorable_assertion": 2,
+      "unscorable_no_assertion": 9
+    }
+  },
+  "otherAutomaticSelections": {
+    "distinctProposals": 6,
+    "confirmedNativeAttempts": 4,
+    "byStatus": {
+      "provider_structured_output_invalid": 2,
+      "literal_supported": 1,
+      "evidence_unavailable": 2,
+      "abstained": 1
+    },
+    "byField": {
+      "pdfDescription": 1,
+      "pdfGrade": 1,
+      "captionName": 1,
+      "photoMembership": 1,
+      "documentaryAttribution": 1,
+      "printedKey": 1
+    }
+  },
+  "model": {
+    "provider": "openai",
+    "model": "gpt-6.1-sol",
+    "access": "subscription",
+    "visionStructuredCanaries": [
+      "13733b27-e377-4c81-a6ce-1243e3c42975",
+      "e809538c-8cb8-46ac-89d4-e817ecb5bcf5"
+    ],
+    "separateLineSchemaCanary": "e809538c-8cb8-46ac-89d4-e817ecb5bcf5",
+    "genuineAttemptsInRegisteredAndRoutineAnswers": 83,
+    "newProposalInvocations": 82,
+    "newNativeOutcomes": {
+      "provider_structured_output_invalid": 13,
+      "completed": 69
+    },
+    "reusedExactExistingNativeReceipt": 1,
+    "importerModelCalls": 0,
+    "productionModelCalls": 0,
+    "privateAndProductionDeliveryAttempts": 0
+  },
+  "geometry": {
+    "controlDigest": "f294f0185ee167b21f7a890e16245202a24df68136665aa60376a0b59c88917f",
+    "preRegistered": 13,
+    "calibration": {
+      "testedPriorProductPaths": [
+        {
+          "case": "Espinhaço 9/5",
+          "state": "verified",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 2.73,
+              "maxToBlueAtWidth1000": 0.87,
+              "geometry": true,
+              "maxStationAtWidth1000": 2.15,
+              "maxEndpointAtWidth1000": 2.15,
+              "wrongAnchorClearanceAtWidth1000": 34.83
+            }
+          ]
+        },
+        {
+          "case": "Espinhaço 10/5",
+          "state": "verified",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 2.64,
+              "maxToBlueAtWidth1000": 0.88,
+              "geometry": true,
+              "maxStationAtWidth1000": 1.9,
+              "maxEndpointAtWidth1000": 0.96,
+              "wrongAnchorClearanceAtWidth1000": 26.34
+            }
+          ]
+        },
+        {
+          "case": "Espinhaço 9/6",
+          "state": "blocked",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 2.28,
+              "maxToBlueAtWidth1000": 0.87,
+              "geometry": true,
+              "observedLengthFraction": 0.322
+            }
+          ]
+        },
+        {
+          "case": "Espinhaço 10/6",
+          "state": "blocked",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 1.9,
+              "maxToBlueAtWidth1000": 0.99,
+              "geometry": true,
+              "observedLengthFraction": 0.49
+            },
+            {
+              "maxOffReferenceAtWidth1000": 2.74,
+              "maxToBlueAtWidth1000": 0.88,
+              "geometry": true,
+              "observedLengthFraction": 0.411
+            }
+          ]
+        },
+        {
+          "case": "Espinhaço 11/5",
+          "state": "blocked",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 1.91,
+              "maxToBlueAtWidth1000": 0.88,
+              "geometry": true,
+              "observedLengthFraction": 0.497
+            },
+            {
+              "maxOffReferenceAtWidth1000": 4.51,
+              "maxToBlueAtWidth1000": 0.62,
+              "geometry": true,
+              "observedLengthFraction": 0.48
+            }
+          ]
+        },
+        {
+          "case": "Espinhaço 11/6",
+          "state": "blocked",
+          "evaluated": [
+            {
+              "maxOffReferenceAtWidth1000": 2.28,
+              "maxToBlueAtWidth1000": 1.24,
+              "geometry": true,
+              "observedLengthFraction": 0.563
+            },
+            {
+              "maxOffReferenceAtWidth1000": 2.52,
+              "maxToBlueAtWidth1000": 0.88,
+              "geometry": true,
+              "observedLengthFraction": 0.435
+            }
+          ]
+        },
+        {
+          "case": "Ravina 2/13",
+          "state": "blocked",
+          "evaluated": []
+        },
+        {
+          "case": "Ravina 2/14",
+          "state": "verified",
+          "evaluated": [
+            {
+              "geometry": true,
+              "orderedErrorNative": 3.808,
+              "inkWithin3": 0.8034
+            }
+          ]
+        },
+        {
+          "case": "Ravina 2/15",
+          "state": "verified",
+          "evaluated": [
+            {
+              "geometry": true,
+              "orderedErrorNative": 3.335,
+              "inkWithin3": 0.9046
+            }
+          ]
+        },
+        {
+          "case": "Baía B3",
+          "original": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+          "pageOrderedError": 1.743,
+          "nativeMeasuredPoints": 5,
+          "maxStemToProductNativePx": 1.98
+        },
+        {
+          "case": "Baía J1",
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "pageOrderedError": 2.063,
+          "nativeMeasuredPoints": 6,
+          "maxStemToProductNativePx": 2.7
+        },
+        {
+          "case": "Baía J4",
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "pageOrderedError": 2.882,
+          "nativeMeasuredPoints": 3,
+          "maxStemToProductNativePx": 2.01
+        },
+        {
+          "case": "Baía A'2",
+          "original": "62bf2fca6cd49b3584861e6ee3460ccf4bf879df0fd783e89f1d018ee989b173",
+          "pageOrderedError": 2.301,
+          "nativeMeasuredPoints": 1,
+          "maxStemToProductNativePx": 0.71
+        }
+      ],
+      "sensitivity": [
+        [
+          "Espinhaço 9/5",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.37,
+            "geometry": true,
+            "maxStationAtWidth1000": 0.0,
+            "maxEndpointAtWidth1000": 0.0,
+            "wrongAnchorClearanceAtWidth1000": 34.43
+          }
+        ],
+        [
+          "Espinhaço 9/5",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.37,
+            "geometry": false,
+            "maxStationAtWidth1000": 0.0,
+            "maxEndpointAtWidth1000": 418.04,
+            "wrongAnchorClearanceAtWidth1000": 34.43
+          }
+        ],
+        [
+          "Espinhaço 9/5",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.05,
+            "maxToBlueAtWidth1000": 17.72,
+            "geometry": false,
+            "maxStationAtWidth1000": 19.05,
+            "maxEndpointAtWidth1000": 19.05,
+            "wrongAnchorClearanceAtWidth1000": 21.21
+          }
+        ],
+        [
+          "Espinhaço 9/5",
+          "truncated",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.37,
+            "geometry": false,
+            "maxStationAtWidth1000": 211.74,
+            "maxEndpointAtWidth1000": 211.74,
+            "wrongAnchorClearanceAtWidth1000": 34.43
+          }
+        ],
+        [
+          "Espinhaço 10/5",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 2.21,
+            "geometry": true,
+            "maxStationAtWidth1000": 0.0,
+            "maxEndpointAtWidth1000": 0.0,
+            "wrongAnchorClearanceAtWidth1000": 25.27
+          }
+        ],
+        [
+          "Espinhaço 10/5",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 2.21,
+            "geometry": false,
+            "maxStationAtWidth1000": 0.0,
+            "maxEndpointAtWidth1000": 287.57,
+            "wrongAnchorClearanceAtWidth1000": 25.27
+          }
+        ],
+        [
+          "Espinhaço 10/5",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.38,
+            "maxToBlueAtWidth1000": 17.94,
+            "geometry": false,
+            "maxStationAtWidth1000": 19.38,
+            "maxEndpointAtWidth1000": 19.38,
+            "wrongAnchorClearanceAtWidth1000": 9.95
+          }
+        ],
+        [
+          "Espinhaço 10/5",
+          "truncated",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 2.21,
+            "geometry": false,
+            "maxStationAtWidth1000": 165.27,
+            "maxEndpointAtWidth1000": 165.27,
+            "wrongAnchorClearanceAtWidth1000": 25.27
+          }
+        ],
+        [
+          "Espinhaço 9/6",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.23,
+            "geometry": true,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 9/6",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.23,
+            "geometry": false,
+            "observedLengthFraction": -1.0
+          }
+        ],
+        [
+          "Espinhaço 9/6",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.05,
+            "maxToBlueAtWidth1000": 15.5,
+            "geometry": false,
+            "observedLengthFraction": 0.881
+          }
+        ],
+        [
+          "Espinhaço 9/6",
+          "whole_route_from_partial",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.23,
+            "geometry": false,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 10/6",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.99,
+            "geometry": true,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 10/6",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.99,
+            "geometry": false,
+            "observedLengthFraction": -1.0
+          }
+        ],
+        [
+          "Espinhaço 10/6",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.38,
+            "maxToBlueAtWidth1000": 17.73,
+            "geometry": false,
+            "observedLengthFraction": 0.874
+          }
+        ],
+        [
+          "Espinhaço 10/6",
+          "whole_route_from_partial",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.99,
+            "geometry": false,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 11/5",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.98,
+            "geometry": true,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 11/5",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.98,
+            "geometry": false,
+            "observedLengthFraction": -1.0
+          }
+        ],
+        [
+          "Espinhaço 11/5",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.29,
+            "maxToBlueAtWidth1000": 17.08,
+            "geometry": false,
+            "observedLengthFraction": 0.908
+          }
+        ],
+        [
+          "Espinhaço 11/5",
+          "whole_route_from_partial",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 0.98,
+            "geometry": false,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 11/6",
+          "measured_original",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.24,
+            "geometry": true,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Espinhaço 11/6",
+          "reverse",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.24,
+            "geometry": false,
+            "observedLengthFraction": -1.0
+          }
+        ],
+        [
+          "Espinhaço 11/6",
+          "translated",
+          {
+            "maxOffReferenceAtWidth1000": 19.29,
+            "maxToBlueAtWidth1000": 17.11,
+            "geometry": false,
+            "observedLengthFraction": 0.97
+          }
+        ],
+        [
+          "Espinhaço 11/6",
+          "whole_route_from_partial",
+          {
+            "maxOffReferenceAtWidth1000": 0.0,
+            "maxToBlueAtWidth1000": 1.24,
+            "geometry": false,
+            "observedLengthFraction": 1.0
+          }
+        ],
+        [
+          "Ravina 2/13",
+          "measured_original",
+          {
+            "geometry": true,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 1.0
+          }
+        ],
+        [
+          "Ravina 2/13",
+          "reverse",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 1.0
+          }
+        ],
+        [
+          "Ravina 2/13",
+          "translated",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 0.1897
+          }
+        ],
+        [
+          "Ravina 2/13",
+          "whole_route_from_partial",
+          {
+            "geometry": false,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 1.0
+          }
+        ],
+        [
+          "Ravina 2/14",
+          "measured_original",
+          {
+            "geometry": true,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 0.822
+          }
+        ],
+        [
+          "Ravina 2/14",
+          "reverse",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 0.822
+          }
+        ],
+        [
+          "Ravina 2/14",
+          "translated",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 0.0
+          }
+        ],
+        [
+          "Ravina 2/14",
+          "whole_route_from_partial",
+          {
+            "geometry": false,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 0.822
+          }
+        ],
+        [
+          "Ravina 2/15",
+          "measured_original",
+          {
+            "geometry": true,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 0.874
+          }
+        ],
+        [
+          "Ravina 2/15",
+          "reverse",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 0.874
+          }
+        ],
+        [
+          "Ravina 2/15",
+          "translated",
+          {
+            "geometry": false,
+            "orderedErrorNative": null,
+            "inkWithin3": 0.3049
+          }
+        ],
+        [
+          "Ravina 2/15",
+          "whole_route_from_partial",
+          {
+            "geometry": false,
+            "orderedErrorNative": 0.0,
+            "inkWithin3": 0.874
+          }
+        ],
+        [
+          "Baía B3",
+          "measured_original",
+          {
+            "geometry": true,
+            "pageOrderedError": 0.0
+          }
+        ],
+        [
+          "Baía B3",
+          "reverse",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía B3",
+          "translated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía B3",
+          "truncated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J1",
+          "measured_original",
+          {
+            "geometry": true,
+            "pageOrderedError": 0.0
+          }
+        ],
+        [
+          "Baía J1",
+          "reverse",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J1",
+          "translated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J1",
+          "truncated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J4",
+          "measured_original",
+          {
+            "geometry": true,
+            "pageOrderedError": 0.0
+          }
+        ],
+        [
+          "Baía J4",
+          "reverse",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J4",
+          "translated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía J4",
+          "truncated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía A'2",
+          "measured_original",
+          {
+            "geometry": true,
+            "pageOrderedError": 0.0
+          }
+        ],
+        [
+          "Baía A'2",
+          "reverse",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía A'2",
+          "translated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ],
+        [
+          "Baía A'2",
+          "truncated",
+          {
+            "geometry": false,
+            "pageOrderedError": null
+          }
+        ]
+      ]
+    },
+    "checkedFullMoedinhas": 2,
+    "checkedPartialMoedinhas": 4,
+    "pendingProductLineChecks": 6,
+    "observations": [
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "5",
+          "slot": 9
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 3.09,
+            "maxToOriginalInkAtWidth1000": 1.23,
+            "extentProposed": "full",
+            "extentRegistered": "full",
+            "maxStationAtWidth1000": 3.09,
+            "maxEndpointAtWidth1000": 1.74,
+            "minWrongAnchorClearanceAtWidth1000": 33.26,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      },
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "6",
+          "slot": 9
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 3.59,
+            "maxToOriginalInkAtWidth1000": 0.97,
+            "extentProposed": "visible_partial",
+            "extentRegistered": "visible_partial",
+            "observedLengthFraction": 0.793,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      },
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "5",
+          "slot": 10
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 1.75,
+            "maxToOriginalInkAtWidth1000": 0.88,
+            "extentProposed": "full",
+            "extentRegistered": "full",
+            "maxStationAtWidth1000": 1.53,
+            "maxEndpointAtWidth1000": 0.9,
+            "minWrongAnchorClearanceAtWidth1000": 26.27,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      },
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "6",
+          "slot": 10
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 3.72,
+            "maxToOriginalInkAtWidth1000": 1.59,
+            "extentProposed": "visible_partial",
+            "extentRegistered": "visible_partial",
+            "observedLengthFraction": 0.888,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      },
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "5",
+          "slot": 11
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 3.8,
+            "maxToOriginalInkAtWidth1000": 1.87,
+            "extentProposed": "visible_partial",
+            "extentRegistered": "visible_partial",
+            "observedLengthFraction": 0.99,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      },
+      {
+        "subject": {
+          "place": "Moedinhas",
+          "number": "6",
+          "slot": 11
+        },
+        "measures": [
+          {
+            "maxOffReferenceAtWidth1000": 4.26,
+            "maxToOriginalInkAtWidth1000": 1.59,
+            "extentProposed": "visible_partial",
+            "extentRegistered": "visible_partial",
+            "observedLengthFraction": 0.946,
+            "result": "independently_supported_pending_product_check"
+          }
+        ]
+      }
+    ],
+    "withoutScopedTarget": {
+      "fourBaiaPdfRoutes": 4,
+      "threeRavinaHistoricalLineQuestions": 3
+    }
+  },
+  "historical": "One of three historical legend rows cited the correct printed name and physical text region. The remaining two legend rows and all four panel-heading questions failed the native citation schema. The one supported row still required the product check. All 16 modern caption names passed.",
+  "unattended": "Six additional ordinarily selected targets resulted in one literal pass, two missing-evidence holds, one abstention and two invalid native outputs. The targeted sample measures capability under specified questions. The automatic selector and complete-source import need their own results.",
+  "baiaParkedDescriptions": {
+    "schema": "rockingest.independent-pdf-parked-descriptions.v1",
+    "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "referenceSha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d",
+    "reviewedAgainstNativePDFAndPoppler": true,
+    "allExistingDescriptionsMatch": true,
+    "legitimateNewMarkedReadingsInTheseHolds": 0,
+    "rows": [
+      {
+        "page": 4,
+        "rock": "E",
+        "number": "2",
+        "protectedFieldId": "baia-0078",
+        "printedDescription": "Start low on the roof and traverse left using crimps. Drop-off from the big shelf or climb the vertical crack. EXPO!",
+        "alreadyStored": true,
+        "factId": "2056ad5b-e92f-5e00-931b-3848ae1837d6",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Start low on the roof and traverse left using",
+        "observerScope": "truncated",
+        "originalNativePageSha256": "cf031fe55ebd5eccd5e1192f453ab2f748150969de8bda78b24cce19b1bf092a",
+        "accountingKey": "e00d485411eb85988066894c3d31b21d1acce293cd44797dad323b55e36d7a0f"
+      },
+      {
+        "page": 6,
+        "rock": "K",
+        "number": "3",
+        "protectedFieldId": "baia-0157",
+        "printedDescription": "Sit start with crack and exit with arête and face crimps. EXPO!",
+        "alreadyStored": true,
+        "factId": "60aa0614-a4fe-579f-a8ff-2a4638bdc19e",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Sit start with crack and exit with arête and face",
+        "observerScope": "truncated",
+        "originalNativePageSha256": "7c2da670f74917c1eaa700d5116c6781e6d921da23a99852c184fa6412f19d06",
+        "accountingKey": "7c4b085b3629f57be1b7312ff6b3b71f6ad4879fe8ac8caf2b62b8386125c702"
+      },
+      {
+        "page": 6,
+        "rock": "K",
+        "number": "4",
+        "protectedFieldId": "baia-0163",
+        "printedDescription": "Sit start with slopers on campus and climb the prow. EXPO!",
+        "alreadyStored": true,
+        "factId": "619fb828-1852-578e-8126-276f3fc03069",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Sit start with slopers on campus and climb the",
+        "observerScope": "truncated",
+        "originalNativePageSha256": "7c2da670f74917c1eaa700d5116c6781e6d921da23a99852c184fa6412f19d06",
+        "accountingKey": "526b8ffb44d581d829690d4957749c80bd615c59a5a5e08d3634d7e3ba79d834"
+      },
+      {
+        "page": 7,
+        "rock": "K",
+        "number": "6",
+        "protectedFieldId": "baia-0174",
+        "printedDescription": "Start between boulders using arête crimps, traverse to the right and exit on the overhand face. EXPO!",
+        "alreadyStored": true,
+        "factId": "105480e8-ccd5-5df2-bc61-acec9d50ff85",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Start between boulders using arête crimps, traverse to the right and exit on the overhand",
+        "observerScope": "truncated",
+        "originalNativePageSha256": "3f511ce0dffe31ee333c10ab939fe89eac4c932a1759d7e8df341b577aac6455",
+        "accountingKey": "054cce5c339de9b50911a7507258a04351141600848962df2af63161f4dd03dc"
+      },
+      {
+        "page": 8,
+        "rock": "N",
+        "number": "3",
+        "protectedFieldId": "baia-0221",
+        "printedDescription": "Slab",
+        "alreadyStored": true,
+        "factId": "783504f6-1ba1-58b5-91a8-cfb83dc343b8",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Slab",
+        "observerScope": "complete",
+        "originalNativePageSha256": "b2452bab985299c5ba257b5fe6c48b045fce4c13f40d2fdc100503278ff9010a",
+        "accountingKey": "4928f275c5e3410427f30c72b36ac5cfa5acb7d728f2eaa98e239fc22100dddb"
+      },
+      {
+        "page": 8,
+        "rock": "N",
+        "number": "4",
+        "protectedFieldId": "baia-0226",
+        "printedDescription": "Slab",
+        "alreadyStored": true,
+        "factId": "6308c60e-b6ff-5bd9-97dd-75b5bf760199",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Slab",
+        "observerScope": "complete",
+        "originalNativePageSha256": "b2452bab985299c5ba257b5fe6c48b045fce4c13f40d2fdc100503278ff9010a",
+        "accountingKey": "5c3f510c8c7573a263d228a0e928b625e75f12db683a5887d24b2e62696ec222"
+      },
+      {
+        "page": 19,
+        "rock": "G’",
+        "number": "2",
+        "protectedFieldId": "baia-0678",
+        "printedDescription": "Start with edge and straight exit with crimps and pockets. EXPO!",
+        "alreadyStored": true,
+        "factId": "e7b901c9-6dbc-55ba-9275-7189c02165de",
+        "currentFactMatchesFullReference": true,
+        "observerOffered": "Start with edge and straight exit with crimps and",
+        "observerScope": "truncated",
+        "originalNativePageSha256": "1f1a212cc7aa33d9624bcf6d4aa929dae0a519c93fe5c036abf5c2b232a43648",
+        "accountingKey": "b26ac03c458c409836cf7df5a61471ef95ffbcdf0b10556bf80479868ddc691a"
+      }
+    ]
+  },
+  "admissionRegression": {
+    "candidate": "536eae3494471d852b6c84e2e2fa69d5718aa800",
+    "repair": "116aa365bb96a1ed3203fe9625a0db04dace81f4",
+    "exercise": "An isolated completion simulation over unchanged copies of all three real capture ledgers tested bounded admission, age preservation and idle writes. It made no provider calls.",
+    "bySource": {
+      "baia": {
+        "oldQueueRows": 133,
+        "openSourceHoldsPreserved": 266,
+        "placementCounts": {
+          "held_not_selected": 282,
+          "sample_not_selected": 670,
+          "eligible": 21
+        },
+        "accountedPlacements": 973,
+        "captureQuestionsInitiallyAdmitted": 21,
+        "sampledFromUnparked": 4,
+        "remainingOrdinaryHoldTargets": 266,
+        "warmReplanChangesAfter24Hours": 0,
+        "callsToModels": 0,
+        "isolatedDrain": {
+          "previouslyStranded": 282,
+          "allReachedEligible": 282,
+          "batches": 71,
+          "maxReleasedInOneBatch": 4,
+          "everyFirstSeenUnchanged": true
+        }
+      },
+      "esp-plus": {
+        "oldQueueRows": 948,
+        "openSourceHoldsPreserved": 403,
+        "placementCounts": {
+          "held_without_evidence": 486,
+          "sample_not_selected": 2192,
+          "held_not_selected": 627,
+          "eligible": 362,
+          "identical_observation": 109
+        },
+        "accountedPlacements": 3776,
+        "captureQuestionsInitiallyAdmitted": 362,
+        "sampledFromUnparked": 4,
+        "remainingOrdinaryHoldTargets": 403,
+        "warmReplanChangesAfter24Hours": 0,
+        "callsToModels": 0,
+        "isolatedDrain": {
+          "previouslyStranded": 627,
+          "allReachedEligible": 627,
+          "batches": 157,
+          "maxReleasedInOneBatch": 4,
+          "everyFirstSeenUnchanged": true
+        },
+        "slot15n16Caption": [
+          [
+            "held_without_evidence",
+            "caption_name_printed_placeholder",
+            "en"
+          ],
+          [
+            "held_without_evidence",
+            "caption_name_printed_placeholder",
+            "pt"
+          ]
+        ],
+        "slot8n2Membership": [
+          [
+            "held_without_evidence",
+            "visual_membership_original_not_retained",
+            "en"
+          ],
+          [
+            "held_without_evidence",
+            "visual_membership_original_not_retained",
+            "pt"
+          ]
+        ],
+        "missingVisualPlacements": 266
+      },
+      "ravina": {
+        "oldQueueRows": 301,
+        "openSourceHoldsPreserved": 64,
+        "placementCounts": {
+          "held_without_evidence": 34,
+          "sample_not_selected": 316,
+          "eligible": 162,
+          "held_not_selected": 44,
+          "identical_observation": 48
+        },
+        "accountedPlacements": 604,
+        "captureQuestionsInitiallyAdmitted": 162,
+        "sampledFromUnparked": 4,
+        "remainingOrdinaryHoldTargets": 64,
+        "warmReplanChangesAfter24Hours": 0,
+        "callsToModels": 0,
+        "isolatedDrain": {
+          "previouslyStranded": 44,
+          "allReachedEligible": 44,
+          "batches": 11,
+          "maxReleasedInOneBatch": 4,
+          "everyFirstSeenUnchanged": true
+        }
+      }
+    }
+  },
+  "nextEligibleStage": "Isolated owner marking trials on genuinely parked, markable fields. Preserve verified fields. Historical headings, uncertain physical containment and pending geometry remain excluded from automatic delivery.",
+  "rawEvidence": {
+    "file": "rockingest-three-source-native-sidecar-shadow-2026-12-04.tar.gz",
+    "sha256": "b4027c1c4aa509428480dc2d3fec6c904ce3436777562c8898be0052d684aa2d",
+    "bytes": 4570928,
+    "members": 90,
+    "owner": "Rockingest engineering qualification",
+    "keepUntil": "Retain with this release evidence and the earlier frozen references while these results are used for qualification."
+  }
+}
