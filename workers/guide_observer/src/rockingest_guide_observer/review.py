@@ -9,7 +9,7 @@ from .__main__ import packed, scope
 KIND = 'independentReview'
 CODE = 'independent_review_mismatch'
 CONTRACT = 'rockingest.guide-sector-findings.v1'
-POLICY = 'sector-output-comparison-v4'
+POLICY = 'sector-output-comparison-v5'
 GRADE_TEXT = r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)'
 GRADE = re.compile(GRADE_TEXT,re.I)
 PITCH_NUMBER = r'(?:100|[1-9][0-9]?)'
@@ -100,6 +100,31 @@ def table_binding(item,by_block,by_native):
         if native_locator(source)==native_locator(target['source']):
             return target,{'check':'same_record_source_locator','ordinaryLocator':target['source']}
     return None,'exact_output_row_unverified'
+
+
+def classification_binding(item,witness,by_native):
+    proof = item.get('reviewClassifications') or {}
+    publisher = proof.get('publisherRecord') or {}
+    source,ordinary = item['locator'],proof.get('ordinaryLocator') or {}
+    native = native_locator(source)
+    if (not witness or proof.get('status')!='bound' or not native or native_locator(ordinary)!=native or
+            not publisher_identity({'publisherRecord':publisher}) or not publisher.get('datasetShas') or
+            not all(protocol.checksum(ref) for ref in publisher['datasetShas'])):
+        return None,{}
+    matches = by_native.get(native,[])
+    if len(matches)!=1:
+        return None,{}
+    target, = matches
+    output = target.get('reviewOutput') or {}
+    receipt = target.get('ownerReceipt')
+    name = item.get('name')
+    if (not isinstance(name,str) or not name.strip() or PLACEHOLDER.fullmatch(name.strip()) or
+            identity(item)!=identity(target) or not target.get('climbId') or target['climbId']!=output.get('recordId') or
+            not proof.get('sourceSubjectId') or target.get('sourceSubjectId')!=proof['sourceSubjectId'] or
+            block_locator(ordinary)!=block_locator(target['source']) or not receipt or
+            receipt!={key:output.get(key) for key in ('payloadSha256','revision')}):
+        return None,{}
+    return target,{'check':'same_native_climb_and_archived_publisher_classification',**proof}
 
 
 def documentary_binding(anchors,by_block,by_native):
@@ -297,6 +322,7 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
     elif primary:
         yield {'field':'rowPresence','reason':binding if isinstance(binding,str) else 'captured_row_unverified'}
     parked = set(binding.get('parkedFields',[])) if isinstance(binding,dict) else set()
+    classification_target,classification = classification_binding(item,witness,by_native) if not target else (None,{})
     by_column={r.get('column'):r for r in item.get('accounting',[]) if r.get('column') is not None}
     by_label={c['label']:c['text'] for c in row_cells if counts[c['label']]==1 and c.get('status')=='captured'}
     for cell in row_cells:
@@ -329,7 +355,17 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
         if field not in ('name','style','type','grade'):
             yield {'field':field,'reason':'output_comparison_unsupported'}
             continue
-        checks=('exact_archived_cell',binding,'acknowledged_output',{'column':column,'label':label,'quote':value})
+        literal = {'column':column,'label':label,'quote':value}
+        if (valid_row and classification_target and field in ('style','type') and
+                literal in classification.get('columns',())):
+            if field in classification.get('parkedFields',()):
+                yield {'field':field,'reason':'reported_current_field_hold'}
+                continue
+            found = assessment(row,item,witness,field=field,placement=column,source_value=value,
+                target=classification_target,checks=('exact_archived_cell',classification,'acknowledged_output',literal))
+            yield found or {'field':field,'reason':'current_output_field_unverified'}
+            continue
+        checks=('exact_archived_cell',binding,'acknowledged_output',literal)
         if label=='Grade' and clean(by_label.get('Type'))=='multipitch':
             yield from pitch_assessments(row,item,witness,column,value,target if valid_row else None,checks)
         if not valid_row or not target:

@@ -22,6 +22,26 @@ PHOTO = 'https://static.wixstatic.com/media/original.png'
 FROZEN = 'https://static.wixstatic.com/media/frozen.png'
 
 
+def test_publisher_classifications_leave_unrelated_rendered_whitespace_outside_literal_proof():
+    from rockingest_engine.web_sector_reading import CATALOGUE_FIELDS
+
+    values = dict.fromkeys(CATALOGUE_FIELDS,'') | {'#':'7','Sub Sector':'South Wall','Route Name':'Normal',
+        'Style':'Adventure','Type':'Multipitch','Rebolted':'Yes:  titanium'}
+    proof = dict(collection='routes',sourceSectorId='local sector',sourceRowId='row-7',datasetSha256='1'*64)
+    cells = [{'column':i,'label':label,'text':value.replace('  ',' '),'status':'captured'}
+             for i,(label,value) in enumerate(values.items(),1)]
+    item = {'kind':'tableRow','place':'South Wall','number':'7','status':'captured','cells':cells}
+    key = ('South Wall','7')
+    rows = {key:[(values,proof)]}
+    assert coverage.publisher_binding(item,rows) is None
+    found = coverage.publisher_classifications(item,rows)
+    assert {c['label']:c['quote'] for c in found['columns']}=={'Style':'Adventure','Type':'Multipitch'}
+    assert coverage.publisher_classifications(item,{key:[(values,proof),(values,proof | {'sourceSectorId':'other'})]}) is None
+    assert coverage.publisher_classifications(item,{key:[(values | {'Rebolted':'No'},proof)]}) is None
+    assert coverage.publisher_classifications(item,{key:[(values | {'Rebolted':'Yes:\xa0titanium'},proof)]}) is None
+    assert coverage.publisher_classifications(item,{key:[(values | {'Route Name':'Normal in a different sector'},proof)]}) is None
+
+
 def image(color,fmt='PNG'):
     with BytesIO() as data:
         Image.new('RGB',(16,12),color).save(data,fmt)
