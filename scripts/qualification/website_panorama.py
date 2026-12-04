@@ -525,7 +525,16 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
         # A JPEG need not reproduce the opaque swatch of a one-pixel-wide line.
         registered = native & (cv2.dilate(source,ellipse(2))!=0)
         covered = cv2.dilate(registered.astype(np.uint8),ellipse(max(3,round(.7*radius))))
-        if np.mean(covered[path!=0]!=0)>=.94:
+        direct = np.mean(covered[path!=0]!=0)
+        if line.get("aidStationProof"):
+            # Some printed discs cross this stroke and hide its own pigment.
+            # Verify the exact original path again and keep the rendition in
+            # the measured repair region even across those discs and letters.
+            if (direct>=.68 and np.mean(mask[path!=0]!=0)>=.96 and original_support and
+                    original_support(line,pigment)):
+                continue
+            raise ValueError("Measured aid path leaves its original or cleanup region for " + number)
+        if direct>=.94:
             continue
         # A registered source path must still be inside the actual repair region.
         if (not original_support or np.mean(mask[path!=0]!=0)<.98 or

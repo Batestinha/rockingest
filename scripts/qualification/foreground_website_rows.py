@@ -44,6 +44,7 @@ from website_graded_joins import recover_graded_joins
 from website_boulder_exits import recover_common_exits
 from website_repeated_boulders import recover_repeated_boulders
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
+from website_aid_stations import register_aid_paths
 from website_station_spans import register_station_spans
 from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
@@ -586,6 +587,7 @@ def run(args):
         for face in observed:
             recover_hardware_face(plates[face["slot"]],face,original_rgb)
         recovered_slots = set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
+        recovered_slots.update(register_aid_paths(checked,plates))
         recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
         recovered_slots.update(recover_repeated_boulders(checked,plates,original_rgb))
         if args.photo_audit_dir:
@@ -763,6 +765,10 @@ def run(args):
                 if proof := cite["locator"].get("gradeIntervalProof"):
                     source_grades.append(stage_interval_grades(
                         db,version,image_unit,e,subject,photo,ref,proof,counts,fields_for))
+                    continue
+                if cite["locator"].get("aidStationProof"):
+                    # The exact upper optical word is attached to its own pitch.
+                    # A foreign nearby free grade is not a reading for this route.
                     continue
                 span_grade = cite["locator"].get("stationSpanProof",{}).get("photographedGrade")
                 common_grade = cite["locator"].get("commonExitProof",{}).get("photographedGrade")

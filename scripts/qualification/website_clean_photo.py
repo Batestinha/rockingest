@@ -233,11 +233,18 @@ def registered_original(reading, owner_sha, load_original):
 
     def supports(line, pigment):
         span = line.get("stationSpanProof")
-        if not (line.get("stationBranch") or span) or line.get("originalSha256") != reading["originalSha256"]:
+        aid = line.get("aidStationProof")
+        if not (line.get("stationBranch") or span or aid) or line.get("originalSha256") != reading["originalSha256"]:
             return False
         native = frame()
         if native is None:
             return False
+        if aid:
+            from website_aid_stations import read_path
+            measured,_,_=read_path(np.asarray(native),reading,aid["numeral"],aid["captionGrades"],aid["originalSha256"])
+            return (measured is not None and measured["points"]==line["points"] and
+                    measured["pitchSegments"]==line["pitchSegments"] and
+                    all(aid.get(k)==v for k,v in measured["aidStationProof"].items()))
         marks = [m for m in reading["marks"] if m.get("label") == line["label"] and m["colour"] == line["colour"]]
         if span:
             marks = [m for m in reading.get("swatchNumerals",()) if m == span["numeral"]]
