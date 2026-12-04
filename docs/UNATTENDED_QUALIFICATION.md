@@ -353,6 +353,17 @@ and pitch drawings were identical to the preceding comparison. Rockexplorer
 delivery and rendered publication for this climb still awaited ordinary intake.
 [Source-word measurements, digit removal and replay](evidence/cabo-espinhaco-paralelismos-optical-grade-2026-12-04.json).
 
+In the packaged importer, Tomatada and Esta via não é para velhos both lost
+their gallery 6 drawings when OCR could not establish the printed grade.
+The first correction recovered Tomatada. Rechecking the actual glyph opening
+also recovered the second climb’s 7c+. The pinned Tesseract 5.5.0 run then
+matched all four original route drawings across galleries 6 and 7 and all
+five independent Força na Verga grade controls. The largest ordered path
+error was 5.95 pixels at width 1,000 against a seven-pixel tolerance.
+The standalone run measured source reading. The previous ordinary URL trial
+had delivered 81 of 102 guidebook climbs.
+[Packaged source readings, control failures and measurements](evidence/cabo-espinhaco-packaged-grade-reading-2026-12-04.json).
+
 The first automatic website verifier accepted a damaged version of the
 Força na Verga 1 photograph. Restoring its printed 6b+ changed a 56 by
 28 pixel area and left the stored line, rendered line and native recording

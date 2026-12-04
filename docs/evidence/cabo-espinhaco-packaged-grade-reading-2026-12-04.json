@@ -1,0 +1,178 @@
+{
+  "scope": "Exact packaged reader on two independent frozen original panoramas and the separate Força na Verga original. The last ordinary URL run had 81 of 102 guidebook receipts. This check measured source reading only.",
+  "sourceEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "candidate": "ff9eae7d611594b225bc10bb3c6eec7e169d0edf",
+  "integration": "cb6c87474a1f8d49ad1e6ab0963aa2ad2c6c884c",
+  "container": {
+    "began": "2026-12-04T04:17:10.262054+00:00",
+    "ended": "2026-12-04T04:17:22.495446+00:00",
+    "elapsed": 12.23338708600204,
+    "image": "sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994",
+    "containerId": "2414ad415cb9455b0770850c5223db07ffed3f1cf151d5b48dc0c38d85a9d1f0",
+    "cleared": true,
+    "error": null,
+    "yieldedForWABP": false
+  },
+  "runtime": "tesseract 5.5.0",
+  "binarySha256": "74b76a5b994adcc18be362bf64ed5118082b2401d5d9a35242e92fc4c62e2b4b",
+  "moduleDigestsInPackagedTest": {
+    "website_repeated_pitches": "1b5f5c869f26dc2f7fd07383aece42884c7325354a38e82c2cc39b5643c46d0f",
+    "website_grade_intervals": "0b56f0375018d247ff99bb93d3cd812c4d660980ae9cce53eb0b41963dec7c72",
+    "website_station_spans": "40dcfc637b0ff2014f77f6266aaa16875c4f3d71766312be6fae030b42f73438"
+  },
+  "countsByPhotographAndNumber": {
+    "6": {
+      "5": {
+        "baseLines": 0,
+        "firstCandidateLines": 1,
+        "qualifiedLines": 1,
+        "orderedWholePathErrorAtWidth1000": 2.406,
+        "pathToleranceAtWidth1000": 7,
+        "holds": [],
+        "readings": [
+          {
+            "printed": "7b",
+            "expected": "7b",
+            "gradeCentreError": 0.782,
+            "lineError": 2.406,
+            "passed": true
+          },
+          {
+            "printed": "8a+",
+            "expected": "8a+",
+            "gradeCentreError": 0.849,
+            "lineError": 1.734,
+            "passed": true
+          },
+          {
+            "printed": "6b",
+            "expected": "6b",
+            "gradeCentreError": 1.139,
+            "lineError": 1.734,
+            "passed": true
+          }
+        ]
+      },
+      "23": {
+        "baseLines": 0,
+        "firstCandidateLines": 0,
+        "qualifiedLines": 1,
+        "orderedWholePathErrorAtWidth1000": 1.415,
+        "pathToleranceAtWidth1000": 7,
+        "holds": [],
+        "readings": [
+          {
+            "printed": "7C+",
+            "distanceToIndependentlyMeasuredText": 0.553,
+            "nearestCorrectStation": true
+          }
+        ]
+      }
+    },
+    "7": {
+      "5": {
+        "baseLines": 1,
+        "firstCandidateLines": 1,
+        "qualifiedLines": 1,
+        "orderedWholePathErrorAtWidth1000": 5.947,
+        "pathToleranceAtWidth1000": 7,
+        "holds": [],
+        "readings": [
+          {
+            "printed": "7b",
+            "expected": "7b",
+            "gradeCentreError": 1.289,
+            "lineError": 5.947,
+            "passed": true
+          },
+          {
+            "printed": "8a+",
+            "expected": "8a+",
+            "gradeCentreError": 0.33,
+            "lineError": 3.55,
+            "passed": true
+          },
+          {
+            "printed": "6b",
+            "expected": "6b",
+            "gradeCentreError": 1.073,
+            "lineError": 3.659,
+            "passed": true
+          }
+        ]
+      },
+      "23": {
+        "baseLines": 1,
+        "firstCandidateLines": 1,
+        "qualifiedLines": 1,
+        "orderedWholePathErrorAtWidth1000": 3.785,
+        "pathToleranceAtWidth1000": 7,
+        "holds": [],
+        "readings": [
+          {
+            "printed": "7C+",
+            "distanceToIndependentlyMeasuredText": 0.561,
+            "nearestCorrectStation": true
+          }
+        ]
+      }
+    }
+  },
+  "independentTransfer": [
+    {
+      "label": "1",
+      "expected": "6b+",
+      "observed": "6b+",
+      "blank": null,
+      "isolatedSuffix": null,
+      "truncated": null,
+      "allApplicableControlsPassed": true
+    },
+    {
+      "label": "2",
+      "expected": "6c",
+      "observed": "6c",
+      "blank": null,
+      "isolatedSuffix": null,
+      "truncated": null,
+      "allApplicableControlsPassed": true
+    },
+    {
+      "label": "3",
+      "expected": "6c+",
+      "observed": "6c+",
+      "blank": null,
+      "isolatedSuffix": null,
+      "truncated": null,
+      "allApplicableControlsPassed": true
+    },
+    {
+      "label": "4",
+      "expected": "6b",
+      "observed": "6b",
+      "blank": null,
+      "isolatedSuffix": null,
+      "truncated": null,
+      "allApplicableControlsPassed": true
+    },
+    {
+      "label": "5",
+      "expected": "6b",
+      "observed": "6b",
+      "blank": null,
+      "isolatedSuffix": null,
+      "truncated": null,
+      "allApplicableControlsPassed": true
+    }
+  ],
+  "additionalIntegrationTests": 20,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-packaged-panorama-printed-grades-2026-12-04.tar.gz",
+    "sha256": "9c23564c72b93320f261d48a788faf37a51c7bf42cca0373a157e5989256131c",
+    "bytes": 265540,
+    "members": 24,
+    "memberManifestSha256": "1d14a737590df1bf2baa34a3ebc38736d484d81ac4ba120884b5b2262ad7b58e",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all scores measured against these original photographs."
+  }
+}
