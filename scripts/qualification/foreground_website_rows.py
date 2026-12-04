@@ -853,7 +853,8 @@ def run(args):
     if plates or composite_pages:
         with connect() as db:
             assets = climb_assets.attachments(db, args.version_id, plan=True)
-        preparations = prepare_photos(args.version_id, assets, complete_plates)
+        historical={slot:(photo,composite_plates[slot]) for slot,(photo,_) in composite_pages.items()}
+        preparations = prepare_photos(args.version_id, assets, complete_plates,historical=historical,inventory=inventory)
         record_preparations(inventory,preparations)
         with connect() as db:
             save_inventory(db,2)
@@ -865,7 +866,8 @@ def run(args):
     with connect() as db:
         rows = climb_assembly.approved_rows(db, args.version_id)
         settled = sorted(settled_subjects(db, args.version_id))
-        selections={p["originalAsset"]:p.get("verificationId") for group in preparations.values() for p in group}
+        selections={p["originalAsset"]:p.get("verificationId") for group in preparations.values() for p in group
+                    if p.get("originalAsset")}
         photos, pending = climb_assets.photos(db, args.version_id, selections=selections)
     if checked_drawings:
         from website_single_pitch import unchecked_subjects

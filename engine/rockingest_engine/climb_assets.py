@@ -85,6 +85,27 @@ def embedded_photo(page, box, expected):
     raise ValueError('climb_embedded_photo_evidence_mismatch')
 
 
+def source_photo_jpeg(data, box):
+    """Render the ordinary photographic projection, including its applied pixel crop."""
+    applied_crop = None
+    with Image.open(io.BytesIO(data)) as original:
+        if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
+        with original.convert('RGB') as image:
+            output=io.BytesIO()
+            if box:
+                x,y,w,h=box
+                left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
+                if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
+                applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
+                with image.crop((left,top,right,bottom)) as cropped:
+                    cropped.save(output,'JPEG',quality=92)
+                    width,height=cropped.size
+            else:
+                image.save(output,'JPEG',quality=92)
+                width,height=image.size
+    return output.getvalue(),width,height,applied_crop
+
+
 def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
@@ -195,24 +216,8 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                         data, width, height, applied_crop = source
                         sha = embedded
                     else:
-                        applied_crop=None
-                        data=blobs.read(page['image_blob'])
-                        with Image.open(io.BytesIO(data)) as original:
-                            if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
-                            with original.convert('RGB') as image:
-                                output=io.BytesIO()
-                                if box:
-                                    x,y,w,h=box
-                                    left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
-                                    if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
-                                    applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
-                                    with image.crop((left,top,right,bottom)) as cropped:
-                                        cropped.save(output,'JPEG',quality=92)
-                                        width,height=cropped.size
-                                else:
-                                    image.save(output,'JPEG',quality=92)
-                                    width,height=image.size
-                        data=output.getvalue();sha=hashlib.sha256(data).hexdigest()
+                        data,width,height,applied_crop=source_photo_jpeg(blobs.read(page['image_blob']),box)
+                        sha=hashlib.sha256(data).hexdigest()
                     identifier=remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},blobs.put(data))
                     rendered_value=(identifier,applied_crop);rendered[render_key]=rendered_value
                 identifier,applied_crop=rendered_value
