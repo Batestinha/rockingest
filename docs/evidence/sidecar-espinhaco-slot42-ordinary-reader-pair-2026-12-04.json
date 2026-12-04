@@ -1,0 +1,89 @@
+{
+  "schema": "rockingest.qualification.photographic-key-reader-pair.v1",
+  "scope": "Two ordinary uploads of the same versioned engineering subset with 102 source catalogue rows, four available originals and 39 gallery placements whose pixels were unavailable. Both runs had a source-copy test adapter and an unavailable Platform submitter. No owner publication was attempted.",
+  "baseline": "9ec99fd1f89cc77be352131e98ba8a6bcf9ec4a5",
+  "candidate": "c8db94c538050d1e03cf677dfd5d20eefc0b0450",
+  "sides": {
+    "base": {
+      "sourceId": "f95d1736-4066-4c8b-bca3-b6caf278eb7f",
+      "versionId": "11c67a37-9f38-4174-b317-e26f1d93a2ce",
+      "identified": 102,
+      "archiveSha256": "9f7b2f8c0c56195bbab8f9a40def86e7e69f10c721e1bf2332c509e2fc5690d6",
+      "received": 0,
+      "modelAttempts": 0,
+      "traces": 170,
+      "unresolved": 10,
+      "appearances": 179,
+      "slot42Bindings": 7,
+      "replayActivatedRuns": 0,
+      "lastOrdinaryJob": "platform_system_submitter_not_configured"
+    },
+    "candidate": {
+      "sourceId": "186512d0-fdbd-4087-a41c-d118498eca5f",
+      "versionId": "ebfb181a-1a2e-47d0-85a9-0eeaf4763d02",
+      "identified": 102,
+      "archiveSha256": "9f7b2f8c0c56195bbab8f9a40def86e7e69f10c721e1bf2332c509e2fc5690d6",
+      "received": 0,
+      "modelAttempts": 0,
+      "traces": 171,
+      "unresolved": 10,
+      "appearances": 180,
+      "slot42Bindings": 8,
+      "replayActivatedRuns": 0,
+      "lastOrdinaryJob": "platform_system_submitter_not_configured"
+    }
+  },
+  "gold": {
+    "measuredAt": "2026-12-04T18:36:47.035979+00:00",
+    "sha256": "effacd1fbb1c891930645b969767115711ff8e0860730d59ab94ef84f61d6f7d",
+    "originalSha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+    "expectedNumeralBounds": [
+      245,
+      394,
+      257,
+      408
+    ],
+    "observedNumeralBounds": [
+      247,
+      397,
+      253,
+      406
+    ]
+  },
+  "reading": {
+    "subject": [
+      "Espinhaço",
+      "5",
+      "Tomatada"
+    ],
+    "slot": 42,
+    "printedNumber": "5",
+    "colour": "magenta",
+    "cataloguePlacementSupported": true,
+    "drawing": "blocked",
+    "newAppearanceWork": [
+      "overlaid_photo_key_stroke_unverified",
+      "overlaid_photo_key_clean_background_unverified"
+    ]
+  },
+  "otherAppearances": {
+    "compared": 179,
+    "changedPathsAndCounts": {
+      "traceRequirementId": 170,
+      "photoHold.inputSha256": 7,
+      "visibilityRequirementId": 9,
+      "visibilityEvidence.subjectId": 9
+    },
+    "lost": 0,
+    "unmeasured": 39
+  },
+  "independentDecision": "Withhold promotion. Both sector-level unread-key-column holds persisted. The new, correctly bound source appearance needs a trace and a clean source photo, and the engineering input did not include 39 of 43 gallery originals. The target hold and no-new-holds gates have not passed.",
+  "runtime": "Both scored runs mounted the six reference DejaVu fonts. Without this runtime dependency, both readers stopped in digit-template matching before producing any photograph readings.",
+  "rawEvidence": {
+    "file": "rockingest-espinhaco-slot42-ordinary-reader-pair-2026-12-04.tar.gz",
+    "sha256": "b01279ef38fb2736bbe14d11c540ace27f00212b25551c822c65f5f7ef3082ea",
+    "bytes": 169225,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While this gate decision or the source measurements are cited."
+  }
+}

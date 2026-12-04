@@ -1,0 +1,105 @@
+{
+  "schema": "rockingest.qualification.ravina-ordinary-owner.v1",
+  "scope": {
+    "archiveUploaded": true,
+    "freshAdmission": true,
+    "originalCaptureClosed": false,
+    "targetMapOrLocationAssessmentUnits": 0,
+    "ownerHeadsForThisSource": 0,
+    "newModelCalls": 0,
+    "automaticProductionImports": "retired"
+  },
+  "producerCommit": "d31b1833ffab8f453cfec580c97d562d7d1415a0",
+  "peerImages": {
+    "ownerImage": "sha256:2fac87534541fa1428dc0355956ad2eb0bfca2e4f37b028e6e01d295885003cd",
+    "engineImage": "sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994",
+    "geo": "sha256:e3feca2e96b1fe6d21fc610b557e2555da2cf014937eda7e80e84a5d1ff8b868",
+    "nav": "sha256:d8c67d19b29cc71452f516ea1e1a1b8150842407fabd0714572d827dd1580ad3"
+  },
+  "source": {
+    "archiveBytes": 11851126,
+    "archiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "intake": "ordinary_archived_upload",
+    "originalVerified": true,
+    "privateRolesSha256": "bb5c58de4d05a4c7e38bc5b28656a3329bfbf17777b3af08551469c20fdd49f3",
+    "requestId": "6d00914f-2787-4720-b71f-efd65bfa4b27",
+    "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+    "uploadId": "bf7b7992-aa15-465b-993a-44e16040c780",
+    "versionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31"
+  },
+  "archiveCopyReceiptSha256": "6afef39a65f7d4b30aadab2c6b5479686f0f3480a8706ca2a2fc24fa10f9e025",
+  "ownerIdentityWitness": "retained_baia_revision_2_verified",
+  "identified": 16,
+  "received": 0,
+  "completePhotographicChecks": 0,
+  "target": {
+    "name": "Linha de tiro",
+    "number": "1",
+    "climbId": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+    "rock": "Placa do ricochete",
+    "modernTrace": "verified",
+    "remainingAssemblyErrors": [
+      "container_map_assessment_pending:8be11382-437e-50d4-a26b-587c4b523fc8",
+      "pending_work:location"
+    ],
+    "unplannedReason": "Source capture is still open",
+    "otherClimbsWithUnresolvedRock": 15
+  },
+  "routing": [
+    {
+      "coverage": null,
+      "issued_at": "2026-12-04T19:09:00.459+00:00",
+      "requested": "point",
+      "source_id": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+      "expires_at": "2026-12-04T19:10:00.459+00:00",
+      "request_id": "49516455-8eb0-5ef8-a199-303617a567b2",
+      "graph_sha256": null,
+      "proof_sha256": "3e5c71e15fb54eca0e1b286886d181b499b561263657acb1d6fe9bc5652af480",
+      "route_status": null,
+      "trace_status": null,
+      "referenced_by": null,
+      "network_binding": {
+        "releaseId": "osm-pedestrian-252ba9f7b305ba7f520d78e1-v1",
+        "manifestSha256": "158a19e0eac3ebd91cbd84725b1a726d644da40f2dc76e88e2fd39b370570d82"
+      }
+    },
+    {
+      "coverage": "INSIDE",
+      "issued_at": "2026-12-04T19:09:04.268+00:00",
+      "requested": "trace",
+      "source_id": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+      "expires_at": "2026-12-04T19:10:04.268+00:00",
+      "request_id": "04003d4f-6221-5a7e-ba91-c1281c30bd9f",
+      "graph_sha256": "cfa9dfb8d3cda74c2cf81fcfefe03944624a168c42308f6a174248669e8e292d",
+      "proof_sha256": "ff01348d75dbad45974f4d9b820b44990895b8ecafca04ff3fa7dc9fe1235b3a",
+      "route_status": null,
+      "trace_status": "MATCHED",
+      "referenced_by": null,
+      "network_binding": {
+        "releaseId": "osm-pedestrian-252ba9f7b305ba7f520d78e1-v1",
+        "manifestSha256": "158a19e0eac3ebd91cbd84725b1a726d644da40f2dc76e88e2fd39b370570d82"
+      }
+    }
+  ],
+  "preservedBaia": [
+    {
+      "delivered": 6,
+      "deliveredIdentitySha256": "2cb26c1faf49c82c7febbf67937844fe424f2c38a50cc9f75d91166b85e28fa4",
+      "sha256": "127dcd5e1b0f32fecb2e8ccb95ac7035088853bb7576bdab1a812898dfaa52d2"
+    },
+    {
+      "delivered": 16,
+      "deliveredIdentitySha256": "67accef1efa8101b1eafa24e097c9068a3834ce939c7c1c4f52df4857b426007",
+      "sha256": "56ee42375d4fc37ac57892742ed364c488f43797ddcfcfa8ebfea31277c9c75d"
+    }
+  ],
+  "limitations": "The independent health probe was corrected to require the installed readiness shape and authenticate the retained Baía receipt before upload. The two approach proofs were valid at assembly time and remained unreferenced at parking. A later delivery must satisfy the owner’s freshness checks.",
+  "rawEvidence": {
+    "file": "rockingest-ravina-ordinary-owner-2026-12-04.tar.gz",
+    "bytes": 28031,
+    "sha256": "20a3da36517e58f58b487fcb9b47491f47e12356316ada1778ff402a46e4af52",
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While this source or the receiver comparison is cited."
+  },
+  "environment": "Isolated network, actual archive, Platform, navigation, geography and climbing owner. Both sidecar native services were stopped. This arm predates the two supplements."
+}
