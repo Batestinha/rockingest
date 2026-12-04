@@ -27,9 +27,9 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config, disposable_codex_directory, prepare_codex_workspace,
 )
 from rockingest_guide_observer.__main__ import Feed, FeedError
-from rockingest_guide_observer import historical_protocol, line_protocol, proposal_protocol as protocol
+from rockingest_guide_observer import historical_protocol, line_protocol, pdf_recheck, proposal_protocol as protocol
 
-from . import connection_health, guide_literal_offer, guide_proposal_semantics, inference_capture
+from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
 
 CONFIG = 'GUIDE_PROPOSAL_BROKER_CONFIG_FILE'
@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, job TEXT NOT NULL,route TE
 CREATE INDEX IF NOT EXISTS day_spend ON calls(started);
 CREATE TABLE IF NOT EXISTS canaries(route TEXT PRIMARY KEY,expires INTEGER NOT NULL,id TEXT NOT NULL,receipt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS route_wait(route TEXT PRIMARY KEY,next_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS source_derivations(job TEXT NOT NULL,policy TEXT NOT NULL,reading TEXT NOT NULL,
+    PRIMARY KEY(job,policy));
 """
 app = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 _WORK = Lock()
@@ -203,6 +205,8 @@ def acquire_evidence(config,case,refs):
         item = {'evidenceId':ref['evidenceId'],'itemKey':ref['itemKey'],'readSha256':sha256(raw).hexdigest(),
                 'sourceSha256':headers['X-Evidence-Source-Sha256'],'representation':headers['X-Evidence-Representation'],
                 'kind':kind,'parts':parts,'attributes':attributes}
+        if kind=='pdfText' and item['representation']=='page-text' and pdf_recheck.scoped(case):
+            item['nativePageText']=raw
         if kind=='image':
             try:
                 with Image.open(BytesIO(raw)) as photo:
@@ -456,7 +460,28 @@ def validated_answer(content,records,structured_attempt,*,line=False):
     return {**answer,'reason':protocol.sanitized(answer['reason'])},None
 
 
-def run_proposal(config,case,refs,retry_of=None):
+def source_result(db,case,refs,saved,reopened,skips):
+    proposed=guide_pdf_description_derivation.derive(case,saved,refs,reopened,skips)
+    if not proposed:
+        return saved
+    meta=saved['provider']
+    if not guide_literal_offer.NATIVE<=meta.keys():
+        return saved
+    recorded=db.execute("""SELECT receipt FROM calls WHERE job=? AND id=? AND kind='proposal' AND route=?""",
+                        (saved['key'],meta['attemptId'],meta['route'])).fetchone()
+    if not recorded or not recorded['receipt'] or json.loads(recorded['receipt'])!={k:v for k,v in meta.items() if k!='canaryId'}:
+        return saved
+    content=protocol.canonical(proposed).decode()
+    with db:
+        db.execute('INSERT OR IGNORE INTO source_derivations VALUES(?,?,?)',(saved['key'],pdf_recheck.POLICY,content))
+        existing=db.execute('SELECT reading FROM source_derivations WHERE job=? AND policy=?',
+                            (saved['key'],pdf_recheck.POLICY)).fetchone()
+        if existing['reading']!=content:
+            raise Refusal(409,'proposal_source_derivation_changed')
+    return {**saved,'sourceDerivation':proposed}
+
+
+def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
     key = protocol.proposal_key(case,refs)
     line=case['field']==line_protocol.FIELD
     if not _WORK.acquire(blocking=False):
@@ -464,11 +489,24 @@ def run_proposal(config,case,refs,retry_of=None):
     try:
         with closing(db_state(config)) as db:
             prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+            if recheck_of:
+                if (not pdf_recheck.scoped(case) or not prior or not prior['receipt'] or
+                        prior['status']!='failed_deterministic_check'):
+                    raise Refusal(409,'proposal_retained_attempt_unavailable')
+                saved=json.loads(prior['receipt'])
+                if (saved['key']!=key or saved.get('inputSha256')!=prior['input_sha'] or
+                        pdf_recheck.predecessor(saved)!=recheck_of):
+                    raise Refusal(409,'proposal_retained_attempt_unavailable')
+                reopened,_,skips=acquire_evidence(config,case,refs)
+                if skips or evidence_identity(reopened)!=evidence_identity(saved['evidence']):
+                    raise Refusal(409,'proposal_retained_evidence_changed')
+                return source_result(db,case,refs,saved,reopened,skips)
             structured_attempt = 1
             if prior:
                 if prior['status']=='running' or not prior['receipt']:
                     raise Refusal(409,'proposal_native_attempt_unconfirmed')
                 saved = json.loads(prior['receipt'])
+                reopened,skips=[],[]
                 if saved.get('evidence'):
                     reopened,_,skips = acquire_evidence(config,case,refs)
                     if evidence_identity(reopened)!=evidence_identity(saved['evidence']):
@@ -477,7 +515,7 @@ def run_proposal(config,case,refs,retry_of=None):
                 prior_number = saved.get('structuredAttempt',1)
                 if (saved['status']!='provider_structured_output_invalid' or not retry_of or retry_of!=prior_attempt or
                         prior_number>=MAX_STRUCTURED_ATTEMPTS or not saved.get('checks',{}).get('retryable',True)):
-                    return saved
+                    return source_result(db,case,refs,saved,reopened,skips)
                 structured_attempt = prior_number+1
             elif retry_of:
                 raise Refusal(409,'proposal_retry_predecessor_unavailable')
@@ -520,6 +558,7 @@ def run_proposal(config,case,refs,retry_of=None):
                 db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
                               ON CONFLICT(key) DO UPDATE SET status='running'""",(key,now,input_sha))
             failures,receipt = [],None
+            reviewed=[]
             for route in available:
                 try:
                     canary_id = canary(db,config,key,route,line=line)
@@ -552,6 +591,7 @@ def run_proposal(config,case,refs,retry_of=None):
                             answer=None
                     else:
                         checks = protocol.check(case,answer,reopened)
+                        reviewed=reopened
                 receipt = {'key':key,'status':checks['status'],'output':answer,'checks':checks,'inputSha256':input_sha,
                            'structuredAttempt':structured_attempt,
                            'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation','readFrame') if k in r}
@@ -566,7 +606,7 @@ def run_proposal(config,case,refs,retry_of=None):
             with db:
                 db.execute('UPDATE jobs SET status=?,receipt=? WHERE key=?',
                            (receipt['status'],protocol.canonical(receipt).decode(),key))
-            return receipt
+            return source_result(db,case,refs,receipt,reviewed,skips)
     finally:
         _WORK.release()
 
@@ -596,9 +636,17 @@ async def propose(request: Request):
         if len(body)!=length:
             raise Refusal(400,'proposal_request_incomplete')
         submitted = strict_json(body.decode())
+        recheck_of=None
+        if isinstance(submitted,dict) and 'recheckOf' in submitted:
+            recheck_of=submitted.pop('recheckOf')
+            if not guide_literal_offer.identifier(recheck_of) or 'retryOf' in submitted:
+                raise Refusal(400,'proposal_recheck_identity_invalid')
         case,refs = protocol.request(submitted)
-        result = await anyio.to_thread.run_sync(run_proposal,config,case,refs,protocol.retry_of(submitted))
-        if offer:=guide_literal_offer.from_receipt(case,result):
+        result = await anyio.to_thread.run_sync(run_proposal,config,case,refs,protocol.retry_of(submitted),recheck_of)
+        attestable=result
+        if derived:=result.get('sourceDerivation'):
+            attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
+        if offer:=guide_literal_offer.from_receipt(case,attestable):
             result={**result,'markedOffer':offer}
         return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
     except Refusal as error:

@@ -1,8 +1,11 @@
 """Exercise the actual auth and proposal broker with a deterministic native stand-in."""
+from contextlib import closing
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,9 +13,10 @@ from unittest.mock import patch
 from uuid import UUID
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
-from rockingest_engine import guide_proposal_broker as broker
-from rockingest_guide_observer import proposal_protocol as protocol
+from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_proposal_broker as broker
+from rockingest_guide_observer import pdf_recheck, proposal_protocol as protocol
 
 
 def uid(n):
@@ -38,6 +42,11 @@ ANSWER = {'decision':'propose','value':'V5','reason':'Printed in the Grade colum
 class Headers(dict):
     def get_content_type(self):
         return 'application/json'
+
+
+class PageHeaders(dict):
+    def get_content_type(self):
+        return self['Content-Type']
 
 
 class ProposalBroker(unittest.TestCase):
@@ -98,6 +107,190 @@ class ProposalBroker(unittest.TestCase):
     def post(self,value=None):
         value = value or {'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF]}
         return self.client.post(protocol.BROKER_PATH,headers=self.headers,json=value)
+
+    def paragraph(self,raw=None):
+        raw=raw or b'Boulder R\r\n3. Corner - 6a\r\nFollow the left \r\nedge of the slab.\r\n4. Top - 6b'
+        lines,_=broker.guide_proposal_semantics.native_pdf_lines(raw)
+        observation=next(r for r in broker.guide_proposal_semantics.pdf_fields(lines) if r['field']=='pdfDescription')
+        location={k:observation[k] for k in ('line','entryLine','endLine','byteSpan')}
+        accounting=guide_capture_accounting.disposition({'key':REF['itemKey']},'pdfDescription','coverage_hold',
+            'native_pdf_entry_reading_unchecked',**location,subject=observation['subject'])
+        case={**SCOPE,'field':'pdfDescription','number':'3','name':None,'place':'R','section':'numbered PDF',
+              'page':3,'holdCode':'native_pdf_entry_reading_unchecked',
+              'sourceLocation':{**location,'accountingKey':accounting['key'],'captureItemKey':REF['itemKey']}}
+        image_ref={**REF,'evidenceId':'d'*64}
+        refs=[REF,image_ref]
+        quote=raw[slice(*location['byteSpan'])].decode()
+        answer={'decision':'propose','value':'\n'.join(line.rstrip(' ') for line in quote.split('\r\n')),
+                'reason':'The complete printed paragraph.', 'citations':[{'evidenceId':EVIDENCE,'box':None,'quote':quote}]}
+        png=BytesIO()
+        Image.new('RGB',(84,119),'#ece9e1').save(png,format='PNG')
+        image=png.getvalue()
+        return case,refs,answer,raw,image
+
+    def paragraph_feed(self,case,refs,answer,raw,image):
+        native_calls=[]
+        evidence_calls=[]
+        current={'text':raw,'image':image,'page':str(case['page'])}
+
+        def native(route,prompt,schema,images,config,identifier):
+            native_calls.append('canary' if schema==broker.CANARY_SCHEMA else 'proposal')
+            value=self.canary_answer if schema==broker.CANARY_SCHEMA else answer
+            return protocol.canonical(value).decode(),{'input_tokens':22}
+
+        def evidence(source,edition,inventory,item,evidence,snapshot,capability):
+            is_text=evidence==refs[0]['evidenceId']
+            body=current['text' if is_text else 'image']
+            evidence_calls.append(evidence)
+            return body,PageHeaders({'Content-Type':'text/plain' if is_text else 'image/png',
+                'X-Evidence-Source-Sha256':sha256(body).hexdigest(),'X-Evidence-Edition-Sha256':case['editionSha256'],
+                'X-Evidence-Representation':'page-text' if is_text else 'page-image','X-Evidence-Page':current['page']})
+        self.enterContext(patch.object(broker,'native',side_effect=native))
+        self.enterContext(patch.object(self,'evidence',side_effect=evidence))
+        self.enterContext(patch.dict(os.environ,GUIDE_MARKED_BROKER_SIGNING_KEY_FILE='fixture-key'))
+        self.enterContext(patch.object(guide_literal_offer,'key_file',return_value=b'a'*32))
+        return native_calls,evidence_calls,current
+
+    def paragraph_request(self,case,refs,**extra):
+        return {'contract':protocol.CONTRACT,'case':case,'evidence':refs,**extra}
+
+    def test_native_paragraph_derives_exact_source_and_retains_failed_original(self):
+        case,refs,answer,raw,image=self.paragraph()
+        native_calls,_,_=self.paragraph_feed(case,refs,answer,raw,image)
+        request=self.paragraph_request(case,refs)
+        response=self.post(request)
+        self.assertEqual(response.status_code,200,response.text)
+        result=response.json()
+        self.assertEqual(result['output'],answer)
+        self.assertEqual(result['status'],'failed_deterministic_check')
+        self.assertEqual(result['checks']['citations'][0]['check'],'field_binding_mismatch')
+        derived=result['sourceDerivation']
+        self.assertEqual(derived['output']['value'],answer['citations'][0]['quote'])
+        self.assertEqual(derived['checks']['status'],'literal_supported')
+        offer,_=guide_literal_offer.unwrap(result['markedOffer'],b'a'*32)
+        self.assertEqual(offer['quote'],derived['output']['value'])
+        self.assertEqual(offer['native']['attemptId'],result['provider']['attemptId'])
+        self.assertEqual(offer['native']['nativeResponseSha256'],result['provider']['nativeResponseSha256'])
+        self.assertEqual(self.post(request).json(),result)
+        with closing(broker.db_state(self.config)) as db:
+            row=db.execute('SELECT status,receipt FROM jobs').fetchone()
+            stored=json.loads(row['receipt'])
+            self.assertEqual(row['status'],'failed_deterministic_check')
+            self.assertEqual(stored,{k:v for k,v in result.items() if k not in ('markedOffer','sourceDerivation')})
+            self.assertEqual(derived['originalReceiptSha256'],protocol.digest(stored))
+            self.assertEqual(json.loads(db.execute('SELECT reading FROM source_derivations').fetchone()[0]),derived)
+        self.assertEqual(native_calls,['canary','proposal'])
+
+    def test_legacy_recheck_has_no_native_fallback_on_missing_wrong_scope_or_stale_evidence(self):
+        case,refs,answer,raw,image=self.paragraph()
+        native_calls,_,content=self.paragraph_feed(case,refs,answer,raw,image)
+        request=self.paragraph_request(case,refs)
+        self.assertEqual(self.post({**request,'recheckOf':uid(100)}).json()['error'],'proposal_retained_attempt_unavailable')
+        self.assertEqual(native_calls,[])
+        with patch.object(broker.guide_pdf_description_derivation,'derive',return_value=None):
+            old=self.post(request).json()
+        attempt=old['provider']['attemptId']
+        repeat={**request,'recheckOf':attempt}
+        self.assertNotIn('sourceDerivation',old)
+        self.assertNotIn('markedOffer',old)
+        for wrong in ({'number':'4'},{'page':4},{'place':'Another'},{'sourceId':uid(500)},{'editionId':uid(501)},
+                      {'holdCode':'grade_unresolved'}):
+            with self.subTest(wrong=wrong):
+                rejected=self.post({**repeat,'case':{**case,**wrong}})
+                self.assertEqual(rejected.status_code,409)
+        content['page']='4'
+        self.assertEqual(self.post(repeat).json()['error'],'proposal_retained_evidence_changed')
+        content['page']='3'
+        content['text']=raw.replace(b'left',b'right')
+        self.assertEqual(self.post(repeat).json()['error'],'proposal_retained_evidence_changed')
+        content['text']=raw
+        outcome=self.post(repeat).json()
+        self.assertEqual(outcome['sourceDerivation']['nativeAttemptId'],attempt)
+        self.assertEqual({k:v for k,v in outcome.items() if k not in ('sourceDerivation','markedOffer')},old)
+        self.assertEqual(self.post(repeat).json(),outcome)
+        self.assertEqual(native_calls,['canary','proposal'])
+
+    def test_only_exact_uniquely_bound_whole_paragraph_can_be_derived(self):
+        case,refs,answer,raw,image=self.paragraph()
+        self.paragraph_feed(case,refs,answer,raw,image)
+        with patch.object(broker.guide_pdf_description_derivation,'derive',return_value=None):
+            old=self.post(self.paragraph_request(case,refs)).json()
+        records,_,skips=broker.acquire_evidence(self.config,case,refs)
+        derive=broker.guide_pdf_description_derivation.derive
+        self.assertIsNotNone(derive(case,old,refs,records,skips))
+        for changed in ('Follow the edge of the slab.',answer['value'].replace('the left','the LEFT'),
+                        answer['value'].replace('the left','the  left'),answer['value'].replace('slab.','slab'),
+                        answer['value'].replace('\n','\n\n'),''):
+            with self.subTest(value=changed):
+                altered={**old,'output':{**old['output'],'value':changed}}
+                self.assertIsNone(derive(case,altered,refs,records,[]))
+        for quote in ('edge of the slab.',answer['value'],answer['citations'][0]['quote']+'\r\n'):
+            with self.subTest(quote=quote):
+                altered={**old,'output':{**old['output'],'citations':[{**old['output']['citations'][0],'quote':quote}]}}
+                self.assertIsNone(derive(case,altered,refs,records,[]))
+        self.assertFalse(pdf_recheck.only_line_padding('Slab','Slab'))
+        self.assertIsNone(derive(case,{**old,'checks':{**old['checks'],'conflictingValues':['different']}},refs,records,[]))
+        self.assertIsNone(derive(case,old,refs,records[:1],[]))
+        self.assertIsNone(derive(case,old,refs,records,[{'reason':'inventory_superseded'}]))
+        for source in (raw.split(b'4. Top')[0],raw+b'\r\n'+raw,
+                       raw+b'\r\nFollow the left \r\nedge of the slab.\r\n5. End - 6b'):
+            changed=[{**r,'readSha256':sha256(source).hexdigest(),'sourceSha256':sha256(source).hexdigest(),
+                      'nativePageText':source} if r['kind']=='pdfText' else r for r in records]
+            witnessed={**old,'evidence':list(map(broker.guide_pdf_description_derivation.evidence_projection,changed))}
+            self.assertIsNone(derive(case,witnessed,refs,changed,[]))
+
+    @unittest.skipUnless(os.environ.get('ROCKINGEST_RETAINED_PDF_RECHECK'),'requires the retained native PDF field receipt')
+    def test_retained_native_paragraph_rechecks_against_original_pdf_without_inference(self):
+        from rockingest_engine import blobs, capture, guide_observer_evidence
+
+        location=Path(os.environ['ROCKINGEST_RETAINED_PDF_RECHECK'])
+        fixture=json.loads((location/'standard-fixed-1-cases.json').read_bytes())[-1]
+        case=fixture['case']
+        saved={k:v for k,v in fixture['receipt'].items() if k!='case'}
+        self.assertEqual(pdf_recheck.predecessor(saved),saved['provider']['attemptId'])
+        source=(location/'source.pdf').read_bytes()
+        self.assertEqual(sha256(source).hexdigest(),case['editionSha256'])
+        with TemporaryDirectory(prefix='guide-native-pdf-') as scratch,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=scratch):
+            page=capture.render_page(blobs.put(source),'application/pdf',case['page'],recognize_text=False)
+            image=guide_observer_evidence.preview(blobs.read(page['image_blob']))
+        retained={e['evidenceId']:e for e in saved['evidence']}
+        refs=[{'itemKey':e['itemKey'],'evidenceId':e['evidenceId'],'snapshot':'d'*64,'capability':'fixture.'+'1'*64}
+              for e in saved['evidence']]
+        raw=page['text'].encode()
+
+        def reopen(source_id,edition,inventory,item,evidence,snapshot,capability):
+            witness=retained[evidence]
+            is_text=witness['representation']=='page-text'
+            body=raw if is_text else image
+            self.assertEqual(sha256(body).hexdigest(),witness['readSha256'])
+            self.assertEqual((source_id,edition,inventory),(case['sourceId'],case['editionId'],case['inventoryId']))
+            self.assertEqual(item,witness['itemKey'])
+            return body,PageHeaders({'Content-Type':'text/plain' if is_text else 'image/jpeg',
+                'X-Evidence-Source-Sha256':witness['sourceSha256'],'X-Evidence-Edition-Sha256':case['editionSha256'],
+                'X-Evidence-Representation':witness['representation'],'X-Evidence-Page':str(case['page'])})
+
+        provider=saved['provider']
+        self.assertEqual(protocol.proposal_key(case,refs),saved['key'])
+        with closing(broker.db_state(self.config)) as db,db:
+            db.execute('INSERT INTO jobs VALUES(?,?,?,?,?)',(saved['key'],provider['startedAt'],
+                       saved['inputSha256'],saved['status'],protocol.canonical(saved).decode()))
+            db.execute('INSERT INTO calls(id,job,route,started,kind,reserved,receipt) VALUES(?,?,?,?,?,0,?)',
+                       (provider['attemptId'],saved['key'],provider['route'],provider['startedAt'],'proposal',
+                        protocol.canonical({k:v for k,v in provider.items() if k!='canaryId'}).decode()))
+        with (patch.object(self,'evidence',side_effect=reopen),
+              patch.dict(os.environ,GUIDE_MARKED_BROKER_SIGNING_KEY_FILE='fixture-key'),
+              patch.object(guide_literal_offer,'key_file',return_value=b'a'*32),
+              patch.object(guide_literal_offer,'time',return_value=provider['startedAt']+1)):
+            response=self.post(self.paragraph_request(case,refs,recheckOf=provider['attemptId']))
+        self.assertEqual(response.status_code,200,response.text)
+        result=response.json()
+        self.assertEqual(result['output'],saved['output'])
+        self.assertEqual(result['checks'],saved['checks'])
+        self.assertEqual(result['provider'],provider)
+        self.assertEqual(result['attempts'],saved['attempts'])
+        self.assertEqual(result['sourceDerivation']['output']['value'],saved['output']['citations'][0]['quote'])
+        self.assertEqual(result['markedOffer']['offer']['quote'],saved['output']['citations'][0]['quote'])
+        self.assertEqual(self.calls,[])
 
     def test_auth_and_no_generic_prompt_controls(self):
         for headers in ({},{'X-Guide-Observer-Token':TOKEN}):
