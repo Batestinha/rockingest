@@ -50,6 +50,73 @@ class CaptureCases(unittest.TestCase):
         with self.db:
             proposals.store_capture_page(self.db,row,reading,110,30)
 
+    def test_unattempted_budget_wait_is_durable_and_resumes_exact_job(self):
+        self.store('A',page('A',A,[entry(HOLD1,'grade_unresolved')]))
+        self.capture('A',coverage([capture_row('a','7')]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+
+        calls = []
+        class Broker:
+            def propose(the,case,refs):
+                key = protocol.proposal_key(case,refs)
+                calls.append(key)
+                if len(calls)==1:
+                    return {'key':key,'status':'proposal_deferred','reason':'proposal_provider_attempt_budget',
+                            'nextEligibleAt':86400,'provider':None,'attempts':[]}
+                return {'key':key,'status':'failed_deterministic_check','provider':{'attemptId':'real-fixture-attempt'}}
+
+        broker=Broker()
+        self.assertEqual(proposals.run_one(self.db,broker,120,30),'proposal_deferred')
+        target=self.db.execute('SELECT * FROM proposal_targets WHERE key=?',(HOLD1,)).fetchone()
+        first_seen=target['first_seen']
+        self.assertEqual((target['runs'],target['last_attempt'],target['next_at'],target['result_key']),(0,None,86400,None))
+        held=self.db.execute('SELECT last_attempt FROM holds WHERE key=?',(HOLD1,)).fetchone()
+        self.assertIsNone(held['last_attempt'])
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        changes=self.db.total_changes
+        self.assertIsNone(proposals.run_one(self.db,broker,86399,30))
+        self.assertEqual(self.db.total_changes,changes)
+        self.assertEqual(proposals.run_one(self.db,broker,86400,30),'failed_deterministic_check')
+        self.assertIsNone(proposals.run_one(self.db,broker,90000,30))
+        target=self.db.execute('SELECT * FROM proposal_targets WHERE key=?',(HOLD1,)).fetchone()
+        self.assertEqual((target['first_seen'],target['runs'],target['result_key']),(first_seen,1,calls[0]))
+        self.assertEqual(calls,[calls[0],calls[0]])
+        self.assertEqual([r['status'] for r in proposals.export(self.db,0,10)['records']],
+                         ['proposal_deferred','failed_deterministic_check'])
+
+    def test_legacy_budget_reopens_once_but_other_terminal_cases_stay_terminal(self):
+        status='provider_unavailable'
+        case={'sourceId':SOURCE,'editionId':EDITION,'section':'A','kind':'held','targetKey':HOLD1}
+        legacy={'status':status,'provider':None,'attempts':[],
+                'routeFailures':[{'reason':'proposal_provider_attempt_budget'}]}
+        controls=[('1'*64,case,legacy),
+                  ('2'*64,{**case,'targetKey':'3'*64},{**legacy,'attempts':[{'attemptId':'unknown'}]}),
+                  ('4'*64,{**case,'targetKey':'5'*64},{**legacy,'routeFailures':[{'reason':'unavailable'}]})]
+        with self.db:
+            for key,subject,record in controls:
+                target=subject['targetKey']
+                proposals.target(self.db,subject,100)
+                self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',(key,target,120,observer.packed(record)))
+                self.db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=?,runs=1 WHERE key=?',
+                                (key,status,target))
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        def result(target):
+            return tuple(self.db.execute('SELECT first_seen,runs,result_key,evidence_state FROM proposal_targets WHERE key=?',
+                                         (target,)).fetchone())
+        self.assertEqual(result(HOLD1),(100,0,None,'proposal_deferred'))
+        self.assertEqual(result('3'*64),(100,1,'2'*64,status))
+        self.assertEqual(result('5'*64),(100,1,'4'*64,status))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM proposal_results').fetchone()[0],3)
+        with self.db:
+            self.db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
+                            ('1'*64,status,HOLD1))
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        self.assertEqual(result(HOLD1),(100,0,'1'*64,status))
+
     def test_selects_held_appearance_and_unparked_random_controls_with_scoped_evidence(self):
         hold = entry(HOLD1,'physical_rock_unresolved')
         hold['name']='Moon'

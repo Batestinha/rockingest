@@ -8,6 +8,9 @@ from . import historical_protocol, line_protocol, physical_rock, website_assessm
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
+BUDGET_REASON = 'proposal_provider_attempt_budget'
+ROUTE_WAIT_REASON = 'proposal_routes_temporarily_throttled'
+DEFERRED = 'proposal_deferred'
 MAX_REFERENCES = 6
 MAX_TEXT = 18_000
 MAX_IMAGES = 2
@@ -207,6 +210,37 @@ def proposal_key(item, refs, *, legacy_historical=False, legacy_physical=False):
         from . import historical_native
         identity.append(historical_native.CONTRACT)
     return digest(identity)
+
+
+def budget_reset(now):
+    return now-now%86400+86400
+
+
+def legacy_budget_refusal(receipt):
+    failures = receipt.get('routeFailures')
+    return (receipt.get('status')=='provider_unavailable' and receipt.get('provider') is None
+            and receipt.get('output') is None and receipt.get('attempts')==[]
+            and isinstance(failures,list) and bool(failures)
+            and all(isinstance(f,dict) and f.get('reason')==BUDGET_REASON for f in failures))
+
+
+def successful_canary(call):
+    return (isinstance(call,dict) and call.get('kind') in (
+            'canary','line_canary','historical_canary','website_assessment_canary','website_physical_sheet_canary')
+            and bool(call.get('attemptId')) and checksum(call.get('nativeResponseSha256'))
+            and call.get('visionAndStructured') is True and not call.get('outcome'))
+
+
+def deferred_until(receipt,now):
+    deadline = receipt.get('nextEligibleAt')
+    attempts = receipt.get('attempts')
+    reason = receipt.get('reason')
+    if (receipt.get('status')==DEFERRED and reason in (BUDGET_REASON,ROUTE_WAIT_REASON)
+            and receipt.get('provider') is None and receipt.get('output') is None
+            and isinstance(attempts,list) and all(successful_canary(call) for call in attempts)
+            and type(deadline) is int and now-30<=deadline<=now+90000
+            and (reason!=BUDGET_REASON or deadline%86400==0)):
+        return deadline
 
 
 def parsed(value):

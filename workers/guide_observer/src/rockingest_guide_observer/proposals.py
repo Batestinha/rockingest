@@ -45,6 +45,7 @@ CREATE INDEX IF NOT EXISTS proposal_failed_paragraphs ON proposal_results(target
 CREATE TABLE IF NOT EXISTS proposal_source_rechecks(
  result_key TEXT NOT NULL, policy TEXT NOT NULL, target_key TEXT NOT NULL, attempts INTEGER NOT NULL,
  next_at INTEGER, state TEXT NOT NULL, reason TEXT, PRIMARY KEY(result_key,policy));
+CREATE TABLE IF NOT EXISTS proposal_budget_reopens(result_key TEXT PRIMARY KEY);
 """
 
 
@@ -59,6 +60,18 @@ def proposal_db(path):
             WHERE evidence_state='provider_structured_output_invalid' AND runs<3 AND result_key IN (
               SELECT key FROM proposal_results WHERE json_extract(record,'$.provider.attemptId') IS NOT NULL
               AND json_type(record,'$.checks.retryable') IS NULL)""")
+        for old in db.execute("""SELECT p.key,r.key AS result_key,r.record,r.observed_at FROM proposal_targets p
+              JOIN proposal_results r ON r.key=p.result_key
+              WHERE p.evidence_state='provider_unavailable'
+                AND NOT EXISTS(SELECT 1 FROM proposal_budget_reopens b WHERE b.result_key=r.key)""").fetchall():
+            if not protocol.legacy_budget_refusal(json.loads(old['record'])):
+                continue
+            db.execute('INSERT INTO proposal_budget_reopens VALUES(?)',(old['result_key'],))
+            db.execute("""UPDATE proposal_targets SET result_key=NULL,evidence_state=?,runs=max(0,runs-1),
+                         next_at=? WHERE key=?""",
+                       (protocol.DEFERRED,protocol.budget_reset(old['observed_at']),old['key']))
+            db.execute("""UPDATE proposal_admission SET state='eligible',reason='held_with_source_evidence'
+                          WHERE target_key=? AND state='completed' AND reason='retained_model_result'""",(old['key'],))
     return db
 
 
@@ -201,9 +214,11 @@ def candidate(case,source,edition,section,*,kind,field,key,inventory):
 def target(db,case,now,*,capture_snapshot=None):
     db.execute("""INSERT INTO proposal_targets(key,source,edition,section,kind,case_json,first_seen,next_at)
        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET case_json=excluded.case_json,
-       next_at=CASE WHEN proposal_targets.result_key IS NULL THEN excluded.next_at ELSE proposal_targets.next_at END
+       next_at=CASE WHEN proposal_targets.result_key IS NULL AND proposal_targets.evidence_state IS NOT ?
+                   THEN excluded.next_at ELSE proposal_targets.next_at END
        WHERE proposal_targets.case_json<>excluded.case_json""",
-       (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),now,now))
+       (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),now,now,
+        protocol.DEFERRED))
     if capture_snapshot:
         old=db.execute("""SELECT p.result_key,p.runs,p.next_at,r.record FROM proposal_targets p
             JOIN proposal_results r ON r.key=p.result_key
@@ -706,13 +721,23 @@ def historical_upgrade_one(db,broker,now,interval):
         receipt=broker.propose(case,refs,retry_of=attempt)
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason=error.reason if isinstance(error,FeedError) else 'proposal_historical_receipt_invalid'
+        if (deadline:=transport_deferral(error,now,interval)) is not None:
+            with db:
+                attempts-=1
+                save('retrying',reason,max(now+interval,deadline))
+            return reason
         delay=next_at if isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT else None
     else:
         expected={'previousJobKey':prior['key'],'previousAttemptId':attempt,
                   'previousReceiptSha256':protocol.digest(prior)}
+        if (deadline:=protocol.deferred_until(receipt,now)) is not None and receipt.get('historicalUpgrade')==expected:
+            with db:
+                attempts-=1
+                save('retrying',receipt['reason'],max(now+interval,deadline))
+            return protocol.DEFERRED
         if (receipt.get('key')==protocol.proposal_key(case,refs) and
                 receipt.get('historicalStrategy')==historical_native.CONTRACT and receipt.get('historicalUpgrade')==expected
-                and receipt.get('status')!='evidence_changed_before_replay'):
+                and receipt.get('status') not in ('evidence_changed_before_replay',protocol.DEFERRED)):
             with db:
                 result=receipt['key']
                 db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',
@@ -724,8 +749,6 @@ def historical_upgrade_one(db,broker,now,interval):
         reason=receipt.get('status') if receipt.get('status')=='numbered_visual_original_or_scope_unavailable' else (
             'proposal_historical_legacy_receipt_unverified')
         delay=next_at if reason=='numbered_visual_original_or_scope_unavailable' else None
-    if reason=='proposal_broker_paused':
-        attempts-=1
     retry=delay is not None and attempts<historical_native.MAX_UPGRADE_CHECKS
     with db:
         save('retrying' if retry else 'held',reason,delay if retry else None)
@@ -782,6 +805,11 @@ def physical_upgrade_one(db,broker,now,interval):
         receipt=broker.propose(case,refs,physical_upgrade_of=attempt)
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason = error.reason if isinstance(error,FeedError) else 'proposal_physical_upgrade_receipt_invalid'
+        if (deadline:=transport_deferral(error,now,interval)) is not None:
+            with db:
+                attempts-=1
+                save('retrying',reason,max(now+interval,deadline))
+            return reason
         retry = isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT and attempts<physical_rock.MAX_UPGRADE_CHECKS
         with db:
             save('retrying' if retry else 'held',reason,next_at if retry else None)
@@ -793,6 +821,23 @@ def physical_upgrade_one(db,broker,now,interval):
         with db:
             save('held','proposal_physical_upgrade_receipt_unverified')
         return 'proposal_physical_upgrade_receipt_unverified'
+    if receipt['status']==protocol.DEFERRED:
+        deadline = protocol.deferred_until(receipt,now)
+        if deadline is None or receipt.get('captureSnapshot')!=row['complete_snapshot']:
+            with db:
+                save('held','proposal_physical_upgrade_receipt_unverified')
+            return 'proposal_physical_upgrade_receipt_unverified'
+        attempt_key=protocol.digest([receipt['key'],protocol.DEFERRED,deadline,receipt['reason']])
+        with db:
+            db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
+                       (attempt_key,row['key'],now,packed({**receipt,'case':case})))
+            attempts-=1
+            save('retrying',receipt['reason'],max(now+interval,deadline))
+        return protocol.DEFERRED
+    if receipt['status']=='evidence_changed_before_replay':
+        with db:
+            save('held','proposal_physical_upgrade_evidence_changed')
+        return 'proposal_physical_upgrade_evidence_changed'
     with db:
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
                    (receipt['key'],row['key'],now,packed({**receipt,'case':case})))
@@ -800,6 +845,16 @@ def physical_upgrade_one(db,broker,now,interval):
                    (receipt['key'],receipt['status'],row['key'],row['previous_key']))
         save('complete',receipt['status'])
     return receipt['status']
+
+
+def transport_deferral(error,now,interval):
+    if not isinstance(error,FeedError):
+        return None
+    if error.status==429 and error.reason==protocol.BUDGET_REASON:
+        return protocol.budget_reset(now)
+    if (error.status,error.reason) in ((429,'proposal_broker_busy'),(503,'proposal_broker_paused')):
+        return now+max(60,interval)
+    return None
 
 
 def run_one(db,broker,now,interval,*,retain_marked=False):
@@ -822,9 +877,18 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         db.execute('DELETE FROM proposal_waiting WHERE target_key=?',(row['key'],))
         db.execute('UPDATE proposal_targets SET last_attempt=?,next_at=?,runs=runs+1,evidence_state=NULL WHERE key=?',
                    (now,now+max(60,interval),row['key']))
-        if row['kind']=='held' and case['field']!='physicalRock':
-            db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
-                       (now,now+max(60,interval),row['key']))
+
+    def attempted_hold():
+        db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
+                   (now,now+max(60,interval),row['key']))
+
+    def defer(receipt,deadline):
+        recorded={**receipt,'case':case}
+        attempt_key=protocol.digest([receipt['key'],protocol.DEFERRED,deadline,receipt['reason']])
+        db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',
+                   (attempt_key,row['key'],now,packed(recorded)))
+        db.execute("""UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=?,next_at=? WHERE key=?""",
+                   (row['runs'],row['last_attempt'],protocol.DEFERRED,max(now+interval,deadline),row['key']))
     previous = db.execute("""SELECT record FROM proposal_results
         WHERE target_key=? ORDER BY rowid DESC LIMIT 1""",(row['key'],)).fetchone()
     last = json.loads(previous['record']) if previous else {}
@@ -835,14 +899,23 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         reason = error.reason if isinstance(error,FeedError) else 'proposal_receipt_invalid'
         with db:
-            if reason=='proposal_broker_paused':
-                # The broker refused before beginning an operation. Retain the
-                # prior attempt/accounting with ordinary retry delay on resume.
-                db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
-                           (row['runs'],row['last_attempt'],reason,row['key']))
+            if (deadline:=transport_deferral(error,now,interval)) is not None:
+                defer({'key':protocol.proposal_key(case,refs),'status':protocol.DEFERRED,'reason':reason,
+                       'nextEligibleAt':deadline,'provider':None,'attempts':[]},deadline)
             else:
                 db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
+                if row['kind']=='held' and case['field']!='physicalRock':
+                    attempted_hold()
         return reason
+    if receipt['status']==protocol.DEFERRED:
+        with db:
+            deadline=protocol.deferred_until(receipt,now)
+            if deadline is None:
+                reason='proposal_deferral_receipt_invalid'
+                db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
+                return reason
+            defer(receipt,deadline)
+        return protocol.DEFERRED
     failures=admission.unread_evidence(receipt)
     if (case['field']=='physicalRock' and receipt['status']=='physical_rock_evidence_not_current' and
             not receipt.get('provider') and not receipt.get('attempts')):
@@ -876,9 +949,8 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     due = (malformed and row['runs']<2 and receipt.get('checks',{}).get('retryable') is True and attempt
            and retry!=attempt)
     with db:
-        if row['kind']=='held' and case['field']=='physicalRock' and (receipt.get('provider') or receipt.get('attempts')):
-            db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
-                       (now,now+max(60,interval),row['key']))
+        if row['kind']=='held' and (case['field']!='physicalRock' or receipt.get('provider') or receipt.get('attempts')):
+            attempted_hold()
         if retain_marked and signed:
             marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
@@ -930,8 +1002,9 @@ def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
 def export_admission(db,after,limit):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='proposal_admission'").fetchone():
         return {}
+    now=int(time.time())
     window=db.execute("""SELECT a.rowid,a.*,t.result_key AS prior_result,
-                 t.last_attempt AS native_attempt,p.result_key AS own_result,p.evidence_state,p.runs,
+                 t.last_attempt AS native_attempt,p.result_key AS own_result,p.evidence_state,p.runs,p.next_at,
                  (s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot) AS current
           FROM proposal_admission a JOIN sections s USING(source,edition,section)
           LEFT JOIN capture_scans c USING(source,edition,section)
@@ -939,6 +1012,7 @@ def export_admission(db,after,limit):
           WHERE a.rowid>? ORDER BY a.rowid LIMIT ?""",(after,limit)).fetchall()
     counts={r['state']:r['n'] for r in db.execute("""SELECT state,count(*) AS n FROM (
           SELECT CASE WHEN a.state='eligible' AND p.result_key IS NOT NULL THEN 'completed'
+                      WHEN a.state='eligible' AND p.evidence_state=? AND p.next_at>? THEN 'deferred'
                       WHEN a.state='eligible' AND p.runs>=3 THEN 'attempt_budget_exhausted'
                       WHEN a.state='eligible' AND (w.target_key IS NOT NULL OR p.evidence_state LIKE 'visual_membership_original%')
                            THEN 'held_without_evidence'
@@ -949,7 +1023,7 @@ def export_admission(db,after,limit):
           LEFT JOIN proposal_waiting w ON w.target_key=a.target_key AND w.inventory=s.inventory
                                         AND w.capture_snapshot IS c.complete_snapshot
           WHERE s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
-        ) GROUP BY state""")}
+        ) GROUP BY state""",(protocol.DEFERRED,now))}
     holds=db.execute("""SELECT count(*) FROM proposal_waiting w JOIN proposal_targets p ON p.key=w.target_key
        JOIN sections s USING(source,edition,section) LEFT JOIN capture_scans c USING(source,edition,section)
        LEFT JOIN holds h ON h.key=w.target_key WHERE s.status='active' AND w.inventory=s.inventory
@@ -958,10 +1032,12 @@ def export_admission(db,after,limit):
     normal_jobs=db.execute("""SELECT count(*) FROM proposal_targets p JOIN sections s USING(source,edition,section)
        LEFT JOIN capture_scans c USING(source,edition,section) LEFT JOIN holds h ON h.key=p.key
        WHERE p.result_key IS NULL AND p.runs<3 AND s.status='active' AND h.state='open'
+         AND (p.evidence_state IS NOT ? OR p.next_at<=?)
          AND c.complete_snapshot IS NOT NULL AND c.inventory=s.inventory AND s.inventory=json_extract(p.case_json,'$.inventoryId')
          AND json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL AND NOT EXISTS(
            SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
-             AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)""").fetchone()[0]
+             AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)""",
+       (protocol.DEFERRED,now)).fetchone()[0]
     prior_references=db.execute("""SELECT count(*) FROM proposal_admission a JOIN sections s USING(source,edition,section)
        JOIN capture_scans c USING(source,edition,section)
        JOIN proposal_targets p ON p.key=a.reference_key
@@ -969,7 +1045,6 @@ def export_admission(db,after,limit):
        WHERE s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
          AND a.state IN ('prior_observation','identical_observation')
          AND json_extract(r.record,'$.provider.attemptId') IS NOT NULL""").fetchone()[0]
-    now=int(time.time())
     return {'proposalAdmission':{'eligibleModelJobs':counts.get('eligible',0)+normal_jobs,
             'heldWithoutEvidence':counts.get('held_without_evidence',0)+holds,
             'identicalObservationReferences':counts.get('identical_observation',0)+counts.get('prior_observation',0),
@@ -978,6 +1053,7 @@ def export_admission(db,after,limit):
                 'ageSeconds':max(0,now-r['first_seen']),'state':r['state'],'reason':r['reason'],'sourceReason':r['source_reason'],
                 'current':bool(r['current']),
                 'resultKey':r['own_result'],'referenceTargetKey':r['reference_key'],'referenceResultKey':r['prior_result'],
+                'nextEligibleAt':r['next_at'] if r['evidence_state']==protocol.DEFERRED else None,
                 'lastReferencedAttemptAt':r['native_attempt'],'currentEvidenceState':r['evidence_state']} for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}}
 
