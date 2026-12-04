@@ -630,6 +630,12 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 issues=[{"code":reason}]
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
+            partial=next((observation for issue in issues if (observation:=issue.get("decimalBoulderObservation"))
+                          and observation["originalSha256"]==basis["originalSha256"]
+                          and observation["number"]==number and view["source"] in observation["captionCitations"]),None)
+            if partial and not geometry:
+                basis["decimalBoulderObservation"]=partial
+                view["extent"]="partial"
             if swatch:
                 basis["swatchNumerals"]=swatch
             if join:=view.get("gradedAscendingJoin"):

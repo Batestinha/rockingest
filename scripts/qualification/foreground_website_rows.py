@@ -43,6 +43,7 @@ from website_station_branches import recover_branches
 from website_named_exit import refine_named_exits
 from website_graded_joins import recover_graded_joins
 from website_boulder_exits import recover_common_exits
+from website_decimal_boulders import recover_decimal_branches
 from website_repeated_boulders import recover_repeated_boulders
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_aid_stations import register_aid_paths
@@ -582,6 +583,7 @@ def run(args):
         recover_branches(checked,plates,original_rgb,version=args.version_id)
         recover_graded_joins(checked,plates,original_rgb)
         refine_named_exits(checked,plates,original_rgb)
+        recover_decimal_branches(checked,plates,original_rgb)
         readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
         register_scans(checked,plates,original_rgb,version=args.version_id)
         inventory=inventory_rows(readings,args.sector_url)
