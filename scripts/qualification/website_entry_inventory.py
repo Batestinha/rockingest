@@ -100,7 +100,7 @@ def composite_key_scope(places, placements, heading):
             "galleryTitles": titles, "printedHeading": heading}
 
 
-def hold_composite_key_rows(rows_by_number, legend, observed, scope, basis, unresolved):
+def hold_composite_key_rows(rows_by_number, legend, observed, scope, basis, unresolved, stroke_holds=()):
     """Keep ambiguous printed strings as evidence and mark only plausible row coverage."""
     allowed = {normalized(place) for place in scope["places"]}
     for line in legend["rows"]:
@@ -119,6 +119,9 @@ def hold_composite_key_rows(rows_by_number, legend, observed, scope, basis, unre
             candidates = []
         issue = {**basis, "code": "composite_legend_number_unlocated", "printedLegendRow": line,
                  "legendBox": legend["box"], "coverageScope": scope, "possibleRowCount": len(candidates)}
+        if hold:=next((item for item in stroke_holds if item["number"]==line["number"]
+                       and item["printedKeyBox"]==line.get("box")),None):
+            issue.update(hold)
         unresolved.append(issue)
         for row in candidates:
             row.setdefault("appearanceHolds", []).append({**issue, "possibleSourceRow": row["source"]})
@@ -285,7 +288,8 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
                 observed_shared.extend(observed)
                 bound_shared.update(bound_numbers)
             else:
-                hold_composite_key_rows(rows_by_number, legend, observed, scope, panel_basis, unresolved)
+                hold_composite_key_rows(rows_by_number, legend, observed, scope, panel_basis, unresolved,
+                                        panel.get("solidStrokeHolds", ()))
         if shared:
             unresolved.append({**base, "code": "composite_shared_legend_transcription_incomplete",
                                "legendBox": shared["box"], "heading": shared["heading"],
@@ -352,7 +356,7 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                     issue.update(reason="complete_stroke_and_endpoints_unverified",
                                  nearbyPigmentBox=panel["numeral"]["nearbyPigmentBox"], legendBox=panel["legendBox"])
                 if hold := panel.get("solidStrokeHold"):
-                    issue.update(reason=hold["reason"], printedKeyBox=hold["printedKeyBox"])
+                    issue.update(hold)
                 geometry=(bindings.get((row["subjectId"],slot,number,panel["panelId"]))
                           if panel.get("solidStroke") else None)
                 issues=[] if geometry else [issue]

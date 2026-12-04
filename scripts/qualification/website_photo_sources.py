@@ -76,7 +76,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
                "entries":digest(entries)}
         cached=stored_reading(version,'verified_gallery_reading',basis)
-        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels',
+        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels','website_composite_strokes',
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',

@@ -158,6 +158,22 @@ def contact(path, parent, em, ink):
     return index if ink_contact(limb,joined[index],ink) else None
 
 
+def keyed_rows(panel):
+    for mark in panel["numerals"]:
+        if key:=mark.get("colourKey"):
+            rows=[row for row in panel["legend"]["rows"] if row["number"]==mark["number"] and row["box"]==key["box"]]
+            if len(rows)==1:
+                yield mark,rows[0]
+
+
+def native_frame_holds(panel, native_pixels, analysis_pixels, max_edge):
+    keyed={(key["number"],tuple(key["box"])) for key in panel["colourKeyRows"]}
+    return [{"number":row["number"],"printedKeyBox":row["box"],
+             "reason":"native_stroke_unverified_after_analysis_resize",
+             "nativePixels":native_pixels,"analysisPixels":analysis_pixels,"maxTraceFrameEdgePixels":max_edge}
+            for row in panel["legend"]["rows"] if (row["number"],tuple(row["box"])) in keyed and single_printed_span(row)]
+
+
 def trace_panel(rgb, panel, original_sha):
     """Keep ordered paths with positive endpoints and two independent paint masks."""
     if not panel.get("colourKeyRows"):
@@ -172,14 +188,10 @@ def trace_panel(rgb, panel, original_sha):
     ink={paint: cv2.dilate(np.uint8((raw>=-16)&(detail>=15)),np.ones((3,3),np.uint8)).astype(bool)
          for paint,(raw,detail) in fields.items() if paint in masks}
     by_number,held={},[]
-    for mark in marks:
-        key=mark["colourKey"]
-        rows=[row for row in panel["legend"]["rows"] if row["number"]==mark["number"] and row["box"]==key["box"]]
-        if len(rows)!=1:
-            continue
-        if not single_printed_span(rows[0]):
+    for mark,row in keyed_rows(panel):
+        if not single_printed_span(row):
             held.append({"number":mark["number"],"reason":"complete_historical_itinerary_unverified",
-                         "printedKeyBox":rows[0]["box"]})
+                         "printedKeyBox":row["box"]})
             continue
         raw,detail=fields[mark["pigment"]]
         numeral=local_rectangle(mark["box"],origin)
@@ -203,7 +215,7 @@ def trace_panel(rgb, panel, original_sha):
                   compatible_stations(candidate["lower"],other["lower"],em) for other in options)]
         if not agreeing or any(not same_stroke(agreeing[0]["path"],other["path"],em) for other in agreeing[1:]):
             held.append({"number":mark["number"],"reason":"continuous_solid_ink_or_terminal_unverified",
-                         "printedKeyBox":rows[0]["box"]})
+                         "printedKeyBox":row["box"]})
             continue
         by_number[mark["number"]]={**agreeing[0],"mark":mark,"em":em,"masks":[v["mask"] for v in agreeing]}
 

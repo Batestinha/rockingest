@@ -489,11 +489,14 @@ def read_sheet(raw, original_sha, gallery_title):
                 scale_boxes(entry)
 
     scale_boxes(frame)
+    native_pixels,analysis_pixels = [width,height],[working_width,working_height]
     for panel in frame.get("panels", ()):
         panel["id"] = digest([original_sha, panel["box"]])
-        if (width,height)==(working_width,working_height) and panel.get("colourKeyRows"):
-            from website_composite_strokes import trace_panel
+        if panel.get("colourKeyRows"):
+            from website_composite_strokes import native_frame_holds, trace_panel
 
-            panel["solidStrokes"],panel["solidStrokeHolds"] = trace_panel(rgb,panel,original_sha)
-    return {**frame, "recipe": RECIPE, "originalSha256": original_sha, "pixels": [width, height],
-            "analysisPixels": [working_width, working_height]}
+            if native_pixels==analysis_pixels:
+                panel["solidStrokes"],panel["solidStrokeHolds"] = trace_panel(rgb,panel,original_sha)
+            else:
+                panel["solidStrokeHolds"] = native_frame_holds(panel,native_pixels,analysis_pixels,MAX_FRAME)
+    return {**frame,"recipe":RECIPE,"originalSha256":original_sha,"pixels":native_pixels,"analysisPixels":analysis_pixels}

@@ -1,17 +1,26 @@
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from foreground_website_rows import stage_composite_views
-from rockingest_engine import source_appearances
+from rockingest_engine import source_appearances, source_imports
 from rockingest_engine.db import digest
+import test_website_composite_panels as panels
+from website_composite_panels import MAX_FRAME, read_sheet
 from website_composite_strokes import trace_panel
-from website_entry_inventory import record_traces
+from website_entry_inventory import inventory_composite_panels, inventory_rows, record_traces
+from website_photo_sources import checked_plates
 
 
 PAINT = {"cyan":(24,225,222),"yellow":(240,226,23),"red":(250,35,27),"blue":(40,25,242)}
@@ -121,3 +130,109 @@ class CompositeStrokeRulesTests(unittest.TestCase):
             record_traces(None,"edition",[row],{},bindings,{("Wall","62","Rib"):"subject"})
         self.assertEqual(len({call.args[2] for call in trace.call_args_list}),2)
         self.assertTrue(all(view["trace"]=="verified" for view in views))
+
+    def test_enlarged_local_key_stays_held_with_native_and_analysis_frames(self):
+        image,panel=specimen()
+        frame=np.full((image.shape[0],MAX_FRAME,3),91,np.uint8)
+        frame[:,:image.shape[1]]=image
+        original=Image.fromarray(frame)
+        key_rows=[{**mark["colourKey"],"pigment":mark["pigment"]} for mark in panel["numerals"]]
+        resized=False
+
+        def image_bytes(source):
+            output=BytesIO()
+            source.save(output,format="PNG")
+            return output.getvalue()
+
+        def optical_keys(rgb, observed, height, deadline):
+            np.testing.assert_array_equal(rgb,frame)
+            observed["colourKeyRows"]=deepcopy(key_rows)
+            return deepcopy([mark for mark in panel["numerals"] if not resized or mark["number"]!="62"])
+
+        def measured(source):
+            raw=image_bytes(source)
+            return read_sheet(raw,sha256(raw).hexdigest(),panels.TITLE)
+
+        with (patch("website_composite_panels.layout",side_effect=lambda rgb:
+                    {"holds":[],"panels":[{"box":panel["box"],"legend":panel["legend"]["box"]}]}),
+              patch("website_composite_panels.legend_text",side_effect=lambda *args:
+                    {**deepcopy(panel["legend"]),"heading":{"text":panels.TITLE}}),
+              patch("website_composite_panels.panel_numerals",side_effect=lambda *args: ([],[])),
+              patch("website_composite_panels.colour_key_numerals",side_effect=optical_keys),
+              patch("website_composite_strokes.trace_panel",wraps=trace_panel) as solver):
+            normal=measured(original)
+            self.assertEqual({stroke["number"] for stroke in normal["panels"][0]["solidStrokes"]},{"34","62"})
+            resized=True
+            enlarged=measured(original.resize((2*original.width,2*original.height),Image.Resampling.NEAREST))
+        solver.assert_called_once()
+        pane,=enlarged["panels"]
+        self.assertFalse(pane.get("solidStrokes"))
+        self.assertEqual({hold["number"] for hold in pane.get("solidStrokeHolds",())},{"34","62"})
+        docs=[panels.publisher_page(panels.PRIMARY,"pt"),panels.publisher_page(panels.PEER,"en")]
+        entries=panels.entries_for(docs,[("34","Corner"),("62","Rib"),("77","Dihedral")])
+        rows=inventory_rows({"tableClimbs":entries,"legendOnlyReadings":[]},panels.PRIMARY)
+        inventory_composite_panels(rows,entries,{2:panels.plate(docs[0],2,enlarged)},docs,panels.PRIMARY)
+        located,unlocated,_=rows
+        view,=located["appearances"]
+        with patch.object(source_appearances,"trace",return_value="blocked-requirement") as trace:
+            record_traces(None,"edition",[located],{}, {},{(panels.TITLE,"34","Corner"):"climb"})
+        self.assertEqual(view["trace"],"blocked")
+        self.assertIsNone(trace.call_args.args[4])
+        self.assertEqual(unlocated["appearances"],[])
+        coverage_hold,=unlocated["appearanceHolds"]
+        self.assertEqual(coverage_hold["originalSha256"],view["originalSha256"])
+        self.assertEqual(view["originalSha256"],enlarged["originalSha256"])
+        for issue in (view["issues"][0],coverage_hold):
+            self.assertEqual(issue["reason"],"native_stroke_unverified_after_analysis_resize")
+            self.assertEqual(issue["nativePixels"],[2*MAX_FRAME,2*original.height])
+            self.assertEqual(issue["analysisPixels"],[MAX_FRAME,original.height])
+            self.assertEqual(issue["maxTraceFrameEdgePixels"],MAX_FRAME)
+
+    def test_stroke_only_revision_replaces_a_warm_photo_reading(self):
+        original=b"sealed optical test input"
+        sha=sha256(original).hexdigest()
+        doc=panels.publisher_page(panels.PRIMARY,"pt")
+        doc["blocks"]=doc["blocks"][:1]
+        manifest=("manifest",{"originals":[{"url":doc["blocks"][0]["galleryItem"]["assetUrl"],
+                                          "original":sha,"image":sha}],"documents":[{}]})
+        memory=BytesIO()
+        module="website_composite_strokes"
+        lookup=source_imports.find_spec
+        receipts={}
+
+        def inspect(*args,**kwargs):
+            return {"pixels":[720,540],"reading":"composite_photo_sheet","compositePanels":{"proof":stroke_code.read_text()}}
+
+        def retain(version,kind,basis,reading):
+            receipts[version,kind,digest(basis)]=deepcopy(reading)
+
+        with ZipFile(memory,"w") as archive:
+            archive.writestr("sha256/"+sha,original)
+        with TemporaryDirectory() as directory:
+            stroke_code=Path(directory)/"website_composite_strokes.py"
+            stroke_code.write_text("def trace():\n    return 'first stroke'\n")
+            self.addCleanup(source_imports.module_revision.cache_clear)
+            source_imports.module_revision.cache_clear()
+            with (ZipFile(memory) as archive,
+                  patch.object(source_imports,"find_spec",side_effect=lambda name:
+                               SimpleNamespace(origin=stroke_code) if name==module else lookup(name)),
+                  patch.object(source_imports,"reader_revision",
+                               side_effect=lambda media_type: source_imports.module_revision((module,))),
+                  patch("website_photo_sources.stored_reading",
+                        side_effect=lambda version,kind,basis: deepcopy(receipts.get((version,kind,digest(basis))))),
+                  patch("website_photo_sources.retain_reading",side_effect=retain),
+                  patch("website_photo_sources.inspect_original",side_effect=inspect) as optical):
+                def scan():
+                    return checked_plates(None,manifest,doc,archive=archive,version="edition")[1]["reading"]
+
+                first=scan()
+                self.assertEqual(scan(),first)
+                optical.assert_called_once()
+                stroke_code.write_text("def trace():\n    return 'second stroke'\n")
+                source_imports.module_revision.cache_clear()  # A new worker with the same database.
+                updated=scan()
+                self.assertEqual(updated["originalSha256"],first["originalSha256"])
+                self.assertEqual(updated["compositePanels"]["proof"],stroke_code.read_text())
+                self.assertEqual(scan(),updated)
+                self.assertEqual(optical.call_count,2)
+        self.assertEqual(sum(kind=="source_photo_reading" for _,kind,_ in receipts),2)
