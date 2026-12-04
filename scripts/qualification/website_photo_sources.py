@@ -355,15 +355,18 @@ def visual_fields(photo, plate, ref, marks, rgb):
         common = line.get("commonExitProof")
         repeated_boulder = line.get("repeatedBoulderProof")
         if repeated_boulder:
-            from website_repeated_boulders import RECIPE
+            from website_repeated_boulders import INTERIOR_RECIPE, RECIPE, staged_shared_foot
             from website_printed_grades import grade_key
             ordered = sorted(marks,key=lambda mark:-mark["y"])
             witness = repeated_boulder["otherOriginal"]
-            bound = (bound and line["recipe"]==repeated_boulder["recipe"]==RECIPE and repeated_boulder["number"]==ref["label"] and
+            interior = repeated_boulder.get("sharedFoot")
+            recipe = INTERIOR_RECIPE if interior else RECIPE
+            bound = (bound and line["recipe"]==repeated_boulder["recipe"]==recipe and repeated_boulder["number"]==ref["label"] and
                      repeated_boulder["originalSha256"]==photo["sha256"] and ref["citation"] in repeated_boulder["captionCitations"] and
                      len(ordered)==2 and ordered==repeated_boulder["numerals"] and
                      witness["slot"]!=ref["slot"] and witness["sha256"]!=photo["sha256"] and
-                     not (witness["crossings"] and repeated_boulder["crossings"]) and
+                     (staged_shared_foot(repeated_boulder,reading,ref,line["colour"]) if interior else
+                      not (witness["crossings"] and repeated_boulder["crossings"])) and
                      line["points"]==repeated_boulder["points"] and line["points"][0]==repeated_boulder["foot"] and
                      line["points"][-1]==repeated_boulder["finish"] and
                      all(verified_number(m) and m["colour"]==line["colour"] and

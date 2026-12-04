@@ -180,12 +180,26 @@ class RepeatedBoulderRulesTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("ROCKINGEST_ASSEMBLY_TEST_BUNDLE"),"requires the pinned assembler")
 class OwnerRepeatedBoulderTests(unittest.TestCase):
     def test_ordinary_staged_photographs_and_project_reading_project_identically_on_replay(self):
-        from rockingest_engine import climb_assembly
-        from foreground_website_rows import fields_for, printed_grade_fields
-
         cv2.setNumThreads(1)
         originals,plates,entry = specimens()
         self.assertEqual(recover_repeated_boulders([entry],plates,originals.__getitem__),[1,2])
+        result,photos = self.project(entry,plates,originals,PRIMARY)
+        record = result["records"][0]["fields"]
+        self.assertEqual(record["printedLabel"],entry["label"])
+        self.assertEqual(record["name"],"")
+        self.assertEqual(record["grade"],{"system":"UNSPECIFIED","value":"Proj."})
+        self.assertEqual(record["climb"]["omissions"],[])
+        self.assertEqual(record["climb"]["drawings"],[p["drawing"] for p in photos])
+        self.assertEqual([(g["kind"],g["text"]) for g in record["information"]["gradeReadings"]],
+                         [("TABLE","Proj."),("PHOTO_CAPTION","Proj.")])
+        self.assertIn("name",result["missing"])
+        self.assertNotIn("line",result["missing"])
+
+    def project(self,entry,plates,originals,primary):
+        from rockingest_engine import climb_assembly
+        from foreground_website_rows import fields_for, printed_grade_fields
+
+        grade = entry["table"][0]["fields"]["Grade"]
         source,edition,subject,rock,sector = [str(uuid4()) for _ in range(5)]
         approved,photos = [],[]
         citation = {"sourceDocumentId":edition,"pageId":str(uuid4()),"pageNumber":1,
@@ -205,12 +219,14 @@ class OwnerRepeatedBoulderTests(unittest.TestCase):
             append(child,kind,"subject_relation",{"schemaVersion":1,"contract":"source.subject-relation.v1",
                    "relation":"parent","targetSourceSubjectId":parent},citation)
         append(subject,"problem","source_label",entry["label"],citation)
+        if entry["name"]:
+            append(subject,"problem","name",entry["name"],citation)
         append(subject,"problem","location_description","Pillar above the beach",citation)
-        append(subject,"problem","grade","Proj.",{**citation,"sourceText":"Proj."})
+        append(subject,"problem","grade",grade,{**citation,"sourceText":grade})
         for provenance in ("TABLE","PHOTO_CAPTION"):
-            for name,value in printed_grade_fields("Proj.",provenance).items():
-                append(subject,"problem",name,value,{**citation,"sourceText":"Proj."})
-        for slot,ref,marks in matched_views(entry,plates,PRIMARY,{"en","pt"}):
+            for name,value in printed_grade_fields(grade,provenance).items():
+                append(subject,"problem",name,value,{**citation,"sourceText":grade})
+        for slot,ref,marks in matched_views(entry,plates,primary,{"en","pt"}):
             photo,checksum = str(uuid4()),plates[slot]["reading"]["originalSha256"]
             cite,values = visual_fields({"id":photo,"version_id":edition,"number":slot+10,
                                         "sha256":checksum,"image_blob":checksum},plates[slot],ref,marks,originals[slot])
@@ -220,6 +236,11 @@ class OwnerRepeatedBoulderTests(unittest.TestCase):
             for call in persist.call_args_list:
                 fact = call.args[3]
                 append(subject,"problem",fact["field"],fact["value"],fact["citation"])
+            proof = cite["locator"].get("repeatedBoulderProof") or {}
+            if proof.get("sharedFoot"):
+                optical = proof["photographedGrade"]
+                append(subject,"problem","source_photo_grade",optical["grade"],
+                       {**cite,"sourceText":optical["grade"],"locator":{**cite["locator"],"gradeBox":optical["box"]}})
             photos.append({"subjectId":subject,"media":{"id":photo,"assetId":photo,"kind":"PHOTO",
                 "status":"READY","provider":"CATALOG","sha256":checksum,"byteSize":100,"mimeType":"image/jpeg",
                 "revision":1,"problemIds":[]},"drawing":{"photoId":photo,"photoSha256":checksum,
@@ -230,16 +251,7 @@ class OwnerRepeatedBoulderTests(unittest.TestCase):
         with patch.object(climb_assembly,"BUNDLE",Path(os.environ["ROCKINGEST_ASSEMBLY_TEST_BUNDLE"])):
             result = climb_assembly.compiler("assembleClimb",data)
             self.assertEqual(climb_assembly.compiler("assembleClimb",deepcopy(data)),result)
-        record = result["records"][0]["fields"]
-        self.assertEqual(record["printedLabel"],entry["label"])
-        self.assertEqual(record["name"],"")
-        self.assertEqual(record["grade"],{"system":"UNSPECIFIED","value":"Proj."})
-        self.assertEqual(record["climb"]["omissions"],[])
-        self.assertEqual(record["climb"]["drawings"],[p["drawing"] for p in photos])
-        self.assertEqual([(g["kind"],g["text"]) for g in record["information"]["gradeReadings"]],
-                         [("TABLE","Proj."),("PHOTO_CAPTION","Proj.")])
-        self.assertIn("name",result["missing"])
-        self.assertNotIn("line",result["missing"])
+        return result,photos
 
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_REPEATED_BOULDER_SOURCE"),"requires frozen photographs and their roster")
@@ -302,26 +314,30 @@ class OriginalRepeatedBoulderTests(unittest.TestCase):
             self.assertLess(cKDTree(target).query(actual)[0].max()*factor,tolerance)
             self.assertGreater(cKDTree(actual).query(frame["excludedPoints"])[0].min()*factor,tolerance)
             np.testing.assert_array_less(np.linalg.norm((actual[[0,-1]]-target[[0,-1]])*factor,axis=1),tolerance)
-            self.assertEqual([v["label"] for v in plates[slot]["reading"]["lines"] if v["label"]=="3"],[])
-            self.assertTrue(any(v["code"]=="repeated_boulder_lower_number_is_not_a_foot" and v["label"]=="3"
-                                for v in plates[slot]["reading"]["sourceHolds"]))
+        # Fresh OCR and refinement must also stage the independently supported shared-foot line.
+        interior_reference = json.loads((ROOT/"scripts/qualification/gold/cabo-moedinhas-interior-number-3-v1.json").read_bytes())
+        interior_number = interior_reference["sourceNumber"]
+        interior_entry = next(r for r in rows["tableClimbs"] if r["place"]==place and r["label"]==interior_number)
+        interior_views = matched_views(interior_entry,plates,primary,{"en","pt"})
+        self.assertEqual([slot for slot,_,_ in interior_views],[9,10])
+        for slot,ref,marks in interior_views:
+            checksum = plates[slot]["reading"]["originalSha256"]
+            photo = {"id":"photo","version_id":"edition","number":slot+10,"sha256":checksum,"image_blob":checksum}
+            cite,values = visual_fields(photo,plates[slot],ref,marks,originals[slot])
+            self.assertEqual(cite["locator"]["repeatedBoulderProof"]["photographedGrade"]["grade"],interior_reference["grade"])
+            bindings[(interior_number,slot,interior_number)] = values["topo_line"]["geometry"]
         for slot,plate in plates.items():
-            self.assertEqual([v for v in plate["reading"]["lines"] if v["label"]!=number],before[slot]["reading"]["lines"])
-        inventory = [r for r in inventory_rows(rows,primary) if r["place"]==place and r["number"] in (number,"3")]
+            self.assertEqual([v for v in plate["reading"]["lines"] if v["label"] not in (number,interior_number)],
+                             before[slot]["reading"]["lines"])
+        inventory = [r for r in inventory_rows(rows,primary) if r["place"]==place and r["number"] in (number,interior_number)]
         subjects = {(r["place"],r["number"],r["name"]):r["number"] for r in inventory}
         with (patch("website_entry_inventory.source_appearances.absent",return_value="absence") as absent,
               patch("website_entry_inventory.source_appearances.trace",return_value="trace") as trace):
             record_traces(None,"edition",inventory,plates,bindings,subjects)
-        measured,unresolved = (next(r["appearances"] for r in inventory if r["number"]==label) for label in (number,"3"))
         self.assertEqual((trace.call_count,absent.call_count),(4,2))
-        self.assertEqual([v["trace"] for v in measured],["verified","verified","absent"])
-        self.assertEqual([v["trace"] for v in unresolved],["blocked","blocked","absent"])
-        for appearance in unresolved[:2]:
-            hold, = [v for v in appearance["issues"] if v["code"]=="repeated_boulder_lower_number_is_not_a_foot"]
-            self.assertEqual(hold["originalSha256"],appearance["originalSha256"])
-            self.assertEqual(len(hold["numberCentres"]),2)
-            self.assertNotIn("foot",hold)
-        self.assertEqual([call.args[4] for call in trace.call_args_list if call.args[3]["number"]=="3"],[None,None])
+        for label in (number,interior_number):
+            measured = next(r["appearances"] for r in inventory if r["number"]==label)
+            self.assertEqual([v["trace"] for v in measured],["verified","verified","absent"])
         for slot in (9,10):
             self.check_cleanup(original_bytes[slot],before[slot],plates[slot],number)
 
