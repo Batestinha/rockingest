@@ -2,6 +2,7 @@
 import re
 import unicodedata
 from collections import defaultdict
+from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
@@ -115,6 +116,30 @@ def published_rows(items):
                 key = (values["Sub Sector"], values["#"])
                 result[key].append((values, {"sourceRowId": record["id"], "collection": record["dataCollectionId"],
                                              "sourceSectorId": data.get("sector1"), "datasetSha256": sha}))
+    return result
+
+
+def published_pitch_links(items, source_url):
+    """Keep authored PDF hrefs from the structured route-details field."""
+    from .capture import CaptureError, normalized_url, pdf_url
+
+    result = {}
+    for sha, body in items:
+        for record in body.get("dataItems", []):
+            data = record.get("data", {})
+            value = data.get("maisInfoVias")
+            if not isinstance(value, str) or not 0 < len(value) <= 16_000 or not record.get("id"):
+                continue
+            links = {}
+            for link in BeautifulSoup(value, "html.parser").find_all("a", href=True):
+                try:
+                    url = normalized_url(urljoin(source_url, link["href"]))
+                except (CaptureError, ValueError):
+                    continue
+                if pdf_url(url):
+                    links[url] = link.get_text(" ", strip=True)[:240]
+            if links:
+                result[sha, record["id"]] = links
     return result
 
 

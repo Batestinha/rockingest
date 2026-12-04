@@ -512,6 +512,9 @@ def run(args):
     if not docs:
         raise ValueError("No sector pages found")
     readings = read_sector([d for _, d in docs], [d for _, d in overviews])
+    from website_linked_pitches import read_linked_pitches
+    with ZipFile(blobs.path(args.sha256)) as archive:
+        linked_pitch_holds = read_linked_pitches(archive, manifest, [d for _, d in docs], readings["tableClimbs"])
     primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
     if not primary:
         raise ValueError("Missing primary-language page")
@@ -1018,6 +1021,8 @@ def run(args):
               **({"linkedMapHold":map_hold} if map_hold else {}),
               "printedAccessMaps": printed_maps,
               "printedGradeReadings":source_grades,
+              "linkedPitchDocuments":{"holdCount":len(linked_pitch_holds),
+                                      "rows":sum(bool(row.get("linkedPitchReadings")) for row in inventory)},
               "crossPageListings":cross_listings,
               "mappedPhotographicFaces":photographed,
               "observedRockFaces":observed,"sharedPhotographicFaces":shared,

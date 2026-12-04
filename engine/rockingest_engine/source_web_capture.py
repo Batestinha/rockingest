@@ -10,7 +10,7 @@ import httpx
 from PIL import Image
 from psycopg.types.json import Jsonb
 
-from . import blobs, capture, web_documents, website_map_capture
+from . import blobs, capture, web_documents, website_map_capture, website_pitch_capture
 from .db import canonical, connect, foreground_unit, stable_id
 from .intake import WEBSITE_ALIAS
 from .source_imports import failure, submit_current
@@ -327,9 +327,21 @@ def seal(version):
         manifest['linkedMaps'] = linked
         maps = ({entry['sha256'] for entry in linked if 'sha256' in entry} |
                 {image['sha256'] for entry in linked for image in entry.get('topoImages',[])}) - hashes
-        if total+sum(blobs.path(sha).stat().st_size for sha in maps)>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
+        total+=sum(blobs.path(sha).stat().st_size for sha in maps)
+        if total>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
             return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
         hashes.update(maps)
+        if len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:
+            return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
+    pitch_documents, waiting = website_pitch_capture.freeze(manifest['documents'],vid,captured)
+    if waiting:
+        return 'waiting',waiting
+    if pitch_documents:
+        manifest['linkedPitchDocuments'] = pitch_documents
+        pdfs = {entry['sha256'] for entry in pitch_documents if 'sha256' in entry} - hashes
+        if total+sum(blobs.path(sha).stat().st_size for sha in pdfs)>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
+            return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
+        hashes.update(pdfs)
         if len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:
             return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
     sha=blobs.bundle(canonical(manifest),hashes)

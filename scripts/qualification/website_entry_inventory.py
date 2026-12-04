@@ -23,6 +23,8 @@ def inventory_rows(readings, primary):
                     views[key]["embeddedKey"]=ref["embeddedKey"]
         rows.append({"place":entry["place"],"number":entry["label"],"name":entry["name"],"source":locator,
                      "overviewCitations":[r["citation"] for r in entry.get("overview",[])],
+                     **({"linkedPitchReadings":entry["linkedPitchReadings"]} if entry.get("linkedPitchReadings") else {}),
+                     **({"linkedPitchHolds":entry["linkedPitchHolds"]} if entry.get("linkedPitchHolds") else {}),
                      **({"assemblyErrors":[entry["identityHold"]],"sourceRowKey":digest(locator)} if entry.get("identityHold") else {}),
                      "appearances":[views[k] for k in sorted(views)]})
     return rows
@@ -675,6 +677,16 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 reason=("source_photo_missing" if not photo else "source_row_unbound" if not row["subjectId"]
                         else "numbered_trace_unbound")
                 issues=[{"code":reason}]
+            if not geometry and row.get("linkedPitchReadings"):
+                from website_linked_pitches import corroborate_continuation
+                for issue in list(issues):
+                    if photo.get("pixels") and issue.get("originalSha256") == photo.get("originalSha256") and (
+                            corroboration := corroborate_continuation(row["linkedPitchReadings"], issue, photo["pixels"])):
+                        issues.append(corroboration)
+                issues.append({"code":"linked_pitch_prose_needs_photographic_stroke_and_station_corroboration",
+                               "documents":[{"sha256":reading["document"]["sha256"],"heading":reading["heading"],
+                                             "pitchOrdinals":[p["ordinal"] for p in reading["pitches"]]}
+                                            for reading in row["linkedPitchReadings"]]})
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
             if swatch:

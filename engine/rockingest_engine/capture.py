@@ -234,15 +234,16 @@ def bounded_parts(parts, deadline, limit):
         yield part
 
 
-def submitted_page_body(response, url, expected_pdf, deadline):
+def submitted_page_body(response, url, expected_pdf, deadline, *, pdf_limit=None):
     """Read an explicitly submitted page or PDF, using one public response."""
     media = response.headers.get('content-type', '').split(';')[0].strip().lower()
     disposition = response.headers.get('content-disposition', '').lower()
     expected_pdf = expected_pdf or pdf_url(url) or media == 'application/pdf' or '.pdf' in disposition
+    pdf_limit = MAX_DOWNLOAD if pdf_limit is None else min(pdf_limit, MAX_DOWNLOAD)
     if response.status_code == 206 or 'content-range' in response.headers:
         raise CaptureError('incomplete_source_response', 3600)
     length = response.headers.get('content-length', '')
-    response_limit(length, MAX_DOWNLOAD)
+    response_limit(length, pdf_limit)
     parts = response.iter_bytes(chunk_size=64 * 1024)
     head = next(parts, b'')
     sniffed = sniffed_media(head[:SNIFF_BYTES])
@@ -257,7 +258,7 @@ def submitted_page_body(response, url, expected_pdf, deadline):
     directory = blobs.root() / 'staging'
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryFile(dir=directory) as original:
-        for part in bounded_parts(chain((head,), parts), deadline, MAX_DOWNLOAD):
+        for part in bounded_parts(chain((head,), parts), deadline, pdf_limit):
             original.write(part)
         size = original.tell()
         original.seek(0)
@@ -269,11 +270,11 @@ def submitted_page_body(response, url, expected_pdf, deadline):
         if not pages:
             raise CaptureError('invalid_pdf_document', 3600)
         original.seek(0)
-        blob = blobs.put_stream(original, MAX_DOWNLOAD)
+        blob = blobs.put_stream(original, pdf_limit)
     return {'url':url, 'pdfBlob':blob, 'sizeBytes':size, 'pages':pages, 'media':'application/pdf'}
 
 
-def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, kml_limit=None, image_limit=None,
+def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, kml_limit=None, image_limit=None, pdf_limit=None,
           client=None, validate=public_url):
     """Inspect each response's headers before reading its body, including redirects.
 
@@ -317,7 +318,7 @@ def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, kml
                     raise CaptureError(f'website_http_{response.status_code}',
                                        EXTERNAL_RETRY_SECONDS if response.status_code in REFUSED_STATUSES else 300)
                 if submitted_page:
-                    return submitted_page_body(response, url, expected_pdf, deadline)
+                    return submitted_page_body(response, url, expected_pdf, deadline, pdf_limit=pdf_limit)
                 binary_limit = kml_limit if kml_limit is not None else image_limit
                 if binary_limit is not None:
                     if response.status_code == 206 or 'content-range' in response.headers:
