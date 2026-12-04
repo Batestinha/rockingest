@@ -21,6 +21,7 @@ UNCERTAIN_INFORMATION = re.compile(r'\?|(?:^|\b)(?:unknown|uncertain|desconhecid
                                   r'circa|approx\.?|aprox\.?|maybe|talvez)(?:$|\b)|^c\.\s*\d|^(?:n/a|não sei)$',re.I)
 INFORMATION_HOLDS = {'Opened by':'firstAscentCredit','Date':'firstAscentDate',
                      'Bolt Conditions':'equipment','Rebolted':'equipment'}
+MAX_INFORMATION_LITERAL = 512
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_item_scans(
@@ -394,7 +395,7 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
 
 
 def unqualified_literal(value):
-    if not isinstance(value,str):
+    if not isinstance(value,str) or len(value)>MAX_INFORMATION_LITERAL:
         return None
     text = ' '.join(value.split())
     if text and not PLACEHOLDER.fullmatch(text) and not UNCERTAIN_INFORMATION.search(text):
@@ -455,6 +456,9 @@ def publisher_information_assessments(row,siblings,by_native):
         literals = [{'column':c['column'],'label':column,'quote':c['text']} for (c,) in cells]
         if not all(literal in proof.get('columns',()) for literal,proof in zip(literals,proofs,strict=True)):
             yield {'field':column,'reason':'exact_archived_cell_unverified'}
+            continue
+        if any(isinstance(literal['quote'],str) and len(literal['quote'])>MAX_INFORMATION_LITERAL for literal in literals):
+            yield {'field':column,'reason':'source_cell_exceeds_comparison_limit'}
             continue
         values = {unqualified_literal(literal['quote']) for literal in literals}
         if None in values or len(values)!=1:

@@ -218,6 +218,7 @@ class GuideObserverAPI(unittest.TestCase):
 
     def test_receipted_publisher_history_and_equipment_require_exact_source_revisions(self):
         from test_guide_capture_coverage import SECTOR,original_capture
+        from rockingest_engine.db import stable_id
         from rockingest_engine.fact_revisions import wire_digest
 
         row = self.source['entries'][0]
@@ -227,7 +228,8 @@ class GuideObserverAPI(unittest.TestCase):
                    'stateSha256':'8'*64,'stateRow':2}
         row['source'] = locator
         dataset = {'collection':'publisher','sourceSectorId':'A','sourceRowId':'route-2','datasetSha256':'a'*64}
-        cite = {'pageId':uid(31),'locator':{'sourceUrl':SECTOR,'sourceSha256':locator['sourceSha256'],
+        cite = {'pageId':str(stable_id(EDITION,'published-page',SECTOR)),
+                'locator':{'sourceUrl':SECTOR,'sourceSha256':locator['sourceSha256'],
                                            'sourceBlock':locator,'publisherRecord':dataset}}
         actor,date,wall,retro,independent,outside = (uid(i) for i in range(80,86))
         history = 'Ana Costa, Manuel Alves'
@@ -258,9 +260,13 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(result['Date']['claims'][0]['citations'][0]['publisherRecord'],dataset)
         self.review_record['root']['fields']['information']['equipment'][1]['evidenceIds'] = [outside]
         self.review_fact_rows[0]['sha256'] = '0'*64
+        condition = self.review_fact_rows[2]
+        condition['payload']['citation'] = {**cite,'pageId':uid(31)}
+        condition['sha256'] = wire_digest(condition['payload'])
         result = read()
         self.assertFalse(result['Rebolted']['complete'])
         self.assertFalse(result['Opened by']['complete'])
+        self.assertFalse(result['Bolt Conditions']['complete'])
         self.assertTrue(result['Date']['complete'])
 
     def test_documentary_witness_requires_the_original_and_unique_authored_subject(self):

@@ -365,6 +365,20 @@ class ReviewState(unittest.TestCase):
         summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
         self.assertIn({'field':'Opened by','reason':'current_publisher_output_unverified','count':1},summary['unverified'])
 
+    def test_publisher_information_keeps_uncertain_blank_and_long_source_cells_unverified(self):
+        item,_,current = publisher_information_fixture()
+        cells = {'Opened by':'Complete printed actor note '*24,'Date':'c. 2005','Bolt Conditions':''}
+        for cell,proof in zip(item['cells'][5:],item['reviewPublisherInformation']['columns'],strict=True):
+            if cell['label'] in cells:
+                cell['text'] = proof['quote'] = cells[cell['label']]
+        self.capture([item])
+        self.output([current])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertTrue({'Opened by':'source_cell_exceeds_comparison_limit','Date':'source_cell_blank_or_uncertain',
+                         'Bolt Conditions':'source_cell_blank_or_uncertain'}.items()
+                        <= {(d['field'],d['reason']) for d in summary['unverified']})
+
     def test_acknowledged_classification_witness_detects_historic_omission_and_tracks_correction(self):
         row = published_row('2',grade='6a')
         row.update(located_publisher_row(row))

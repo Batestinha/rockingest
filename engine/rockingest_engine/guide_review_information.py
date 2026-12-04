@@ -3,6 +3,7 @@
 from collections import defaultdict
 import re
 
+from .db import stable_id
 from .fact_revisions import wire_digest
 from .guide_observer_evidence import DOM, page_id, sha
 
@@ -50,6 +51,7 @@ def accepted_facts(db, edition, ids):
     rows = db.execute("""SELECT r.id,r.payload,r.sha256 FROM source_fact_revisions r
         JOIN source_observation_identities o ON o.id=r.observation_id
         WHERE r.id=ANY(%s::uuid[]) AND o.source_id=%s AND r.payload->>'sourceVersionId'=%s
+          AND r.payload->>'sourceSubjectId'=o.source_subject_id::text
           AND r.payload->>'operation'='upsert' AND r.payload->>'field' IN ('opened_by','opened_at','equipment_condition')""",
         (sorted(ids),edition['source_id'],str(edition['id']))).fetchall()
     return {str(row['id']):row['payload'] for row in rows if row['payload'].get('revisionId')==str(row['id'])
@@ -72,7 +74,8 @@ def citation(fact, subject, column):
     publisher = origin.get('publisherRecord') or {}
     locator = origin.get('sourceBlock') or {}
     if (origin.get('sourceColumn') not in (None,column) or not sha(publisher.get('datasetSha256'))
-            or not page_id(retained.get('pageId')) or not locator.get('sourceUrl') or not sha(locator.get('sourceSha256'))
+            or not locator.get('sourceUrl') or not sha(locator.get('sourceSha256'))
+            or retained.get('pageId')!=str(stable_id(fact['sourceVersionId'],'published-page',locator['sourceUrl']))
             or locator.get('sourceUrl')!=origin.get('sourceUrl') or locator['sourceSha256']!=origin.get('sourceSha256')
             or not locator.get('block') or not isinstance(locator.get('domPath'),str)
             or not DOM.fullmatch(locator['domPath']) or not sha(locator.get('stateSha256'))
