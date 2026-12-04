@@ -1,0 +1,779 @@
+{
+  "schema": "rockingest.independent.historical-colour-key.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "priorReference": "cc05f7db37388bc9d22b025950aa4dec0798c5f029528209c5ecaf4b8e20d185",
+  "sheetHashes": {
+    "2": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "3": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2"
+  },
+  "scope": "Direct reading from native original pixels of both historical sheets. Approximate digit centres and visible numbers describe a panel. A number in a key establishes a catalogue reference separately from visible ink.",
+  "sultaoPanel": {
+    "slot": 2,
+    "photoFrame": [
+      409,
+      102,
+      720,
+      540
+    ],
+    "keyFrame": [
+      409,
+      8,
+      720,
+      102
+    ],
+    "heading": "Sultão",
+    "coordinateSpace": "pixels of the original 720 by 540 sheet",
+    "geometryToleranceNativePixels": 5,
+    "rows": {
+      "13": {
+        "keyText": "13 - Sultão do Swing, 25m+45m, L1: 6c?, L2: 6b?;",
+        "sourceName": "Sultão do Swing",
+        "keyBox": [
+          415,
+          36,
+          674,
+          49
+        ],
+        "numeralCentre": [
+          509,
+          298
+        ],
+        "pigment": "red",
+        "measuredSolidSpanFromCommonStation": [
+          [
+            517.5,
+            319.0
+          ],
+          [
+            521.0,
+            315.5
+          ],
+          [
+            523.0,
+            311.5
+          ],
+          [
+            525.0,
+            307.0
+          ],
+          [
+            525.5,
+            301.5
+          ],
+          [
+            525.0,
+            295.5
+          ],
+          [
+            524.0,
+            290.5
+          ],
+          [
+            523.0,
+            282.0
+          ],
+          [
+            521.5,
+            273.5
+          ],
+          [
+            520.5,
+            263.5
+          ],
+          [
+            519.5,
+            254.0
+          ],
+          [
+            519.0,
+            244.5
+          ],
+          [
+            518.5,
+            234.5
+          ],
+          [
+            517.5,
+            226.5
+          ],
+          [
+            516.0,
+            217.0
+          ],
+          [
+            515.0,
+            210.5
+          ],
+          [
+            514.0,
+            204.0
+          ],
+          [
+            514.0,
+            194.0
+          ],
+          [
+            515.0,
+            184.5
+          ],
+          [
+            516.0,
+            175.0
+          ],
+          [
+            517.5,
+            168.0
+          ],
+          [
+            520.0,
+            163.5
+          ],
+          [
+            522.5,
+            163.0
+          ]
+        ],
+        "nearPigmentFractionWithinThreeNativePixels": 1.0,
+        "modernBilingualRows": [
+          {
+            "language": "pt",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+            "fields": {
+              "#": "13",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Sultão do swing",
+              "Grade": "6c+?, [pêndulo 35m], 6b+",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Multipitch",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          },
+          {
+            "language": "en",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+            "fields": {
+              "#": "13",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Sultão do swing",
+              "Grade": "6c+?, [pêndulo 35m], 6b+",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Multipitch",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          }
+        ]
+      },
+      "14": {
+        "keyText": "14 - Revelação, 25m, 6c+?;",
+        "sourceName": "Revelação",
+        "keyBox": [
+          415,
+          49,
+          556,
+          63
+        ],
+        "numeralCentre": [
+          548,
+          176
+        ],
+        "pigment": "cyan",
+        "measuredSolidSpanFromCommonStation": [
+          [
+            517.5,
+            319.0
+          ],
+          [
+            522.0,
+            316.0
+          ],
+          [
+            527.0,
+            311.0
+          ],
+          [
+            533.0,
+            306.0
+          ],
+          [
+            537.5,
+            303.5
+          ],
+          [
+            541.5,
+            299.5
+          ],
+          [
+            544.0,
+            295.5
+          ],
+          [
+            544.0,
+            290.5
+          ],
+          [
+            543.0,
+            285.5
+          ],
+          [
+            542.0,
+            279.0
+          ],
+          [
+            541.0,
+            270.5
+          ],
+          [
+            540.5,
+            262.0
+          ],
+          [
+            541.0,
+            252.5
+          ],
+          [
+            540.5,
+            243.5
+          ],
+          [
+            539.5,
+            233.0
+          ],
+          [
+            538.5,
+            226.0
+          ],
+          [
+            537.5,
+            218.5
+          ],
+          [
+            536.0,
+            210.5
+          ],
+          [
+            535.5,
+            204.0
+          ],
+          [
+            535.5,
+            199.5
+          ],
+          [
+            537.5,
+            195.5
+          ],
+          [
+            539.0,
+            193.0
+          ],
+          [
+            539.5,
+            190.0
+          ],
+          [
+            538.5,
+            185.0
+          ],
+          [
+            536.5,
+            180.0
+          ],
+          [
+            533.5,
+            175.5
+          ],
+          [
+            530.0,
+            171.0
+          ],
+          [
+            525.5,
+            166.5
+          ],
+          [
+            522.5,
+            163.0
+          ]
+        ],
+        "nearPigmentFractionWithinThreeNativePixels": 0.822,
+        "modernBilingualRows": [
+          {
+            "language": "pt",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+            "fields": {
+              "#": "14",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Revelação",
+              "Grade": "6c",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Single",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          },
+          {
+            "language": "en",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+            "fields": {
+              "#": "14",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Revelação",
+              "Grade": "6c",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Single",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          }
+        ]
+      },
+      "15": {
+        "keyText": "15 - Gendarme, 45m, 6b?.",
+        "sourceName": "Gendarme",
+        "keyBox": [
+          415,
+          63,
+          551,
+          76
+        ],
+        "numeralCentre": [
+          565,
+          266
+        ],
+        "pigment": "yellow",
+        "measuredSolidSpanFromCommonStation": [
+          [
+            517.5,
+            319.0
+          ],
+          [
+            522.5,
+            314.5
+          ],
+          [
+            527.5,
+            310.0
+          ],
+          [
+            533.0,
+            305.5
+          ],
+          [
+            538.5,
+            301.0
+          ],
+          [
+            543.0,
+            297.5
+          ],
+          [
+            546.0,
+            294.5
+          ],
+          [
+            547.5,
+            291.5
+          ],
+          [
+            548.5,
+            286.5
+          ],
+          [
+            549.0,
+            279.5
+          ],
+          [
+            549.0,
+            272.0
+          ],
+          [
+            549.5,
+            264.0
+          ],
+          [
+            550.0,
+            257.5
+          ],
+          [
+            551.0,
+            252.0
+          ],
+          [
+            553.5,
+            244.5
+          ],
+          [
+            556.5,
+            237.0
+          ],
+          [
+            559.0,
+            229.0
+          ],
+          [
+            561.5,
+            221.5
+          ],
+          [
+            563.0,
+            214.0
+          ],
+          [
+            563.5,
+            206.0
+          ],
+          [
+            564.0,
+            198.5
+          ],
+          [
+            564.0,
+            191.0
+          ],
+          [
+            565.0,
+            185.0
+          ],
+          [
+            567.0,
+            178.0
+          ],
+          [
+            569.5,
+            171.5
+          ],
+          [
+            573.5,
+            165.0
+          ],
+          [
+            577.0,
+            160.0
+          ],
+          [
+            581.0,
+            155.5
+          ],
+          [
+            586.5,
+            152.0
+          ],
+          [
+            589.5,
+            148.5
+          ],
+          [
+            591.0,
+            144.0
+          ],
+          [
+            592.0,
+            138.0
+          ],
+          [
+            592.0,
+            130.5
+          ],
+          [
+            591.0,
+            123.0
+          ],
+          [
+            589.5,
+            117.5
+          ]
+        ],
+        "nearPigmentFractionWithinThreeNativePixels": 0.874,
+        "modernBilingualRows": [
+          {
+            "language": "pt",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+            "fields": {
+              "#": "15",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Gendarme",
+              "Grade": "6b, V+.",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Multipitch",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          },
+          {
+            "language": "en",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+            "fields": {
+              "#": "15",
+              "Sub Sector": "Ravina do Abrigo",
+              "Route Name": "Gendarme",
+              "Grade": "6b, V+.",
+              "Quality": "3",
+              "Style": "?",
+              "Type": "Multipitch",
+              "Rock Type": "Limestone",
+              "Opened by": "Fernando Pereira",
+              "Date": "?",
+              "Bolt Conditions": "Good",
+              "Rebolted": "No"
+            }
+          }
+        ]
+      }
+    },
+    "commonStationNative": [
+      517.5,
+      319.0
+    ],
+    "sharedRedCyanUpperNative": [
+      522.5,
+      163.0
+    ],
+    "separateYellowUpperNative": [
+      589.5,
+      117.5
+    ],
+    "otherInk": {
+      "redDashedLine": "The red dotted path from the high red termination leads left and down to a different low anchor. The modern table mentions a 35 m pendulum. The historical key gives two pitches; the individual pitch assignments of the drawn solid and dashed components remain unresolved.",
+      "separateLeftRedAnchorNative": [
+        415,
+        386
+      ],
+      "whiteDashedTraversal": "A separate white dashed traversal passes the common lower station. The panel prints IIIº expo!."
+    }
+  },
+  "visibleNumberCentresInOriginalSheet": {
+    "2-left": {
+      "1": [
+        [
+          258,
+          222
+        ]
+      ],
+      "5": [
+        [
+          304,
+          289
+        ]
+      ],
+      "7": [
+        [
+          352,
+          246
+        ]
+      ]
+    },
+    "2-right": {
+      "13": [
+        [
+          509,
+          298
+        ]
+      ],
+      "14": [
+        [
+          548,
+          176
+        ]
+      ],
+      "15": [
+        [
+          565,
+          266
+        ]
+      ]
+    },
+    "3-left": {
+      "1": [
+        [
+          15,
+          207
+        ]
+      ],
+      "2": [
+        [
+          109,
+          247
+        ]
+      ],
+      "3": [
+        [
+          156,
+          357
+        ]
+      ],
+      "4": [
+        [
+          189,
+          405
+        ]
+      ],
+      "5": [
+        [
+          190,
+          211
+        ],
+        [
+          277,
+          612
+        ]
+      ],
+      "6": [
+        [
+          257,
+          357
+        ]
+      ],
+      "7": [
+        [
+          220,
+          165
+        ],
+        [
+          278,
+          511
+        ]
+      ],
+      "8": [
+        [
+          273,
+          164
+        ],
+        [
+          337,
+          412
+        ]
+      ],
+      "9": [
+        [
+          354,
+          511
+        ]
+      ],
+      "10": [
+        [
+          366,
+          568
+        ]
+      ],
+      "11": [
+        [
+          385,
+          545
+        ]
+      ],
+      "12": [
+        [
+          408,
+          465
+        ]
+      ]
+    },
+    "3-right": {
+      "1": [
+        [
+          616,
+          366
+        ]
+      ],
+      "2": [
+        [
+          654,
+          189
+        ]
+      ],
+      "3": [
+        [
+          663,
+          292
+        ]
+      ],
+      "4": [
+        [
+          685,
+          234
+        ]
+      ],
+      "5": [
+        [
+          648,
+          420
+        ]
+      ],
+      "7": [
+        [
+          739,
+          122
+        ],
+        [
+          693,
+          477
+        ]
+      ],
+      "9": [
+        [
+          713,
+          370
+        ]
+      ],
+      "10": [
+        [
+          756,
+          488
+        ]
+      ],
+      "11": [
+        [
+          773,
+          344
+        ]
+      ],
+      "12": [
+        [
+          797,
+          398
+        ]
+      ],
+      "13": [
+        [
+          888,
+          347
+        ]
+      ]
+    }
+  },
+  "visibleDistinctNumbersByPanel": {
+    "2-left": 3,
+    "2-right": 3,
+    "3-left": 12,
+    "3-right": 11
+  },
+  "visibleNumeralOccurrencesByPanel": {
+    "2-left": 3,
+    "2-right": 3,
+    "3-left": 15,
+    "3-right": 12
+  },
+  "sharedKeyException": "Sheet 3 right prints a cyan-coloured 7 near the top and a yellow 7 lower on the face. The central legend colours 7 yellow and 8 cyan. The reference keeps both literal numerals, their positions and the inconsistency. The absent cyan 8 numeral cannot be supplied by its colour alone."
+}
