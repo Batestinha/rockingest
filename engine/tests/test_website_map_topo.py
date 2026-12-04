@@ -7,17 +7,19 @@ from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from rockingest_engine import blobs, capture, source_readers, source_web_capture, website_map_capture, website_map_topo
 from rockingest_engine.db import canonical
 from rockingest_engine.web_inventory import RECIPE
 from test_website_map_capture import ENGLISH, FINAL, MAP_ID, PRIMARY, VERSION, link
+from website_linked_map import read_topo_attachments
 
 
 URL = 'https://mymaps.usercontent.example.test/hostedimage/original?size=full'
 FINAL_IMAGE = 'https://image.example.test/exact-original'
 LEGEND = '1\tTraverse\t6a\n2\tCorner\tV+'
+CANONICAL = 'https://publisher.test/modern.png'
 
 
 def marker(*images, name='North Wall', legend=LEGEND):
@@ -32,9 +34,12 @@ def map_bytes(*markers):
             f'{"".join(markers)}</Document></kml>').encode()
 
 
-def png():
+def png(size=(16,12), *, patch=False):
     out = BytesIO()
-    Image.new('RGB',(16,12),(30,70,100)).save(out,'PNG')
+    image = Image.new('RGB',size,(30,70,100))
+    if patch:
+        ImageDraw.Draw(image).rectangle((size[0]//2,size[1]//2,size[0]//2+12,size[1]//2+12),fill='red')
+    image.save(out,'PNG')
     return out.getvalue()
 
 
@@ -52,7 +57,7 @@ class MapTopoAcquisitionTests(unittest.TestCase):
                        'cellValues':[label,'North Wall',name,grade,kind]}
                       for label,name,grade in (('1','Traverse','6a'),('2','Corner','V+V+'))]
             blocks.append({'kind':'image','key':'gallery:'+locale,'sourceSha256':html_sha,'sourceUrl':url,
-                           'galleryItem':{'index':0,'caption':caption,'slug':'modern'}})
+                           'galleryItem':{'index':0,'caption':caption,'slug':'modern','assetUrl':CANONICAL}})
             inv = {'url':url,'language':locale,'alternates':[{'language':'x-default','url':PRIMARY}],
                    'originalSha256':html_sha,'blocks':blocks}
             inv_sha = blobs.put(canonical(inv))
@@ -119,14 +124,16 @@ class MapTopoAcquisitionTests(unittest.TestCase):
         with patch.object(capture,'fetch',side_effect=[{'url':FINAL,'data':raw_map},
                     capture.CaptureError('linked_map_topo_invalid_image',3600)]):
             [linked],_ = website_map_capture.freeze(docs,VERSION,self.cached)
-        original = {'recipe':RECIPE,'documents':docs,'originals':[],'linkedMaps':[linked]}
-        members={linked['sha256'],*(item['inventory'] for item in docs),*(page['htmlSha256'] for page in linked['pages'])}
+        gallery = blobs.put(png((384,288)))
+        original = {'recipe':RECIPE,'documents':docs,'originals':[{'url':CANONICAL,'image':gallery,'original':gallery}],
+                    'linkedMaps':[linked]}
+        members={gallery,linked['sha256'],*(item['inventory'] for item in docs),*(page['htmlSha256'] for page in linked['pages'])}
         source = blobs.bundle(canonical(original),members)
-        image = png()
+        image = png((388,291))
         image_sha = blobs.put(image)
         mark = next(website_map_topo.placemarks(website_map_capture.kml_root(raw_map)))[0]
         receipt = {'marker':mark,'requestedUrl':URL,'finalUrl':FINAL_IMAGE,'capturedAt':'2026-12-04T18:52:36Z',
-                   'sha256':image_sha,'bytes':len(image),'pixels':[16,12],'media':'image/png'}
+                   'sha256':image_sha,'bytes':len(image),'pixels':[388,291],'media':'image/png'}
         attachment = {'schema':website_map_topo.SUPPLEMENT,'sourceArchiveSha256':source,'sectorPage':PRIMARY,
                       'mapSha256':linked['sha256'],'images':[receipt]}
         supplement = blobs.bundle(canonical(attachment),[image_sha])
@@ -153,6 +160,19 @@ class MapTopoAcquisitionTests(unittest.TestCase):
                 self.assertEqual(result['topoImageHolds'],[])
                 self.assertEqual(archive.read('sha256/'+result['sha256']),raw_map)
                 self.assertEqual(archive.read('sha256/'+result['topoImages'][0]['sha256']),image)
+            reopened = [(index,json.loads(blobs.read(doc['inventory']))) for index,doc in enumerate(docs,1)]
+            checked = result,{'scope':'sector_access'},[],None,raw_map
+            with ZipFile(blobs.path(source)) as archive:
+                [reading],holds = read_topo_attachments(blobs.path(handoff['linkedMap']),checked,archive,reopened,original['originals'])
+            self.assertFalse(holds)
+            self.assertEqual((reading['mapScope'],reading['galleryAgreement']['method']),
+                             ('sector_access','whole-rendition-rgb-difference-v1'))
+            self.assertEqual((reading['attachment']['sha256'],reading['attachment']['requestedUrl']),(image_sha,URL))
+            self.assertEqual((reading['canonicalGallery']['sha256'],reading['canonicalGallery']['url']),(gallery,CANONICAL))
+
+    def test_a_local_frame_difference_keeps_the_rendition_unverified(self):
+        self.assertIsNotNone(website_map_topo.compare_renditions(png((384,288)),png((388,291))))
+        self.assertIsNone(website_map_topo.compare_renditions(png((384,288)),png((388,291),patch=True)))
 
     def test_cluster_unmatched_caption_and_competing_placements_do_not_download(self):
         cases = [(map_bytes(marker(URL,FINAL_IMAGE)),'linked_map_topo_multiple_images',LEGEND,'Boulder'),

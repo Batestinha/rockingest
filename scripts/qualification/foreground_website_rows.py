@@ -538,8 +538,9 @@ def run(args):
         raise ValueError("Missing primary-language page")
     linked_map = args.linked_map
     checked_map = None
+    map_attachments = []
     if linked_map:
-        from website_linked_map import MapEvidenceError, check_map
+        from website_linked_map import MapEvidenceError, check_map, read_topo_attachments
         headings = [b["text"] for b in primary[1]["blocks"] if b["kind"]=="heading" and len(b["headings"])==1]
         with ZipFile(blobs.path(args.sha256)) as archive:
             try:
@@ -548,6 +549,9 @@ def run(args):
             except MapEvidenceError as error:
                 map_hold = {**(map_capture or {}),"code":error.code,"reason":str(error)}
                 linked_map = None
+            else:
+                map_attachments,attachment_holds = read_topo_attachments(linked_map,checked_map,archive,docs,manifest['originals'])
+                readings['unresolvedLegends'].extend(attachment_holds)
     if map_hold:
         readings["unresolvedLegends"].append(map_hold)
     inventory=inventory_rows(readings,args.sector_url)
@@ -559,7 +563,8 @@ def run(args):
                                 hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')])
     def save_inventory(db, stage):
         source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
-                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds)
+                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds,
+                                     map_attachments=map_attachments)
     with connect() as db:
         save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
@@ -934,6 +939,8 @@ def run(args):
             from website_linked_map import read_map
             facts, map_audit = read_map(linked_map, version, archive, docs, page, context,
                                         readings["tableClimbs"], db, checked=checked_map)
+            if map_attachments:
+                map_audit['topoAttachments'] = map_attachments
             for entity, field, origin, value, cite in facts:
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
