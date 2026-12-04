@@ -18,6 +18,8 @@ MAX_EVIDENCE_BYTES = 1024**2
 MAX_SOURCE_HTML = 8 * 1024**2
 MAX_SOURCE_IMAGE = 24 * 1024**2
 PREVIEW_EDGE = 1280
+MAX_PREVIEW_SOURCE_PIXELS = 40_000_000
+MAX_PREVIEW_SOURCE_EDGE = 20_000
 MAX_TEXT = 64 * 1024
 MAX_SPECS = 128
 STEP = r'[a-z][a-z0-9-]*:nth-of-type\([1-9][0-9]{0,5}\)'
@@ -277,7 +279,7 @@ def preview(raw, verified_sha=None, *, retained_gallery=False):
             return encoded
     try:
         with Image.open(BytesIO(raw)) as image:
-            if (max(image.size)>20_000 or image.width*image.height>40_000_000 or
+            if (max(image.size)>MAX_PREVIEW_SOURCE_EDGE or image.width*image.height>MAX_PREVIEW_SOURCE_PIXELS or
                     getattr(image,'n_frames',1)!=1):
                 raise HTTPException(413,'evidence_frame_limit')
             # Keep the whole raw frame and its original orientation. The
