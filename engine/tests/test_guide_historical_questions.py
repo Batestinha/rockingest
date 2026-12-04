@@ -5,7 +5,7 @@ from unittest import TestCase
 from PIL import Image, ImageDraw
 
 from rockingest_engine import guide_historical_questions as history, guide_proposal_broker as broker
-from rockingest_guide_observer import historical_protocol, proposal_protocol as protocol
+from rockingest_guide_observer import historical_native, historical_protocol, proposal_protocol as protocol
 
 import test_guide_proposal_broker as fixtures
 
@@ -72,9 +72,10 @@ class VisualHTTP(TestCase):
                          'originalSha256':self.original,'basis':'held_printed_row','numbering':'printed',
                          'candidateAreas':[[.45,.3,.8,.42]]}
         self.frame_kind='source-preview'
-        self.answer={'decision':'propose','value':'12. Clear Stone','reason':'Read one row in the photograph.',
-                     'citations':[{'evidenceId':fixtures.REF['evidenceId'],'quote':None,'box':[.5,.32,.72,.4]}]}
+        self.box=[.5,.32,.72,.4]
         self.picture=self.generated()
+
+    historical_answer=fixtures.ProposalBroker.historical_answer
 
     @staticmethod
     def generated():
@@ -91,22 +92,24 @@ class VisualHTTP(TestCase):
                 def get_content_type(self):
                     return 'image/png'
             return self.picture,ImageHeaders({'X-Evidence-Source-Sha256':self.original,
-                'X-Evidence-Edition-Sha256':fixtures.SOURCE_SHA,'X-Evidence-Representation':self.frame_kind})
+                'X-Evidence-Edition-Sha256':fixtures.SOURCE_SHA,'X-Evidence-Representation':self.frame_kind,
+                'X-Evidence-Slot':'2'})
         return protocol.canonical(self.scope_item),fixtures.Headers({'X-Evidence-Source-Sha256':self.original,
-            'X-Evidence-Edition-Sha256':fixtures.SOURCE_SHA,'X-Evidence-Representation':history.KIND})
+            'X-Evidence-Edition-Sha256':fixtures.SOURCE_SHA,'X-Evidence-Representation':history.KIND,
+            'X-Evidence-Slot':'2'})
 
     def native(self,route,prompt,schema,images,config,identifier):
-        if schema==broker.CANARY_SCHEMA:
-            return fixtures.ProposalBroker.native(self,route,prompt,schema,images,config,identifier)
+        self.assertEqual(schema,historical_native.SCHEMA)
         request=broker.strict_json(prompt.splitlines()[-1])
-        self.assertEqual(request['subject']['number'],'12')
-        self.assertEqual(request['visualQuestion']['number'],'12')
-        self.assertNotIn('Clear Stone',prompt)
-        self.assertNotIn('A guessed route',prompt)
-        self.assertNotIn('fixture.',prompt)
-        self.assertEqual(len(images),1)
-        self.calls.append('visual')
-        return protocol.canonical(self.answer).decode(),{}
+        def answer(question):
+            self.assertEqual(request['subject']['number'],'12')
+            self.assertEqual(question['number'],'12')
+            self.assertNotIn('Clear Stone',prompt)
+            self.assertNotIn('A guessed route',prompt)
+            return self.historical_answer(question,'propose','12. Clear Stone',{'legendRow':self.box})
+
+        peer = fixtures.ProposalBroker.historical_native_peer(self,answer)
+        return peer(route,prompt,schema,images,config,identifier)
 
     def post(self,case=None):
         return fixtures.ProposalBroker.post(self,{'contract':protocol.CONTRACT,'case':case or self.case,
@@ -130,7 +133,7 @@ class VisualHTTP(TestCase):
         self.assertEqual(self.calls,[])
 
     def test_borrowing_a_box_from_another_panel_is_rejected(self):
-        self.answer['citations'][0]['box']=[0,.03,.35,.3]
+        self.box=[0,.03,.35,.3]
         failed=self.post()
         self.assertEqual(failed['status'],'failed_deterministic_check')
         self.assertEqual(failed['checks']['citations'][0]['check'],'box_outside_scoped_historical_area')
