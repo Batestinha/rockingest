@@ -663,6 +663,8 @@ def run(args):
         recovered_slots.update(register_aid_paths(checked,plates))
         recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
         recovered_slots.update(recover_repeated_boulders(checked,plates,original_rgb))
+        from website_linked_pitch_traces import recover_linked_pitch_sections
+        recovered_slots.update(recover_linked_pitch_sections(checked,plates,original_rgb))
         if args.photo_audit_dir:
             for slot in sorted(recovered_slots):
                 reading=plates[slot]["reading"]

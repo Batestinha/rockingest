@@ -636,7 +636,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["namedExitProof"]=line["namedExitProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
-                    (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
+                    (swatch or not issue.get("code","").startswith("panorama_swatch_")) and
+                    (not geometry or not issue.get("linkedPitchSectionObservation"))]
             local=[m for m in photo.get('foreignWallMarks',()) if m['label']==number]
             if local and not geometry:
                 def belongs_to_other_wall(issue):
@@ -695,6 +696,13 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             if partial and not geometry:
                 basis["decimalBoulderObservation"]=partial
                 view["extent"]="partial"
+            sections = [obs for issue in issues if (obs:=issue.get("linkedPitchSectionObservation"))
+                        and (obs["originalSha256"],obs["number"])==(basis["originalSha256"],number)
+                        and view["source"] in obs["captionCitations"]]
+            if not geometry and len(sections)==1:
+                view["linkedPitchSectionObservation"] = basis["linkedPitchSectionObservation"] = sections[0]
+                if any(section["corroboratingOriginals"] for section in sections[0]["sections"]):
+                    view["extent"]="partial"
             if swatch:
                 basis["swatchNumerals"]=swatch
             if join:=view.get("gradedAscendingJoin"):
