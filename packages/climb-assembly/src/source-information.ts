@@ -45,14 +45,18 @@ export function sourceRecordInformation(kind:string,rows:readonly CurrentSourceF
       }
       for(const field of INFORMATION_FIELDS)for(const entry of value[field]??[]){
         if(field==='gradeReadings')continue;
+        const problemEquipment=kind==='PROBLEM'&&field==='equipment';
+        if(problemEquipment&&fact.uncertain)continue;
         const id=entryId(sourceId,row,field,entry.id);
-        const bound=field==='classifications'?{...entry,sourceId,evidenceIds:[fact.revisionId]}:bindSourceObservation(entry,row,sourceId);
+        const bound=field==='classifications'||problemEquipment?{...entry,sourceId,evidenceIds:[fact.revisionId]}:bindSourceObservation(entry,row,sourceId);
         entries[field].set(id,{...bound,id});
       }
       continue;
     }
     const field=fact.field.startsWith('source_')?fact.field.slice('source_'.length):fact.field;
     if(!Object.hasOwn(HISTORY_FIELDS,field)&&!Object.hasOwn(ACCESS_FIELDS,field)&&!Object.hasOwn(DESCENT_FIELDS,field)&&field!=='equipment_condition')continue;
+    if(kind==='PROBLEM'&&field==='equipment_condition'&&
+      (fact.uncertain||typeof fact.value!=='string'||fact.value.trim().length>4000))continue;
     for(const [index,text] of sourceObservationTexts(fact.value).entries()){
       const basis=bindSourceObservation({text},row,sourceId);
       const history=HISTORY_FIELDS[field as keyof typeof HISTORY_FIELDS];

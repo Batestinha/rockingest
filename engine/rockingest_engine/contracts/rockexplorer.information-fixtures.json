@@ -371,6 +371,57 @@
     "valid": true
   },
   {
+    "name": "cited boulder problem equipment wording",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts",
+          "sourceId": "guide",
+          "evidenceIds": [
+            "table-cell"
+          ]
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "problem equipment does not assert structured hardware",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts",
+          "component": "BOLTS",
+          "condition": "MISSING"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "problem equipment does not belong to a physical boulder",
+    "kind": "BOULDER",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
     "name": "boulder descent",
     "kind": "BOULDER",
     "field": "record_information",

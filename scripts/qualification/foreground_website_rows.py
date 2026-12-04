@@ -349,7 +349,8 @@ def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id
                        counts, placement=column)
     for column in ("Bolt Conditions", "Rebolted"):
         if fields[column] and not semantics.placeholder(fields[column]):
-            fields_for(db, version, unit, entity, subject, cite,
+            cell = {**cite, "locator": {**cite["locator"], "sourceColumn": column}} if kind == "problem" else cite
+            fields_for(db, version, unit, entity, subject, cell,
                        {"equipment_condition": column + ": " + fields[column]}, counts, placement=column)
     fields_for(db, version, unit, entity, subject, cite, values, counts)
     return entity, subject
