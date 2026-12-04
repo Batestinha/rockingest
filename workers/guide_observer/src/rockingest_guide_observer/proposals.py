@@ -213,20 +213,18 @@ def target(db,case,now,*,capture_snapshot=None):
                 WHERE key=? AND result_key=?""",(max(now,old['next_at']),case['targetKey'],old['result_key']))
 
 
-def website_targets(db,row,now,seed,samples):
+def website_placements(db,row):
     from . import website_assessment as website
 
-    items = capture_rows(db,row,(website.KIND,))
     placements = []
-    for item in items:
+    for item in capture_rows(db,row,(website.KIND,)):
         kind = 'held' if item['targeted'] else 'sample'
         key = protocol.digest([website.CONTRACT,*scope(row),item['key']])
         case = candidate(item,*scope(row),kind=kind,field=item['field'],key=key,inventory=row['inventory'])
         case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
         case['sourceLocation'] = {'captureItemKey':item['key'],'accountingKey':item['questionKey']}
         placements.append(admission.Placement(case,item,{'reason':case['holdCode'] or 'website_inspection_sample'}))
-    if placements:
-        admission.plan(db,row,placements,now,seed,samples,target)
+    return placements
 
 
 def choose_targets(db,now,seed,samples):
@@ -250,14 +248,16 @@ def choose_targets(db,now,seed,samples):
         if row['planned']==basis:
             continue
         inventory = row['inventory']
-        website_targets(db,row,now,seed,samples)
+        scoped_website = website_placements(db,row)
         accounted = capture_rows(db,row,('tableRow','gallery','pdfPage','uncataloguedImage','captureHold','sectionText'))
         db.execute("""INSERT INTO proposal_admission_plans VALUES(?,?,?,?)
             ON CONFLICT(source,edition,section) DO UPDATE SET basis=excluded.basis
             WHERE proposal_admission_plans.basis<>excluded.basis""",(*scope(row),basis))
         if any('accounting' in item for item in accounted):
-            capture_targets(db,row,accounted,now,seed,samples)
+            capture_targets(db,row,accounted,now,seed,samples,scoped_website=scoped_website)
             break
+        if scoped_website:
+            admission.plan(db,row,scoped_website,now,seed,samples,target)
         if not samples:
             break
         # Older feed snapshots did not carry field-level accounting. Keep their
@@ -289,7 +289,7 @@ def choose_targets(db,now,seed,samples):
     admission.refill(db,now,samples,target)
 
 
-def capture_targets(db,row,items,now,seed,samples):
+def capture_targets(db,row,items,now,seed,samples,*,scoped_website=()):
     placements={}
     for item in items:
         locator = item.get('locator') or {}
@@ -324,7 +324,7 @@ def capture_targets(db,row,items,now,seed,samples):
             case['sourceLocation'] = location
             placement=admission.Placement(case,item,reading)
             placements.setdefault(placement.identity,placement)
-    admission.plan(db,row,list(placements.values()),now,seed,samples,target)
+    admission.plan(db,row,[*placements.values(),*scoped_website],now,seed,samples,target)
 
 
 def documentary_context(item,items):
