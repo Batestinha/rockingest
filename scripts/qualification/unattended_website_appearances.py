@@ -1,4 +1,4 @@
-"""Verify selected, single photographed website appearances in an isolated qualification stack."""
+"""Independently verify selected whole photographed website appearances in a qualification stack."""
 import argparse
 from collections import defaultdict
 from datetime import datetime
@@ -30,7 +30,7 @@ from rockingest_engine.web_inventory import submitted_path, website_root
 from compare_foreground_guide import published_route
 from fetch_native_evidence import (NativeEvidenceRefused, NativeEvidenceUnavailable, canonical_uuid,
                                    cut_identity, fetch_native_evidence, valid_sha, validate_rows)
-from record_publication_checks import PublicationChanged, record_views
+from record_publication_checks import PublicationChanged, record_views, slot_appearances, unique_trace
 from unattended_registered_pdf import (DB_CREDENTIAL_ERRORS, MAX_TEMPORARY_RETRIES, DeadlineExceeded,
                                       PeerRefused, PeerUnavailable, database_identity, expired, load, read_peer, save)
 from verify_website_receiver import publication_check
@@ -40,9 +40,11 @@ from website_photo_reference import ordered_line_error
 
 MAX_BYTES = 32 * 1024**2
 MAX_PIXELS = 16_000_000
+MAX_FROZEN_JPEG_PIXELS = 32_000_000
 MAX_APPEARANCES = 128
 MAX_SECTION_ROWS = 1024
 MAX_COMPARISONS = 4
+MAX_CONFLICT_PROJECTIONS = 16
 TOLERANCE = 9  # Reference width is 1000.
 SCOPE = 'website_appearance_comparison'
 COMPARISON_POLICY = 'frozen_source_markings_and_catalog_frame_v2'
@@ -56,12 +58,21 @@ class EvidenceConflict(ValueError):
     """Identity or bytes already fixed by retained evidence contradict the comparison."""
 
 
+class AmbiguousPublication(EvidenceConflict):
+    def __init__(self, background, candidates):
+        super().__init__('receiver_has_multiple_publication_projections_for_this_appearance')
+        contexts = sorted((context for context,_ in candidates),key=lambda context:
+                          (str(context['recordId']),str(context['mediaId']),str(context['publishedRevisionId'])))
+        self.details = {'backgroundSha256':background,'projectionCount':len(candidates),
+                        'projections':contexts[:MAX_CONFLICT_PROJECTIONS]}
+
+
 @lru_cache(maxsize=MAX_APPEARANCES)
-def projected_frame(path, original, registered, size):
+def projected_frame(path, original, registered, size, source_jpeg_limit=MAX_PIXELS):
     """Independently recover the whole-frame JPEG digest from the frozen publisher original."""
     data = hashed_bytes(path,MAX_BYTES,original)
     with Image.open(io.BytesIO(data)) as decoded:
-        if decoded.width*decoded.height>MAX_PIXELS or getattr(decoded,'n_frames',1)!=1:
+        if not whole_image(decoded,source_jpeg_limit):
             raise EvidenceConflict('source_photo_frame_cannot_be_projected')
         with decoded.convert('RGB') as frame:
             if original!=registered:
@@ -92,9 +103,14 @@ def points(value, frame):
     return path
 
 
-def photo_samples(data, frame=None):
+def whole_image(photo, source_jpeg_limit):
+    limit = source_jpeg_limit if photo.format=='JPEG' else MAX_PIXELS
+    return photo.width*photo.height<=limit and getattr(photo,'n_frames',1)==1
+
+
+def photo_samples(data, frame=None, *, source_jpeg_limit=MAX_PIXELS):
     with Image.open(io.BytesIO(data)) as original:
-        if original.width*original.height>MAX_PIXELS or original.format not in ('JPEG','PNG','WEBP'):
+        if not whole_image(original,source_jpeg_limit) or original.format not in ('JPEG','PNG','WEBP'):
             raise ValueError('Photograph exceeds its pixel bound or uses an unsupported format')
         size = original.size
         image = original.convert('RGB')
@@ -103,14 +119,13 @@ def photo_samples(data, frame=None):
         return size,sample,original.format,measured
 
 
-def photo_preview(data):
-    return photo_samples(data)[:3]
-
-
 def frozen_reference(path, expected):
     ref = json.loads(hashed_bytes(path,1024**2,expected))
     if ref['schemaVersion']!=2 or not valid_sha(ref['editionSha256']) or ref['scope'] not in ('website','section','page'):
         raise ValueError('Unsupported website appearance reference')
+    source_jpeg_limit = ref.get('sourceJpegPixelLimit',MAX_PIXELS)
+    if type(source_jpeg_limit) is not int or not MAX_PIXELS<=source_jpeg_limit<=MAX_FROZEN_JPEG_PIXELS:
+        raise ValueError('Invalid frozen publisher JPEG pixel bound')
     try:
         url = capture.normalized_url(ref['registrationUrl'])
         section = capture.normalized_url(ref['section'])
@@ -138,32 +153,38 @@ def frozen_reference(path, expected):
     if not any(item.get('url')==section for item in markings['sources'].values()):
         raise ValueError('Frozen source marking controls identify a different website section')
     rows = {}
+    locations,originals = set(),set()
     if not isinstance(ref['plates'],list) or not 1<=len(ref['plates'])<=MAX_APPEARANCES:
         raise ValueError('The frozen reference must list a bounded set of gallery plates')
     for selected in ref['plates']:
         slot = selected['slot']
+        if type(slot) is not int or slot<1:
+            raise ValueError('Invalid reference plate or coordinate frame')
         plate = gold[str(slot)]
         measured = markings['plates'][str(slot)]
         frame = plate['frame']
         original = plate['originalSha256']
-        if (type(slot) is not int or slot<1 or plate['slot']!=slot or not valid_sha(original) or
+        if (plate['slot']!=slot or not valid_sha(original) or
                 not isinstance(selected['place'],str) or not 0<len(selected['place'])<=256 or
                 not isinstance(selected['numbers'],list) or not 1<=len(selected['numbers'])<=MAX_APPEARANCES or
                 len(frame)!=2 or frame[0]!=1000 or type(frame[1]) is not int or not 1<=frame[1]<=4000):
             raise ValueError('Invalid reference plate or coordinate frame')
         image = relative(selected['originalFile'])
-        size,preview,_ = photo_preview(hashed_bytes(image,MAX_BYTES,original))
+        size,preview,_,_ = photo_samples(hashed_bytes(image,MAX_BYTES,original),source_jpeg_limit=source_jpeg_limit)
         if abs((size[0]/size[1])/(frame[0]/frame[1])-1)>.004:
             raise ValueError('Frozen original and ordered path use different frames')
         if (measured['slot'],measured['place'],measured['rawSha256'],measured['frame'])!=(
                 slot,selected['place'],original,frame):
             raise ValueError('Frozen source marking controls identify a different gallery placement')
         for number in selected['numbers']:
+            if not isinstance(number,str) or not 0<len(number)<=32:
+                raise ValueError('Invalid printed appearance number')
             route = plate['routes'][number]
-            key = (selected['place'],number)
-            if (not isinstance(number,str) or not 0<len(number)<=32 or key in rows or
+            place=selected['place']
+            key = (place,number,slot,original)
+            if (key[:3] in locations or (place,number,original) in originals or
                     route['extent']!='full' or len(rows)>=MAX_APPEARANCES):
-                raise ValueError('One complete photographed appearance is required per source place and number')
+                raise ValueError('Each selected whole appearance needs a distinct slot and original for its source climb')
             marks = measured['routes'][number]
             if marks['sourcePath']!=route['points']:
                 raise ValueError('Frozen source marking controls identify a different ordered path')
@@ -171,7 +192,9 @@ def frozen_reference(path, expected):
                        'naturalControls':measured.get('naturalControls')}
             marking_controls(control,frame)
             rows[key] = {'slot':slot,'original':original,'frame':frame,'path':points(route['points'],frame),
-                         'size':size,'preview':preview,'originalFile':image,**control}
+                         'size':size,'preview':preview,'originalFile':image,'sourceJpegPixelLimit':source_jpeg_limit,**control}
+            locations.add(key[:3])
+            originals.add((place,number,original))
     if not rows:
         raise ValueError('The frozen reference identifies no appearances')
     return ref,rows
@@ -208,17 +231,22 @@ def bind_edition(row, ref, armed_at, allow_existing, bound):
 
 
 def source_view(row, reference):
-    views = [v for v in row['appearances'] if v.get('visibility')!='absent']
+    views,held = slot_appearances(row,reference['slot'])
+    if len(views)>1 or held:
+        raise ObservationPending('source_appearance_slot_is_not_unique')
     if not views:
+        if row.get('ownerReceipt') and any(v.get('visibility')=='visible' and v.get('trace')=='verified' and
+                v.get('originalSha256')==reference['original'] for v in row['appearances']):
+            raise EvidenceConflict('frozen_source_original_is_registered_at_a_different_slot')
         raise ObservationPending('waiting_for_numbered_appearance')
-    if len(views)!=1 or row.get('appearanceHolds'):
-        raise ObservationPending('source_appearance_is_not_unique')
     view, = views
     if (view.get('slot'),view.get('number'),view.get('originalSha256'))!=(reference['slot'],row['number'],reference['original']):
         failure = EvidenceConflict if view.get('trace')=='verified' and row.get('ownerReceipt') else ObservationPending
         raise failure('source_appearance_differs_from_frozen_reference')
-    if view.get('panel') or view.get('trace')!='verified' or view.get('visibility')!='visible' or not view.get('traceRequirementId'):
+    if view.get('panel') is not None or view.get('trace')!='verified' or view.get('visibility')!='visible' or not view.get('traceRequirementId'):
         raise ObservationPending('waiting_for_verified_full_photo_trace')
+    if not unique_trace(row,view):
+        raise EvidenceConflict('source_trace_is_reused_by_multiple_appearances')
     if not row.get('subjectId') or not row.get('climbId') or not row.get('ownerReceipt'):
         raise ObservationPending('waiting_for_source_subject_and_receiver_receipt')
     if not {'assetId','verificationId'} <= (view.get('cleanPhoto') or {}).keys():
@@ -358,8 +386,11 @@ def owner_index(snapshot):
             media[item['id']].append(item)
             assets[item.get('assetId')].append(item)
             if publication:=item.get('publication'):
+                context = {'recordId':record['id'],'kind':record.get('kind'),'recordRevision':record.get('revision'),
+                           'mediaId':item['id'],'assetId':item.get('assetId'),'publishedRevisionId':item.get('versionId'),
+                           'publishedSha256':item.get('sha256')}
                 for cid in publication['expectedClimbIds']:
-                    publications[cid,publication['photoSha256']].append(item)
+                    publications[cid,publication['photoSha256']].append((context,item))
     return SimpleNamespace(records=records,heads=heads,imports=imports,aliases=aliases,media=media,assets=assets,
                            publications=publications,source=snapshot['sourceId'])
 
@@ -386,11 +417,16 @@ def receiver_cut(owner, row, view, producer):
             {s['subjectId'] for s in record['sources'] if s['sourceId']==owner.source}!={subject} or
             record.get('stage')=='ARCHIVED' or record.get('kind') not in ('ROUTE','PROBLEM')):
         raise ObservationPending('receiver_record_does_not_bind_this_source_subject')
-    drawings = (record.get('climb') or {}).get('drawings') or []
-    if len(drawings)!=1 or drawings[0]['label']!=view['number']:
+    preparation = producer['preparation']
+    target_asset,target_sha = view['cleanPhoto']['assetId'],preparation['outputSha256']
+    drawings = [d for d in (record.get('climb') or {}).get('drawings') or []
+                if d.get('photoId')==target_asset or d.get('photoSha256')==target_sha]
+    if len(drawings)>1:
+        raise EvidenceConflict('receiver_has_multiple_stored_drawings_for_this_appearance')
+    if not drawings or (drawings[0].get('photoId'),drawings[0].get('photoSha256'),drawings[0].get('label'))!=(
+            target_asset,target_sha,view['number']):
         raise ObservationPending('receiver_does_not_have_one_matching_full_drawing')
     drawing, = drawings
-    preparation = producer['preparation']
     images = [m for m in record.get('media',[]) if m.get('imageView') and
               (m.get('kind'),m.get('provider'),m.get('status'))==('PHOTO','CATALOG','READY')]
     cleaned = [m for m in images if m['imageView']['role']=='CLEANED' and
@@ -411,7 +447,10 @@ def receiver_cut(owner, row, view, producer):
         raise EvidenceConflict('receiver_original_differs_from_bound_catalog_projection')
     check_media_identity(owner,original)
     check_media_identity(owner,clean)
-    publications = owner.publications[cid,clean['sha256']]
+    candidates = owner.publications[cid,clean['sha256']]
+    if len(candidates)>1:
+        raise AmbiguousPublication(clean['sha256'],candidates)
+    publications = [item for _,item in candidates]
     for publication in publications:
         check_media_identity(owner,publication,publication=True)
     try:
@@ -432,7 +471,9 @@ def receiver_cut(owner, row, view, producer):
 
 def prove_projection(reference, producer):
     frame = producer['frame']
-    actual = projected_frame(reference['originalFile'],reference['original'],frame['registeredSha256'],producer['size'])
+    # Only the hashed publisher JPEG can use the opt-in source bound. The authenticated media uses the capture bound.
+    actual = projected_frame(reference['originalFile'],reference['original'],frame['registeredSha256'],producer['size'],
+                             reference.get('sourceJpegPixelLimit',MAX_PIXELS))
     if actual!=(frame['projectedSha256'],frame['projectedBytes']):
         raise EvidenceConflict('catalog_original_bytes_do_not_reproduce_the_full_frozen_source_frame')
     return actual
@@ -463,7 +504,8 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     marking_reference = reference
     if 'originalFile' in reference:
         original_bytes = hashed_bytes(reference['originalFile'],MAX_BYTES,reference['original'])
-        _,_,_,source_pixels = photo_samples(original_bytes,frame)
+        _,_,_,source_pixels = photo_samples(original_bytes,frame,
+            source_jpeg_limit=reference.get('sourceJpegPixelLimit',MAX_PIXELS))
         marking_reference = {**reference,'sourcePixels':source_pixels}
     marking_check = compare_source_markings(marking_reference,original_frame,cleaned_frame,published_frame)
     frame = np.array(frame)
@@ -540,6 +582,35 @@ class Verifier:
         if database_identity(db)!=self.state['database']:
             raise ValueError('The verifier database identity changed')
 
+    def restore(self, state, identity, ref_sha):
+        error = 'The saved verifier attempt belongs to different inputs or another database'
+        if (state['scope'],state.get('comparisonPolicy'),state['configurationSha256'],state['database'],
+                state['referenceSha256'])!=(SCOPE,COMPARISON_POLICY,digest(self.cfg),identity,ref_sha):
+            raise ValueError(error)
+        expected = list(self.references)
+        rows = state['rows']
+        if list(rows)!=[str(i) for i in range(len(expected))]:
+            raise ValueError(error)
+        version = state['schemaVersion']
+        if version not in (1,2) or (version==1 and len({key[:2] for key in expected})!=len(expected)):
+            raise ValueError(error)
+        for row,key in zip(rows.values(),expected,strict=True):
+            place,number,slot,original = key
+            if (row['place'],row['number'])!=(place,number):
+                raise ValueError(error)
+            if version==2 and (row.get('slot'),row.get('originalSha256'))!=(slot,original):
+                raise ValueError(error)
+            if basis:=row.get('basis'):
+                source=basis['sourceView']
+                if (source['place'],source['slot'],basis['originalSha256'])!=(place,slot,original):
+                    raise ValueError(error)
+            if row.get('comparison') is not None and digest([row['basis'],row['comparison']])!=row.get('comparisonSha256'):
+                raise ValueError('The saved appearance comparison failed its integrity check')
+        self.state = state
+        if version==1:
+            self.checkpoint(schemaVersion=2,rows={identifier:{**row,'slot':key[2],'originalSha256':key[3]}
+                for (identifier,row),key in zip(rows.items(),expected,strict=True)})
+
     def arm(self):
         ref_sha = self.cfg['referenceSha256']
         self.ref,self.references = frozen_reference(self.reference_path,ref_sha)
@@ -547,23 +618,15 @@ class Verifier:
             source_imports.check_lane(db)
             identity = database_identity(db)
             if self.state_path.exists():
-                state = load(self.state_path)
-                if (state['schemaVersion'],state['scope'],state.get('comparisonPolicy'),state['configurationSha256'],state['database'])!=(
-                        1,SCOPE,COMPARISON_POLICY,digest(self.cfg),identity) or state['referenceSha256']!=ref_sha or [
-                            (row['place'],row['number']) for row in state['rows'].values()]!=list(self.references):
-                    raise ValueError('The saved verifier attempt belongs to different inputs or another database')
-                for row in state['rows'].values():
-                    if (row.get('comparison') is not None and
-                            digest([row['basis'],row['comparison']])!=row.get('comparisonSha256')):
-                        raise ValueError('The saved appearance comparison failed its integrity check')
-                self.state = state
+                self.restore(load(self.state_path),identity,ref_sha)
                 return
             armed_at = db.execute('SELECT clock_timestamp() AS now').fetchone()['now'].isoformat()
             registration = registered_website(db,self.ref)
         self.state = {}
-        rows = {str(i):{'place':place,'number':number,'status':'waiting','reason':'waiting_for_intake'}
-                for i,(place,number) in enumerate(self.references)}
-        self.checkpoint(schemaVersion=1,scope=SCOPE,comparisonPolicy=COMPARISON_POLICY,attemptId=str(uuid4()),configurationSha256=digest(self.cfg),
+        rows = {str(i):{'place':place,'number':number,'slot':slot,'originalSha256':original,
+                        'status':'waiting','reason':'waiting_for_intake'}
+                for i,(place,number,slot,original) in enumerate(self.references)}
+        self.checkpoint(schemaVersion=2,scope=SCOPE,comparisonPolicy=COMPARISON_POLICY,attemptId=str(uuid4()),configurationSha256=digest(self.cfg),
                         referenceSha256=ref_sha,database=identity,armedAt=armed_at,deadlineUnix=time.time()+self.timeout,
                         registrationUrl=self.ref['registrationUrl'],section=self.ref['section'],
                         editionSha256=self.ref['editionSha256'],stage='waiting_for_intake',rows=rows)
@@ -589,7 +652,7 @@ class Verifier:
                 by_key[row['place'],row['number']].append(row)
             observed = {}
             for key,ref in self.references.items():
-                matching = by_key.get(key,())
+                matching = by_key.get(key[:2],())
                 if len(matching)!=1:
                     observed[key] = 'source_row_identity_ambiguous' if matching else 'waiting_for_source_row'
                     continue
@@ -654,6 +717,9 @@ class Verifier:
             current = self.owner(source_id)
             try:
                 new,*_ = receiver_cut(owner_index(current),row,view,producer)
+            except AmbiguousPublication:
+                # Preserve the exact conflicting placements even when they first appear during attachment.
+                raise
             except (ObservationPending,EvidenceConflict) as error:
                 raise PublicationChanged(str(error)) from error
             if new!=basis:
@@ -686,16 +752,16 @@ class Verifier:
     def check_row(self, key, reference, observed, snapshot, index, deadline):
         if isinstance(observed,(str,ObservationPending,EvidenceConflict)):
             status = 'evidence_conflict' if isinstance(observed,EvidenceConflict) else 'waiting'
-            self.save_row(key,status=status,reason=str(observed))
+            self.save_row(key,status=status,reason=str(observed),conflict=None)
             return
         row,view,producer = observed
         try:
             selected = receiver_cut(index,row,view,producer)
         except ObservationPending as error:
-            self.save_row(key,status='waiting',reason=str(error))
+            self.save_row(key,status='waiting',reason=str(error),conflict=None)
             return
         except EvidenceConflict as error:
-            self.save_row(key,status='evidence_conflict',reason=str(error))
+            self.save_row(key,status='evidence_conflict',reason=str(error),conflict=getattr(error,'details',None))
             return
         basis = selected[0]
         saved = self.state['rows'][key]
@@ -703,9 +769,9 @@ class Verifier:
         prior = saved.get('comparison') or {}
         if (same and prior.get('passed') and prior.get('sourceMarkings',{}).get('passed') and
                 self.comparison_recorded(view,prior)):
-            self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0)
+            self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0,conflict=None)
             return
-        if same and saved['status'] in ('comparison_failed','evidence_conflict'):
+        if same and saved['status'] in ('comparison_failed','evidence_conflict') and not saved.get('conflict'):
             return
         if time.time()>=self.state['deadlineUnix']:
             self.save_row(key,status='waiting',reason='current_cut_has_no_completed_comparison')
@@ -717,7 +783,7 @@ class Verifier:
                               comparison=None,basis=basis)
                 return
             self.save_row(key,status='comparing',basis=basis,comparisons=audit_count+1,retries=0,
-                          retryAfterUnix=0,comparison=None,reason=None)
+                          retryAfterUnix=0,comparison=None,reason=None,conflict=None)
             saved = self.state['rows'][key]
         if saved.get('retryAfterUnix',0)>time.time():
             return
@@ -735,10 +801,10 @@ class Verifier:
                     return
                 self.save_row(key,status='record_pending',comparison=audited,comparisonSha256=fingerprint,reason=None)
             self.attach(audited,basis,snapshot,observed)
-            self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0)
+            self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0,conflict=None)
             return True
         except EvidenceConflict as error:
-            self.save_row(key,status='evidence_conflict',reason=str(error),comparison=None)
+            self.save_row(key,status='evidence_conflict',reason=str(error),comparison=None,conflict=getattr(error,'details',None))
         except PublicationChanged as error:
             self.save_row(key,status='waiting',reason=str(error),comparison=None)
         except (PeerRefused,NativeEvidenceRefused) as error:
@@ -790,7 +856,8 @@ class Verifier:
                 rows = list(self.state['rows'].values())
                 terminal = ('attached','evidence_conflict','comparison_failed')
                 if all(row['status'] in terminal for row in rows):
-                    failed = [f"{row['place']} {row['number']}: {row['reason']}" for row in rows if row['status']!='attached']
+                    failed = [f"{row['place']} {row['number']} (slot {row['slot']}): {row['reason']}"
+                              for row in rows if row['status']!='attached']
                     if failed:
                         raise EvidenceConflict(f'{len(failed)} selected appearances failed: '+'; '.join(failed[:5]))
                 if replay and time.time()>=self.state['deadlineUnix']:

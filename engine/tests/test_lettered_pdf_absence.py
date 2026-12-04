@@ -1,0 +1,78 @@
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from test_lettered_boulder_pdf import read, small_pdf
+from lettered_boulder_pdf import secondary_pages
+from lettered_pdf_absence import assess, examine
+
+
+TITLE = [(43,744,'AREA Orchard Basin')]
+SECTOR = [(39,747,'Upper Orchard')]
+TABLE = [(69,714,'Boulder 72'), (62,650,'Name'),(295,650,'Grade'),(393,650,'Letter'),
+         (62,611,'Pear Arete'),(295,611,'V6'),(393,611,'A'),
+         (62,579,'Amber Edge'),(295,579,'V4'),(393,579,'B')]
+
+
+class ExhaustiveTextEvidence(unittest.TestCase):
+    def test_exact_document_classes_and_distinct_native_assessment_methods(self):
+        with TemporaryDirectory(prefix='lettered-absence-test-') as folder:
+            path=Path(folder)/'survey.pdf'
+            path.write_bytes(small_pdf([TITLE,SECTOR,TABLE]))
+            reading,pages=read(path)
+            proof=reading['letteredTextEvidence']
+            digest=sha256(path.read_bytes()).hexdigest()
+            measured=secondary_pages(path)
+            self.assertEqual(examine(path,digest,pages,reading['problems'],measured),proof)
+            self.assertEqual(examine(path,digest,pages,reading['problems'],measured),proof)
+        self.assertEqual([item['kind'] for item in proof['pages']],['area','sector','lettered_table'])
+        self.assertEqual(reading['maps'],[])
+        manifest=[{'id':item['id'],'number':item['number'],'sha256':item['textSha256'],'imageSha256':item['imageSha256']}
+                  for item in proof['pages']]
+        value={'elements':['photograph'],'scopeManifest':manifest,'evidence':manifest[:2],
+               'sourceCaptureClosed':True,'sourceScopeSha256':'a'*64}
+        base={'kind':'climb_assess','input':value}
+        primary=assess(base,proof,digest)
+        second=assess({**base,'kind':'climb_verify_absence'},proof,digest)
+        self.assertNotEqual(primary['method'],second['method'])
+        self.assertEqual(primary['assessments'],second['assessments'])
+        self.assertEqual(second['originalSha256'],digest)
+        self.assertEqual(second['assessments'][0]['pageIds'],[item['id'] for item in proof['pages'][:2]])
+        for update in (dict(scopeManifest=manifest[:-1]),dict(scopeManifest=manifest[::-1]),
+                       dict(sourceCaptureClosed=False),dict(evidence=[{**manifest[0],'originalLinks':[{}]}]),
+                       dict(evidence=[{**manifest[0],'id':'foreign-page'}])):
+            with self.subTest(update=update):
+                self.assertIsNone(assess({**base,'input':{**value,**update}},proof,digest))
+        self.assertIsNone(assess(base,proof,'d'*64))
+
+    def test_unrelated_artwork_active_package_and_ambiguous_map_never_certify_the_text_rows(self):
+        with TemporaryDirectory(prefix='lettered-absence-test-') as folder:
+            path=Path(folder)/'survey.pdf'
+            unknown=[(41,755,'Cross the stream near the old footbridge')]
+            glyph=[(41,755,'A ------ B'),(46,722,'N'),(41,690,'West')]
+            with_position=[*TABLE,(490,650,'Notes'),(490,611,'Near 38.1 N')]
+            for tag,sheets,options in (
+                    ('extra-prose',[TITLE,SECTOR,TABLE,unknown],{}),
+                    ('glyph-sketch',[TITLE,SECTOR,TABLE,glyph],{}),
+                    ('empty-unexamined-page',[TITLE,SECTOR,TABLE,[]],{}),
+                    ('title-art',[TITLE,SECTOR,TABLE],{'drawings':{0:['12 23 90 140 re f']}}),
+                    ('title-image',[TITLE,SECTOR,TABLE],{'drawings':{0:['q 40 0 0 50 42 100 cm BI /W 1 /H 1 /CS /RGB /BPC 8 ID ABC EI Q']}}),
+                    ('forms',[TITLE,SECTOR,TABLE],{'catalog':'/AcroF#6Frm << /Fields [] >>'}),
+                    ('embedded-file',[TITLE,SECTOR,TABLE],{'catalog':'/AF [<< /Type /Filespec /F (Supplement.pdf) >>]'}),
+                    ('boxed-location',[TITLE,SECTOR,with_position],{}),
+                    ('reordered',[SECTOR,TITLE,TABLE],{})):
+                with self.subTest(case=tag):
+                    path.write_bytes(small_pdf(sheets,**options))
+                    reading,pages=read(path)
+                    self.assertFalse(reading.get('letteredTextEvidence',{}).get('pages'))
+                    if held:=reading.get('letteredTextEvidence',{}).get('code'):
+                        self.assertIn(held,{issue.get('code') for issue in reading['issues']})
+                    if tag!='reordered':
+                        self.assertEqual(len(reading['problems']),2)
+            path.write_bytes(small_pdf([TITLE,SECTOR,TABLE]))
+            reading,pages=read(path)
+            committed=reading['letteredTextEvidence']
+            path.write_bytes(small_pdf([TITLE,SECTOR,TABLE,unknown]))
+            denied=examine(path,committed['originalSha256'],pages,reading['problems'],secondary_pages(path))
+            self.assertEqual(denied['code'],'lettered_text_scope_original_changed')

@@ -73,8 +73,15 @@ def questions(db, version, candidate):
             continue
         originals=sorted((pages[p] for p in ids),key=lambda p:(p['number'],str(p['id'])))
         for element in elements:
-            shown=attached_documents(db,version,element,original_links(db,version,element,originals))
-            result.append({'elements':[element],'subjectIds':list(related),'pages':shown})
+            whole_source=None
+            if candidate.get('_letteredTextOnly'):
+                from lettered_pdf_absence import ELEMENTS, scope
+                if element in ELEMENTS:
+                    whole_source=scope(db,version,candidate,element)
+            scope_sha,source_pages=whole_source or (None,originals)
+            shown=attached_documents(db,version,element,original_links(db,version,element,source_pages))
+            result.append({'elements':[element],'subjectIds':list(related),'pages':shown,
+                           **({'sourceScopeSha256':scope_sha} if scope_sha else {})})
     return result
 
 

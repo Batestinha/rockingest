@@ -116,7 +116,7 @@ def prepare(db, version, candidate, rows):
             assessment_id = stable_id(version['id'], record['id'], dependency, 'container-map-v1')
             target = {'id': record['id'], 'records': [record], 'dependencies': subjects,
                       'missing': ['guidebook_map'], 'dependencySha256': dependency,
-                      **{k:candidate[k] for k in ('_foreground','_workId','_generation') if k in candidate}}
+                      **{k:candidate[k] for k in ('_foreground','_workId','_generation','_letteredTextOnly') if k in candidate}}
             result = omissions(db, version, target, assessment_id)
             if result is None:
                 candidate['errors'].append('container_map_assessment_pending:'+record['id'])

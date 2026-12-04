@@ -874,7 +874,7 @@ def remember_unchanged(db, identifier, candidate, head, records):
 def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None):
     from .climb_preparation import assessment_ids
     reference_book_region(db, version, candidate, owner)
-    from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
+    from .climb_processing import expose_processing, is_work, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version['id'],)).fetchone()
     for record in candidate.get('records',[]):
@@ -908,14 +908,18 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     expose_processing(candidate)
     # Owed work does not stop preparation: maps, access and absence checks run
     # beside a pending review. Only an empty error list lets the climb out.
-    if only_work(candidate):
+    preparable=only_work(candidate)
+    if preparable:
         from .climb_preparation import prepare
         prepare(db,version,candidate,raw_rows)
         from .climb_approach_routing import pin_physical_revisions
         pin_physical_revisions(candidate, owner)
         expose_processing(candidate)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
-    if candidate['missing'] and only_work(candidate):
+    assessing_beside_access = (candidate.get('_letteredTextOnly') and preparable and
+        all(error.startswith('sector_access_incomplete:') or is_work(error)
+            for error in candidate['errors']))
+    if candidate['missing'] and (only_work(candidate) or assessing_beside_access):
         from .climb_assessment import OMISSION_PENDING, omissions
         outstanding = {}
         assessed = omissions(db, version, candidate, identifier, outstanding=outstanding)

@@ -25,7 +25,6 @@ def verified_rocks(fields):
 
 def register_inventory(version, source, fields=(), verified=(), holds=(), stage=0):
     entries,panels,subjects,variants={},{},{},{}
-    table_placements={}
     rocks=verified_rocks(fields)
     for cell in fields:
         rock=cell['rock'].translate(PRIMES)
@@ -52,8 +51,8 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
             row['source']['sector']=sector
             row.setdefault('sourceHolds',[]).extend(printed['sourceHolds'])
             row['missing']=sorted({'photograph','line','location',*(('grade',) if not printed['grade'] else ())})
-            table_placements[key,position]=table,printed['sourceHolds']
-        row['appearances'][position]=None
+        else:
+            row['appearances'][position]=None
         for variant in printed['variants']:
             name=variant['name']
             entries[(None,rock,label,name)]=dict(place=rock,number=label,name=name,source={'page':position[0],'panel':position[1],
@@ -74,27 +73,24 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
             if native:
                 row.update(climbId=native['climbId'],assemblyErrors=native['errors'],missing=native['missing'])
                 if key[0]:
-                    row['missing']=sorted(set(row['missing'])|{'photograph','line','location'}|
-                        ({'grade'} if any(h['code']=='lettered_table_grade_unverified' for h in row['sourceHolds']) else set()))
+                    omissions=native.get('sourceOmissions') or []
+                    verified_elements={o['element'] for o in omissions}
+                    missing_grade={'grade'} if any(h['code']=='lettered_table_grade_unverified' for h in row['sourceHolds']) else set()
+                    row['missing']=sorted((set(row['missing'])|{'photograph','line','location'}|missing_grade)-verified_elements)
+                    if verified_elements:
+                        settled={'photograph':'lettered_table_source_photo_unverified','line':'lettered_table_source_line_unverified',
+                                 'location':'lettered_table_rock_location_unverified'}
+                        row['sourceHolds']=[h for h in row['sourceHolds'] if h['code'] not in
+                                            {settled[e] for e in verified_elements if e in settled}]
+                        row['sourceOmissions']=omissions
                 if native.get('pendingWork'):
                     row['pendingWork']=native['pendingWork']
             views=[]
             for (page,index),line in sorted(row['appearances'].items()):
-                placement=table_placements.get((key,(page,index)))
-                photo={} if placement else panels.get((page,index),{})
+                photo=panels.get((page,index),{})
                 sha=photo.get('originalPhotoSha256')
                 view=dict(slot=index,page=page,number=row['number'],originalSha256=sha,trace='awaiting_reader')
-                if placement:
-                    table,source_holds=placement
-                    issues=[item for item in source_holds if item['code'] in
-                            ('lettered_table_source_photo_unverified','lettered_table_source_line_unverified')]
-                    evidence=dict(originalSha256=None,page=page,panel=index,subjectId=row['subjectId'],
-                                  sourceTable=table,number=row['number'],reader=reader_revision('application/pdf'))
-                    view.update(trace='blocked',issues=issues)
-                    if stage:
-                        view['traceRequirementId']=source_appearances.trace(db,version['id'],
-                            digest([key,page,index]),evidence,None,issues)
-                elif stage:
+                if stage:
                     accepted=line and (row['subjectId'],page,index,row['number']) in valid
                     issues=[] if accepted else [{'code':'numbered_panel_trace_unverified','page':page,'panel':index}]
                     evidence=dict(originalSha256=sha,page=page,panel=index,frame=photo.get('frame'),

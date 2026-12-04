@@ -26,7 +26,7 @@ COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine
 COPY scripts/qualification/foreground_*.py scripts/qualification/numbered_*.py scripts/qualification/dashed_line_graph.py scripts/qualification/shared_route_sections.py scripts/qualification/source_route_graph.py scripts/qualification/solid_web_lines.py scripts/qualification/read_sector_website.py scripts/qualification/read_website_photos.py /app/readers/
-COPY scripts/qualification/lettered_boulder_pdf.py /app/readers/
+COPY scripts/qualification/lettered_boulder_pdf.py scripts/qualification/lettered_pdf_absence.py /app/readers/
 COPY scripts/qualification/website_*.py /app/readers/
 COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
