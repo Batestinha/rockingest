@@ -34,6 +34,8 @@ Three ordinary uploads kept their exact discovery jobs across a website reader c
 
 The complete Espinhaço gallery is now available through the scoped observer API in both languages. The original URL edition and the separately registered companion yielded 42 canonical source images plus one publisher rendition. Eight additional renditions retain their own byte identities. The read-only replay added zero owner receipts. [Originals, renditions, and independent pixel checks](evidence/sidecar-espinhaco-complete-gallery-2026-12-04.json).
 
+On the retained Espinhaço URL edition, the standalone observer discovered 21 sectors. Pausing and restarting it preserved the same 732 holds and nine completed sector scans. On resume it reached 14 completed scans and 994 holds. The private source API stayed up throughout. [Read-only service and pause evidence](evidence/sidecar-espinhaco-supervised-observer-2026-12-04.json).
+
 The read-only stage scores Baía, Espinhaço and Ravina separately, by hold kind.
 Preserve the expected, attempted, correct, wrong, abstained and unscorable
 counts. Compare each proposal with the original evidence and its independent

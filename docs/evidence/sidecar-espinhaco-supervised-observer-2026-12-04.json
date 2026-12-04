@@ -1,0 +1,62 @@
+{
+  "schema": "rockingest.qualification.read-only-observer-supervision.v1",
+  "date": "2026-12-04",
+  "productRevision": "67697554dc420fa692334832c28f2d160db49540",
+  "integrationRevision": "54635f52",
+  "guide": "Espinhaço",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "service": "workers/guide_observer/compose.yaml default-off reader profile",
+  "scope": "Private ordinary URL import snapshot, isolated HTTP read-only API, ordinary Compose observer and persisted local hold ledger. No model or delivery worker enabled.",
+  "observed": {
+    "editions": 1,
+    "sections": 21,
+    "holds": 575,
+    "finishedSectorScans": 6
+  },
+  "beforeRestartAfterPause": {
+    "editions": 1,
+    "sections": 21,
+    "holds": 732,
+    "finishedSectorScans": 9
+  },
+  "afterObserverRestartWhilePaused": {
+    "editions": 1,
+    "sections": 21,
+    "holds": 732,
+    "finishedSectorScans": 9
+  },
+  "supervisorAfterRestart": {
+    "boundary": "drained",
+    "roles": {
+      "observer": {
+        "active": false,
+        "last": {},
+        "mode": "read-only",
+        "phase": "paused",
+        "running": true,
+        "startedAt": 1796408543
+      },
+      "proposals": {
+        "phase": "not_started",
+        "running": false
+      }
+    }
+  },
+  "sourceApiDuringRestart": "running",
+  "afterResume": {
+    "editions": 1,
+    "sections": 21,
+    "holds": 994,
+    "finishedSectorScans": 14
+  },
+  "nativeModelCalls": 0,
+  "ownerWrites": 0,
+  "integrationTests": 50,
+  "removedTrialResources": {
+    "removed": "rk-observer-esp-gallery-dslhfd9u-read",
+    "network": "65f22a255bf221ccdafac813fb98e15ab1830df54221b6ef16bdf8cbe9e73870",
+    "http": "719d3c49b48a6d37f8ad560af649ae8df57a4ad720b5f55e3ab13db9e566bc0f",
+    "observer": "d60348b2d83f4b25e19ea396cb1f0eba9504d7ebf80a019f80d2b07d5a6eefe4"
+  }
+}
