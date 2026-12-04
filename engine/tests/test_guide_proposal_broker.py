@@ -1070,7 +1070,9 @@ class ProposalBroker(unittest.TestCase):
             self.assertIsNone(after['output'])
             self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal'])
 
-            case['targetKey']='d'*64
+            section_scope=tuple(case[k] for k in ('sourceId','editionId','section'))
+            case['targetKey']=protocol.digest([website.CONTRACT,*section_scope,REF['itemKey']])
+            case['holdCode']='website_'+website.FIELDS[physical_rock.FIELD]+'_review_pending'
             change_after_attempt=role_changed=invalid=False
             legacy={key:value for key,value in crossed.items() if key!='physicalStrategy'}
             legacy.update(key=protocol.proposal_key(case,refs,legacy_physical=True),output=None,
@@ -1078,15 +1080,82 @@ class ProposalBroker(unittest.TestCase):
             with closing(broker.db_state(self.config)) as state, state:
                 state.execute('INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)',
                               (legacy['key'],1,legacy['inputSha256'],legacy['status'],protocol.canonical(legacy).decode()))
-                canary_row=tuple(state.execute('SELECT route,expires,id,receipt FROM canaries').fetchone())
-                state.execute('DELETE FROM canaries WHERE route=?',(canary_row[0],))
+                state.execute('DELETE FROM canaries')
             self.assertEqual(self.post(request).json(),legacy)
             upgrade={**request,'physicalUpgradeOf':legacy['provider']['attemptId']}
             self.assertEqual(self.post(upgrade).json()['error'],'proposal_physical_strategy_uncommissioned')
             self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal'])
-            with closing(broker.db_state(self.config)) as state, state:
-                state.execute('INSERT INTO canaries(route,expires,id,receipt) VALUES(?,?,?,?)',canary_row)
-            upgraded=self.post(upgrade).json()
+            started = int(broker.time())+1
+            deadline = (started//86400+1)*86400
+            resume_at = max(started+30,deadline)
+            observer_path = Path(self.config['state']).with_name('upgrade-observer.sqlite')
+            inventory,snapshot = case['inventoryId'],REF['snapshot']
+            capture = {'kind':website.KIND,'key':REF['itemKey'],'field':physical_rock.FIELD,'targeted':True,
+                       'questionKey':manifest['questionKey'],'slot':case['slot'],'panelId':case['panelId'],
+                       'place':case['place'],'name':case['name'],'number':case['number'],
+                       'evidence':[{'id':r['evidenceId'],'kind':selectors[r['evidenceId']]['kind'],
+                                    'capability':r['capability']} for r in refs]}
+            with closing(proposals.proposal_db(observer_path)) as worker, worker:
+                worker.execute('INSERT INTO sections(source,edition,section,inventory,last_complete) VALUES (?,?,?,?,?)',
+                               (*section_scope,inventory,started))
+                proposals.install_pending_scans(worker)
+                scan = worker.execute('SELECT * FROM capture_scans').fetchone()
+                proposals.store_capture_page(worker,scan,{'sourceId':case['sourceId'],'editionId':case['editionId'],
+                    'section':case['section'],'inventoryId':inventory,'snapshot':snapshot,
+                    'originalSha256':case['editionSha256'],'items':[capture],'nextOffset':None,'total':1},started,30)
+                proposals.choose_targets(worker,started,'stable',2)
+                worker.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',
+                               (legacy['key'],case['targetKey'],started,proposals.packed({**legacy,'case':case})))
+                worker.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
+                               (legacy['key'],legacy['status'],case['targetKey']))
+
+            posts = []
+            class HttpBroker:
+                def propose(peer,selected,evidence,physical_upgrade_of):
+                    submitted = {'contract':protocol.CONTRACT,'case':selected,'evidence':evidence,
+                                 'physicalUpgradeOf':physical_upgrade_of}
+                    posts.append(submitted)
+                    result = self.post(submitted)
+                    self.assertEqual(result.status_code,200,result.text)
+                    return result.json()
+
+            with patch.object(broker,'time',return_value=started) as clock:
+                with closing(broker.db_state(self.config)) as state:
+                    prior_calls = state.execute('SELECT count(*) FROM calls WHERE started>=?',(deadline-86400,)).fetchone()[0]
+                    self.config['dailyAttempts'] = prior_calls+1
+                    route, = broker.commissioned(self.config,started)
+                    canary_id = broker.canary(state,self.config,'operator-commissioning',route,
+                                             website_field=physical_rock.FIELD)
+                    checked_canary=tuple(state.execute('SELECT * FROM canaries WHERE id=?',(canary_id,)).fetchone())
+                with closing(proposals.proposal_db(observer_path)) as worker:
+                    self.assertEqual(proposals.run_one(worker,HttpBroker(),started,30),'proposal_deferred')
+                    self.assertEqual(worker.execute('SELECT result_key FROM proposal_targets').fetchone()[0],legacy['key'])
+                    self.assertEqual(tuple(worker.execute(
+                        'SELECT attempts,next_at FROM proposal_source_rechecks').fetchone()),(0,resume_at))
+                self.assertEqual(self.post(request).status_code,409)
+                changed_scope = {**upgrade,'evidence':[{**ref,'snapshot':'2'*64} for ref in refs]}
+                self.assertEqual(self.post(changed_scope).json(),{'error':'proposal_physical_upgrade_evidence_changed'})
+                role_changed = True
+                self.assertEqual(self.post(upgrade).json()['status'],'evidence_changed_before_replay')
+                role_changed = False
+                clock.return_value=resume_at
+                with closing(broker.db_state(self.config)) as state, state:
+                    state.execute('DELETE FROM canaries WHERE id=?',(canary_id,))
+                self.assertEqual(self.post(upgrade).json(),{'error':'proposal_physical_strategy_uncommissioned'})
+                with closing(broker.db_state(self.config)) as state, state:
+                    state.execute('INSERT INTO canaries VALUES (?,?,?,?)',checked_canary)
+                with closing(proposals.proposal_db(observer_path)) as worker:
+                    self.assertIsNone(proposals.run_one(worker,HttpBroker(),resume_at-1,30))
+                    self.assertEqual(len(posts),1)
+                    self.assertEqual(proposals.run_one(worker,HttpBroker(),resume_at,30),'website_assessment_observed')
+                    self.assertIsNone(proposals.run_one(worker,HttpBroker(),resume_at+60,30))
+                    self.assertEqual(worker.execute('SELECT first_seen FROM proposal_targets').fetchone()[0],started)
+                    outcomes = proposals.export(worker,0,10)['records']
+                    self.assertEqual([r['status'] for r in outcomes],[
+                        'website_assessment_invalid_reading','proposal_deferred','website_assessment_observed'])
+                self.assertEqual(posts,[upgrade,upgrade])
+                upgraded=self.post(upgrade).json()
+            self.assertEqual(upgraded['provider']['canaryId'],canary_id)
             self.assertEqual(upgraded['status'],'website_assessment_observed')
             self.assertEqual(upgraded['physicalUpgrade']['previousReceiptSha256'],protocol.digest(legacy))
             self.assertEqual(upgraded['physicalUpgrade']['previousAttemptId'],legacy['provider']['attemptId'])
@@ -1094,10 +1163,28 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(self.post(upgrade).json(),upgraded)
             self.assertEqual(self.post(request).json(),upgraded)
             self.assertEqual(self.post({**upgrade,'physicalUpgradeOf':uid(76)}).status_code,409)
-            self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal','proposal'])
+            self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal','canary','proposal'])
             with closing(broker.db_state(self.config)) as state:
                 old=state.execute('SELECT receipt FROM jobs WHERE key=?',(legacy['key'],)).fetchone()
                 self.assertEqual(json.loads(old['receipt']),legacy)
+
+            other_case={**case,'targetKey':'e'*64}
+            new_legacy={**legacy,'key':protocol.proposal_key(other_case,refs,legacy_physical=True)}
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('INSERT INTO jobs VALUES (?,?,?,?,?)',(new_legacy['key'],1,new_legacy['inputSha256'],
+                    new_legacy['status'],protocol.canonical(new_legacy).decode()))
+            invalid=True
+            bad_upgrade={**upgrade,'case':other_case}
+            self.config['dailyAttempts']=max(2,self.config['dailyAttempts'])
+            with patch.object(broker,'time',return_value=resume_at):
+                result=self.post(bad_upgrade).json()
+                self.assertEqual(result['status'],'website_assessment_invalid_reading')
+                self.assertEqual(result['physicalStrategy'],physical_rock.STRATEGY)
+                self.assertIsNone(physical_rock.predecessor(result))
+                self.assertEqual(self.post(bad_upgrade).json(),result)
+                self.assertEqual(self.post({**request,'case':other_case}).json(),result)
+            self.assertEqual(calls[-3:],['canary','proposal','proposal'])
+            self.assertEqual(calls.count('proposal'),6)
 
     def test_website_inspection_rejects_coordinate_and_wrong_media_claims(self):
         manifest={'originals':[{'id':EVIDENCE,'kind':website.MAP}],'scopeSha256':'1'*64,'questionKey':'2'*64}
