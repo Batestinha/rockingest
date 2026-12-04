@@ -39,6 +39,7 @@ SCAN_PAGE_PIXELS = 2400*2400
 SCAN_PANEL_LIMIT = 6
 FADING_LAYOUT = 'fading_lettered_boulder_table'
 FADING_TITLE = r'(?:Boulder|Bloc|Bloco|Bloque)\s+([0-9]{1,6}[A-Z]?)'
+FADING_NUMBER = r'[0-9]{1,6}[A-Z]?'
 TABLE_MARKS = '*★☆✶✦'
 
 
@@ -671,6 +672,11 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
                       body['y']<=center(item)<bottom(body) and re.fullmatch(SCAN_LABEL,item[0],re.I)),key=center)
     if not anchors or label(anchors[0][0])!='A':
         return [],[]
+    reference_label, reference = anchors[0]
+    reference_words = words_in_line(labels,center(anchors[0]),reference['height']*.57,
+                                    right(reference),grade_x-.015)
+    x_em = reference['height']*image.height/image.width
+    x_tolerance = max(3/image.width,.35*x_em)
     entries, holds, previous, prior = [],[],bottom(band),''
     for printed,box in anchors[:MAX_ROWS]:
         y,height = center((printed,box)),box['height']
@@ -687,6 +693,12 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
             return {'code':code,'number':printed,'region':region,**details}
         if number<=prior or not second or second[0][0]!=printed:
             holds.append(held('lettered_table_row_alignment_unverified',name_scope,quote=quote(second)))
+            continue
+        if (abs(box['x']-reference['x'])>x_tolerance or not .72*reference['height']<=height<=1.50*reference['height']
+                or printed.endswith('.')!=reference_label.endswith('.')
+                or (reference_words and len(second)>1 and
+                    abs(second[1][1]['x']-reference_words[0][1]['x'])>max(5/image.width,.60*x_em))):
+            holds.append(held('lettered_table_label_column_unverified',name_scope,quote=quote(second)[:500]))
             continue
         prior=number
         label_agrees = bool(measured and normalized_ocr(measured[0][0])==normalized_ocr(printed))
@@ -733,6 +745,64 @@ def fading_rows(image, budget, band, body, primary, labels, grades, grade_x):
     return entries,holds
 
 
+def fading_title(image, band, budget):
+    minimum_padding = max(3/image.width,.18*band['height']*image.height/image.width)
+    def title_read(stop):
+        scope = locations.box([(band['x'],band['y']),(stop,bottom(band))])
+        reading,error = budget.read(image,scope,bar=band,segmentation='7',scale=2)
+        words = sorted(reading[0],key=lambda item:item[1]['x']) if reading else []
+        while words and not words[0][0].strip('|!¡[ '):
+            words.pop(0)
+        return scope,reading,words,error
+    stop = band['x']+min(.145,band['width']*.85)
+    scope,text,words,error = title_read(stop)
+    if not text:
+        return None,{'code':error,'region':scope}
+    if not words or not re.fullmatch(r'Boulder|Bloc|Bloco|Bloque',words[0][0].lstrip('|!¡[ '),re.I):
+        return None,None
+    heading = quote(words[:2]).lstrip('|!¡[ ')
+    match = re.fullmatch(FADING_TITLE,heading,re.I)
+    held = {'code':'lettered_table_physical_heading_unresolved','region':scope,'quote':heading[:120]}
+    if not match:
+        return None,held
+    digits = words[1][1]
+    digit_left = max(right(words[0][1]),digits['x']-minimum_padding)
+    # Reach past the scout crop even when the scout OCR found a plausible
+    # one-digit identifier at its edge. Measure that entire isolated identifier.
+    digit_right = min(right(band),max(digits['x']+.042,right(digits)+4*minimum_padding))
+    if digit_right-right(digits)<=minimum_padding:
+        return None,held
+    vertical_padding = .22*digits['height']
+    identifier = locations.box([(digit_left,max(band['y'],digits['y']-vertical_padding)),
+                                (digit_right,min(bottom(band),bottom(digits)+vertical_padding))])
+    alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+    checked,_ = budget.read(image,identifier,bar=band,segmentation='7',alphabet=alphabet)
+    if not checked or len(checked[0])!=1 or not re.fullmatch(FADING_NUMBER,checked[0][0][0],re.I):
+        checked,_ = budget.read(image,identifier,bar=band,segmentation='7',scale=2,alphabet=alphabet)
+    if not checked or len(checked[0])!=1:
+        return None,held
+    value, box = checked[0][0]
+    if not re.fullmatch(FADING_NUMBER,value,re.I) or digit_right-right(box)<=minimum_padding:
+        return None,held
+    if normalized_ocr(value)!=normalized_ocr(match[1]) or stop-right(digits)<=minimum_padding:
+        # A longer reading is plausible where the scout clipped its glyphs.
+        # Confirm it in its own heading before assigning any row to that rock.
+        if not normalized_ocr(value).startswith(normalized_ocr(match[1])):
+            return None,held
+        stop = min(right(band),right(box)+4*minimum_padding)
+        scope,text,words,_ = title_read(stop)
+        heading = quote(words[:2]).lstrip('|!¡[ ')
+        match = re.fullmatch(FADING_TITLE,heading,re.I)
+        if not match or normalized_ocr(value)!=normalized_ocr(match[1]) or stop-right(words[1][1])<=minimum_padding:
+            return None,{**held,'region':scope}
+    if not same_glyph_cell(checked[0],words[1:2]):
+        return None,held
+    return {'rock':match[1].upper(),'printedRock':match[1],'rockName':None,'heading':heading,
+            'headingRegion':bounds(words[:2]),'header':{'text':heading,'region':band},'layout':FADING_LAYOUT,
+            'headingReadingSha256':text[1],'headingIdentifierReadingSha256':checked[1],
+            'headingIdentifierRegion':identifier},None
+
+
 def read_fading_tables(image, budget):
     """Read printed numbered tables even when the embedded text is unusable."""
     bands = chromatic_bands(image)
@@ -741,20 +811,11 @@ def read_fading_tables(image, budget):
     gray = image.convert('L')
     groups, holds = [],[]
     for band in bands[:SCAN_PANEL_LIMIT*2]:
-        stop = band['x']+min(.145,band['width']*.85)
-        heading_scope = locations.box([(band['x'],band['y']), (stop,bottom(band))])
-        text,error = budget.read(gray,heading_scope,bar=band,segmentation='7',scale=2)
-        if not text:
-            holds.append({'code':error,'region':band})
+        table,hold = fading_title(gray,band,budget)
+        if hold:
+            holds.append(hold)
+        if not table:
             continue
-        words = sorted(text[0],key=lambda item:item[1]['x'])[:2]
-        heading = quote(words).lstrip('|!¡[ ')
-        match = re.fullmatch(FADING_TITLE,heading,re.I)
-        if not match or not words:
-            continue
-        table = {'rock':match[1].upper(),'printedRock':match[1],'rockName':None,
-                 'heading':heading,'headingRegion':bounds(words),'header':{'text':heading,'region':band},
-                 'layout':FADING_LAYOUT,'headingReadingSha256':text[1]}
         group = next((items for items in groups if abs(items[0][0]['x']-band['x'])<=.018),None)
         if group is None:
             group=[]
@@ -832,6 +893,9 @@ def panel_proof(panel):
                      headingReadingSha256=panel['headingReadingSha256'])
         if 'tableColumnReadings' in panel:
             proof['tableColumnReadings'] = panel['tableColumnReadings']
+        if 'headingIdentifierReadingSha256' in panel:
+            proof['headingIdentifierReadingSha256'] = panel['headingIdentifierReadingSha256']
+            proof['headingIdentifierRegion'] = panel['headingIdentifierRegion']
         if 'sectorEvidence' in panel:
             proof['sectorEvidence'] = panel['sectorEvidence']
     return proof
