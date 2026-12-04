@@ -188,3 +188,74 @@ remote and an unauthenticated GitHub-shaped peer on `http://127.0.0.1:PORT`.
 
 Keep promotion disabled throughout qualification. This workflow ends with an
 independently reviewed candidate and a draft pull request.
+
+## Continuous independent handoff
+
+Start the supervisor from a pinned checker checkout in an independently
+controlled runtime. It reads candidate events and private staging objects
+through read-only mounts. Give it its own writable bare checker object
+repository, preloaded with the exact base commit. It reconstructs the candidate
+from reader blobs, checks the exact tree and single parent, and retains the
+private ref under `refs/reader-checker/`. No staging Git hooks or transport
+are needed. The engineer never supplies a command or an evidence path.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_review_service.py review \
+  --enable --config /checker/review-service.json
+```
+
+The operator-owned configuration uses contract
+`rockingest.reader-engineering-supervisor.v1` and these keys.
+
+| Keys | Configuration |
+|---|---|
+| `stateDirectory`, `reviewDirectory` | Private supervisor journal and immutable gate results. |
+| `coordinatorState`, `stagingGit`, `checkerGit` | Read-only coordinator SQLite, read-only staging bare Git, and checker-owned bare Git. Honor SQLite WAL consistency when granting read access. |
+| `baseline`, `checkerId` | Full baseline commit ID and independent checker identity. |
+| `control` | Shared supervisor control directory with `activity.lock` and a `pause` marker. Its shared lock covers each complete measurement, gate, or publish turn. |
+| `pinDirectory`, `artifactDirectory`, `artifactUid` | Read-only independent pins and gate artifacts, owned by the configured artifact producer. |
+| `qualification` | An independently approved fixed measurement profile as described below. |
+
+The profile `ravina_frozen_website` takes `scope` with the exact gate scope
+`id`, `sourceId`, `editionId`, `originalSha256` and `section`. `archive` and
+`fonts` each contain an absolute `path` and a `sha256` pin. The archive pin
+identifies the frozen Ravina website archive and equals the scope original
+digest. The font pin is the SHA-256 of canonical JSON for the ordered
+`[filename, SHA-256]` entries in `engineering_website_pair.GLYPHS`.
+`sitePackages` points at the release-managed read-only native Python packages
+compatible with the sandbox's `/usr/bin/python3`. Set `runnerId` to the
+independent runner identity and `seconds` to the timeout for each side.
+
+The fixed adapter runs the existing frozen website catalogue and gallery CLI
+against both exact commits. Each side runs in a separate Bubblewrap namespace
+with the unchanged runtime, an identical archive, and all three Ravina
+originals. The adapter retains the raw catalogue rows and gallery readings,
+including marks, traces and holds wherever the existing readers produce them.
+It excludes checker references and credentials from the namespace. A PDF
+candidate or an unregistered sector stays in an explicit prerequisite hold.
+
+The paired record lives in `stateDirectory/paired/JOB_ID.json` and binds the
+exact commits, trees, request and original bytes. An independent checker can
+produce the existing gate's complete edition accounting, owner receipts,
+checks and view inspections, using that paired record as part of its input.
+The gate still requires the separate verification of affected holds and
+unmeasured views. A raw reading is retained evidence for that work.
+
+The independent release process publishes `pinDirectory/JOB_ID.json` with
+contract `rockingest.reader-engineering-independent-pin.v1`, `jobId`,
+`pairSha256`, `baseline`, `candidate`, `gateRequestSha256` and `trust`.
+`trust` is the exact manifest descriptor with a `path` relative to
+`artifactDirectory` and `sha256`. Every referenced artifact must be
+independently available and hash-valid before an immutable gate result is
+issued. A later manifest pin can revisit inconclusive coverage while retaining
+the first result. Polling backs off while prerequisites are missing. Use
+`status --config … --after SEQUENCE` to replay decisions in bounded order.
+
+Run the optional publisher as a separate supervisor with its own
+configuration and credential mount. Its config uses the same contract with
+`stateDirectory`, `control`, `reviewDirectory`, `checkerId`, `baseline`,
+`reviewState` (the read-only `review-supervisor.sqlite`), `reviewerUid`,
+`gitDir`, `gitRemote`, `gitConfig`, `baseBranch`, `apiOrigin`, `repository`
+and `apiTokenFile`. Start it explicitly with `publish --enable --config …`.
+It processes only a passed checker receipt through `engineering_publish.py`.
+Use `publication-status` to replay the resulting draft or reconciliation state.
