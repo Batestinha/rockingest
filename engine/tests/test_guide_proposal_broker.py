@@ -694,6 +694,46 @@ class ProposalBroker(unittest.TestCase):
             self.assertIsNone(stale['output'])
             self.assertEqual(calls,['canary','proposal'])
 
+    def test_generic_website_physical_read_reopens_separate_row_and_original_before_proposing(self):
+        case = {**SCOPE,'field':'physicalRock','holdCode':'physical_rock_unresolved'}
+        photo_ref = {**REF,'evidenceId':'9'*64}
+        with BytesIO() as raw:
+            Image.new('RGB',(16,12),'green').save(raw,format='PNG')
+            photo = raw.getvalue()
+        representation = 'source-crop'
+        row_digest = '5'*64
+        image_digest = '6'*64
+        self.answer = {'decision':'partial','value':None,'reason':'This photo shows a numbered rock surface.',
+                       'citations':[{'evidenceId':photo_ref['evidenceId'],'quote':None,'box':[.1,.2,.3,.4]}]}
+
+        def reopen(source,edition,inventory,item,evidence,snapshot,capability):
+            image = evidence==photo_ref['evidenceId']
+            return (photo if image else protocol.canonical(DOC)),PageHeaders({
+                'Content-Type':'image/png' if image else 'application/json',
+                'X-Evidence-Source-Sha256':image_digest if image else row_digest,
+                'X-Evidence-Edition-Sha256':SOURCE_SHA,'X-Evidence-Representation':representation if image else 'capture-block'})
+
+        request = {'contract':protocol.CONTRACT,'case':case,'evidence':[photo_ref,REF]}
+        with (patch.object(self,'evidence',side_effect=reopen),
+              patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('mark path entered'))):
+            self.assertEqual(self.post(request).json()['status'],'physical_rock_evidence_not_current')
+            self.assertEqual(self.calls,[])
+            representation = 'source-preview'
+            row_digest = image_digest
+            self.assertEqual(self.post(request).json()['status'],'physical_rock_evidence_not_current')
+            self.assertEqual(self.calls,[])
+            row_digest = '5'*64
+            supported = self.post(request).json()
+            self.assertEqual(supported['status'],'partial_requires_independent_review')
+            self.assertTrue(supported['checks']['physicalParentPending'])
+            self.assertNotIn('markedOffer',supported)
+            self.assertEqual(self.post(request).json(),supported)
+            self.assertEqual(self.calls,['canary','proposal'])
+            representation = 'source-crop'
+            stale = self.post(request).json()
+            self.assertEqual(stale['status'],'evidence_changed_before_replay')
+            self.assertIsNone(stale['output'])
+
     def test_physical_rock_proposal_preserves_scope_crossing_abstention_and_replay(self):
         from rockingest_guide_observer import physical_rock
 

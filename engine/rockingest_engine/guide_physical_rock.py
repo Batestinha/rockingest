@@ -178,7 +178,8 @@ def packets(db, edition, inventory, section, found, entries):
         question = digest([RECIPE,edition['sha256'],section,details,parts])
         key = digest([RECIPE,question])
         identity = {**{k:common[k] for k in ('field','name','number','place')},'key':key,'kind':website.KIND,
-                    'questionKey':question,'scopeSha256':question,'targeted':True,'slot':panel['slot'],'panelId':panel['panelId']}
+                    'questionKey':question,'scopeSha256':question,'targeted':True,'slot':panel['slot'],'panelId':panel['panelId'],
+                    'sourceSubjectId':row['subjectId']}
         selectors = [{'kind':kind,'role':role,'page':None,'sha256':entry['originalSha256'] if kind==website.IMAGE else
                       entry['locator']['sourceSha256'],'physicalRockItem':key,'archiveItemKey':entry['key'],
                       'archiveEvidenceId':digest([entry['key'],spec])} for kind,role,entry,spec in parts]

@@ -61,3 +61,110 @@ def pending(reason, manifest=None):
     if manifest:
         checks['sourceProof'] = manifest['sourceProof']
     return checks
+
+
+def held_context(case, hold, source, capture, packets):
+    """Select separately archived, route-bound evidence for an ordinary website hold."""
+    from . import admission, proposal_protocol as protocol
+
+    subject = hold.get('sourceSubjectId')
+    identity = tuple(case.get(key) for key in ('place','number','name'))
+    for item in packets:
+        if item['field']!=FIELD or not item['targeted']:
+            continue
+        if subject and item.get('sourceSubjectId')==subject:
+            return [],'physical_rock_current_scoped_replacement'
+        if not item.get('sourceSubjectId') and tuple(item.get(key) for key in ('place','number','name'))==identity:
+            return [],'physical_rock_scoped_replacement_subject_unavailable'
+
+    def native_key(locator):
+        key = tuple(locator.get(k) for k in ('sourceUrl','sourceSha256','domPath'))
+        return key if key[0] and protocol.checksum(key[1]) and key[2] else None
+
+    native = native_key(source)
+    if not subject or not native or not all(identity):
+        return [],'physical_rock_native_subject_unavailable'
+    rows = [item for item in capture if item['kind']=='tableRow' and native_key(item['locator'])==native and
+            all(source.get(key) is None or item['locator'].get(key)==source[key] for key in ('stateSha256','stateRow'))]
+    if len(rows)>1:
+        return [],'physical_rock_native_row_ambiguous'
+    if (not rows or rows[0]['status']!='captured' or
+            tuple(rows[0].get(key) for key in ('place','number','name'))!=identity):
+        return [],'physical_rock_native_row_unverified'
+    row, = rows
+    if row.get('reviewRow') and (row['reviewRow']['status']!='bound' or row['reviewRow'].get('sourceSubjectId')!=subject):
+        return [],'physical_rock_native_row_unverified'
+    text = [ref for ref in row['evidence'] if ref['kind']=='capture-block']
+    if len(text)!=1:
+        return [],'physical_rock_native_row_unverified'
+
+    appearances = {(ref.get('slot'),ref['originalSha256']) for ref in hold['evidence']
+                   if ref['kind']=='source-preview' and ref.get('appearanceKey') and
+                   protocol.checksum(ref.get('originalSha256'))}
+    retained = []
+    for item in capture:
+        place = (item.get('slot'),item.get('originalSha256'))
+        if item['kind']!='gallery' or place not in appearances or item.get('originalStatus')!='bound':
+            continue
+        previews = admission.original_previews(item)
+        if len(previews)!=1 or previews[0].get('representation',{}).get('frame')!='full-original':
+            continue
+        provenance = previews[0].get('galleryProvenance') or {}
+        if provenance!=item.get('originalProvenance') or not protocol.checksum(provenance.get('archiveSha256')):
+            continue
+        retained.append((item,previews[0]))
+    if not retained:
+        return [],'physical_rock_authenticated_original_unavailable'
+
+    traced,captioned = [],[]
+    for item,preview in retained:
+        reads = item.get('accounting',[])
+        checked = [read for read in reads if read['field'] in ('appearance','panel') and
+                   read['status']=='read' and read['reason']=='current_source_trace_recorded' and
+                   read.get('slot')==item['slot'] and read.get('printedLabel')==case['number'] and
+                   tuple((read.get('subject') or {}).get(key) for key in ('place','number','name'))==identity and
+                   any(protocol.identifier(ref) for ref in read.get('readingIds',[]))]
+        if len(checked)==1:
+            traced.append((item,preview))
+        lines = [read.get('line') for read in reads if read['field']=='photoCaption' and read['status']=='read' and
+                 read['reason']=='exact_current_caption_line' and read.get('slot')==item['slot'] and
+                 tuple((read.get('subject') or {}).get(key) for key in ('place','number','name'))==identity]
+        if len(lines)==1 and protocol.slot(lines[0]) and any(
+                read['field']=='photoMembership' and read['status']=='read' and read.get('slot')==item['slot'] and
+                read.get('line')==lines[0] and read.get('printedLabel')==case['number'] for read in reads):
+            captioned.append((item,preview))
+
+    def distinct(candidates):
+        selected,originals,objects,slots = [],set(),set(),set()
+        for item,preview in candidates:
+            provenance = preview['galleryProvenance']
+            publisher_object = (provenance.get('publisherTransform') or {}).get('publisherObjectUrl') or provenance.get('sourceUrl')
+            original,slot = preview['originalSha256'],item['slot']
+            blocks = [ref for ref in item['evidence'] if ref['kind']=='capture-block']
+            if not publisher_object or original in originals or publisher_object in objects or slot in slots or len(blocks)!=1:
+                continue
+            selected.append([(item['key'],ref['id']) for ref in (preview,blocks[0])])
+            originals.add(original)
+            objects.add(publisher_object)
+            slots.add(slot)
+            if len(selected)==2:
+                break
+        return selected
+
+    selected = distinct(traced)
+    if not selected:
+        selected = distinct(captioned)
+        if len(selected)<2:
+            return [],('physical_rock_second_publisher_view_unavailable' if selected else
+                       'physical_rock_numbered_trace_unverified')
+    return [*(ref for view in selected for ref in view),(row['key'],text[0]['id'])],None
+
+
+def reopened_context(case, records):
+    from . import proposal_protocol as protocol
+
+    tables = [record for record in records if record['kind']=='tableRow' and
+              protocol.subject_match(case,record)=='matched']
+    images = [record for record in records if record['kind']=='image']
+    return (len(tables)==1 and 1<=len(images)<=2 and all(r['representation']=='source-preview' for r in images) and
+            len({r['sourceSha256'] for r in [*images,*tables]})==len(images)+1)

@@ -639,6 +639,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
     numbered_visual=case['field'] in historical_protocol.FIELDS
     website_field=case['field'] if case['field'] in website.FIELDS else None
     physical = website_field==physical_rock.FIELD
+    generic_rock = case['field']=='physicalRock'
+    hosted_rock = generic_rock and not case['page'] and (case['section'] or '').startswith(('https://','http://'))
     if website_field and (retry_of or recheck_of):
         raise Refusal(409,'website_assessment_retry_not_available')
     if not _WORK.acquire(blocking=False):
@@ -670,11 +672,13 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 if saved.get('evidence'):
                     reopened,_,skips = acquire_evidence(config,case,refs)
                     if (evidence_identity(reopened)!=evidence_identity(saved['evidence']) or
-                            website_field and (skips or not website.binding(case,reopened))):
+                            website_field and (skips or not website.binding(case,reopened)) or
+                            hosted_rock and (skips or not physical_rock.reopened_context(case,reopened))):
                         return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips,
-                                **({'output':None} if numbered_visual or website_field else {}),
-                                **({'checks':physical_rock.pending('source_inspection_scope_changed') if physical else
-                                   {'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_changed'}}
+                                **({'output':None} if numbered_visual or website_field or generic_rock else {}),
+                                **({'checks':physical_rock.pending('source_inspection_scope_changed')}
+                                   if physical or generic_rock else
+                                   {'checks':{'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_changed'}}
                                    if website_field else {})}
                 if numbered_visual or website_field:
                     return saved
@@ -695,6 +699,9 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         'skippedEvidence':skips}
             if physical and website_manifest['sourceProof']['panel']['trace']['state']!='confined_to_panel':
                 return park_physical_rock(db,key,website_manifest,records)
+            if hosted_rock and (skips or not physical_rock.reopened_context(case,records)):
+                return {'key':key,'status':'physical_rock_evidence_not_current','provider':None,
+                        'checks':physical_rock.pending('photo_and_native_row_reopen_required'),'skippedEvidence':skips}
             if structured_attempt>1 and evidence_identity(records)!=evidence_identity(saved['evidence']):
                 return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips}
             historical=historical_native.binding(case,records) if numbered_visual else None
@@ -789,6 +796,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         checks={**checks,'linePending':True}
                     if numbered_visual:
                         checks.update(physicalParentPending=True,visualMembershipPending=True)
+                    if generic_rock:
+                        checks.update(physical_rock.pending('source_inspection_incomplete'))
                     meta.update(outcome=checks['status'],validationReason=checks['validationReason'],
                                 rejectedReading=checks['submitted'],structuredAttempt=structured_attempt)
                     with db:
@@ -796,12 +805,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 elif not website_field:
                     # Check the durable bytes and owner/import cut again after inference.
                     reopened,_,fresh_skips = acquire_evidence(config,case,refs)
-                    if evidence_identity(reopened)!=evidence_identity(records):
+                    if (evidence_identity(reopened)!=evidence_identity(records) or
+                            hosted_rock and (fresh_skips or not physical_rock.reopened_context(case,reopened))):
                         checks = {'status':'evidence_changed_before_audit',
                                   **({'linePending':True} if line or numbered_visual else {}),
                                   **({'physicalParentPending':True,'visualMembershipPending':True} if numbered_visual else {})}
-                        if line or numbered_visual:
+                        if line or numbered_visual or generic_rock:
                             answer=None
+                        if generic_rock:
+                            checks.update(physical_rock.pending('source_inspection_scope_changed'))
                         skips.extend(fresh_skips)
                     elif line:
                         checks=line_protocol.check(answer,binding)
@@ -821,7 +833,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 if numbered_visual and not started:
                     raise Refusal(503,'proposal_historical_canary_unavailable')
                 receipt = {'key':key,'status':'provider_unavailable','provider':None,'skippedEvidence':skips,'routeFailures':failures,
-                           **({'checks':physical_rock.pending('provider_unavailable')} if physical else
+                           **({'checks':physical_rock.pending('provider_unavailable')} if physical or generic_rock else
                               {'checks':{'linePending':True}} if line or numbered_visual else {})}
             if numbered_visual:
                 receipt['historicalStrategy']=historical_native.CONTRACT
@@ -872,7 +884,8 @@ def serve_proposal(config,case,refs,retry_of,recheck_of,runtime):
             attestable=result
             if derived:=result.get('sourceDerivation'):
                 attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
-            if case['field'] not in website.FIELDS and (offer:=guide_literal_offer.from_receipt(case,attestable)):
+            if case['field'] not in website.FIELDS and case['field']!='physicalRock' and (
+                    offer:=guide_literal_offer.from_receipt(case,attestable)):
                 result={**result,'markedOffer':offer}
             status = result['status']
             return result

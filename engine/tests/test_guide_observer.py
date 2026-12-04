@@ -521,7 +521,7 @@ class GuideObserverAPI(unittest.TestCase):
             return self.evidence(endpoint+'/evidence/'+ref['id'],ref,question['key'],snapshot)
 
         question,snapshot = packet()
-        self.assertEqual((question['slot'],question['panelId']),(1,panel_id))
+        self.assertEqual((question['slot'],question['panelId'],question['sourceSubjectId']),(1,panel_id,uid(17)))
         manifest = open_role(question,snapshot,'inspectionScope').json()
         proof = manifest['sourceProof']
         self.assertEqual(proof['publisherRows'][0]['publisherRecord']['sourceRowId'],'row-8')
