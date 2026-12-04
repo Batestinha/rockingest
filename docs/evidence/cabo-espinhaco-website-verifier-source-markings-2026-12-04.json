@@ -1,0 +1,52 @@
+{
+  "scope": "Offline scoring of independently measured, previously captured receiver results. No new import, operational publication proof or whole-source pass was recorded.",
+  "pathOnlyVerifier": "e11ad9d6c196cb5e2cd2cbda4cfa012f82007ef5",
+  "repairedVerifier": "e8d0672287a1011a60b81cf1e92d7235fa11691f",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "wrapperSha256": "a293682975cebd59bef833d81e7ce48ed7f1296e0e373245bf9f0eedc2a3bd47",
+  "sourceMarkingsSha256": "4089276916fc6a473f6ef229add39155c30dcaa9123a85269a2034d5866a443f",
+  "sourcePathReferenceSha256": "33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867",
+  "authentic": {
+    "appearances": 17,
+    "passed": 17,
+    "slots": [
+      1,
+      2,
+      22,
+      23
+    ],
+    "maximumColouredStrokeRemainingFraction": 0.0,
+    "maximumBrightGradeRemainingFraction": 0.1268,
+    "maximumUntouchedRockMeanAbsoluteRgbDifferenceOnScaleOf255": 0.476,
+    "receiverChecks": "Exact accepted receipt, producer acknowledgement, current head, aliases, rendered PNG bytes and source-attributed native recording. The authenticated recording payloads agreed with the separately read SQL records."
+  },
+  "counterexample": {
+    "place": "Força na Verga",
+    "printedNumber": "1",
+    "grade": "6b+",
+    "controlledEdit": "Restored the original printed 6b+ in a 56 by 28 pixel box on both the cleaned background and published view while preserving the original drawing pixels. The replacement digests and native record bound the modified bytes.",
+    "beforePassed": true,
+    "afterPassed": false,
+    "thumbnailMeanAbsoluteDifference": 0.939,
+    "remainingGradeFractions": {
+      "clean": 1.0,
+      "published": 1.0
+    },
+    "sourceGradePixels": 75,
+    "otherMarkingChecks": {
+      "strokeRemoved": true,
+      "gradeRemoved": false,
+      "rockPreserved": true
+    }
+  },
+  "regressionsPassed": 39,
+  "inputLimit": "Selected single numbered appearance with a measurable source stroke and bright printed grade and independent rock samples. Dark or unmeasurable controls require further reference and reader work.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-website-source-marking-verifier-2026-12-04.tar.gz",
+    "bytes": 45807,
+    "sha256": "09bbe6b50dd5946a87998dbcd7b1fb0bf151c0f71d997eb95d584701ee47cae5",
+    "members": 15,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the source and retained receiver media while the comparison is used for qualification."
+  }
+}

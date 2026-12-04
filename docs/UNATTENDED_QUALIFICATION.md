@@ -313,6 +313,15 @@ The component test used controlled Platform and Catalog transports. Ordinary
 URL delivery and readback of these photographs remained unverified.
 [Source citations, transfer and retained replay evidence](evidence/cabo-espinhaco-documentary-component-2026-12-04.json).
 
+The first automatic website verifier accepted a damaged version of the
+Força na Verga 1 photograph. Restoring its printed 6b+ changed a 56 by
+28 pixel area and left the stored line, rendered line and native recording
+consistent. The repaired verifier used the original stroke pigment, grade
+box and untouched rock samples. It rejected the restored grade and passed
+all 17 authentic single-photo appearances. These checks used retained receiver
+bytes. Attaching the comparisons during ordinary intake remained unverified.
+[Controlled failure, positive cases and receiver evidence](evidence/cabo-espinhaco-website-verifier-source-markings-2026-12-04.json).
+
 The URL response in that trial returned empty addresses and page scope for
 a stored website root. Two ordinary POSTs against its exact source, edition
 and archive receipt reproduced the defect in a fresh PostgreSQL database.
