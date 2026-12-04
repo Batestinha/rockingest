@@ -99,7 +99,7 @@ def overview_name_pages(entry, grade, documents):
     return sorted(result)
 
 
-def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=(),overviews=()):
+def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=(),overviews=(),point_rosters=None):
     if not bundle:
         return {}
     pages = {d["language"]: d for _, d in docs}
@@ -112,12 +112,15 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=(),
         meta = json.loads(z.read("manifest.json"))
         raw = body(z, meta["sha256"])
     descriptions = defaultdict(list)
-    for mark in ElementTree.fromstring(raw).findall(".//{*}Placemark"):
+    for ordinal,mark in enumerate(ElementTree.fromstring(raw).findall(".//{*}Placemark"),1):
         title = mark.findtext("{*}name", "")
         content = BeautifulSoup(mark.findtext("{*}description", ""), "html.parser")
         for br in content.find_all("br"):
             br.replace_with("\n")
-        descriptions[title].append(content.get_text())
+        text = content.get_text()
+        descriptions[title].append(text)
+        if point_rosters is not None and title.strip() and mark.find("{*}Point/{*}coordinates") is not None:
+            point_rosters.append({"markerName":title.strip(),"ordinal":ordinal,"mapSha256":meta["sha256"],"description":text})
     result = {}
     for entry in entries:
         place, label = entry["place"], entry["label"]
