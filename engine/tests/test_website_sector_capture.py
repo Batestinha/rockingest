@@ -7,7 +7,7 @@ from zipfile import ZipFile
 from PIL import Image
 
 from read_sector_website import captured
-from rockingest_engine import blobs, climb_assessment, original_signals, web_documents
+from rockingest_engine import blobs, climb_assessment, original_signals, source_readers, web_documents
 from rockingest_engine import website_sector_capture as sector
 from rockingest_engine.db import canonical, stable_id
 
@@ -51,6 +51,17 @@ class FrozenSectorCaptureTests(TestCase):
                          {('sector_capture_unread_link',SHORT),('sector_capture_missing_image',IMAGE)})
         self.assertTrue(second['complete'])
         self.assertFalse(version['capture_closed'])
+
+    def test_unreadable_sibling_inventory_is_reported_without_hiding_other_sectors(self):
+        version, manifest = self.archive({PRIMARY:'',OTHER:''})
+        manifest['documents'][1]['inventory'] = 'f'*64
+        unread = []
+        with ZipFile(blobs.path(version['sha256'])) as archive:
+            sectors, _, _ = source_readers.sections(archive,manifest,unread=unread)
+            with self.assertRaises(KeyError):
+                source_readers.sections(archive,manifest)
+        self.assertEqual(sectors,{PRIMARY:[PRIMARY]})
+        self.assertEqual([(item['code'],item['url']) for item in unread], [('frozen_website_inventory_unread',OTHER)])
 
     def test_exact_late_image_changes_scope_without_rebinding_original(self):
         version, manifest = self.archive({PRIMARY:f'<img src="{IMAGE}"><a href="{IMAGE}">Overview</a>'})
