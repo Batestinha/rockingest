@@ -66,6 +66,60 @@ exact gate request digest, and the deterministic branch name. Related holds
 included in a submission are linked to that candidate. Repeating the same
 response returns the existing submission.
 
+## Autonomous native consumer
+
+Run the normal observer and engineering `watch` process. The optional native
+consumer uses the same durable work state and holds one lease at a time. Use a
+private bare Git repository preloaded with the exact base commit, without a
+configured remote. Mount a pinned copy of `engineering_gate.py` and give the
+consumer a checker-owned JSON scope projection. It is an array of objects
+with `scope`, `sourceId`, `editionId`, `originalSha256`, `section` and `format`.
+It supplies exact independent sector IDs without reference or answer files.
+Run the consumer under a supervisor with a stable worker name and state path.
+
+```sh
+PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.engineering_consumer \
+  --enable --pause-file /private/engineering/pause --worker reader-engineer \
+  --state /private/engineering/work.sqlite --ledger /private/observer/holds.sqlite \
+  --git-dir /private/engineering/staging.git --baseline "$BASELINE_COMMIT" \
+  --gate /trusted/guide_observer/engineering_gate.py --gate-sha256 "$GATE_SHA256" \
+  --scope-file /private/engineering/sector-ids.json \
+  --broker-origin http://private-engineering-broker:4118 --broker-token-file /private/engineering/broker.token
+```
+
+Run `python -B -m rockingest_engine.guide_engineering_broker` in the same
+isolated native-client image used for guide proposals, with the observer
+package on its import path. Set `GUIDE_ENGINEERING_BROKER_CONFIG_FILE` to a
+private JSON file with these keys.
+
+| Keys | Configuration |
+|---|---|
+| `tokenFile`, `pauseFile` | Separate private consumer-to-broker token and broker pause marker. |
+| `feedOrigin`, `feedTokenFile` | The existing scoped, read-only observer origin and grant. |
+| `state`, `commissionedFile`, `credentialDirectory` | A dedicated broker journal, approved native accounts and routing projection, and the isolated native credential mount. |
+| `gateFile`, `gateSha256` | The trusted gate file shared with the consumer and its exact SHA-256. |
+| `callSeconds`, `outputTokens`, `dailyAttempts` | Explicit per-call deadline, per-call output cap, and daily attempt cap. |
+
+Use the commissioned `routing.tasks.parser_repair` configuration. The broker
+keeps configured order within subscription preference and requires a fresh
+vision canary for the exact reader-edit schema and native route generation.
+Shared paid API budget reservation is unavailable to this adapter. The
+provider sees only the allowlisted base readers, the target descriptions,
+and bounded source readbacks. The broker reopens scoped originals before and
+after inference. Raw prompts and evidence bytes live only for the request.
+
+The consumer accepts only unique, non-overlapping edits against the exact
+base-file bytes and in-scope affected holds. It uses local Git plumbing and
+the existing gate's static policy to stage a single private commit. It never
+executes candidate code. Claim, preparation, result and staging identifiers
+are durable. An interruption before native dispatch can resume the same
+request. If an official client already reserved an inference and the output
+was lost, the ledger records `native_attempt_unconfirmed` for review. Use
+`replay` for retained outcomes, or `candidate WORK_ID` to export the exact
+normalized handoff to the independent checker. Missing independent scope,
+unavailable evidence and conclusive no-code outcomes are recorded on the
+work item.
+
 ## Independent result and review branch
 
 Import the reported commit into a checker-controlled Git object repository

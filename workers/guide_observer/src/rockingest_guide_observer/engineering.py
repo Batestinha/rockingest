@@ -377,6 +377,13 @@ def status(db):
     return {'contract':CONTRACT,'accounting':[dict(record) for record in groups]}
 
 
+def candidate(db, work_id):
+    if not matches(SHA,work_id):
+        raise EngineeringError('work_identity_invalid')
+    row = db.execute("SELECT submission FROM work WHERE id=? AND state='candidate'",(work_id,)).fetchone()
+    return json.loads(row['submission']) if row is not None else None
+
+
 def read_document(path):
     descriptor = os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(descriptor,'rb') as stream:
@@ -420,12 +427,20 @@ def main():
     history.add_argument('--limit',type=bounded(1,32),default=16)
     history.add_argument('--work-id')
     operations.add_parser('status')
+    export = operations.add_parser('candidate',help='Export the exact gate handoff for one submitted work ID')
+    export.add_argument('work_id')
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        if args.operation in ('replay','status'):
+        if args.operation in ('replay','status','candidate'):
             with closing(readonly(args.state)) as db:
-                print(packed(replay(db,args.after,args.limit,args.work_id) if args.operation=='replay' else status(db)))
+                if args.operation=='status':
+                    result = status(db)
+                elif args.operation=='candidate':
+                    result = candidate(db,args.work_id)
+                else:
+                    result = replay(db,args.after,args.limit,args.work_id)
+                print(packed(result))
             return
         if args.ledger is None or args.ledger.resolve()==args.state.resolve():
             parser.error('a separate --ledger and --state are required')
