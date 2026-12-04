@@ -211,6 +211,27 @@ two proofs and eight failures. The receiver still had 87 guidebook deliveries
 and 21 climbs checked on every numbered view.
 [Authenticated owner responses, stored proofs and restart results](evidence/cabo-espinhaco-authenticated-public-verifier-2026-12-04.json).
 
+The revised verifier passed nine of the same ten photographed views when it
+replayed the retained owner responses. It still detected the printed `b` in
+Tomatada's grade on photo 7. The published background retained 158 of 159
+measured letter-edge pixels. A fresh preparation of the same route removed
+all 159. The next ordinary URL import must produce the new shared panorama
+and attach the comparison to its current owner revision.
+[Comparisons against the served images and the measured repair](evidence/cabo-espinhaco-published-cuts-and-native-grade-cleaner-2026-12-04.json).
+
+A separate ordinary archive upload retained a photographed section of Já não
+há heróis on both panoramas. The line passed all 26 independent source
+measurements within five native pixels. Both originals printed `V` on this
+section. Neither the gallery caption nor the four-pitch description assigned
+it to a pitch. Photo 7 also left two possible lower stations. The intake
+recorded the measured section and the unresolved connections. Repeating the
+upload preserved all 172 trace requirements. On the historical drawing of
+Cuba livre, the reader recognized one of three printed nines. Even after
+supplying the three numeral identities and their adjacent stroke positions
+in a separate measurement, two independent contrast readings could not
+establish a continuous route.
+[Ordinary upload, photographed sections and unresolved historical ink](evidence/cabo-espinhaco-two-held-climbs-publisher-ink-2026-12-04.json).
+
 Two independently constructed PDF guides used lettered rows, different grade
 systems and different column orders. The earlier reader recognized zero rows.
 On fresh multipart uploads the candidate identified all eight climbs on their

@@ -1,0 +1,304 @@
+{
+  "scope": "Offline replay of ten authenticated, unchanged Rockexplorer selections and independent measurement of the ordinary panorama cleaner on one route. No new URL intake or receiver attachment ran in this study.",
+  "frozenEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "previousComparatorRevision": "0ae1d2a73ddd140ade39e7895c01441d38aa64d3",
+  "comparedRevision": "715ffcd7b224e4e68c0665d686e816a17a7eba19",
+  "previousOwnerEvidence": "995212f35ae2b31659cc0aa892e475870e98c3ad1fa0a2982a2b9536d38e7027",
+  "previousNativeEvidence": "78c7f07731462b88516835c8c16c638899be0e5ce0a7ea006555b4ca4339e888",
+  "ownerIssuedGuidebookReceipts": 87,
+  "guidebookExpected": 102,
+  "previouslyCheckedOnEveryNumberedView": 21,
+  "before": 2,
+  "after": 9,
+  "cutCount": 10,
+  "windowEligible": false,
+  "comparisons": [
+    {
+      "guideNumber": "5",
+      "slot": 6,
+      "authenticatedPublicRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "before": true,
+      "after": true,
+      "baselineFailure": null,
+      "actualNativeSourceGradePixels": 591,
+      "orderedNativeTraceError": 2.38833
+    },
+    {
+      "guideNumber": "12",
+      "slot": 6,
+      "authenticatedPublicRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Frozen source marking checks failed for gradeRemoved",
+      "actualNativeSourceGradePixels": 765,
+      "orderedNativeTraceError": 1.48745
+    },
+    {
+      "guideNumber": "23",
+      "slot": 6,
+      "authenticatedPublicRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Frozen printed grade has insufficient distinguishable ink",
+      "actualNativeSourceGradePixels": 541,
+      "orderedNativeTraceError": 1.42428
+    },
+    {
+      "guideNumber": "24",
+      "slot": 6,
+      "authenticatedPublicRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "before": true,
+      "after": true,
+      "baselineFailure": null,
+      "actualNativeSourceGradePixels": 659,
+      "orderedNativeTraceError": 2.14368
+    },
+    {
+      "guideNumber": "25",
+      "slot": 6,
+      "authenticatedPublicRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Frozen source marking checks failed for gradeRemoved",
+      "actualNativeSourceGradePixels": 686,
+      "orderedNativeTraceError": 2.2735
+    },
+    {
+      "guideNumber": "5",
+      "slot": 7,
+      "authenticatedPublicRevision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8",
+      "before": false,
+      "after": false,
+      "baselineFailure": "Projected, prepared or published background differs from the frozen source photograph",
+      "actualNativeSourceGradePixels": 1184,
+      "orderedNativeTraceError": 5.88649,
+      "measuredUnchangedRock": {
+        "preparedBackground": {
+          "supported": true,
+          "rockCoverage": 0.8907,
+          "minimumTileCoverage": 0.7778,
+          "untouchedRockError": 1.653,
+          "worstRockTileError": 3.8162,
+          "passed": true
+        },
+        "publishedBackground": {
+          "supported": true,
+          "rockCoverage": 0.9103,
+          "minimumTileCoverage": 0.7772,
+          "untouchedRockError": 0.9713,
+          "worstRockTileError": 3.2351,
+          "passed": true
+        }
+      }
+    },
+    {
+      "guideNumber": "12",
+      "slot": 7,
+      "authenticatedPublicRevision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Projected, prepared or published background differs from the frozen source photograph",
+      "actualNativeSourceGradePixels": 1531,
+      "orderedNativeTraceError": 2.73246,
+      "measuredUnchangedRock": {
+        "preparedBackground": {
+          "supported": true,
+          "rockCoverage": 0.8907,
+          "minimumTileCoverage": 0.7778,
+          "untouchedRockError": 1.653,
+          "worstRockTileError": 3.8162,
+          "passed": true
+        },
+        "publishedBackground": {
+          "supported": true,
+          "rockCoverage": 0.9103,
+          "minimumTileCoverage": 0.7772,
+          "untouchedRockError": 0.9713,
+          "worstRockTileError": 3.2351,
+          "passed": true
+        }
+      }
+    },
+    {
+      "guideNumber": "23",
+      "slot": 7,
+      "authenticatedPublicRevision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Projected, prepared or published background differs from the frozen source photograph",
+      "actualNativeSourceGradePixels": 1128,
+      "orderedNativeTraceError": 3.9062,
+      "measuredUnchangedRock": {
+        "preparedBackground": {
+          "supported": true,
+          "rockCoverage": 0.8907,
+          "minimumTileCoverage": 0.7778,
+          "untouchedRockError": 1.653,
+          "worstRockTileError": 3.8162,
+          "passed": true
+        },
+        "publishedBackground": {
+          "supported": true,
+          "rockCoverage": 0.9103,
+          "minimumTileCoverage": 0.7772,
+          "untouchedRockError": 0.9713,
+          "worstRockTileError": 3.2351,
+          "passed": true
+        }
+      }
+    },
+    {
+      "guideNumber": "24",
+      "slot": 7,
+      "authenticatedPublicRevision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Projected, prepared or published background differs from the frozen source photograph",
+      "actualNativeSourceGradePixels": 1361,
+      "orderedNativeTraceError": 2.91746,
+      "measuredUnchangedRock": {
+        "preparedBackground": {
+          "supported": true,
+          "rockCoverage": 0.8907,
+          "minimumTileCoverage": 0.7778,
+          "untouchedRockError": 1.653,
+          "worstRockTileError": 3.8162,
+          "passed": true
+        },
+        "publishedBackground": {
+          "supported": true,
+          "rockCoverage": 0.9103,
+          "minimumTileCoverage": 0.7772,
+          "untouchedRockError": 0.9713,
+          "worstRockTileError": 3.2351,
+          "passed": true
+        }
+      }
+    },
+    {
+      "guideNumber": "25",
+      "slot": 7,
+      "authenticatedPublicRevision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8",
+      "before": false,
+      "after": true,
+      "baselineFailure": "Projected, prepared or published background differs from the frozen source photograph",
+      "actualNativeSourceGradePixels": 1335,
+      "orderedNativeTraceError": 3.91951,
+      "measuredUnchangedRock": {
+        "preparedBackground": {
+          "supported": true,
+          "rockCoverage": 0.8907,
+          "minimumTileCoverage": 0.7778,
+          "untouchedRockError": 1.653,
+          "worstRockTileError": 3.8162,
+          "passed": true
+        },
+        "publishedBackground": {
+          "supported": true,
+          "rockCoverage": 0.9103,
+          "minimumTileCoverage": 0.7772,
+          "untouchedRockError": 0.9713,
+          "worstRockTileError": 3.2351,
+          "passed": true
+        }
+      }
+    }
+  ],
+  "unrepairedPublishedGrade": {
+    "remainingGradeFractions": {
+      "clean": 0.6162,
+      "published": 0.6347
+    },
+    "checks": {
+      "strokeRemoved": true,
+      "gradeRemoved": false,
+      "rockPreserved": true
+    }
+  },
+  "cleaner": {
+    "boundedGroupRoutes": 1,
+    "boxNative": [
+      511,
+      1108,
+      553,
+      1139
+    ],
+    "numberOfSourceLetterEdgePixels": 159,
+    "inkAtOriginalCoordinates": {
+      "registered": {
+        "image": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "pixels": 159
+      },
+      "servedBackground": {
+        "image": "9337b8d0c8ffb6c015fd696f6e5fdda7b5c99ea12d322d2deaed8e9470c42704",
+        "pixels": 158
+      },
+      "servedPNG": {
+        "image": "1cae9699c9cd3dfa9d8eb8ee189bba4da7683ed03ab8c6ee3eee95c8877e6069",
+        "pixels": 123
+      },
+      "baseline": {
+        "image": "21c186f3bd357e29022fee2a7b53849b6faef84f54fbf7c76b479582152f6e36",
+        "pixels": 158
+      },
+      "candidate": {
+        "image": "b16ed97e8e1b50cb1a0376ef66a1743bf6302917ba7c1caafc7e1152565ea47b",
+        "pixels": 0
+      }
+    },
+    "outsideRockControlErrors": [
+      0.664,
+      0.512,
+      0.642,
+      0.488,
+      0.317
+    ],
+    "changedKey": true
+  },
+  "backgroundControls": {
+    "untouched": {
+      "supported": true,
+      "rockCoverage": 0.8907,
+      "minimumTileCoverage": 0.7778,
+      "untouchedRockError": 1.653,
+      "worstRockTileError": 3.8162,
+      "passed": true
+    },
+    "lightened rock patch": {
+      "supported": true,
+      "rockCoverage": 0.8907,
+      "minimumTileCoverage": 0.7778,
+      "untouchedRockError": 3.0588,
+      "worstRockTileError": 28.2157,
+      "passed": false
+    },
+    "shifted frame": {
+      "supported": true,
+      "rockCoverage": 0.8907,
+      "minimumTileCoverage": 0.7778,
+      "untouchedRockError": 26.1348,
+      "worstRockTileError": 39.5691,
+      "passed": false
+    },
+    "removed detail in one tile": {
+      "supported": true,
+      "rockCoverage": 0.8907,
+      "minimumTileCoverage": 0.7778,
+      "untouchedRockError": 2.5009,
+      "worstRockTileError": 18.2752,
+      "passed": false
+    }
+  },
+  "packagedRegressionTests": 72,
+  "firstLocalTestSetup": "A source checkout lacked the packaged assembler. Repeating all 72 tests with the authentic module passed and the temporary module was removed.",
+  "nextQualification": "Whole-panorama preparation and ordinary URL intake, owner-selected image, independent persisted appearance proof, and duplicate registration.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-published-cuts-and-native-grade-cleaner-2026-12-04.tar.gz",
+    "sha256": "2436edbefbdf0125669c3bd4b185ab06a78c4164d8d39aa666e200f9a827c8c3",
+    "bytes": 5076550,
+    "members": 29,
+    "memberManifestSha256": "51f4818611fe8b2f85e7f327f59c6acb2f1f29a1fbabb0b6ccf96ea5cc0b6b77",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

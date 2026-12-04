@@ -1,0 +1,196 @@
+{
+  "scope": "Two separate source-level investigations. The ordinary archive upload for route 2 uses a fresh database and local archive and approval peers. The historical sketch for route 15 was measured independently and never submitted for this comparison.",
+  "ordinarySourceEdition": "b563674fb2bfa80cc86bd856879434829da6a45760373dd9f94e11aac975d12d",
+  "previousOrdinaryReader": "6c562a440c9645cffb9701c1dcfddaff8aede725",
+  "candidate": "4f2f1dea75f019eef963957bab9868f53b2624df",
+  "sharedReceiverGuidebookReceipts": 87,
+  "sharedReceiverExpectedGuidebookClimbs": 102,
+  "wholeSourceWindowEligible": false,
+  "jaNaoHaHerois": {
+    "gallery": [
+      6,
+      7
+    ],
+    "nativeComparisons": [
+      {
+        "slot": 6,
+        "samples": 10,
+        "ordered": true,
+        "nativePointToTraceErrors": [
+          2.742,
+          1.495,
+          0.302,
+          1.528,
+          3.411,
+          3.02,
+          0.242,
+          0.202,
+          2.536,
+          1.886
+        ],
+        "maxErrorNative": 3.411,
+        "start": [
+          3011.17,
+          1603.1
+        ],
+        "end": [
+          2968.32,
+          1098.85
+        ],
+        "lowerRingDistance": 2.041,
+        "upperRingDistance": 2.176,
+        "bounds": [
+          "station",
+          "station"
+        ],
+        "explicitPhotoGrade": "V",
+        "assignedItineraryPitch": false,
+        "unresolvedNumerals": 2
+      },
+      {
+        "slot": 7,
+        "samples": 16,
+        "ordered": true,
+        "nativePointToTraceErrors": [
+          2.721,
+          3.879,
+          4.908,
+          2.469,
+          2.271,
+          0.771,
+          3.771,
+          3.097,
+          3.097,
+          3.097,
+          3.672,
+          4.497,
+          4.147,
+          4.084,
+          2.929,
+          4.273
+        ],
+        "maxErrorNative": 4.908,
+        "start": [
+          305.6,
+          1496.35
+        ],
+        "end": [
+          503.16,
+          875.77
+        ],
+        "lowerRingDistance": 28.876,
+        "upperRingDistance": 3.718,
+        "bounds": [
+          "common_ink_before_competing_stations",
+          "station"
+        ],
+        "explicitPhotoGrade": "V",
+        "assignedItineraryPitch": false,
+        "unresolvedNumerals": 2
+      }
+    ],
+    "pdf": {
+      "sha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+      "page": 1,
+      "individualPitches": 4,
+      "printedGrades": [
+        "6c+",
+        "6c",
+        "6a",
+        "8c?"
+      ],
+      "joins": [
+        "Pregador at the start",
+        "Cavalgar o Tigre pitch 1",
+        "Transatlântica pitch 4"
+      ]
+    },
+    "bothGalleryCaptions": "Proj. (8a+?), 6c, 6a, Proj. (8c?)",
+    "photographedUpperGrade": "V",
+    "earlierPartialSections": 0,
+    "ordinaryRetainedPhotographs": 2,
+    "ordinaryRequirements": [
+      {
+        "slot": 6,
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "trace": "blocked",
+        "extent": "partial",
+        "visibility": "visible",
+        "traceRequirementId": "165e99e3-d336-501e-80ef-403813d83dad"
+      },
+      {
+        "slot": 7,
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "trace": "blocked",
+        "extent": "partial",
+        "visibility": "visible",
+        "traceRequirementId": "b2272e7a-9a21-50d6-b93d-b63e93581506"
+      }
+    ],
+    "fullTraces": 0,
+    "ownerReceipt": null,
+    "sourceArchiveBytes": 27791352,
+    "modelAttempts": 0,
+    "repeat": {
+      "entities": true,
+      "spatialFacts": true,
+      "requirements": true,
+      "assemblies": true,
+      "outbox": true,
+      "factRevisions": true
+    },
+    "firstLocalSetup": "The first run omitted the worker DejaVu font bundle. The reader returned IndexError and saved no photo readings. The result is retained. The corrected cold run mounted the worker-compatible fonts before intake."
+  },
+  "cubaLivreHistorical": {
+    "slot": 43,
+    "catalogNumber": "15",
+    "printedLocalNumber": "9",
+    "separateFromVariant": "15.a",
+    "sourcePhoto": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+    "supplement": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+    "numberCandidates": [
+      {
+        "referenceCentre": [
+          745,
+          868
+        ],
+        "distanceWidth1000": 0.368,
+        "accepted": null
+      },
+      {
+        "referenceCentre": [
+          664,
+          484
+        ],
+        "distanceWidth1000": 0.574,
+        "accepted": null
+      },
+      {
+        "referenceCentre": [
+          588,
+          163
+        ],
+        "distanceWidth1000": 0.948,
+        "accepted": "9"
+      }
+    ],
+    "threeConfirmedNumerals": {
+      "localChroma": "ambiguous_numeral_leader",
+      "redGreen": "ambiguous_numeral_leader"
+    },
+    "threeConfirmedAdjacentStrokes": {
+      "localChroma": "discontinuous_scanned_route_ink",
+      "redGreen": "insufficient_route_ink"
+    },
+    "releaseEvidence": "A trace supported by source ink through the historical crossings and its two endpoints, together with the two current panorama traces and a current owner receipt."
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-two-held-climbs-publisher-ink-2026-12-04.tar.gz",
+    "sha256": "cf88dc21371d411da984cc27976a539f4958e986eea30d59ec3baa6ed0a42495",
+    "bytes": 14132638,
+    "members": 42,
+    "memberManifestSha256": "6c8713caf952971548d4b512a83f35a426632d38174fd0917736cfd1e8ea5c9e",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
