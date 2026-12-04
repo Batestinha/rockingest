@@ -1,0 +1,183 @@
+{
+  "schema": "rockingest.marked-delivery-private-preflight.v1",
+  "status": "engineering qualification in progress",
+  "frozenMarkedCandidate": "ede6e2482202661d2f94cccea8bc225ad76ba0e8",
+  "transfer": {
+    "kind": "engineering transfer control",
+    "original": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "sourceSha256": "56ee42375d4fc37ac57892742ed364c488f43797ddcfcfa8ebfea31277c9c75d",
+    "change": "The first four pages of the frozen Baía guide. The second text object in C5’s description on page 4 moved six PDF points to the right. Every word, image, placed frame and drawing is preserved. This distinct test edition does not qualify as a production source.",
+    "imagesCompared": 9,
+    "verifiedPrint": {
+      "record": "baia-0059",
+      "sha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d",
+      "page": 4,
+      "place": "C",
+      "number": "5",
+      "name": "Factor Solar",
+      "field": "description",
+      "value": "Sit start with the arête, traverse left and mantle",
+      "nativeUtf8Sha256": "cf031fe55ebd5eccd5e1192f453ab2f748150969de8bda78b24cce19b1bf092a",
+      "popplerExactLine": "Sit start with   the arête, traverse left and mantle"
+    },
+    "sourceId": "60953889-dac7-4f8c-8d64-16e7c5cb6d89",
+    "editionId": "765a85c1-5a59-4519-b927-fc587fab377d",
+    "climbId": "2e9b1691-3d6e-586a-a73d-874e2935e344",
+    "identified": 15,
+    "ownerReceipts": 0,
+    "importerModelCalls": 0,
+    "ordinaryName": "Factor Solar",
+    "ordinaryGrade": "6c",
+    "verifiedAppearances": 1,
+    "ordinaryDescriptionFacts": 0,
+    "scopedHold": "native_pdf_entry_reading_unchecked",
+    "sourceByteSpan": [
+      70,
+      121
+    ],
+    "ordinaryAssemblyHolds": [
+      "approach_routing_pending:cf952aae-2fc9-5f08-a56c-53872729b77e",
+      "sector_access_incomplete:parking_connection:7080e594-b971-5dd7-a00a-2219161ca267"
+    ],
+    "receiver": "Exact private owner code, private archive and machine-issuer test transports, no geography service in this negative control."
+  },
+  "pdfExtent": {
+    "previouslyParked": [
+      {
+        "record": "baia-0078",
+        "rock": "E",
+        "number": "2",
+        "previousExtent": "truncated",
+        "currentExtent": true,
+        "restoredWords": true
+      },
+      {
+        "record": "baia-0157",
+        "rock": "K",
+        "number": "3",
+        "previousExtent": "truncated",
+        "currentExtent": true,
+        "restoredWords": true
+      },
+      {
+        "record": "baia-0163",
+        "rock": "K",
+        "number": "4",
+        "previousExtent": "truncated",
+        "currentExtent": true,
+        "restoredWords": true
+      },
+      {
+        "record": "baia-0174",
+        "rock": "K",
+        "number": "6",
+        "previousExtent": "truncated",
+        "currentExtent": true,
+        "restoredWords": true
+      },
+      {
+        "record": "baia-0221",
+        "rock": "N",
+        "number": "3",
+        "previousExtent": "complete",
+        "currentExtent": true,
+        "restoredWords": false
+      },
+      {
+        "record": "baia-0226",
+        "rock": "N",
+        "number": "4",
+        "previousExtent": "complete",
+        "currentExtent": true,
+        "restoredWords": false
+      },
+      {
+        "record": "baia-0678",
+        "rock": "G’",
+        "number": "2",
+        "previousExtent": "truncated",
+        "currentExtent": true,
+        "restoredWords": true
+      }
+    ],
+    "frozenReferenceEntries": 138,
+    "classifiedWhole": 121,
+    "matchedIndependentText": 119,
+    "incorrect": [],
+    "withoutCorrespondingFrozenDescription": [
+      [
+        [
+          3,
+          "c",
+          "1"
+        ],
+        "EXPO!"
+      ],
+      [
+        [
+          16,
+          "z",
+          "2"
+        ],
+        "EXPO!"
+      ]
+    ]
+  },
+  "ownerPolicy": {
+    "deployedCommit": "ab73af8a448654d05a7b5462aa15657690fd906f",
+    "observed": {
+      "checkedModuleSha256": "62d34739672ba0f3a7d93c6699c46a21311302b84ca8a55293bc6bf11caf32f7",
+      "comparisons": [
+        {
+          "climb": "5fa66530-7c7d-5a08-abbd-a9793ab0b335",
+          "ownerReceipt": "e3a7c6af-ab17-456c-9445-8fc240c64cf4",
+          "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+          "revisionId": "38e50146-44e7-57f8-88b8-10178033c9ee",
+          "payloadSha256": "c56201c0ba84c2d670c7e7019c6260c2ad28cdea04e9dcd08a17e70abafbad43",
+          "rules": 6,
+          "kind": "PITCH",
+          "originalDrawings": 2,
+          "control": {
+            "accepted": true
+          },
+          "markOnly": {
+            "accepted": false,
+            "code": "climb_processing_not_allowed",
+            "issues": []
+          },
+          "withoutLine": {
+            "accepted": false,
+            "code": "climb_processing_not_allowed",
+            "issues": []
+          }
+        }
+      ]
+    },
+    "effectOnFourteenMissingEspinhacoReceipts": {
+      "lineOnly": 9,
+      "lineAndPhotograph": 1,
+      "physicalRock": 4
+    },
+    "reason": "The unchanged owner validator accepted the original contribution for a pitch with two drawings. It rejected the same contribution when line processing was explicitly marked PENDING. It also rejected the PENDING version with both drawings removed. No request was posted. A pending promise cannot currently count as a receipt."
+  },
+  "correctedServiceDefects": [
+    "Read the owner display mark from record.verification.unverified and trace a same-value active contribution to its issuing source.",
+    "Age an ordinary reader disagreement and expose both conflicting evidence references.",
+    "Reconcile an admitted offer to a distinct owner receipt and preserve its hold age over worker restarts."
+  ],
+  "testedPrivately": {
+    "focusedTests": 95,
+    "includesPostgres": true,
+    "includesReceiverOrApplicationMark": false
+  },
+  "productionAutomaticImports": "retired",
+  "newFrozenThreeSourceWindow": "not started",
+  "rawEvidence": {
+    "owner": "Rockingest engineering qualification",
+    "file": "rockingest-marked-stage-preflight-2026-12-04.tar.gz",
+    "sha256": "d31cbb3bc2baa49929e311e3584269f943968012b200243ab5032fce8c71aede",
+    "bytes": 964141,
+    "members": 19,
+    "retainUntil": "Retain with this campaign evidence while the rule, source comparison or receipt is used."
+  }
+}
