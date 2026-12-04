@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from rockingest_engine import climb_assembly, source_appearances, source_readers
+from rockingest_engine import climb_assembly, documentary_publication, source_appearances, source_readers
 from rockingest_engine.db import digest
 
 
@@ -22,16 +22,21 @@ def image(slot):
             'attribution':f'Climber on the route in frame {slot}. Photo by the publisher.'}
 
 
-def media(photo):
+def media(photo,subject=SUBJECT):
+    fact = statement(subject,photo)
+    cite = documentary_publication.documentary_reference(fact,fact['citation'],SOURCE)
     return {'id':photo['assetId'],'assetId':photo['assetId'],'sha256':photo['assetSha256'],
             'attribution':photo['attribution'],'kind':'PHOTO','provider':'CATALOG','status':'READY',
-            'byteSize':1024,'mimeType':'image/jpeg'}
+            'byteSize':1024,'mimeType':'image/jpeg','documentaryPhoto':cite}
 
 
 def statement(subject, photo):
     return {'sourceVersionId':VERSION,'sourceSubjectId':subject,'field':'source_documentary_photo','operation':'upsert',
+            'uncertain':False,'revisionId':str(UUID(int=500+photo['slot'])),
             'value':{k:photo[k] for k in ('assetId','assetSha256','attribution')},
-            'citation':{'locator':{'documentaryPhoto':{k:photo[k] for k in
+            'citation':{'sourceDocumentId':VERSION,'pageId':str(UUID(int=600+photo['slot'])),
+                        'sourceText':photo['attribution'],'evidenceSha256':digest(photo),
+                        'locator':{'documentaryPhoto':{k:photo[k] for k in
                         ('originalSha256','assetSha256','sourceUrl','slot')}}}}
 
 
@@ -80,7 +85,7 @@ class Fixture:
             self.deliveries[cid] = {'climb_id':cid,'payload_sha256':digest([cid,n]),'revision':n,
                                     'operation':'UPSERT','revision_id':revision_id}
             sealed = self.photos if sealed_photos is None else sealed_photos
-            sealed_record = self.record(cid,subject,[media(photo) for photo in sealed])
+            sealed_record = self.record(cid,subject,[media(photo,subject) for photo in sealed])
             self.seals[cid] = [{'climb_id':cid,'fact':statement(subject,photo),'record':sealed_record} for photo in sealed]
         return record
 
@@ -179,6 +184,13 @@ class DocumentaryPublicationTests(unittest.TestCase):
         self.assertEqual(f.report()['entries'][0]['documentaryPhotos'][0]['statusReason'],
                          'documentary_current_receipt_unconfirmed')
 
+    def test_untyped_or_rebound_live_photos_cannot_complete(self):
+        f = Fixture(self)
+        record = f.select_head(1,[media(p) for p in f.photos])
+        del record['media'][1]['documentaryPhoto']
+        record['media'][2]['documentaryPhoto']['evidenceId'] = str(UUID(int=801))
+        self.assertEqual(f.publication()[1]['documentaryMedia']['received'],2)
+
     def test_publisher_original_and_claim_are_bound_to_the_acknowledged_projection(self):
         f = Fixture(self)
         f.select_head(1,[media(p) for p in f.photos],sealed_photos=f.photos[:2])
@@ -215,7 +227,7 @@ class DocumentaryPublicationTests(unittest.TestCase):
         self.assertEqual((state,counts['allViewsChecked'],counts['documentaryMedia']['received']),('blocked',2,4))
         self.assertTrue(all(p['statusReason']=='documentary_receiver_subject_mismatch' for p in
                             f.report()['entries'][1]['documentaryPhotos']))
-        f.select_head(3,[media(p) for p in f.photos],cid=cid,subject=subject)
+        f.select_head(3,[media(p,subject) for p in f.photos],cid=cid,subject=subject)
         self.assertEqual(f.publication()[0],'completed')
 
     def test_observed_media_changes_wake_once_and_unrelated_changes_leave_job_idle(self):

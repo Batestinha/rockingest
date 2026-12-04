@@ -3502,6 +3502,44 @@
                               ],
                               "additionalProperties": false
                             },
+                            "documentaryPhoto": {
+                              "type": "object",
+                              "properties": {
+                                "sourceId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "sourceDocumentId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "sourceSubjectId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "evidenceId": {
+                                  "type": "string",
+                                  "format": "uuid"
+                                },
+                                "evidenceSha256": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "originalSha256": {
+                                  "type": "string",
+                                  "pattern": "^[a-f0-9]{64}$"
+                                }
+                              },
+                              "required": [
+                                "sourceId",
+                                "sourceDocumentId",
+                                "sourceSubjectId",
+                                "evidenceId",
+                                "evidenceSha256",
+                                "originalSha256"
+                              ],
+                              "additionalProperties": false
+                            },
                             "source": {
                               "type": "object",
                               "properties": {
@@ -12107,6 +12145,44 @@
                                     "outcome",
                                     "reason",
                                     "lineMatchingSha256"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "documentaryPhoto": {
+                                  "type": "object",
+                                  "properties": {
+                                    "sourceId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "sourceDocumentId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "sourceSubjectId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "evidenceId": {
+                                      "type": "string",
+                                      "format": "uuid"
+                                    },
+                                    "evidenceSha256": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    },
+                                    "originalSha256": {
+                                      "type": "string",
+                                      "pattern": "^[a-f0-9]{64}$"
+                                    }
+                                  },
+                                  "required": [
+                                    "sourceId",
+                                    "sourceDocumentId",
+                                    "sourceSubjectId",
+                                    "evidenceId",
+                                    "evidenceSha256",
+                                    "originalSha256"
                                   ],
                                   "additionalProperties": false
                                 },

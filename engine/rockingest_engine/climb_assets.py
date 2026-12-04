@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import os
+import re
 
 import httpx
 from PIL import Image
@@ -106,14 +107,41 @@ def source_photo_jpeg(data, box):
     return output.getvalue(),width,height,applied_crop
 
 
+def documentary_reference(fact, citation, source_id):
+    # The public assembler fact omits publisher locators. Only the exact retained revision can supply the original.
+    if not citation:
+        return None
+    reviewed = fact['citation']
+    value = fact['value']
+    photo = (citation.get('locator') or {}).get('documentaryPhoto') or {}
+    original = photo.get('originalSha256')
+    evidence = citation.get('evidenceSha256')
+    if not (source_id and fact.get('uncertain') is False and fact.get('revisionId') and
+            citation.get('sourceDocumentId')==reviewed.get('sourceDocumentId')==fact.get('sourceVersionId') and
+            citation.get('pageId')==reviewed.get('pageId') and evidence==reviewed.get('evidenceSha256') and
+            photo.get('sourceUrl') and photo.get('assetSha256')==value.get('assetSha256') and
+            citation.get('sourceText')==value.get('attribution') and
+            all(isinstance(s,str) and re.fullmatch(r'[0-9a-f]{64}',s) for s in (original,evidence,value.get('assetSha256')))):
+        return None
+    return {'sourceId':str(source_id),'sourceDocumentId':fact['sourceVersionId'],'sourceSubjectId':fact['sourceSubjectId'],
+            'evidenceId':fact['revisionId'],'evidenceSha256':evidence,'originalSha256':original}
+
+
 def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
     result = {};rendered={}
     documentary = {}
+    documentary_conflicts = set()
     detected = {}
     active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
     photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
+    documentary_ids=[f['revisionId'] for f in active if f['field']==DOCUMENTARY_PHOTO]
+    documentary_citations={str(row['id']):row for row in db.execute('''
+        SELECT r.id,r.payload->'citation' AS citation,v.source_id
+        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id JOIN versions v ON v.id=f.version_id
+        WHERE v.id=%s AND r.id=ANY(%s::uuid[]) AND f.field='source_documentary_photo'
+        ''',(version_id,documentary_ids)).fetchall()} if documentary_ids else {}
     # The public fact envelope redacts its private PDF locator. Resolve it
     # against the exact approved revision inside the producer.
     embedded_by_revision = {str(row['id']):row['sha'] for row in db.execute('''
@@ -139,14 +167,17 @@ def attachments(db, version_id, plan=False, *, subjects=None):
         try:
             value=fact['value']
             if fact['field']==DOCUMENTARY_PHOTO:
-                # The foreground reader has cited this exact projected original.
-                # It contributes only ordinary photographic media.
+                review = documentary_citations.get(fact['revisionId'],{})
                 if (fact['subjectKind'] in ('route','problem','pitch') and isinstance(value,dict) and
-                        isinstance(value.get('assetSha256'),str) and len(value['assetSha256'])==64 and
-                        value.get('assetId')==asset_id(value['assetSha256']) and isinstance(value.get('attribution'),str)):
+                        isinstance(value.get('assetSha256'),str) and value.get('assetId')==asset_id(value['assetSha256']) and
+                        isinstance(value.get('attribution'),str) and value['attribution'].strip() and
+                        (reference:=documentary_reference(fact,review.get('citation'),review.get('source_id')))):
                     key = (fact['sourceSubjectId'],value['assetId'])
+                    if key in documentary and documentary[key]['documentaryPhoto']!=reference:
+                        documentary_conflicts.add(key)
                     documentary.setdefault(key,{'subjectId':key[0],'assetId':key[1],'assetSha256':value['assetSha256'],
-                        'attribution':value['attribution'],'kind':'PHOTO','documentary':True,'photographEstablished':True})
+                        'attribution':value['attribution'],'kind':'PHOTO','documentary':True,'documentaryPhoto':reference,
+                        'photographEstablished':True})
                 continue
             if fact['field'] not in ('rock_photo','topo_line','topo_reference') or not isinstance(value,dict):continue
             established=fact['field']=='rock_photo';reference=fact['field']=='topo_reference'
@@ -257,7 +288,8 @@ def attachments(db, version_id, plan=False, *, subjects=None):
     for value in map_attachments(db,version_id,subjects,plan):
         result[(value['subjectId'],value['id'])]=value
     for key,value in documentary.items():
-        result.setdefault(key,value)
+        if key not in documentary_conflicts:
+            result.setdefault(key,value)
     return list(result.values())
 
 
@@ -503,7 +535,7 @@ def photos(db,version_id, *, subjects=None, selections=None):
             if not plain: pending.add(value['subjectId'])
             return None
         receipt=asset['receipt']
-        if plain and (receipt['sha256']!=value['assetSha256'] or receipt['mimeType']!='image/jpeg'):
+        if plain and (receipt.get('assetId')!=asset_id or receipt['sha256']!=value['assetSha256'] or receipt['mimeType']!='image/jpeg'):
             return None
         for drawing in drawings or [None]:
             result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
@@ -512,6 +544,7 @@ def photos(db,version_id, *, subjects=None, selections=None):
                 'status':'READY','attribution':value['attribution'],
                 **({} if kind=='SOURCE_MAP' or plain else {'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
                     'originalSha256':original or receipt['sha256'],'processing':processing}}),
+                **({'documentaryPhoto':value['documentaryPhoto']} if plain else {}),
                 **({'preparation':preparation} if preparation else {}),
                 **({'source':value['source']} if 'source' in value else {})}})
         return receipt

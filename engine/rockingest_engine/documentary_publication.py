@@ -2,7 +2,7 @@
 import re
 from collections import Counter, defaultdict
 
-from .climb_assets import DOCUMENTARY_PHOTO
+from .climb_assets import DOCUMENTARY_PHOTO, documentary_reference
 from .db import digest
 
 
@@ -19,9 +19,9 @@ def plain_media(record):
     drawing_ids = {d.get('photoId') for d in drawings}
     drawing_shas = {d.get('photoSha256') for d in drawings}
     occurrences = Counter(m.get('assetId') for m in record.get('media',()))
-    return {m['assetId']:digest([m['sha256'],m['attribution']]) for m in record.get('media',())
-            if m.get('id') and m['id']==m.get('assetId') and occurrences[m['id']]==1 and
-            m['id'] not in drawing_ids and m.get('sha256') not in drawing_shas and
+    return {m['assetId']:digest([m['sha256'],m['attribution'],m['documentaryPhoto']]) for m in record.get('media',())
+            if (proof:=m.get('documentaryPhoto')) and m.get('id') and m['id']==m.get('assetId') and occurrences[m['id']]==1 and
+            m['id'] not in drawing_ids and m.get('sha256') not in drawing_shas and proof.get('originalSha256') not in drawing_shas and
             m.get('kind')=='PHOTO' and m.get('provider')=='CATALOG' and
             m.get('status')=='READY' and not any(m.get(k) for k in ('imageView','preparation','presentation','publication'))
             and valid_sha(m.get('sha256')) and type(m.get('byteSize')) is int and m['byteSize']>0 and
@@ -75,7 +75,7 @@ def sealed_media(db, source, version, version_sha, deliveries, heads, rows):
     if not candidates:
         return {}
     from psycopg.types.json import Jsonb
-    result = defaultdict(set)
+    result = defaultdict(dict)
     for item in db.execute("""SELECT o.climb_id,p.payload AS fact, root.data->'fields' AS record
         FROM jsonb_to_recordset(%s::jsonb) h(climb text,head text,revision bigint,sha text)
         JOIN climb_outbox o ON o.climb_id=h.climb AND o.revision=h.revision AND o.payload_sha256=h.sha
@@ -95,11 +95,11 @@ def sealed_media(db, source, version, version_sha, deliveries, heads, rows):
         value = fact['value']
         subject = fact['sourceSubjectId']
         key = expected_key(subject,{**photo,'assetId':value.get('assetId'),'attribution':value.get('attribution')})
-        if (valid_sha(photo.get('originalSha256')) and valid_sha(photo.get('assetSha256')) and
-                photo['assetSha256']==value.get('assetSha256') and photo.get('sourceUrl') and
-                any(s['sourceId']==str(source) and s['subjectId']==subject for s in item['record']['sources']) and
-                plain_media(item['record']).get(value.get('assetId'))==digest([value.get('assetSha256'),value.get('attribution')])):
-            result[item['climb_id']].add(key)
+        if reference := documentary_reference(fact,fact['citation'],source):
+            identity = digest([value.get('assetSha256'),value.get('attribution'),reference])
+            if (any(s['sourceId']==str(source) and s['subjectId']==subject for s in item['record']['sources']) and
+                    plain_media(item['record']).get(value.get('assetId'))==identity):
+                result[item['climb_id']][key] = identity
     return result
 
 
@@ -117,9 +117,9 @@ def photo_status(row, photo, deliveries, heads, sealed):
     if not ack or (ack.get('operation'),ack.get('revision_id'),str(ack['revision']))!=(
             'UPSERT',head['revisionId'],head['revision']):
         return 'pending','documentary_current_receipt_unconfirmed'
-    if expected_key(row['subjectId'],photo) not in sealed.get(cid,()):
+    if not (identity:=sealed.get(cid,{}).get(expected_key(row['subjectId'],photo))):
         return 'pending','documentary_current_receipt_lacks_source_photo'
-    if head['media'].get(photo['assetId'])!=digest([photo['assetSha256'],photo['attribution']]):
+    if head['media'].get(photo['assetId'])!=identity:
         return 'pending','documentary_current_receiver_photo_missing'
     return 'received',None
 
