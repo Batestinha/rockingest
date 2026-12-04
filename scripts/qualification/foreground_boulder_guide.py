@@ -26,15 +26,17 @@ from rockingest_engine.delivery import owner_deliveries_paused, source_copy
 from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout, MAP_CONTEXT_PHASE
 from rockingest_engine.source_topos import _image_bytes
 from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entity, lines, read_panels, shared_sections, structure
+import lettered_boulder_pdf as lettered
 from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
-from foreground_verified_text import assess_name, table_cells, verify
+from foreground_verified_text import approve, assess_name, table_cells, verify
 from foreground_delivery import deliver, reconcile_deliveries
 from foreground_media import assess_variant_line, read_ink, prepare_assets
 from foreground_context import prepare as prepare_context
 from foreground_pdf_inventory import register_inventory
 
 MAX_PDF_BYTES = 256 * 1024 * 1024
+MAX_LETTERED_ENTRIES = 2_000
 
 
 def utc():
@@ -142,6 +144,9 @@ def read_source(args):
     pages = list(captured_pages(args.sha256, args.version_id))
     area = sector = None
     compiled, problems, photos, issues, maps = [], [], [], [], []
+    secondary = None
+    table_contexts = set()
+    table_count = 0
     with pdfium.PdfDocument(str(args.pdf)) as document:
         for page in pages:
             n, text = page["number"], page["text"]
@@ -153,14 +158,65 @@ def read_source(args):
                 row = next((line for line in content if line.startswith("AREA ")), None)
                 if row:
                     area = entity("area", "area", "", row[5:].strip(), None, n, row)
+            measured = lettered.rows(page) if "grade" in text.casefold() else []
+            table_panels, table_holds, consumed = lettered.parse(measured)
+            def reported(issue):
+                return {**issue,"page":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
+            issues.extend(reported(item) for item in table_holds)
+            if table_panels:
+                if secondary is None:
+                    secondary = lettered.secondary_pages(args.pdf)
+                stable=[]
+                for slot,panel in enumerate(table_panels,1):
+                    accepted = lettered.verify_panel(panel,secondary[n-1] if n<=len(secondary) else '')
+                    retained=[]
+                    for entry in panel["entries"]:
+                        if entry["number"] not in accepted:
+                            issues.append(reported({"code":"lettered_table_second_read_disagrees",
+                                "rock":panel["rock"],"number":entry["printedNumber"],"quote":entry["header"],
+                                "region":entry["rowRegion"],"heading":panel["heading"],"header":panel["header"]}))
+                            continue
+                        if table_count>=MAX_LETTERED_ENTRIES:
+                            issues.append(reported({"code":"lettered_table_edition_limit","maximum":MAX_LETTERED_ENTRIES,
+                                "rock":panel["rock"],"number":entry["printedNumber"],"quote":entry["header"],
+                                "region":entry["rowRegion"]}))
+                            break
+                        proof = {"layout":lettered.LAYOUT,"heading":panel["heading"],
+                            "headingRegion":panel["headingRegion"],"header":panel["header"],"row":entry["header"],
+                            "rowRegion":entry["rowRegion"],"cells":entry["cells"],"pageId":str(page["id"]),
+                            "textSha256":page["blob"],"pageImageSha256":page["image_blob"]}
+                        if not all(context and context["citation"]["pageNumber"]<=len(secondary) and
+                                   [" ".join(line.split()) for line in secondary[context["citation"]["pageNumber"]-1].splitlines()]
+                                       .count(context["citation"]["quote"])==1 for context in (area,sector)):
+                            issues.append(reported({"code":"lettered_table_sector_context_unverified",
+                                "rock":panel["rock"],"number":entry["printedNumber"],**proof}))
+                            continue
+                        holds = [reported(item) for item in entry["fieldHolds"]]
+                        holds.extend(reported({"code":code,"rock":panel["rock"],"number":entry["printedNumber"],
+                                               "quote":entry["header"],"region":entry["rowRegion"]})
+                            for code in ("lettered_table_source_photo_unverified","lettered_table_source_line_unverified",
+                                         "lettered_table_rock_location_unverified"))
+                        problems.append(dict(page=n,panel=slot,rock=panel["rock"],sector=sector["name"],**entry,
+                                             sourceTable=proof,sourceHolds=holds))
+                        retained.append(entry)
+                        table_count+=1
+                    if retained:
+                        stable.append({**panel,"entries":retained})
+                if stable:
+                    table_contexts.add(sector["name"])
+                    compiled.append(lettered.compile_tables(page,pages,stable,area,sector))
+                content=lines("\n".join(lettered.quote(row) for i,row in enumerate(measured) if i not in consumed))
             panels, panel_hold, panel_slots = read_panels(content)
             if panel_hold:
                 issues.append({**panel_hold, "page": n, "pageId": str(page["id"]), "textSha256": page["blob"]})
             if not panels:
-                if not panel_hold and len(content)==1:
+                if not panel_hold and not table_panels and len(content)==1 and not lettered.ROCK.fullmatch(content[0]):
                     sector = entity("map:"+str(n), "sector", "", content[0], area["ref"] if area else None, n, content[0])
                     maps.append(dict(page=n,title=content[0]))
                 continue
+            if not panel_hold and table_panels:
+                panel_hold = reported({"code":UNPANELLED_ROUTE,"missingReaderCapability":"mixed_legacy_and_lettered_photo_order"})
+                issues.append(panel_hold)
             if not panel_hold:
                 if not area or not sector:
                     raise ValueError(f"page {n} lacks its source context")
@@ -172,8 +228,16 @@ def read_source(args):
             sector_name = sector["name"] if sector else None
             for slot,panel in zip(panel_slots,panels,strict=True):
                 problems.extend(dict(page=n,panel=slot,rock=panel["rock"],sector=sector_name,**e) for e in panel["entries"])
-    shared_sections(problems)
+    if table_contexts:
+        shared_sections([entry for entry in problems if not entry.get("sourceTable")])
+        for entry in problems:
+            if entry.get("sourceTable"):
+                entry.update(sharedSections=[],optionalFinish=None)
+    else:
+        shared_sections(problems)
     source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
+    if table_contexts:
+        source["letteredSectors"]=sorted(table_contexts)
     source["sharedRouteChecks"]={"policy":POLICY,**extend(args.pdf,source)}
     return source
 
@@ -265,6 +329,20 @@ def assemble(source, version, owner, readings, observations, verified_appearance
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds
+
+
+def verify_reading(path,version,observations):
+    if not observations.get("letteredSectors"):
+        return verify(path,version,observations)
+    tables,classic=[],[]
+    for graph in observations["observations"]:
+        (tables if graph.get("layout")==lettered.LAYOUT else classic).append(graph)
+    checked,counts=lettered.stage(version,tables)
+    register_inventory(version,observations,checked,stage=1)
+    if not classic:
+        return checked,approve(version,counts)
+    legacy,audit=verify(path,version,{**observations,"observations":classic})
+    return [*checked,*legacy],{**audit,"letteredFieldChecks":dict(counts)}
 
 
 def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None, selection=None, reader_basis=None):
@@ -443,24 +521,39 @@ def run(args):
         register_inventory(version,observations)
         report["sharedRouteChecks"]=observations["sharedRouteChecks"]
         report["sourceReading"] = {"pages":observations["pages"], "maps":len(observations["maps"]),
-            "numberedEntries":len(observations["problems"]), "rocks":len({p["rock"] for p in observations["problems"]}),
+            "numberedEntries":len(observations["problems"]),
+            "rocks":len({(p.get("sector") if p.get("sourceTable") else None,p["rock"]) for p in observations["problems"]}),
             "namedInlineVariants":sum(len(e["variants"]) for e in observations["problems"]),
             "photos":len(observations["photos"]), "lineCandidates":sum(len(p["lines"]) for p in observations["photos"])}
         unrecognized_pages = sum(issue.get("code") == UNPANELLED_ROUTE for issue in observations["issues"])
         if unrecognized_pages:
             report["sourceReading"]["unrecognizedRoutePages"] = unrecognized_pages
-            raise ValueError(UNPANELLED_ROUTE)
+            if not observations.get("letteredSectors"):
+                raise ValueError(UNPANELLED_ROUTE)
         if not observations["problems"]:
+            if any(issue.get("code","").startswith("lettered_table_") for issue in observations["issues"]):
+                raise ValueError("lettered_table_rows_unverified")
             raise ValueError("unsupported_numbered_pdf_layout")
         phase = "verify printed cells and request automatic approval"
-        checked, report["automaticApproval"] = verify(args.pdf,version,observations)
+        checked, report["automaticApproval"] = verify_reading(args.pdf,version,observations)
         save(args.output/"checked-fields.json",checked)
         phase = "verify photographic route appearances"
         media_checks,report["photoChecks"]=read_ink(args.pdf,version,observations,checked)
         register_inventory(version,observations,checked,media_checks,stage=1)
         save(args.output/"checked-appearances.json",media_checks)
         phase = MAP_CONTEXT_PHASE
-        report["context"]=prepare_context(args.pdf,version,observations)
+        if observations.get("letteredSectors"):
+            classic=[g for g in observations["observations"] if g.get("layout")!=lettered.LAYOUT]
+            sectors={e["name"] for g in classic for e in g["entities"] if e["kind"]=="sector"}
+            if classic:
+                report["context"]=prepare_context(args.pdf,version,{**observations,"observations":classic,
+                    "maps":[item for item in observations["maps"] if item["title"] in sectors]})
+            else:
+                report["context"]={"maps":[],"locationStatus":"lettered_table_rock_location_unverified"}
+                with connect() as db:
+                    db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
+        else:
+            report["context"]=prepare_context(args.pdf,version,observations)
         phase = "prepare original and cleaned assets at RockDB"
         report["media"]=prepare_assets(args.version_id)
         phase = "assemble approved source observations"
@@ -495,6 +588,7 @@ def run(args):
             census = report.get("sourceReading", {})
             expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
             accepted=("error" not in report and not args.deliver_climb and expected and
+                      not census.get("unrecognizedRoutePages") and
                       len(holds)==expected and not report["assembly"]["assemblyErrors"] and
                       not report["delivery"]["refusals"])
             expected_ids={h["climbId"] for h in holds} if accepted else set()
