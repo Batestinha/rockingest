@@ -507,6 +507,14 @@ class ReadbackFixtures(unittest.TestCase):
                         self.assertEqual(item['holds'][0]['code'],issue['code'])
                 if data['sections']:
                     section = data['sections'][0]['section']
+                    # The retained ledger has receipt pointers but no sealed
+                    # outbox envelopes. The HTTP fixture above exercises a
+                    # positive projection from a matching envelope.
+                    db = Q(SimpleNamespace(review_record=None))
                     with patch.object(guide_observer.source_appearances,'report',return_value=data):
-                        issued = guide_observer.ledger(None,{'source_id':SOURCE,'id':data['versionId']},{'section':section})
+                        issued = guide_observer.ledger(db,{'source_id':SOURCE,'id':data['versionId'],'sha256':SOURCE_SHA},
+                                                       {'section':section})
                     self.assertGreaterEqual(len(issued),len(data['entries']))
+                    self.assertTrue(all('reviewOutput' not in item for item,_ in issued.values()))
+                    delivered = {row['climbId'] for row in data['entries'] if row.get('climbId') and row.get('ownerReceipt')}
+                    self.assertEqual([params[1] for _,params in db.commands],[sorted(delivered)] if delivered else [])
