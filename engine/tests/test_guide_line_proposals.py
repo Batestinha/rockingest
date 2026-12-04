@@ -179,3 +179,13 @@ class LineWire(TestCase):
             self.assertNotEqual(broker.profile_route(route,True)['route'],
                                 broker.profile_route({**route,'provider':'anthropic'},True)['route'])
         self.assertEqual(self.calls,['canary','line_canary','line_canary'])
+
+    def test_membership_caption_without_the_reopened_whole_frame_never_calls_native(self):
+        self.frame_kind='source-crop'
+        for refs in ([REF],[REF,FRAME]):
+            result=self.post({'contract':protocol.CONTRACT,'case':{
+                **SUBJECT,'field':'photoMembership','sourceLocation':{'captureItemKey':REF['itemKey'],'accountingKey':'e'*64,'line':2}},
+                'evidence':refs}).json()
+            self.assertEqual(result['status'],'visual_membership_original_unavailable')
+            self.assertIsNone(result['provider'])
+        self.assertEqual(self.calls,[])

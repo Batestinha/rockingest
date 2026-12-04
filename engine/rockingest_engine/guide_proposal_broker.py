@@ -489,6 +489,11 @@ def run_proposal(config,case,refs,retry_of=None):
             if numbered_visual and not historical:
                 return {'key':key,'status':'numbered_visual_original_or_scope_unavailable','provider':None,
                         'checks':{'linePending':True,'physicalParentPending':True},'skippedEvidence':skips}
+            if case['field']=='photoMembership':
+                item=case.get('sourceLocation',{}).get('captureItemKey')
+                if not any(r['kind']=='image' and r['representation']=='source-preview' and r['itemKey']==item for r in records):
+                    return {'key':key,'status':'visual_membership_original_unavailable','provider':None,
+                            'checks':{'visualMembershipPending':True},'skippedEvidence':skips}
             if not records or case['field'] in protocol.VISUAL and not images:
                 return {'key':key,'status':'evidence_unavailable','skippedEvidence':skips,'provider':None}
             binding = line_protocol.bind(case,records) if line else None

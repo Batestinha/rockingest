@@ -133,3 +133,66 @@ class SemanticCases(TestCase):
         long=next(r for r in rows if r['field']=='pdfDescription')
         self.assertTrue(long['limited'])
         self.assertIsNone(long['quote'])
+
+    def test_featured_caption_quote_reopens_exact_wrapped_original(self):
+        caption=('Selected lines.\r\n'
+                 '9\tCrux d’Água (41 m)\r\n'
+                 '12/08/1999\t \r\n'
+                 '6b+, 6c\r\n'
+                 '10\tNearby 6b')
+        case=subject('captionName',number='9',sourceLocation={'captureItemKey':OWN,'line':2})
+        parts,bound=semantics.selected_evidence(case,b'','gallery',[quote('caption',caption)])
+        raw='9\tCrux d’Água (41 m)\r\n12/08/1999\t \r\n6b+, 6c'
+        self.assertEqual(parts[0]['text'],raw)
+        found=record('gallery',parts,slot=2,selectedSemantic=bound)
+        displayed='9\tCrux d’Água (41 m)\n12/08/1999\n6b+, 6c'
+        check=protocol.check(case,answer('Crux d’Água',cite(displayed)),[found])
+        self.assertEqual(check['status'],'literal_supported')
+        self.assertEqual(caption.encode()[slice(*check['citations'][0]['byteSpan'])].decode(),raw)
+        self.assertEqual(protocol.check(case,answer('Crux d’Água',cite('9\tCrux d’Água (41 m)')),[found])['status'],
+                         'failed_deterministic_check')
+        missing=subject('captionName',number='16',sourceLocation={'captureItemKey':OWN,'line':1})
+        self.assertEqual(semantics.selected_evidence(missing,b'','gallery',[quote('caption','16\t?\t?')]),([],None))
+
+    def test_documentary_identical_language_captions_are_verified_but_need_only_one_caption_citation(self):
+        caption='Ana Sousa nos entalamentos da entrada da Longa Areia. Foto de Paulo Antunes.'
+        foreign='Ana Sousa a escalar outra coisa. Photo by Longa Areia.'
+        pt,peer,table=OWN,PEER,'8'*64
+        case=subject('documentaryAttribution',sourceLocation={'captureItemKey':pt,'companionItemKeys':[peer,table]})
+        src=record('gallery',[quote('caption',caption)],slot=2,slug='one',binding=['publisher'],language='pt')
+        alternate=record('gallery',[quote('caption',caption)],eid='7'*64,item=peer,
+                         slot=2,slug='one',binding=['publisher'],language='en')
+        row=record('tableRow',[quote('column:2','Longa areia')],eid=ROW_EVIDENCE,item=table,
+                   place='Crag',name='Longa areia',number='2',language='pt')
+        readings=[src,alternate,row]
+        semantics.documentary_evidence(case,readings)
+        phrase='entrada da Longa Areia'
+        result=protocol.check(case,answer('Longa areia',cite(phrase),cite('Longa areia',ROW_EVIDENCE)),readings)
+        self.assertEqual(result['status'],'literal_supported')
+        self.assertEqual({(r['language'],r['completeSourceCited']) for r in result['documentaryChecks'] if r['role']=='caption'},
+                         {('pt',True),('en',False)})
+        for citations in ((cite(phrase),),(cite('Longa areia',ROW_EVIDENCE),),
+                          (cite('Longa Areia'),cite('Longa areia',ROW_EVIDENCE))):
+            self.assertEqual(protocol.check(case,answer('Longa areia',*citations),readings)['status'],
+                             'partial_requires_independent_review')
+        for change in (foreign,'Ana Sousa climbing Upper Route.'):
+            for r in readings:
+                r['attributes'].pop('documentaryWitness',None)
+            alternate['parts']=[quote('caption',change)]
+            semantics.documentary_evidence(case,readings)
+            outcome=protocol.check(case,answer('Longa areia',cite(phrase),cite('Longa areia',ROW_EVIDENCE)),readings)
+            self.assertEqual(outcome['status'],'partial_requires_independent_review')
+
+    def test_documentary_translation_with_two_possible_catalogue_rows_stays_held(self):
+        pt='Alex Casey climbing North Wall.'
+        en='Route: via North Wall.'
+        case=subject('documentaryAttribution',sourceLocation={'captureItemKey':OWN,'companionItemKeys':[PEER,'1'*64,'2'*64]})
+        first=record('gallery',[quote('caption',pt)],slot=2,slug='one',binding=['publisher'],language='pt')
+        second=record('gallery',[quote('caption',en)],item=PEER,eid='3'*64,slot=2,slug='one',binding=['publisher'],language='en')
+        row=record('tableRow',[quote('column:1','North Wall')],item='1'*64,eid='4'*64,name='North Wall',
+                   place='Crag',number='2',language='en')
+        alias=record('tableRow',[quote('column:1','Via North Wall')],item='2'*64,eid='5'*64,name='Via North Wall',
+                     place='Crag',number='3',language='en')
+        evidence=[first,second,row,alias]
+        semantics.documentary_evidence(case,evidence)
+        self.assertFalse(any(r['attributes'].get('documentaryWitness') for r in evidence))

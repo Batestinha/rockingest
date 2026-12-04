@@ -1,5 +1,6 @@
 """Scoped source questions for the observer, with no route-delivery authority."""
 from collections import Counter
+from hashlib import sha256
 import re
 import unicodedata
 
@@ -27,19 +28,39 @@ CREDIT = re.compile(r'\b(?:photo(?:graph)? by|photo credit|foto(?:grafia)? (?:de
 
 
 def located_caption_rows(caption):
-    """Use the existing caption grammar, preserving individual row boundaries."""
-    physical = [line.strip() for line in caption.splitlines()]
-    quotes = {}
-    counts = Counter()
+    """Align the reader's wrapped caption grammar to exact original bytes."""
+    raw=caption.encode()
+    physical,offset=[],0
+    for line in caption.splitlines(keepends=True):
+        content=line.rstrip('\r\n')
+        stop=offset+len(content.encode())
+        physical.append((content.strip(),[offset+len(content[:len(content)-len(content.lstrip())].encode()),
+                                          stop-len(content[len(content.rstrip()):].encode())]))
+        offset+=len(line.encode())
+    quotes={}
+    counts=Counter()
     for entry in caption_rows(caption):
-        quote = entry['quote']
+        quote=entry['quote']
         if quote in quotes:
             continue
-        printed = quote.splitlines()
-        starts = [i+1 for i,line in enumerate(physical) if line==printed[0]]
-        if len(starts)==1:
-            quotes[quote] = {**entry,'line':starts[0]}
-        counts[entry['label']] += len(starts)
+        printed=quote.splitlines()
+        starts=[i for i,(line,_) in enumerate(physical) if line==printed[0]]
+        counts[entry['label']]+=len(starts)
+        if len(starts)!=1:
+            continue
+        first=starts[0]
+        # caption_rows already established the continuation boundary. Ignore
+        # only blank physical lines while aligning its stripped line sequence.
+        last=first
+        for expected in printed[1:]:
+            last+=1
+            while last<len(physical) and not physical[last][0]:
+                last+=1
+            if last==len(physical) or physical[last][0]!=expected:
+                break
+        else:
+            start,stop=physical[first][1][0],physical[last][1][1]
+            quotes[quote]={**entry,'line':first+1,'sourceQuote':raw[start:stop].decode(),'sourceByteSpan':[start,stop]}
     return [record for record in quotes.values() if counts[record['label']]==1]
 
 
@@ -159,10 +180,10 @@ def selected_evidence(case,raw,kind,parts):
     if kind=='gallery' and field in ('captionName','photoMembership',LINE_FIELD):
         caption = next((p['text'] for p in parts if p['key']=='caption'),'')
         record=caption_attributes(caption,location.get('line'),case.get('number'))
-        if not record or field=='captionName' and not record['name'] or caption.count(record['quote'])!=1:
+        if not record or field=='captionName' and not record['name']:
             return [],None
-        quote=record['quote']
-        offset=len(caption[:caption.index(quote)].encode())
+        quote=record['sourceQuote']
+        offset=record['sourceByteSpan'][0]
         part={'key':f'captionLine:{record["line"]}','label':'numbered caption row','text':quote,'pageByteOffset':offset}
         return [part],{'part':part['key'],'value':record['name'],'printedNumber':record['label'],'line':record['line']}
     if kind=='pdfText' and field in PDF_FIELDS:
@@ -225,26 +246,39 @@ def documentary_evidence(case,records):
             return
         credit=CREDIT.search(text)
         claim=text[:credit.start()] if credit else text
-        names=set()
-        for match in EXPLICIT_ROUTE.finditer(claim):
-            names.add(normalized(match[1].strip().strip('"“”«»')))
-        for match in ACTION_TARGET.finditer(claim):
-            names.add(normalized(match['target'].strip().strip('"“”«»')))
-        possible = names|{n.removeprefix('via ') for n in names}
-        if not possible:
+        names={}
+        for matcher in (EXPLICIT_ROUTE,ACTION_TARGET):
+            for match in matcher.finditer(claim):
+                target=normalized(match[1].strip().strip('"“”«»'))
+                if target:
+                    phrase=match[0].strip()
+                    for name in {target,target.removeprefix('via ')}:
+                        names.setdefault(name,set()).add(phrase)
+        if not names:
             return
-        candidates.append(possible)
+        candidates.append((record,text,names))
     rows=[r for r in records if r['kind']=='tableRow' and r['attributes']['name'] and r['attributes']['place']
-          and r['attributes']['number'] and all(normalized(r['attributes']['name']) in names for names in candidates)]
-    identities={(normalized(r['attributes']['place']),r['attributes']['number'],normalized(r['attributes']['name'])) for r in rows}
-    if len(identities)!=1 or len({r['attributes']['language'] for r in rows})!=len(rows):
+          and r['attributes']['number']]
+    identities=lambda matches:{(normalized(r['attributes']['place']),r['attributes']['number'],
+                               normalized(r['attributes']['name'])) for r in matches}
+    matching=[[r for r in rows if normalized(r['attributes']['name']) in names] for _,_,names in candidates]
+    resolved=[identities(group) for group in matching]
+    if len(resolved[0])!=1 or any(group!=resolved[0] for group in resolved):
         return
-    primary=rows[0]
-    name=next((p for p in primary['parts'] if p['label'] in ('Name','Route Name') and p['text']==primary['attributes']['name']),None)
-    if not name:
+    compatible=matching[0]
+    if len({r['attributes']['language'] for r in compatible})!=len(compatible):
         return
-    # The answer uses the catalogue spelling. Its meaning still comes from the
-    # same-slot, independently-authored caption(s), never from the credit.
-    primary['attributes']['documentaryWitness']={'part':name['key'],'value':name['text']}
-    for gallery in galleries:
-        gallery['attributes']['documentaryWitness']={'part':'caption','value':name['text']}
+    typed=[]
+    for row in compatible:
+        names=[p for p in row['parts'] if p['label'] in ('Name','Route Name') and p['text']==row['attributes']['name']]
+        if len(names)!=1:
+            return
+        typed.append((row,names[0]))
+    name=next(iter(resolved[0]))[2]
+    for row,part in typed:
+        row['attributes']['documentaryWitness']={'role':'catalogue','part':part['key'],'value':part['text']}
+    for gallery,text,names in candidates:
+        # Distinct captures are checked above. Identical authored wording
+        # contributes one citation requirement, while preserving both checks.
+        gallery['attributes']['documentaryWitness']={'role':'caption','part':'caption',
+            'captionSha256':sha256(text.encode()).hexdigest(),'phrases':sorted(names[name])}

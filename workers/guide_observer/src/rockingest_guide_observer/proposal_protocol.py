@@ -348,9 +348,14 @@ def check(case,output,extracted):
         quote = cite['quote']
         # A model may render CRLF as LF when transcribing a native paragraph.
         # Bind the full equivalent text back to the exact raw source bytes.
-        if case['field']=='pdfDescription' and observed['kind']=='pdfText' and len(observed['parts'])==1:
+        if len(observed['parts'])==1:
             native=observed['parts'][0]['text']
-            if quote.replace('\r\n','\n')==native.replace('\r\n','\n'):
+            if case['field']=='pdfDescription' and observed['kind']=='pdfText' and (
+                    quote.replace('\r\n','\n')==native.replace('\r\n','\n')):
+                quote=native
+            if case['field'] in ('captionName','photoMembership') and observed['attributes'].get('selectedSemantic') and (
+                    [s.strip() for s in quote.splitlines() if s.strip()]==
+                    [s.strip() for s in native.splitlines() if s.strip()]):
                 quote=native
         parts = [p for p in observed['parts'] if observed['kind']!='tableRow' or not column or p['key']==f'column:{column}']
         matches = [(p,p['text'].find(quote)) for p in parts if p['text'].count(quote)==1]
@@ -397,13 +402,27 @@ def check(case,output,extracted):
     values = {part['text'] for observed in extracted if subject_match(case,observed)=='matched' for part in observed['parts']
               if (not exact_item or observed['itemKey']==exact_item) and
                   observed['kind']=='tableRow' and field_part(part) and part['text']}
+    documentary_checks=[]
     if case['field']=='documentaryAttribution':
-        cited_parts = {(f['evidenceId'],f.get('part')) for f in findings if f['check']=='literal_quote_bound'}
-        documentary = [r for r in extracted if r['attributes'].get('documentaryWitness')]
-        items = {(r['evidenceId'],r['attributes']['documentaryWitness']['part']) for r in documentary}
-        if (items and items<=cited_parts and all(output['value']==r['attributes']['documentaryWitness']['value']
-                                               for r in documentary)):
-            groundings.extend(f for f in findings if (f['evidenceId'],f.get('part')) in items)
+        caption_groups={}
+        catalogue_citations=[]
+        for r in extracted:
+            witness=r['attributes'].get('documentaryWitness')
+            if not witness:
+                continue
+            hits=[f for f in findings if f['check']=='literal_quote_bound' and
+                  (f['evidenceId'],f.get('part'))==(r['evidenceId'],witness['part'])]
+            if witness['role']=='caption':
+                chosen=[f for f in hits if any(phrase in f['quote'] for phrase in witness['phrases'])]
+                caption_groups.setdefault(witness['captionSha256'],[]).extend(chosen)
+            else:
+                chosen=[f for f in hits if f['quote']==witness['value']==output['value']]
+                catalogue_citations.extend(chosen)
+            documentary_checks.append({'evidenceId':r['evidenceId'],'role':witness['role'],
+                                       'language':r['attributes'].get('language'),
+                                       'completeSourceCited':bool(chosen),'sourceSha256':r['sourceSha256']})
+        if catalogue_citations and caption_groups and all(caption_groups.values()):
+            groundings.extend([*catalogue_citations,*(f for group in caption_groups.values() for f in group)])
     if (case['field']=='photoMembership' and output['decision']=='propose' and output['value']=='visible' and
             not (any(f['check']=='semantic_literal_bound' for f in findings) and
                  any(f['check']=='box_in_read_frame_only' for f in findings))):
@@ -426,6 +445,7 @@ def check(case,output,extracted):
         status = 'partial_requires_independent_review'
     return {'status':status,'citations':findings,'conflictingValues':sorted(values) if len(values)>1 else [],
             'linePending':case['field'] in VISUAL,
+            **({'documentaryChecks':documentary_checks} if documentary_checks else {}),
             **({'visualMembershipPending':True} if case['field']=='photoMembership' else {}),
             **({'physicalParentPending':True} if numbered_visual or case['field'] in ('panelHeading','printedKey') else {}),
             **({'visualQuestion':visual_binding} if numbered_visual and visual_binding else {}),

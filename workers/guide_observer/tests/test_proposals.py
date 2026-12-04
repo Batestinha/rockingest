@@ -156,7 +156,12 @@ class CaptureCases(unittest.TestCase):
         with self.db:
             proposals.choose_targets(self.db,120,'stable',1)
         targets = {json.loads(r['case_json'])['field']:r for r in self.db.execute('SELECT * FROM proposal_targets')}
-        self.assertEqual(set(targets),{'name','grade','type','style','printedKey','attachment','panel','photoCaption','pageLiteral'})
+        self.assertTrue({'printedKey','panel','photoCaption'}<=set(targets))
+        self.assertEqual(sum(r['kind']=='sample' for r in targets.values()),1)
+        planner=proposals.export(self.db,0,20)['proposalAdmission']
+        self.assertEqual({r['case']['field'] for r in planner['placements']},
+                         {'name','grade','type','style','printedKey','attachment','panel','photoCaption','pageLiteral'})
+        self.assertEqual(planner['byState']['sample_not_selected'],5)
         for field,target in targets.items():
             case=json.loads(target['case_json'])
             key = row['key'] if field in ('name','grade','type','style') else pdf['key'] if field=='pageLiteral' else photo['key']
@@ -244,7 +249,8 @@ class CaptureCases(unittest.TestCase):
         self.store('A',page('A',A,[]))
         # Two caption numbers use the same picture and distinct literal rows.
         first={'kind':'gallery','key':'a'*64,'slot':2,'caption':'1 One\n2 Two','locator':{'language':'pt'},
-               'evidence':[signed('numbered','capture-block'),signed('marked','source-preview',slot=2)],
+               'originalSha256':'f'*64,
+               'evidence':[signed('numbered','capture-block'),signed('marked','source-preview',slot=2,originalSha256='f'*64)],
                'accounting':[{'key':protocol.digest([field,number]),'field':field,'status':'coverage_hold',
                               'reason':'source_reading_unchecked','subject':{'number':str(number)},'line':number,'slot':2}
                              for field in ('captionName','photoMembership') for number in (1,2)]}
@@ -329,3 +335,203 @@ class CaptureCases(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual({r['evidenceId'] for r in refs},{display['id'],correct['id']})
         protocol.request({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+
+    def gallery_question(self,key,language,*,slot=7,caption='8 Cedar 6a',original='a'*64,field='captionName',
+                         status='read',number='8',line=1):
+        preview=signed('preview-'+key,'source-preview',originalSha256=original,slot=slot,
+                       representation={'frame':'full-original','maximumEdge':1280})
+        return {'key':protocol.digest(key),'kind':'gallery','originalSha256':original,'slot':slot,'caption':caption,
+                'status':'captured','locator':{'language':language},'slug':'source-gallery','binding':['publisher'],
+                'accounting':[{'key':protocol.digest(['source',key,field,number,line]),'field':field,'status':status,
+                               'reason':'source_current_control','subject':{'number':number},'line':line,'slot':slot}],
+                'evidence':[signed('caption-'+key,'capture-block'),*([preview] if original else [])]}
+
+    def test_section_sample_budget_and_exact_bilingual_placement_counts(self):
+        self.store('A',page('A',A,[]))
+        items=[self.gallery_question(f'gallery-{slot}-{lang}',lang,slot=slot)
+               for slot in range(1,21) for lang in ('pt','en')]
+        self.capture('A',coverage(items))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',4)
+        offered=proposals.export(self.db,0,100)['proposalAdmission']
+        self.assertEqual(offered['eligibleModelJobs'],4)
+        self.assertEqual(offered['identicalObservationReferences'],20)
+        self.assertEqual(offered['byState']['sample_not_selected'],16)
+        self.assertEqual(len(offered['placements']),40)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM proposal_targets WHERE kind='sample'").fetchone()[0],4)
+        changed=self.db.total_changes
+        with self.db:
+            proposals.choose_targets(self.db,190,'stable',4)
+        self.assertEqual(self.db.total_changes,changed)
+
+    def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
+        self.store('A',page('A',A,[]))
+        data=[self.gallery_question('base','pt',status='coverage_hold'),
+              self.gallery_question('twin','en',status='parked'),
+              self.gallery_question('translated','en',caption='8 Red Cedar 6a',status='parked'),
+              self.gallery_question('other-original','en',original='b'*64,status='parked'),
+              self.gallery_question('other-slot','en',slot=9,status='parked'),
+              self.gallery_question('other-question','en',field='photoMembership',status='parked'),
+              self.gallery_question('other-row','en',caption='8 Cedar 6a\n9 Oak 6b',line=2,number='9',status='parked')]
+        self.capture('A',coverage(data))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',4)
+        offered=proposals.export(self.db,0,100)['proposalAdmission']
+        self.assertEqual(offered['identicalObservationReferences'],1)
+        self.assertEqual(offered['eligibleModelJobs'],6)
+        self.assertEqual(len(offered['placements']),7)
+        # One repeated language in a matching group is not conflated arbitrarily.
+        dupe=self.gallery_question('repeated-english-placement','en',status='parked')
+        self.capture('A',{**coverage([*data,dupe]),'snapshot':'2'*64})
+        with self.db:
+            proposals.choose_targets(self.db,140,'stable',4)
+        offered=proposals.export(self.db,0,100)['proposalAdmission']
+        self.assertEqual(offered['identicalObservationReferences'],0)
+        self.assertEqual(offered['eligibleModelJobs'],8)
+
+    def test_missing_original_and_placeholder_remain_visible_without_native_calls(self):
+        self.store('A',page('A',A,[]))
+        rows=[self.gallery_question('visual','en',original=None,field='photoMembership',status='coverage_hold'),
+              self.gallery_question('placeholder','en',caption='8\t?\t?',original=None,status='coverage_hold'),
+              self.gallery_question('caption','en',original=None,status='coverage_hold'),
+              self.gallery_question('repeated','en',caption='8 Cedar 6a\n8 Blue Cedar 7c',status='coverage_hold')]
+        self.capture('A',coverage(rows))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',4)
+        proposed=[]
+        class Broker:
+            def propose(the,case,refs):
+                proposed.append(case['sourceLocation']['captureItemKey'])
+                return {'key':protocol.proposal_key(case,refs),'status':'abstained','provider':None}
+        for tick in range(120,125):
+            proposals.run_one(self.db,Broker(),tick,30)
+        self.assertEqual(proposed,[rows[2]['key']])
+        exported=proposals.export(self.db,0,20)['proposalAdmission']
+        self.assertEqual(exported['heldWithoutEvidence'],3)
+        self.assertTrue({'visual_membership_original_not_retained','numbered_caption_row_ambiguous',
+                         'caption_name_printed_placeholder'}<={p['reason'] for p in exported['placements']})
+        self.assertEqual(len({p['firstSeen'] for p in exported['placements']}),1)
+
+    def test_prior_receipt_reconstruction_on_restart_preserves_both_ages_and_native_history(self):
+        self.store('A',page('A',A,[]))
+        first=self.gallery_question('first','pt')
+        second=self.gallery_question('second','en')
+        self.capture('A',coverage([first]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'previous seed',4)
+        called=[]
+        class Broker:
+            def propose(the,case,refs):
+                called.append(case['sourceLocation']['captureItemKey'])
+                return {'key':protocol.proposal_key(case,refs),'status':'literal_supported','provider':{'attemptId':'fixed'},
+                        'evidence':[{'itemKey':ref['itemKey'],'evidenceId':ref['evidenceId'],'readSha256':'a'*64,
+                                     'sourceSha256':'a'*64,'representation':next(x['kind'] for x in first['evidence']
+                                                                               if x['id']==ref['evidenceId'])}
+                                    for ref in refs]}
+        proposals.run_one(self.db,Broker(),120,30)
+        previous=self.db.execute('SELECT * FROM proposal_results').fetchone()
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        self.capture('A',{**coverage([first,second]),'snapshot':'d'*64})
+        with self.db:
+            proposals.choose_targets(self.db,160,'current seed',4)
+        proposals.run_one(self.db,Broker(),160,30)
+        self.assertEqual(called,[first['key']])
+        self.assertEqual(dict(self.db.execute('SELECT * FROM proposal_results').fetchone()),dict(previous))
+        state=proposals.export(self.db,0,20)['proposalAdmission']
+        placements=sorted(state['placements'],key=lambda p:p['firstSeen'])
+        self.assertEqual([p['firstSeen'] for p in placements],[120,160])
+        self.assertEqual({p['referenceResultKey'] for p in placements},{previous['key']})
+
+    def test_staged_preview_that_cannot_reopen_never_calls_native_then_resumes(self):
+        self.store('A',page('A',A,[]))
+        item=self.gallery_question('resume','pt',field='photoMembership',status='parked')
+        self.capture('A',coverage([item]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',4)
+        posted=[]
+        class Broker:
+            missing=True
+            def propose(the,case,refs):
+                key=protocol.proposal_key(case,refs)
+                if the.missing:
+                    return {'key':key,'status':'visual_membership_original_unavailable','provider':None}
+                posted.append(case['field'])
+                return {'key':key,'status':'abstained','provider':None}
+        broker=Broker()
+        proposals.run_one(self.db,broker,120,30)
+        self.assertEqual(posted,[])
+        self.assertEqual(self.db.execute('SELECT runs FROM proposal_targets').fetchone()[0],0)
+        self.assertEqual(proposals.export(self.db,0,20)['proposalAdmission']['heldWithoutEvidence'],1)
+        broker.missing=False
+        proposals.run_one(self.db,broker,181,30)
+        self.assertEqual(posted,['photoMembership'])
+
+    def test_unchanged_capture_poll_does_not_write_sqlite(self):
+        self.store('A',page('A',A,[]))
+        row=self.gallery_question('warm','en')
+        capture=coverage([row])
+        self.capture('A',capture)
+        with self.db:
+            self.db.execute("UPDATE sections SET status='retired' WHERE section='B'")
+        class Feed:
+            requests=0
+            def page(the,*_):
+                the.requests+=1
+                return capture
+        feed,warm=Feed(),{}
+        changes=self.db.total_changes
+        proposals.scan_step(self.db,feed,140,30,warm)
+        proposals.scan_step(self.db,feed,141,30,warm)
+        proposals.scan_step(self.db,feed,170,30,warm)
+        self.assertEqual(feed.requests,2)
+        self.assertEqual(self.db.total_changes,changes)
+
+    def test_upgrade_fences_legacy_pending_outside_the_budget_without_deleting_them(self):
+        self.store('A',page('A',A,[]))
+        items=[self.gallery_question(str(i),'en',slot=i+1) for i in range(10)]
+        self.capture('A',coverage(items))
+        with self.db:
+            for i,item in enumerate(items):
+                reading=item['accounting'][0]
+                key=protocol.digest(['capture-reading-case-v1',SOURCE,EDITION,'A',reading['key'],'sample','stable'])
+                old=proposals.candidate({'editionSha256':ORIGINAL,'number':'8','source':{'slot':i+1}},
+                        SOURCE,EDITION,'A',kind='sample',field='captionName',key=key,inventory=A)
+                old['sourceLocation']={'captureItemKey':item['key'],'accountingKey':reading['key'],'line':1,'language':'en'}
+                proposals.target(self.db,old,50+i)
+        self.assertIsNone(proposals.fair_target(self.db,115))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',2)
+        interests=proposals.export(self.db,0,20)['proposalAdmission']
+        self.assertEqual(interests['eligibleModelJobs'],2)
+        self.assertEqual(interests['byState']['sample_not_selected'],8)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM proposal_targets").fetchone()[0],10)
+        self.assertEqual(sorted(p['firstSeen'] for p in interests['placements']),list(range(50,60)))
+
+    def test_old_empty_wrapped_caption_receipt_can_reopen_without_losing_history(self):
+        self.store('A',page('A',A,[]))
+        item=self.gallery_question('old-wrap','en',caption='8 Cedar (41 m)\n12/08/1999\t\n6b+, 6c',status='parked')
+        self.capture('A',coverage([item]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',4)
+        class Broker:
+            old=True
+            def propose(the,case,refs):
+                key=protocol.proposal_key(case,refs)
+                if the.old:
+                    return {'key':key,'status':'evidence_unavailable','provider':None,
+                            'skippedEvidence':[{'evidenceId':refs[0]['evidenceId'],'reason':'proposal_evidence_representation_empty'}]}
+                return {'key':key,'status':'literal_supported','provider':{'attemptId':'new'}}
+        broker=Broker()
+        proposals.run_one(self.db,broker,120,30)
+        previous=self.db.execute('SELECT * FROM proposal_results').fetchone()
+        broker.old=False
+        # Simulate the planner's first scan after upgrading a pre-policy state.
+        with self.db:
+            self.db.execute('DELETE FROM proposal_admission_plans')
+            proposals.choose_targets(self.db,200,'stable',4)
+        proposals.run_one(self.db,broker,200,30)
+        results=self.db.execute('SELECT * FROM proposal_results ORDER BY rowid').fetchall()
+        self.assertEqual(len(results),2)
+        self.assertEqual(dict(results[0]),dict(previous))
+        self.assertEqual(json.loads(results[1]['record'])['status'],'literal_supported')
