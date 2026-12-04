@@ -1,0 +1,142 @@
+{
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "printedPages": [
+    104,
+    106
+  ],
+  "pdfPages": [
+    6,
+    8
+  ],
+  "sourceScans": {
+    "104": {
+      "originalScanSha256": "c8cbddf821b552f3381a18fc2bc4851e4983e1019b86f4edfe73745d2e1c34ec",
+      "pixels": [
+        2372,
+        1724
+      ]
+    },
+    "106": {
+      "originalScanSha256": "f726587fecb9c28e108d6b64dc3ed062ff1b596eb8a6cc0d7e15f2f80c09f5aa",
+      "pixels": [
+        2373,
+        1743
+      ]
+    }
+  },
+  "scope": "Independent reference for the La Senda sector map and approach in the frozen 102-page Albarracín excerpt.",
+  "counts": {
+    "numberedMapPins": 25,
+    "climbTableRelatedMapCallouts": 8,
+    "printedApproachPhotos": 4,
+    "numberedPhotoStopsLocatedOnMap": 3,
+    "distinctApproachTrailDotsMeasured": 231,
+    "observedDottedSpans": 21,
+    "encodedClimbDestinations": 4,
+    "encodedApproachLinks": 1
+  },
+  "destinations": [
+    {
+      "mark": "Old School",
+      "nativeQrBox": [
+        1084,
+        307,
+        1208,
+        435
+      ],
+      "payloadSha256": "f3b8c8016f3bc14ec49331d8ba3fd3085b46f761fff910299dcf651708ff3727",
+      "targetLatLon": [
+        40.39143,
+        -1.410344
+      ],
+      "viewportCenterLatLon": [
+        40.39143,
+        -1.410344
+      ],
+      "viewportDistanceFromTargetM": 0.0,
+      "placeNameDifferenceM": 1.84,
+      "opencvIndependentPayloadMatches": true
+    },
+    {
+      "mark": "El Acertijo",
+      "nativeQrBox": [
+        1281,
+        489,
+        1412,
+        619
+      ],
+      "payloadSha256": "4cca94ed8d64529687018e9bf2c6ec57dd35090fcd1760c6ab5211046b09e78f",
+      "targetLatLon": [
+        40.39064,
+        -1.4098126
+      ],
+      "viewportCenterLatLon": [
+        40.39064,
+        -1.4103602
+      ],
+      "viewportDistanceFromTargetM": 46.38,
+      "placeNameDifferenceM": 0.61,
+      "opencvIndependentPayloadMatches": false
+    },
+    {
+      "mark": "Valkiria",
+      "nativeQrBox": [
+        744,
+        843,
+        866,
+        962
+      ],
+      "payloadSha256": "698d26904f28e33a52304c797bdd0a6aaea9091b0353462958efb4aa1adaa51a",
+      "targetLatLon": [
+        40.3905066,
+        -1.4101987
+      ],
+      "viewportCenterLatLon": [
+        40.390507,
+        -1.4123877
+      ],
+      "viewportDistanceFromTargetM": 185.39,
+      "placeNameDifferenceM": 0.82,
+      "opencvIndependentPayloadMatches": false
+    },
+    {
+      "mark": "El de la Carretera",
+      "nativeQrBox": [
+        1635,
+        1246,
+        1764,
+        1373
+      ],
+      "payloadSha256": "40fd80a2b6d9683dae3158dfc9f3350fb0d9b5b1878104aef454da88ed43b1a1",
+      "targetLatLon": [
+        40.389051,
+        -1.409377
+      ],
+      "viewportCenterLatLon": [
+        40.3890551,
+        -1.4115657
+      ],
+      "viewportDistanceFromTargetM": 185.37,
+      "placeNameDifferenceM": 1.13,
+      "opencvIndependentPayloadMatches": true
+    }
+  ],
+  "findings": [
+    "Four codes on the map encoded named destinations. Three Google Maps view centers differed from their marked destinations by 46.38 to 185.39 metres. For all four the decimal marker agreed with the place name written in degrees, minutes and seconds to within 1.84 metres. All decoded twice from original pixels. A second decoder also matched two map payloads and the approach link.",
+    "Both marked parking areas, the 50 metre scale, the north arrow and four approach photos were located. Three white numbered photo stops were visible on the map. The blue 1 marked a boulder. The fourth access photo carried its own printed trail link.",
+    "Eight named map callouts have independent table counterparts. El Acertijo referred to its photograph on 110 and its table was on 111. Davilorentxat on the map differed from the 2/3 table spelling Davilorentzat. The repeated C and photo D remained unresolved for that table.",
+    "The reference retains separate continuous spans where printed symbols cover the trail. The remaining route drawings and whole-edition ordinary intake are open."
+  ],
+  "qualificationRun": false,
+  "scoreWindowStarted": false,
+  "referenceSha256": "341ce08e642f54cfd7aa9b9a81937da0d5252e590de16683d1c2376e7c21f618",
+  "archive": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-senda-map-and-qr-destinations-2026-12-04.tar.gz",
+    "sha256": "689dab3042f7bff45f836a80b8859dfb79e1768384c239ac7a267cabb2530001",
+    "bytes": 6615495,
+    "members": 21,
+    "memberManifestSha256": "376d074699a25a28b4c5aea41fd4390b647cfe86a4788c430f015186c477e5e2",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

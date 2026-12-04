@@ -380,6 +380,17 @@ including F and G shown on two views. The reference retained each reading
 and its page. Per-route geometry and locations still needed independent checks.
 [La Senda reference and archive](evidence/heldout-albarracin-senda-reference-2026-12-03.json).
 
+Original-pixel review of the La Senda sector map located all 25 numbered
+pins, both parking areas and 231 distinct dots on the printed approach
+paths. Four QR codes gave marked coordinates for named climbs. Three
+of the encoded map views were centred 46 to 185 metres from their marked
+destinations. The fourth approach photograph contained a separate trail
+link. Eight map callouts could be matched to the guide's route tables,
+including one whose map reference pointed to the photograph on page 110
+and whose table appeared on page 111. The route drawings on the climbing
+panels still require independent measurement.
+[Geographic targets, marked map positions and approach references](evidence/heldout-albarracin-senda-map-and-qr-destinations-2026-12-04.json).
+
 On the held-out Parking pages, the guide printed 107 in the sector header.
 The tables listed 100 lettered climbs, including an ungraded project, plus
 two named traverses and six alternate starts or finishes. Boulder 21 A had
