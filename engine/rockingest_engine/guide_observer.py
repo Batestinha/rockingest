@@ -13,7 +13,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import source_appearances, source_imports
+from . import blobs, source_appearances, source_imports
 from .db import canonical, connect, digest
 from .guide_observer_evidence import MAX_SPECS, evidence_bytes, evidence_specs, sha
 
@@ -99,7 +99,9 @@ def identity(source, edition):
 
 
 EDITION_COLUMNS = """SELECT v.id,v.source_id,v.current,v.sha256,v.original_blob,v.capture_closed,v.media_type,
-    s.retired_at,s.actor_id,s.parent_id, EXISTS(SELECT 1 FROM source_import_sections i WHERE i.version_id=v.id) AS inventoried
+    s.retired_at,s.actor_id,s.parent_id, EXISTS(SELECT 1 FROM source_import_sections i
+      JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
+      WHERE i.version_id=v.id AND u.input->>'section'=i.section) AS inventoried
     FROM versions v JOIN sources s ON s.id=v.source_id """
 
 
@@ -113,8 +115,12 @@ def edition_state(row):
         return 'edition_missing'
     if row['retired_at'] or not row['current']:
         return 'edition_superseded'
-    if not sha(row['sha256']) or row['sha256'] != row['original_blob'] or not row['capture_closed']:
+    if not sha(row['sha256']) or row['sha256'] != row['original_blob']:
         return 'edition_not_sealed'
+    if not row['capture_closed']:
+        if not row['inventoried']:
+            return 'edition_not_sealed'
+        return 'partial' if blobs.path(row['original_blob']).is_file() else 'edition_original_not_retained'
     return 'ready' if row['inventoried'] else 'awaiting_inventory'
 
 
@@ -126,7 +132,7 @@ def current(db, request, source, edition):
             not (row and row['sha256']==row['original_blob'] and row['sha256'] in grant['originals']) and not actor):
         raise HTTPException(404, 'guide_observer_edition_unknown')
     status = edition_state(row)
-    if status not in ('ready','awaiting_inventory'):
+    if status not in ('ready','partial','awaiting_inventory'):
         raise HTTPException(404 if row is None else 409, status)
     return row
 
@@ -154,7 +160,8 @@ def editions(request: Request, offset: int = Query(0, ge=0, le=MAX_GRANTS+MAX_DI
                 allowed[pair] = edition_row(db,*pair)
         for (source,edition),row in sorted(allowed.items()):
             rows.append({**identity(source,edition),'state':edition_state(row),
-                         'originalSha256':row['sha256'] if row else None,'mediaType':row['media_type'] if row else None})
+                         'originalSha256':row['sha256'] if row else None,'mediaType':row['media_type'] if row else None,
+                         'captureClosed':row['capture_closed'] if row else None})
     basis = digest(rows)
     if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
         raise HTTPException(409,'guide_observer_catalog_changed')
@@ -166,8 +173,9 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
              limit: int = Query(16, ge=1, le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     with reading() as db:
         row = current(db,request,source,edition)
-        found = db.execute("""SELECT section,inventory_id,updated_at FROM source_import_sections
-            WHERE version_id=%s ORDER BY section LIMIT 513""",(edition,)).fetchall()
+        found = db.execute("""SELECT i.section,i.inventory_id,i.updated_at FROM source_import_sections i
+            JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
+            WHERE i.version_id=%s AND u.input->>'section'=i.section ORDER BY i.section LIMIT 513""",(edition,)).fetchall()
     if len(found)>512:
         raise HTTPException(422,'guide_observer_section_limit')
     summaries = [{'section':r['section'],'inventoryId':str(r['inventory_id']),
@@ -176,6 +184,7 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
     if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
         raise HTTPException(409,'guide_observer_catalog_changed')
     return {**identity(source,edition),'originalSha256':row['sha256'],
+            'captureClosed':row['capture_closed'],
             **window(summaries,offset,limit),'snapshot':basis}
 
 
@@ -184,7 +193,7 @@ def bound_inventory(db, edition, inventory):
           u.input->>'basis' AS basis,u.input->'stage' AS stage,
           jsonb_array_length(u.input->'entries') AS count
         FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
-        WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory'""",
+        WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory' AND u.input->>'section'=s.section""",
         (edition,inventory)).fetchone()
     if bound is None:
         prior = db.execute("SELECT 1 FROM units WHERE id=%s AND version_id=%s AND kind='source_entry_inventory'",
@@ -196,7 +205,9 @@ def bound_inventory(db, edition, inventory):
 
 
 def current_inventory(db,edition,inventory):
-    row = db.execute("""SELECT 1 FROM source_import_sections WHERE version_id=%s AND inventory_id=%s""",
+    row = db.execute("""SELECT 1 FROM source_import_sections i JOIN units u
+        ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
+        WHERE i.version_id=%s AND i.inventory_id=%s AND u.input->>'section'=i.section""",
                      (edition,inventory)).fetchone()
     if row is None:
         raise HTTPException(409,'inventory_superseded')
@@ -408,6 +419,7 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
         selected.append(proposed)
     stop = offset+len(selected)
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
+            'captureClosed':row['capture_closed'],
             'readerBasis':bound['basis'],'stage':bound['stage'],'snapshot':current_snapshot,'items':selected,
             'total':len(index),'nextOffset':stop if stop<len(index) else None}
 

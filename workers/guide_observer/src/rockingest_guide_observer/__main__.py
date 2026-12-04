@@ -252,8 +252,8 @@ def discover_editions(db,results,now):
     for entry in results['items']:
         source,edition = str(UUID(entry['sourceId'])),str(UUID(entry['editionId']))
         key = f'{source}/{edition}'
-        status = 'active' if entry['state'] in ('ready','awaiting_inventory') else entry['state']
-        if status not in ('active','edition_not_sealed','edition_missing','edition_superseded'):
+        status = 'active' if entry['state'] in ('ready','partial','awaiting_inventory') else entry['state']
+        if status not in ('active','edition_not_sealed','edition_missing','edition_superseded','edition_original_not_retained'):
             raise FeedError(422,'feed_edition_state_invalid')
         db.execute("""INSERT INTO discovery(key,source,edition,catalog_seen,status)
             VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET catalog_seen=excluded.catalog_seen,status=excluded.status

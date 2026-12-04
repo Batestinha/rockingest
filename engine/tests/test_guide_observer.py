@@ -65,8 +65,8 @@ class Q:
             return None
         sha = SOURCE_SHA if ids[0] in (SOURCE,SUBMITTED) else 'a'*64
         return {'id':ids[1],'source_id':ids[0],'current':ids[1]!=OLD,'sha256':sha,'original_blob':sha,
-                'actor_id':owners[ids],'parent_id':None,'capture_closed':True,'media_type':'application/pdf',
-                'retired_at':None,'inventoried':True}
+                'actor_id':owners[ids],'parent_id':None,'capture_closed':self.test.capture_closed,'media_type':'application/pdf',
+                'retired_at':None,'inventoried':self.test.inventoried}
 
     def execute(self,sql,params=()):
         self.commands.append((sql,params))
@@ -80,7 +80,7 @@ class Q:
         elif 'SELECT v.id,v.source_id' in sql:
             row = self.edition(tuple(map(str,params)))
             rows = [row] if row else []
-        elif 'SELECT section,inventory_id,updated_at' in sql:
+        elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
             rows = [{'section':'Arches','inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
         elif 'octet_length(u.input' in sql:
             rows = [{'section':'Arches','basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
@@ -111,6 +111,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.enterContext(patch.dict(os.environ,{'ENGINE_GUIDE_OBSERVER_GRANT_FILE':str(grant),'ENGINE_TOKEN_FILE':str(admin),
             'ENGINE_EVIDENCE_DIR':self.temp,'ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification'}))
         self.lane = 'foreground'
+        self.capture_closed = self.inventoried = True
         self.text_sha = blobs.put(b'Corner 6A moves right\n')
         self.original = 'd'*64
         self.raw = png()
@@ -214,6 +215,19 @@ class GuideObserverAPI(unittest.TestCase):
             evidence.captured_dom(db,{'id':EDITION},{**loc,'stateRow':1})
         with self.assertRaisesRegex(HTTPException,'evidence_dom_locator_unsupported'):
             evidence.captured_dom(db,{'id':EDITION},{**loc,'domPath':'body *'})
+
+    def test_partial_source_only_serves_an_already_bound_sector(self):
+        self.capture_closed = False
+        self.assertEqual(self.get(self.section).json()['error'],'edition_original_not_retained')
+        original = blobs.path(SOURCE_SHA)
+        original.parent.mkdir(parents=True,exist_ok=True)
+        original.touch()
+        edition = next(row for row in self.get(self.root+'/editions').json()['items'] if row['sourceId']==SOURCE)
+        self.assertEqual((edition['state'],edition['captureClosed']),('partial',False))
+        self.assertFalse(self.get(self.section).json()['captureClosed'])
+        self.assertFalse(self.get(self.items).json()['captureClosed'])
+        self.inventoried = False
+        self.assertEqual(self.get(self.items).json()['error'],'edition_not_sealed')
 
     def test_bounded_integrity_read_and_scoped_crop_shape(self):
         ref = blobs.put(b'X'*100)
