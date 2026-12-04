@@ -90,7 +90,6 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
     receipt = delivered.get('receipt') if delivered else None
     if not (prior and receipt and str(delivered['version_id'])==str(version['id']) and
             prior.get('approvals')==approvals and prior.get('sources')==sources and
-            prior['assembly'].get('assessmentIds')==sorted(set(assessment_ids(prior['records']))|other_assessments) and
             prior['assembly'].get('humanReview')==candidate.get('humanReview') and
             prior.get('sourceDocumentId')==str(version['id']) and prior.get('sourceId')==str(version['source_id']) and
             prior.get('sourceSha256')==version['sha256'] and prior.get('climbId')==candidate['id'] and
@@ -98,22 +97,18 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
             prior.get('operation')==head.get('operation')==receipt.get('operation')=='UPSERT' and receipt.get('complete') is True and
             prior.get('idempotencyKey')==receipt.get('idempotencyKey') and
             prior.get('revisionId')==receipt.get('revisionId')==str(head['revision_id']) and
-            prior.get('revision')==receipt.get('revision')==int(head['revision']) and
-            wire_digest(prior)==delivered.get('payload_sha256')==receipt.get('payloadSha256')):
+            prior.get('revision')==receipt.get('revision')==int(head['revision'])):
         return None
     records = {record['id']:record for record in prior['records']}
     expected = {candidate['id'],*head['context_ids']}
     if not (set(records)==expected=={record['id'] for record in candidate['records']} and
             len(records)==len(prior['records'])==len(candidate['records'])):
         return None
-    owner_records = {record['record']['id']:record for record in owner['records']}
-    accepted_contribution = 'rocksuite:'+str(version['source_id'])+':'
-    checked,retained = [],[]
+    retained = []
     for current in candidate['records']:
         accepted = records[current['id']]
         if 'referenceRevision' in accepted or 'referenceRevision' in current:
             return None
-        revision = accepted['revision']
         record = except_fields(accepted,{'revision'})
         if record!=current:
             if (current['id']!=candidate['id'] or except_fields(accepted,{'revision','fields'})!=except_fields(current,{'fields'}) or
@@ -127,13 +122,22 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
                     return None
                 retained.append({'assetId':old['assetId'],'from':new['preparation']['verificationId'],
                                  'verificationId':old['preparation']['verificationId']})
-        mine = [item for item in owner_records.get(current['id'],{}).get('contributions',[]) if
-                item['key']==accepted_contribution+current['id'] and not item['withdrawn']]
+    if not (retained and wire_digest(prior)==delivered.get('payload_sha256')==receipt.get('payloadSha256') and
+            prior['assembly'].get('assessmentIds')==sorted(set(assessment_ids(prior['records']))|other_assessments)):
+        return None
+    owner_records = {record['record']['id']:record for record in owner['records'] if record['record']['id'] in expected}
+    contribution = 'rocksuite:'+str(version['source_id'])+':'
+    ledgers = {row['record_id']:row for row in db.execute('''SELECT record_id,revision,accepted_revision,content_sha256
+        FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)''',(version['source_id'],list(records))).fetchall()}
+    checked = []
+    for identifier,accepted in records.items():
+        mine = [item for item in owner_records.get(identifier,{}).get('contributions',[]) if
+                item['key']==contribution+identifier and not item['withdrawn']]
+        revision = accepted['revision']
         if len(mine)!=1 or mine[0]['revision']!=revision or mine[0]['fields']!=accepted['fields']:
             return None
-        ledger = db.execute('''SELECT revision,accepted_revision,content_sha256 FROM climb_record_revisions
-            WHERE source_id=%s AND record_id=%s''',(version['source_id'],current['id'])).fetchone()
+        ledger = ledgers.get(identifier)
         if not ledger or ledger['revision']!=revision:
             return None
-        checked.append((ledger,revision,wire_digest(record),False))
-    return (checked,retained) if retained else None
+        checked.append((ledger,revision,wire_digest(except_fields(accepted,{'revision'})),False))
+    return checked,retained
