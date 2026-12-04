@@ -35,6 +35,8 @@ from .notifications import router as notifications_router
 app.include_router(notifications_router)
 from .source_categories import router as categories_router
 app.include_router(categories_router)
+from . import guide_observer
+app.include_router(guide_observer.router)
 
 
 @app.exception_handler(capture.CaptureError)
@@ -44,6 +46,8 @@ async def invalid_source(request, error):
 
 @app.middleware('http')
 async def private_boundary(request: Request, call_next):
+    if guide_observer.scoped_path(request.url.path):
+        return await guide_observer.boundary(request,call_next)
     token_file = os.environ.get('ENGINE_TOKEN_FILE')
     if not token_file:
         return JSONResponse({'error': 'engine_credentials_unavailable'}, 503)
@@ -77,6 +81,8 @@ def scheduler_retired():
 
 @app.exception_handler(HTTPException)
 async def known_error(request, error):
+    if guide_observer.scoped_path(request.url.path) and isinstance(error.detail,str):
+        return JSONResponse({'error':error.detail},error.status_code)
     return JSONResponse(error.detail if isinstance(error.detail, dict) else {'error': 'request_rejected', 'message': error.detail}, error.status_code)
 
 

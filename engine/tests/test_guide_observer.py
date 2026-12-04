@@ -1,0 +1,291 @@
+"""Normal HTTP authorization and immutable scope for the guide observer."""
+from contextlib import contextmanager
+from copy import deepcopy
+from datetime import datetime, timezone
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from rockingest_engine import api, blobs, guide_observer, guide_observer_evidence as evidence
+
+
+def uid(n):
+    return str(UUID(int=n))
+
+
+SOURCE, EDITION, INVENTORY, FOREIGN, OLD, SUBMITTED, CATALOG_EDITION = (uid(i) for i in range(1,8))
+ACTOR, FRESH, FRESH_EDITION, OUTSIDER, OUTSIDER_EDITION = (uid(i) for i in range(41,46))
+SOURCE_SHA = 'b'*64
+OBSERVER = 'observer-read-token-example-01234'
+ADMIN = 'engine-write-credential-example-01'
+
+
+def png():
+    with BytesIO() as data:
+        Image.new('RGB',(16,12),(90,110,120)).save(data,'PNG')
+        return data.getvalue()
+
+
+def retained(original, crop):
+    return {'versionId':EDITION,'entries':[
+        {'place':'Arches','number':'8','name':'Corner','subjectId':uid(10),'climbId':uid(11),
+         'ownerReceipt':{'revision':3,'payloadSha256':'e'*64},'source':{'page':5,'panel':1},
+         'pendingWork':[{'key':uid(20),'element':'physical_rock','reason':'Physical rock unresolved'}],
+         'assemblyErrors':['pending_work:physical_rock','owner_link_held'],
+         'allViewsChecked':False,'appearances':[
+             {'page':5,'slot':1,'number':'8','trace':'blocked','originalSha256':original,'issues':[
+                 {'code':'shared_finish_ambiguous','originalSha256':original,'crop':{
+                     'sha256':crop,'sourceOriginalSha256':original,'sourcePixelBox':[10,20,26,32],'pixels':[16,12]}}]},
+             {'page':5,'slot':1,'number':'8','trace':'verified','source':{'page':5},
+              'originalSha256':original,'panel':{'panelId':'right'},'publicationCheck':None},
+         ]},
+        {'place':'Arches','number':'10','name':'Bay','source':{'page':6,'panel':1},'appearances':[]},
+    ],'sections':[{'section':'Arches','unresolved':[{'code':'layout_unrecognized','page':3}]}]}
+
+
+class Q:
+    def __init__(self,test):
+        self.test = test
+        self.commands = []
+
+    def edition(self,ids):
+        owners = {(SOURCE,EDITION):None,(FOREIGN,OLD):None,(SUBMITTED,CATALOG_EDITION):None,
+                  (FRESH,FRESH_EDITION):ACTOR,(OUTSIDER,OUTSIDER_EDITION):uid(71)}
+        if ids not in owners:
+            return None
+        sha = SOURCE_SHA if ids[0] in (SOURCE,SUBMITTED) else 'a'*64
+        return {'id':ids[1],'source_id':ids[0],'current':ids[1]!=OLD,'sha256':sha,'original_blob':sha,
+                'actor_id':owners[ids],'parent_id':None,'capture_closed':self.test.capture_closed,'media_type':'application/pdf',
+                'retired_at':None,'inventoried':self.test.inventoried}
+
+    def execute(self,sql,params=()):
+        self.commands.append((sql,params))
+        if sql.startswith('SET TRANSACTION'):
+            rows = []
+        elif 'current_setting(' in sql:
+            rows = [{'lane':self.test.lane}]
+        elif 'v.source_id=ANY' in sql:
+            self.test.assertEqual(params[2],[ACTOR])
+            rows = [self.edition((SUBMITTED,CATALOG_EDITION)),self.edition((FRESH,FRESH_EDITION))]
+        elif 'SELECT v.id,v.source_id' in sql:
+            row = self.edition(tuple(map(str,params)))
+            rows = [row] if row else []
+        elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
+            rows = [{'section':'Arches','inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
+        elif 'octet_length(u.input' in sql:
+            rows = [{'section':'Arches','basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
+        elif 'SELECT 1 FROM units' in sql:
+            rows = [{'exists':1}] if str(params[0])==OLD else []
+        elif 'SELECT 1 FROM source_import_sections' in sql:
+            rows = [{'exists':1}] if str(params[1])==INVENTORY else []
+        elif 'SELECT payload_sha256,revision FROM climb_outbox' in sql:
+            ack = self.test.source['entries'][0]['ownerReceipt']
+            rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
+        elif 'FROM pages p' in sql:
+            rows = [{'id':uid(30),'number':5,'sha256':self.test.text_sha,'blob':self.test.text_sha,'captured_sha':self.test.text_sha}]
+        else:
+            raise AssertionError(sql)
+        return SimpleNamespace(fetchone=lambda:next(iter(rows),None),fetchall=lambda:rows)
+
+
+class GuideObserverAPI(unittest.TestCase):
+    def setUp(self):
+        self.temp = self.enterContext(TemporaryDirectory(prefix='guide-observer-'))
+        path = Path(self.temp)
+        grant = path/'grant.json'
+        grant.write_text(json.dumps({'token':OBSERVER,'evidenceSigningKey':'59'*32,'editions':[{'sourceId':SOURCE,'editionId':EDITION},
+                                                                {'sourceId':FOREIGN,'editionId':OLD}],
+                                     'originals':[SOURCE_SHA],'intakeActors':[ACTOR]}))
+        admin = path/'admin'
+        admin.write_text(ADMIN)
+        self.enterContext(patch.dict(os.environ,{'ENGINE_GUIDE_OBSERVER_GRANT_FILE':str(grant),'ENGINE_TOKEN_FILE':str(admin),
+            'ENGINE_EVIDENCE_DIR':self.temp,'ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification'}))
+        self.lane = 'foreground'
+        self.capture_closed = self.inventoried = True
+        self.text_sha = blobs.put(b'Corner 6A moves right\n')
+        self.original = 'd'*64
+        self.raw = png()
+        self.crop = blobs.put(self.raw)
+        self.source = retained(self.original,self.crop)
+        self.db = Q(self)
+
+        @contextmanager
+        def connect():
+            yield self.db
+
+        self.enterContext(patch.object(guide_observer,'connect',connect))
+        self.projection = self.enterContext(patch.object(guide_observer.source_appearances,'report',side_effect=lambda *a,**k:deepcopy(self.source)))
+        self.client = TestClient(api.app)
+        self.headers = {'X-Guide-Observer-Token':OBSERVER}
+        self.root = guide_observer.PREFIX
+        self.section = f'{self.root}/editions/{SOURCE}/{EDITION}/sections'
+        self.items = self.section+f'/{INVENTORY}/items'
+
+    def get(self,path,**query):
+        return self.client.get(path,headers=self.headers,params=query)
+
+    def evidence(self,target,spec,item,snapshot,capability=None):
+        return self.client.get(target,headers={**self.headers,'X-Guide-Evidence-Capability':
+            spec['capability'] if capability is None else capability},params={'item':item,'snapshot':snapshot})
+
+    def test_only_dedicated_get_boundary_and_dynamic_scope(self):
+        for headers in ({},{'X-Engine-Token':ADMIN,'X-Engine-Actor':SOURCE}):
+            self.assertEqual(self.client.get(self.root+'/editions',headers=headers).status_code,403)
+        self.assertEqual(self.client.post(self.root+'/editions',headers=self.headers).status_code,403)
+        self.assertEqual(self.client.head(self.root+'/editions',headers=self.headers).status_code,403)
+        self.assertEqual(self.client.get('/sources/'+SOURCE+'/import-progress',headers=self.headers).status_code,403)
+        self.assertEqual(self.client.post('/uploads',headers=self.headers,json={}).status_code,403)
+        self.assertEqual(self.get('/pages/'+SOURCE+'/image').status_code,403)
+        editions = self.get(self.root+'/editions').json()['items']
+        self.assertEqual({(row['sourceId'],row['editionId'],row['state']) for row in editions},
+                         {(SOURCE,EDITION,'ready'),(FOREIGN,OLD,'edition_superseded'),
+                          (SUBMITTED,CATALOG_EDITION,'ready'),(FRESH,FRESH_EDITION,'ready')})
+        self.assertEqual(self.get(f'{self.root}/editions/{SUBMITTED}/{CATALOG_EDITION}/sections').status_code,200)
+        self.assertEqual(self.get(f'{self.root}/editions/{FRESH}/{FRESH_EDITION}/sections').status_code,200)
+        self.assertEqual(self.get(f'{self.root}/editions/{OUTSIDER}/{OUTSIDER_EDITION}/sections').status_code,404)
+        self.assertEqual(self.get(f'{self.root}/editions/{FOREIGN}/{OLD}/sections').json()['error'],'edition_superseded')
+        self.assertEqual(self.get(f'{self.root}/editions/{FOREIGN}/{EDITION}/sections').status_code,404)
+        self.lane = 'products'
+        self.assertEqual(self.get(self.root+'/editions').status_code,503)
+
+    def test_offset_and_evidence_bind_current_section_item_and_snapshot(self):
+        sections = self.get(self.section).json()
+        self.assertEqual([(i['section'],i['inventoryId']) for i in sections['items']],[('Arches',INVENTORY)])
+        first = self.get(self.items,limit=1).json()
+        self.assertEqual(first['total'],3)
+        self.assertEqual(self.get(self.items,offset=1).status_code,409)
+        self.assertEqual(self.get(self.items,offset=1,snapshot=first['snapshot']).status_code,200)
+        feed = self.get(self.items).json()
+        corner = next(r for r in feed['items'] if r.get('number')=='8')
+        self.assertEqual(corner['ownerReceipt']['revision'],3)
+        self.assertEqual({h['code'] for h in corner['holds']},{'pending_work:physical_rock','owner_link_held'})
+        views = corner['appearances']
+        self.assertEqual(len({v['key'] for v in views}),2)
+        self.assertEqual([[h['code'] for h in v['holds']] for v in views],
+                         [['shared_finish_ambiguous'],['appearance_publication_unverified']])
+        prepare = next(v for v in corner['evidence'] if v['kind']=='source-crop')
+        target = self.section+f'/{INVENTORY}/evidence/'+prepare['id']
+        calls = self.projection.call_count
+        data = self.evidence(target,prepare,corner['key'],feed['snapshot'])
+        self.assertEqual((data.status_code,data.content),(200,self.raw))
+        self.assertEqual(data.headers['X-Evidence-Sha256'],sha256(self.raw).hexdigest())
+        self.assertEqual(data.headers['X-Evidence-Source-Sha256'],self.original)
+        text = next(v for v in corner['evidence'] if v['kind']=='page-text')
+        self.assertEqual(self.evidence(self.section+f'/{INVENTORY}/evidence/'+text['id'],text,corner['key'],
+                                      feed['snapshot']).content,b'Corner 6A moves right\n')
+        self.assertEqual(self.get(target,item=corner['key'],snapshot=feed['snapshot']).status_code,403)
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot'],capability='impostor').status_code,403)
+        self.assertEqual(self.evidence(target,prepare,'0'*64,feed['snapshot']).status_code,404)
+        self.assertEqual(self.evidence(self.section+f'/{INVENTORY}/evidence/'+self.crop,prepare,corner['key'],
+                                      feed['snapshot']).status_code,404)
+        image = next(v for v in corner['evidence'] if v['kind']=='source-image')
+        missing = self.evidence(self.section+f'/{INVENTORY}/evidence/'+image['id'],image,corner['key'],feed['snapshot'])
+        self.assertEqual((missing.status_code,missing.json()['error']),(404,'evidence_bytes_not_retained'))
+        blobs.path(self.crop).write_bytes(b'changed')
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot']).json()['error'],'evidence_digest_mismatch')
+        self.source['entries'][0]['ownerReceipt']['revision'] = 4
+        self.assertEqual(self.evidence(target,prepare,corner['key'],feed['snapshot']).json()['error'],'guide_observer_owner_receipt_changed')
+        self.assertEqual(calls,self.projection.call_count)
+        self.assertEqual(self.get(self.section+f'/{OLD}/items').json()['error'],'inventory_superseded')
+        self.assertIn('READ ONLY',self.db.commands[0][0])
+
+    def test_capture_members_are_resolved_by_verified_dom_state(self):
+        doc = b'<html><body>plain landing</body></html>'
+        state = 'c'*64
+        assembled = f'<html><body><table><tbody><tr data-capture-state-sha="{state}" data-capture-row="9"><td>Moon</td><td>V5</td></tr></tbody></table></body></html>'
+        original = blobs.put(doc)
+        row = {'blob':original,'sha256':original,'raw_sha':original,'assembled_sha':blobs.put(assembled.encode())}
+        db = SimpleNamespace(execute=lambda *args:SimpleNamespace(fetchall=lambda:[row]))
+        loc = { 'sourceSha256':original,'sourceUrl':'https://publisher.test/not-fetched','stateSha256':state,'stateRow':9,
+            'domPath':'body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1)','block':'7'}
+        raw,mime,checksum = evidence.captured_dom(db,{'id':EDITION},loc)
+        self.assertEqual((json.loads(raw)['cells'],mime,checksum),(['Moon','V5'],'application/json',original))
+        from fastapi import HTTPException
+        with self.assertRaisesRegex(HTTPException,'evidence_capture_state_mismatch'):
+            evidence.captured_dom(db,{'id':EDITION},{**loc,'stateRow':1})
+        with self.assertRaisesRegex(HTTPException,'evidence_dom_locator_unsupported'):
+            evidence.captured_dom(db,{'id':EDITION},{**loc,'domPath':'body *'})
+
+    def test_partial_source_only_serves_an_already_bound_sector(self):
+        self.capture_closed = False
+        self.assertEqual(self.get(self.section).json()['error'],'edition_original_not_retained')
+        original = blobs.path(SOURCE_SHA)
+        original.parent.mkdir(parents=True,exist_ok=True)
+        original.touch()
+        edition = next(row for row in self.get(self.root+'/editions').json()['items'] if row['sourceId']==SOURCE)
+        self.assertEqual((edition['state'],edition['captureClosed']),('partial',False))
+        self.assertFalse(self.get(self.section).json()['captureClosed'])
+        self.assertFalse(self.get(self.items).json()['captureClosed'])
+        self.inventoried = False
+        self.assertEqual(self.get(self.items).json()['error'],'edition_not_sealed')
+
+    def test_composite_legend_rows_preserve_subjects_and_merge_ocr_variants(self):
+        issues=[]
+        for number,box,word in (('2',[5,8,19,14],'Word'),('2',[6,9,19,14],'Werd'),
+                                ('7',[5,15,19,20],'Another'),('2',[5,21,19,30],'Duplicate marker')):
+            issues.append({'code':'composite_legend_number_unlocated','slot':3,'legendBox':[0,0,20,40],
+                           'printedLegendRow':{'number':number,'box':box,'name':word,'ocrConfidence':90}})
+        self.source['sections'][0]['unresolved'] = [*issues,issues[0]]
+        first = self.get(self.items).json()
+        held = [item for item in first['items'] if item['kind']=='unresolved']
+        self.assertEqual(sorted(item['printedLegendNumber'] for item in held),['2','2','7'])
+        self.assertEqual(sorted(len(item['holds'][0].get('diagnostics',[])) for item in held),[0,0,2])
+        initial = next(item['holds'][0]['key'] for item in held if item['printedLegendNumber']=='7')
+        issues[2]['printedLegendRow'].update(ocrConfidence=78,name='Anew')
+        changed = next(item['holds'][0]['key'] for item in self.get(self.items).json()['items']
+                       if item.get('printedLegendNumber')=='7')
+        self.assertEqual(changed,initial)
+
+    def test_bounded_integrity_read_and_scoped_crop_shape(self):
+        ref = blobs.put(b'X'*100)
+        from fastapi import HTTPException
+        with self.assertRaisesRegex(HTTPException,'evidence_byte_limit'):
+            evidence.read_blob(ref,limit=20)
+        self.assertIsNone(evidence.image_spec({'originalSha256':'a'*64,'crop':{
+            'sha256':ref,'sourceOriginalSha256':self.original,'sourcePixelBox':[0,0,9,9],'pixels':[9,9]}},None,self.original))
+
+    def test_large_original_has_a_verified_whole_frame_preview(self):
+        with BytesIO() as raw:
+            pixels = bytes((i*73 ^ i//41) % 256 for i in range(1200*900*3))
+            with Image.frombytes('RGB',(1200,900),pixels) as source:
+                source.save(raw,'PNG',compress_level=0)
+            original = raw.getvalue()
+        self.assertGreater(len(original),evidence.MAX_EVIDENCE_BYTES)
+        ref = blobs.put(original)
+        value,mime,checksum = evidence.evidence_bytes(self.db,{'media_type':'application/zip'},
+                                                       {'kind':'source-preview','originalSha256':ref})
+        self.assertEqual((mime,checksum),('image/jpeg',ref))
+        with Image.open(BytesIO(value)) as shown:
+            self.assertEqual(shown.size,(1200,900))
+        self.assertLess(len(value),evidence.MAX_EVIDENCE_BYTES)
+
+
+class ReadbackFixtures(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('ROCKINGEST_GUIDE_OBSERVER_LEDGERS'),'requires retained ordinary ledgers')
+    def test_ordinary_ledger_shapes(self):
+        for file in os.environ['ROCKINGEST_GUIDE_OBSERVER_LEDGERS'].split(os.pathsep):
+            data = json.loads(Path(file).read_text())
+            with self.subTest(file=Path(file).parent.name):
+                rows = [guide_observer.entry_item(item,[data['versionId'],item['section']]) for item in data['entries']]
+                self.assertEqual(len(rows),len(data['entries']))
+                self.assertTrue(any(spec for record,spec in rows))
+                self.assertTrue(all(record['ownerReceipt']==raw.get('ownerReceipt') for (record,_),raw in zip(rows,data['entries'])))
+                for section in data['sections']:
+                    for issue in section['unresolved']:
+                        item,_ = guide_observer.section_issue(issue,[data['versionId'],section['section']],'unresolved')
+                        self.assertEqual(item['holds'][0]['code'],issue['code'])
+                if data['sections']:
+                    section = data['sections'][0]['section']
+                    with patch.object(guide_observer.source_appearances,'report',return_value=data):
+                        issued = guide_observer.ledger(None,{'source_id':SOURCE,'id':data['versionId']},{'section':section})
+                    self.assertGreaterEqual(len(issued),len(data['entries']))
