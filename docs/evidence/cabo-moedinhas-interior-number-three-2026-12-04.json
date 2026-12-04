@@ -1,0 +1,359 @@
+{
+  "scope": "Parent-audited normal photograph reading and visual staging for Moedinhas 3, Relâmpago. Source-stage database tests on two catalogue climbs, two original angles and a third original showing their absence. The isolated test has no delivery recipient.",
+  "base": "628203cdb84502a2485e1d3bb667bbdd9fea2ce8",
+  "candidate": "db2f2456c1c4ea7ca173f9e253c02416b39c322c",
+  "integrated": "60ea845aaf6e823ee7eb42db47fed6679929fc19",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "frozenOriginalReference": {
+    "path": "scripts/qualification/gold/cabo-moedinhas-interior-number-3-v1.json",
+    "sha256": "2c6ad593afcbb01290fea24b75c2f5676f196b36c7c20cfc9982a01a29d85a99",
+    "toleranceAtWidth1000": 7
+  },
+  "case": {
+    "name": "Relâmpago",
+    "printedNumber": "3",
+    "grade": "8A+",
+    "firstAscensionist": "Will Bosi",
+    "dateAsPrinted": "Dec. 2025",
+    "commonFootPrintedNumber": "1",
+    "separateSameGradeClimb": "3.1, Tornado",
+    "photographs": {
+      "9": {
+        "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "receiverCanonicalSha256": "794363e574d8b7c3d60b48f4585f561e7bc7aafdbc6ef242d8aef3488a9b686f",
+        "receiverCanonicalBytes": 1277630,
+        "directSignedInBodyInPreviousEvidence": false,
+        "previousNumberedLinesPreserved": 2,
+        "baseHolds": [
+          "numbered_span_disconnected_or_ambiguous",
+          "repeated_boulder_lower_number_is_not_a_foot"
+        ],
+        "visibility": "drawn",
+        "orderedErrorAtWidth1000": 3.145,
+        "bidirectionalErrorAtWidth1000": 2.9573,
+        "endpointsErrorAtWidth1000": [
+          0.64,
+          0.467
+        ],
+        "numeralCentreErrorAtWidth1000": [
+          0.35,
+          0.093
+        ],
+        "nearestExcludedBranchAtWidth1000": 36.43652311705542,
+        "printedGrade": {
+          "printed": "8A+",
+          "box": [
+            0.44376899696048633,
+            0.3856056173200702,
+            0.48328267477203646,
+            0.4066705675833821
+          ],
+          "ownWordDistance": 2.72,
+          "otherWordDistance": 121.45
+        },
+        "boundSharedFoot": {
+          "number": "1",
+          "sourceRowId": "abaacefd-ea20-4e9a-b3bc-1c319434faae",
+          "place": "moedinhas"
+        },
+        "crossings": [
+          [
+            0.4707143,
+            0.7690087
+          ]
+        ],
+        "candidateClean": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "sourcePixelTest": {
+          "whiteWordWindows": [
+            {
+              "sourceWindow": "ownUpperPrintedGrade",
+              "printedWhitePixels": 1106,
+              "remainingWhitePixels": 0,
+              "passed": true
+            },
+            {
+              "sourceWindow": "decimalNeighbourGradeCentre",
+              "printedWhitePixels": 1029,
+              "remainingWhitePixels": 0,
+              "passed": true
+            }
+          ],
+          "bluePixelsOnSourceTrace": 9581,
+          "remainingBluePixels": 0,
+          "naturalRockMeanRgbErrors": [
+            0.6049,
+            0.6091,
+            0.4403,
+            0.3292,
+            0.2716
+          ],
+          "passed": true
+        }
+      },
+      "10": {
+        "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "receiverCanonicalSha256": "06709867ae7a8900495c5984a09d599d5596a4117062f363b8b74dab72fc9657",
+        "receiverCanonicalBytes": 1307785,
+        "directSignedInBodyInPreviousEvidence": true,
+        "previousNumberedLinesPreserved": 5,
+        "baseHolds": [
+          "different_number_at_terminal",
+          "boulder_common_exit_number_anchor_unverified",
+          "repeated_boulder_lower_number_is_not_a_foot"
+        ],
+        "visibility": "drawn",
+        "orderedErrorAtWidth1000": 2.598,
+        "bidirectionalErrorAtWidth1000": 2.5934,
+        "endpointsErrorAtWidth1000": [
+          1.018,
+          0.822
+        ],
+        "numeralCentreErrorAtWidth1000": [
+          0.421,
+          0.512
+        ],
+        "nearestExcludedBranchAtWidth1000": 20.356230267277194,
+        "printedGrade": {
+          "printed": "8A+",
+          "box": [
+            0.23994697304463103,
+            0.3087802003535651,
+            0.27971718957136543,
+            0.3294048320565704
+          ],
+          "ownWordDistance": 0.221,
+          "otherWordDistance": 145.666
+        },
+        "boundSharedFoot": {
+          "number": "1",
+          "sourceRowId": "abaacefd-ea20-4e9a-b3bc-1c319434faae",
+          "place": "moedinhas"
+        },
+        "crossings": [
+          [
+            0.4357143,
+            0.7885714
+          ]
+        ],
+        "candidateClean": "7e041bf38d2a29403c927e984c35e8da8344b23476db38dc6e6150b97246dae0",
+        "sourcePixelTest": {
+          "whiteWordWindows": [
+            {
+              "sourceWindow": "ownUpperPrintedGrade",
+              "printedWhitePixels": 1094,
+              "remainingWhitePixels": 0,
+              "passed": true
+            },
+            {
+              "sourceWindow": "decimalNeighbourGradeCentre",
+              "printedWhitePixels": 1028,
+              "remainingWhitePixels": 0,
+              "passed": true
+            }
+          ],
+          "bluePixelsOnSourceTrace": 10848,
+          "remainingBluePixels": 0,
+          "naturalRockMeanRgbErrors": [
+            0.4691,
+            0.4609,
+            0.2963,
+            0.1358,
+            0.4609
+          ],
+          "passed": true
+        }
+      },
+      "11": {
+        "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "receiverCanonicalSha256": "150e60798f934fc899d9b812b7cccfd18db833380b7101ac6c20f6efdbcca200",
+        "receiverCanonicalBytes": 1032414,
+        "directSignedInBodyInPreviousEvidence": true,
+        "previousNumberedLinesPreserved": 3,
+        "baseHolds": [],
+        "visibility": "absent",
+        "originalCensus": [
+          "4",
+          "4.1",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      }
+    }
+  },
+  "database": {
+    "scope": "Normal web-sources intake registration, named SQL database, real table and media staging functions, original-bound coverage and import-progress. Each arm ran twice.",
+    "baseline": {
+      "facts": 47,
+      "distinctRevisions": 47,
+      "ownerReceipts": 0
+    },
+    "candidate": {
+      "facts": 53,
+      "distinctRevisions": 53,
+      "ownerReceipts": 0
+    },
+    "before": [
+      {
+        "number": "2",
+        "databaseName": null,
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "ebd542be-8985-542e-bc68-c1364eaa8b04",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 10,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "3c86de82-ae14-59e9-be29-896eda2f1d6b",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "302a526a-3085-551f-a6fc-bb74e0e3998e",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 2,
+        "sourceOpticalWords": 2
+      },
+      {
+        "number": "3",
+        "databaseName": "Relâmpago",
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "blocked",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "0795fa8c-614e-55c6-a6ab-6f67156989ba",
+            "verifiedReceipt": false,
+            "state": "blocked"
+          },
+          {
+            "slot": 10,
+            "trace": "blocked",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "b150262d-5cd7-53d3-9e5c-23e2a5b8b9d5",
+            "verifiedReceipt": false,
+            "state": "blocked"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "65f8e357-871a-5881-a8ad-1f9e6b42b646",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 0,
+        "sourceOpticalWords": 0
+      }
+    ],
+    "after": [
+      {
+        "number": "2",
+        "databaseName": null,
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "f715850d-d310-57fc-b950-9af2e96e3ac1",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 10,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "a348bc5d-a50f-572e-9967-49be2cfb7eca",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "c8ab8776-e420-5b56-adbe-f6b6a00c1dcf",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 2,
+        "sourceOpticalWords": 2
+      },
+      {
+        "number": "3",
+        "databaseName": "Relâmpago",
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "f344ba8e-ca67-52d3-bb76-c0cf94895d59",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 10,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "c57f920f-e39d-542c-a744-daf6d17e7ad5",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "70138d6b-6fd1-538e-aa2a-e64a8d86ed9a",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 2,
+        "sourceOpticalWords": 2
+      }
+    ],
+    "repeatPreservedAllFactRevisionAndRequirementIds": true
+  },
+  "candidateChecks": "The 12 integrated tests passed. A changed-number synthetic positive, fresh OCR, independent camera angles, erased crossings, altered citations, missing third-view evidence and signed assembly were included.",
+  "firstHarnessFailure": "The initial audit expected a complete paint census on every photograph. Gallery 10 has legible target numerals but lacks a complete census. The corrected test required the complete census on the gallery where absence was claimed and verified both positive drawings against the frozen original paths.",
+  "gradeScaleAndPublication": "The isolated signed-assembly test projected a literal 8A+ with an unspecified scalar grade system. Previously acknowledged comparable boulders used Font. The independent ninth-target URL observer requires Font 8A+ in the accepted head and both original-bound grade citations. No Relâmpago receiver receipt was newly observed.",
+  "observedGuideReceipts": 81,
+  "identifiedClimbs": 102,
+  "wholeSourcesQualified": 0,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-interior-number-three-2026-12-04.tar.gz",
+    "bytes": 829761,
+    "sha256": "86b88f752820040c4e51a95e121603e2b6cb041e30cb6d7e71aae547e6f4cdaf",
+    "members": 31,
+    "memberManifestSha256": "783404399cc4a38cf38705581d84409c4d11e58f856771e2e745fcea7d305f4a",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all scores measured against its drawings."
+  }
+}

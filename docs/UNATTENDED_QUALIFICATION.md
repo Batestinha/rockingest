@@ -353,6 +353,15 @@ and pitch drawings were identical to the preceding comparison. Rockexplorer
 delivery and rendered publication for this climb still awaited ordinary intake.
 [Source-word measurements, digit removal and replay](evidence/cabo-espinhaco-paralelismos-optical-grade-2026-12-04.json).
 
+Relâmpago, Moedinhas 3, shared a printed start with number 1. Both of its
+own numerals appeared farther along the line. On the two original photographs,
+the recovered line stayed within 2.96 and 2.60 pixels of the independent traces
+at a width of 1,000. Each view supplied its own 8A+ reading. A third view
+listed the whole group in its caption and showed only the right face. The
+database recorded that absence and preserved all 53 revisions on replay.
+The last ordinary URL run still had 81 of 102 guidebook receipts.
+[Original paths, grade locations, clean images and database replay](evidence/cabo-moedinhas-interior-number-three-2026-12-04.json).
+
 For Heróis da BD, Espinhaço 24, the number appears on the upper pitch in
 one panorama and the lower pitch in the other. The reader recovered both
 parent drawings and all four pitch drawings. It cited A2 and A3 on each
