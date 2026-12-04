@@ -610,6 +610,54 @@ class WebsiteAppearanceTests(unittest.TestCase):
                 verifier.photo_samples(image_bytes(f.clean_image,'PNG'),source_jpeg_limit=40_000)
         self.assertFalse(f.proofs)
 
+    def test_tiny_native_grade_retains_positive_support_lost_in_the_overview(self):
+        from verify_website_source_markings import grade_signal,native_grade_comparison
+
+        clean = np.full((60,83,3),(100,87,74),np.uint8)
+        original = clean.copy()
+        cv2.putText(original,'7c+',(20,36),cv2.FONT_HERSHEY_SIMPLEX,.44,(255,255,255),1,cv2.LINE_8)
+        overview = cv2.resize(original,(22,16),interpolation=cv2.INTER_AREA)
+        self.assertLess(grade_signal(overview,3)[0].sum(),8)
+        regions = [(patch,12) for patch in (original,original,clean,clean)]
+        result = native_grade_comparison(regions,(3600,2400),None)
+        self.assertGreaterEqual(result['nativeSourceGradePixels'],8)
+        self.assertEqual(result['projectedGradeSupport'],1)
+        self.assertEqual(result['publishedGrade'],0)
+        with self.assertRaisesRegex(ValueError,'insufficient distinguishable ink'):
+            native_grade_comparison([(clean,12),*regions[1:]],(3600,2400),None)
+        shifted = np.roll(original,14,axis=1)
+        with self.assertRaisesRegex(ValueError,'does not retain the frozen native grade'):
+            native_grade_comparison([regions[0],(shifted,12),*regions[2:]],(3600,2400),None)
+
+    def test_paired_renderer_outline_only_explains_new_supported_pixels(self):
+        from verify_website_source_markings import native_grade_comparison
+
+        clean = np.full((64,105,3),(101,86,74),np.uint8)
+        original = clean.copy()
+        for start,end in [((27,21),(27,43)),((27,21),(22,26)),((21,43),(32,43))]:
+            cv2.line(original,start,end,(250,250,250),2,cv2.LINE_8)
+        cv2.putText(original,'b',(35,43),cv2.FONT_HERSHEY_SIMPLEX,.72,(250,250,250),2,cv2.LINE_AA)
+        published = clean.copy()
+        cv2.line(published,(24,16),(24,46),(255,255,255),8,cv2.LINE_8)
+        cv2.line(published,(24,16),(24,46),(255,0,227),3,cv2.LINE_8)
+        renderer = {'contract':'rocksuite.topo-publication.v2','renderer':'rocksuite.topo-renderer.v2',
+                    'routes':[{'color':'#ff00e3'}]}
+
+        def compare(underlay,image,evidence):
+            return native_grade_comparison([(patch,10) for patch in (original,original,underlay,image)],
+                                           (2400,1600),evidence)
+
+        allowed = compare(clean,published,renderer)
+        self.assertGreater(allowed['rawPublishedGrade'],.25)
+        self.assertEqual(allowed['publishedGrade'],0)
+        self.assertGreater(allowed['rendererOutlinePixels'],0)
+        for unsupported in (None,{**renderer,'routes':[{'color':'#0000ff'}]}):
+            self.assertGreater(compare(clean,published,unsupported)['publishedGrade'],.25)
+        restored = published.copy()
+        restored[:,34:] = original[:,34:]
+        self.assertGreater(compare(clean,restored,renderer)['publishedGrade'],.25)
+        self.assertGreater(compare(original,published,renderer)['cleanGrade'],.25)
+
     def test_restoring_grade_on_clean_or_publication_refuses_attachment(self):
         for peer in ('catalog','rockdev'):
             with self.subTest(peer=peer):

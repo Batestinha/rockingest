@@ -338,7 +338,7 @@ def clean(original, group, plate, grades):
     hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
     panorama = "panorama" in reading
     if panorama:
-        from website_panorama import panorama_mask, verify_clean
+        from website_panorama import INTERVAL_CLEANUP_RECIPE, additional_interval_words, panorama_mask, verify_clean
         requested = []
         for drawing in group["lines"]:
             number=drawing.get("label")
@@ -419,9 +419,11 @@ def clean(original, group, plate, grades):
         after = np.count_nonzero(decoded[y0:y1,x0:x1].min(axis=2)>218)
         if not was or after > .08*was:
             raise ValueError("A printed grade is still visible")
+    if panorama:
+        panorama_recipe = INTERVAL_CLEANUP_RECIPE if additional_interval_words(reading) else reading["panorama"]["recipe"]
     sha = blobs.put(data)
     result = {"imageBlob":sha,"imageSha256":sha,"width":w,"height":h,"lines":group["lines"],"attempted":True,
-              "pixelCleanupRecipe":reading["panorama"]["recipe"] if panorama else (
+              "pixelCleanupRecipe":panorama_recipe if panorama else (
                   STATION_RECIPE if reading.get("singlePitchCheck") else
                   "website-whole-numbered-plate-v1" if solid else "website-coloured-plate-v1"),
               "lineTracingRecipe":reading.get("detectorRecipe","numbered-solid-web-line-v1"),
@@ -434,6 +436,10 @@ def clean(original, group, plate, grades):
 def preparation_key(asset, group, reading, grades):
     basis={key:reading.get(key) for key in ("originalSha256","pixels","marks","printing","lines","held",
                                             "singlePitchCheck","caption","panorama","detectorRecipe")}
+    if reading.get("panorama"):
+        from website_panorama import INTERVAL_CLEANUP_RECIPE,additional_interval_words
+        if additional_interval_words(reading):
+            basis["repairRecipe"]=INTERVAL_CLEANUP_RECIPE
     if reading.get("embeddedKey"):
         basis["embeddedKey"]=reading["embeddedKey"]
     if reading.get("visibleRoster"):

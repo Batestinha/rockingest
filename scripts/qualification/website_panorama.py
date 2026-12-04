@@ -12,6 +12,7 @@ import numpy as np
 from numbered_web_photo import verified_number
 
 RECIPE = "numbered-pitch-panorama-v1"
+INTERVAL_CLEANUP_RECIPE = "numbered-pitch-panorama-verified-interval-text-v2"
 GRADE = re.compile(r"(?:[1-9][abc][+-]?|[IVX]+[+-]?|A[0-5][+-]?)", re.I)
 
 
@@ -501,6 +502,25 @@ def named_exit_words(reading):
                 yield {**heading,"recognized":True}
 
 
+def additional_interval_words(reading):
+    """Include source-attributed pitch words whose full outline was lost by batch OCR."""
+    existing = [word["box"] for word in reading["printing"]]
+    result = {}
+    for line in reading.get("lines",()):
+        proof = line.get("gradeIntervalProof")
+        if (not proof or proof["originalSha256"]!=reading.get("originalSha256") or
+                proof["number"]!=line["label"]):
+            continue
+        for interval in proof["intervals"]:
+            word = interval["photographedGrade"]
+            x,y,X,Y = word["box"]
+            if not (0<=x<X<=1 and 0<=y<Y<=1):
+                raise ValueError("Verified panorama interval text has an invalid source region")
+            if not any(a<=x and b<=y and X<=c and Y<=d for a,b,c,d in existing):
+                result[x,y,X,Y] = {**word,"recognized":True}
+    return list(result.values())
+
+
 def panorama_mask(rgb, reading, requested, *, original_support=None):
     h,w = rgb.shape[:2]
     marks = reading["marks"]
@@ -542,7 +562,8 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
             if np.mean(paint_core(sample,occlusion["swatch"])!=0)<.30:
                 raise ValueError("Measured foreign numeral is absent from the source image")
             cv2.circle(mask,(x,y),round(1.05*r),255,-1)
-    for word in [*reading["printing"],*repeated,*aid_grade_words(reading),*named_exit_words(reading)]:
+    for word in [*reading["printing"],*repeated,*aid_grade_words(reading),*named_exit_words(reading),
+                 *additional_interval_words(reading)]:
         region, bright = word_pixels(rgb,word["box"],radius)
         mask[region] |= cv2.dilate(bright*255,ellipse(max(2,round(.22*radius))))
     matched = {l["label"]:l for l in reading["lines"]}
@@ -603,7 +624,8 @@ def verify_clean(rgb, decoded, mask, reading):
     radius = np.median([m["radiusPixels"] for m in reading["marks"]])*rgb.shape[1]/reading["pixels"][0]
     gray = rgb.min(axis=2)
     new_gray = decoded.min(axis=2)
-    for word in [*reading["printing"],*aid_grade_words(reading),*named_exit_words(reading)]:
+    for word in [*reading["printing"],*aid_grade_words(reading),*named_exit_words(reading),
+                 *additional_interval_words(reading)]:
         if not (word["recognized"] or word.get("printedLabel")):
             continue
         region, bright = word_pixels(rgb,word["box"],radius)
