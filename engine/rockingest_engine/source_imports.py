@@ -23,6 +23,13 @@ MAX_ATTEMPTS = 4
 WORKER_LOCK = 'rockingest-deterministic-reader'
 PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_ORIGIN','ROCKDB_SOURCE_COPY_ORIGIN')
 FAILURE_FIELDS = ('firstFailure', 'latestFailure')
+APPROVAL_CURRENT = """(NOT (j.input ? 'readerApproval') OR j.attempts>0 OR j.outcome IS NOT NULL OR j.state='running'
+    OR (%s AND j.input#>>'{readerApproval,sha256}'=%s AND j.input#>>'{readerApproval,candidateCommit}'=%s
+      AND extract(epoch FROM now()) >= (j.input#>>'{readerApproval,notBefore}')::bigint
+      AND extract(epoch FROM now()) < (j.input#>>'{readerApproval,expiresAt}')::bigint
+      AND EXISTS (SELECT 1 FROM source_import_sections approved WHERE approved.version_id=j.version_id
+        AND approved.section=j.input#>>'{readerApproval,section}'
+        AND approved.inventory_id::text=j.input#>>'{readerApproval,inventoryId}')))"""
 
 
 SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances','rockingest_engine.climb_publication',
@@ -94,17 +101,32 @@ def check_lane(db):
         raise RuntimeError('deterministic_imports_require_qualification_database')
 
 
-def submit(db, version, step='discover', **inputs):
+def submit(db, version, step='discover', *, approval=None, **inputs):
     row=db.execute('SELECT id,sha256,source_id,media_type FROM versions WHERE id=%s AND current FOR SHARE',(version,)).fetchone()
     if not row:
         raise ValueError('current_source_version_required')
-    data={'step':step,'reader':reader_revision(row['media_type']),'sha256':row['sha256'],**inputs}
+    media='application/pdf' if row['media_type']=='application/pdf' else 'application/zip'
+    data={'step':step,'reader':reader_revision(media),'sha256':row['sha256'],**inputs}
     basis=digest(data)
     key=stable_id(version,'source-import',basis)
-    # Serialize changed captures and reader versions with other intake events.
+    # A byte-identical intake is a retry of the existing source input, even
+    # when the service now contains a different reader.
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(version)+step,))
+    if approval is None:
+        retained=db.execute("""SELECT id FROM source_import_runs
+            WHERE version_id=%s AND input->>'step'=%s AND state<>'superseded'
+              AND input - 'reader' - 'readerApproval'=%s
+            ORDER BY (state='running') DESC,updated_at DESC,id LIMIT 1""",
+            (version,step,Jsonb({k:v for k,v in data.items() if k!='reader'}))).fetchone()
+        if retained:
+            return str(retained['id'])
+    else:
+        data['readerApproval']=approval
     db.execute("""UPDATE source_import_runs SET state='superseded',due_at=NULL,updated_at=now()
-        WHERE version_id=%s AND input->>'step'=%s AND basis<>%s AND state<>'superseded'""",(version,step,basis))
+        WHERE version_id=%s AND input->>'step'=%s AND basis<>%s AND state<>'superseded'
+          AND (input->>'sha256' IS DISTINCT FROM %s OR
+               state NOT IN ('running','waiting') AND NOT (state='blocked' AND due_at IS NOT NULL))""",
+        (version,step,basis,row['sha256']))
     db.execute("""INSERT INTO source_import_runs(id,version_id,basis,state,input,due_at)
         VALUES(%s,%s,%s,'ready',%s,now()) ON CONFLICT(id) DO UPDATE SET state='ready',due_at=now(),attempts=0,
           outcome=source_import_runs.outcome - %s::text[],
@@ -122,18 +144,69 @@ def submit_current(db, source_id):
         return submit(db,row['id'],companions=[c['input'] for c in companions])
 
 
-def admit_reader_update(db):
-    """Only revisit editions already admitted to this lane whose reader has changed."""
-    for row in db.execute("""SELECT v.source_id,v.id,v.media_type,j.input->>'reader' AS previous
-            FROM source_import_runs j JOIN versions v ON v.id=j.version_id JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND j.input->>'step'='discover'
-            AND j.state<>'superseded'""").fetchall():
-        revision=reader_revision(row['media_type'])
-        if row['previous']==revision:
-            continue
-        db.execute("""UPDATE source_import_runs SET state='superseded',due_at=NULL,updated_at=now()
-            WHERE version_id=%s AND input->>'reader'<>%s AND state<>'superseded'""",(row['id'],revision))
-        submit_current(db,row['source_id'])
+def admit_reader_update(db, *, authorized=None):
+    """Release matching code alone changes no previously admitted source inputs."""
+    from . import scoped_reader_updates as scoped
+
+    authorized=authorized or scoped.approval()
+    if not authorized:
+        return []
+    sha,permit=authorized
+    if scoped.frozen() or not scoped.allowed_window(permit['notBefore'],permit['expiresAt'],int(time.time())):
+        return [{'reason':'reader_approval_outside_window_or_frozen'}]
+    check_lane(db)
+    if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s)) AS locked",(WORKER_LOCK,)).fetchone()['locked']:
+        return [{'reason':'reader_approval_worker_active'}]
+    if not db.execute('SELECT 1 FROM settings WHERE id=1 AND NOT paused FOR SHARE').fetchone():
+        return [{'reason':'reader_approval_worker_paused'}]
+    results=[]
+    for selected in permit['scopes']:
+        try:
+            with db.transaction():
+                job=scoped.scoped_job(db,selected,sha,permit,reader_revision,submit)
+            results.append({'scope':selected['scope'],'jobId':job})
+        except scoped.Refused as error:
+            results.append({'scope':selected['scope'],'reason':str(error)})
+        except (KeyError,TypeError):
+            results.append({'scope':selected['scope'],'reason':'reader_approval_current_ledger_invalid'})
+    return results
+
+
+def reader_compatibility(db,version=None):
+    """Bounded diagnostic for queued or in-flight work awaiting its installed reader."""
+    if not enabled():
+        return []
+    readers=installed_readers()
+    rows=db.execute("""SELECT j.id,j.state,j.input->>'step' AS step,j.input->>'section' AS section,
+              j.input->>'reader' AS reader,
+              j.input->>'reader' IS NOT DISTINCT FROM CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
+                AS compatible FROM source_import_runs j JOIN versions v ON v.id=j.version_id
+        JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND (%s::uuid IS NULL OR v.id=%s)
+          AND j.state IN ('ready','waiting','running') AND (
+          j.input->>'reader' IS DISTINCT FROM CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
+          OR NOT """+APPROVAL_CURRENT+""")
+        ORDER BY (j.state='running') DESC,j.id LIMIT 32""",
+        (*readers,version,version,*readers,*approval_settings())).fetchall()
+    result=[]
+    for row in rows:
+        if row.pop('compatible'):
+            reason='reader_approval_no_longer_current'
+        else:
+            reason='compatible_reader_not_installed' if row['reader'] else 'reader_identity_missing'
+        result.append({**row,'id':str(row['id']),'reason':reason})
+    return result
+
+
+def installed_readers():
+    return reader_revision('application/pdf'),reader_revision('application/zip')
+
+
+def approval_settings():
+    from . import scoped_reader_updates as scoped
+
+    return (not scoped.frozen() and bool(os.environ.get(scoped.APPROVAL_FILE)),
+            os.environ.get(scoped.APPROVAL_SHA),os.environ.get('ROCKINGEST_ENGINE_REVISION'))
 
 
 def failure(error):
@@ -239,6 +312,13 @@ def once(execute=None):
             row=db.execute("""SELECT j.*,v.source_id FROM source_import_runs j JOIN versions v ON v.id=j.version_id
                 JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
                 AND NOT (SELECT paused FROM settings WHERE id=1)
+                AND j.input->>'reader'=CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
+                AND """+APPROVAL_CURRENT+"""
+                AND (j.state<>'ready' OR NOT EXISTS (
+                    SELECT 1 FROM source_import_runs begun
+                    WHERE begun.version_id=j.version_id AND begun.id<>j.id
+                      AND begun.input->>'step'=j.input->>'step' AND begun.input->>'sha256' IS NOT DISTINCT FROM j.input->>'sha256'
+                      AND (begun.state IN ('running','waiting') OR begun.state='blocked' AND begun.due_at IS NOT NULL)))
                 AND (%s::text IS NULL OR j.input->>'step'='discover' OR j.input->>'section'=%s) AND
                 (j.state='running' OR (j.state IN ('ready','waiting') AND j.due_at<=now()) OR
                  (j.state='blocked' AND j.outcome ? 'disconnectedPeer' AND j.due_at<=now()))
@@ -247,7 +327,7 @@ def once(execute=None):
                  WHERE previous.version_id=j.version_id AND previous.attempts>0 AND previous.state<>'superseded'
                  AND previous.input->>'step'<>'discover') ASC NULLS FIRST,
                 (j.input ? 'gallery' OR j.input ? 'linkedMap') DESC,j.due_at,j.id
-                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(section,section)).fetchone()
+                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(*installed_readers(),*approval_settings(),section,section)).fetchone()
             if not row:
                 return False
             if row['state']=='blocked':
@@ -336,16 +416,34 @@ def serve():
     # dropped notifications after a reconnect, without rescanning the source catalogue.
     while True:
         try:
+            from . import scoped_reader_updates as scoped
+
             with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as listener:
                 check_lane(listener)
                 listener.execute('LISTEN rockingest_source_import')
                 with connect() as db:
-                    admit_reader_update(db)
+                    for parked in reader_compatibility(db):
+                        logging.getLogger(__name__).warning('Source reader compatibility hold %s',parked)
                     if os.environ.get('ENGINE_GUIDE_MARKED_GRANT_FILE'):
                         from .guide_marked_delivery import admit_legacy_receipt_recovery
 
                         admit_legacy_receipt_recovery(db)
+                approved=scoped.approval()
+                next_admission=0
+                previous_admission=None
                 while True:
+                    if approved and time.monotonic()>=next_admission:
+                        with connect() as db:
+                            pending=admit_reader_update(db,authorized=approved)
+                        if pending!=previous_admission:
+                            for admission in pending:
+                                if 'reason' in admission:
+                                    logging.getLogger(__name__).warning('Scoped reader admission held %s',admission)
+                        previous_admission=pending
+                        next_admission=time.monotonic()+30
+                        if not any(item.get('reason') in ('reader_approval_worker_active','reader_approval_worker_paused',
+                                'reader_approval_exact_scope_has_unsettled_or_newer_work') for item in pending):
+                            approved=None
                     if not once():
                         for _ in listener.notifies(timeout=30,stop_after=1):
                             break

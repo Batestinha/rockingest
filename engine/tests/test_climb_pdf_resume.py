@@ -233,6 +233,10 @@ def uploaded_restart_case(case, fault='worker_exit'):
     payload = single_page_pdf()
     sha = hashlib.sha256(payload).hexdigest()
     with case.web_intake(lambda request:httpx.Response(404)) as api, ExitStack() as stack:
+        if fault=='legacy_terminal':
+            from test_scoped_reader_updates import OLD,NEW,install,observed_scope,trusted_file
+
+            stack.enter_context(patch.object(source_imports,'reader_revision',return_value=OLD))
         if fault in ('assembler_timeout','exhausted_timeout'):
             directory = stack.enter_context(TemporaryDirectory())
             sample = Path(directory)/'slow.mjs'
@@ -323,7 +327,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
         case.assertTrue(source_imports.once())
         def job():
             with case.connect() as db:
-                return db.execute("""SELECT id,state,attempts,due_at,outcome,basis FROM source_import_runs
+                return db.execute("""SELECT id,version_id,state,attempts,due_at,outcome,basis FROM source_import_runs
                     WHERE input->>'step'='numbered_pdf' AND state<>'superseded'""").fetchone()
 
         def allow_due():
@@ -411,11 +415,17 @@ def uploaded_restart_case(case, fault='worker_exit'):
                     case.assertIsNone(original_job['due_at'])
                     case.assertEqual(first['retryOn'],'source_reader_or_publication_change')
                     case.assertFalse(source_imports.once())
-                    stack.enter_context(patch.object(source_imports,'reader_revision',return_value='new reader basis'))
+                    stack.enter_context(patch.object(source_imports,'reader_revision',return_value=NEW))
                     with case.connect() as db:
-                        source_imports.admit_reader_update(db)
-                        source_imports.admit_reader_update(db)
-                    case.assertTrue(source_imports.once()) # The new discovery admits the same edition.
+                        scope=observed_scope(db,owner['sourceId'],original_job['version_id'],sha,'numbered PDF',
+                                             original_job['id'],format_name='numbered_pdf')
+                    path=stack.enter_context(TemporaryDirectory(prefix='legacy-reader-approval-'))
+                    stack.enter_context(install(path,trusted_file(scope)))
+                    with case.connect() as db:
+                        approved=source_imports.admit_reader_update(db)
+                        case.assertEqual(source_imports.admit_reader_update(db),approved)
+                        case.assertEqual(len(approved),1)
+                        case.assertIn('jobId',approved[0])
                     case.assertNotEqual(job()['basis'],original_job['basis'])
                     with case.connect() as db:
                         saved=db.execute("SELECT state,attempts,outcome FROM source_import_runs WHERE id=%s",

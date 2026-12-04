@@ -117,7 +117,8 @@ class SourceRecoveryTests(unittest.TestCase):
         for stub in (patch.dict(os.environ,ROCKINGEST_DETERMINISTIC_IMPORTS='qualification'),
                      patch.object(source_imports,'WORKER_LOCK',schema),
                      patch.object(source_imports,'database_url',return_value=isolated),
-                     patch.object(source_imports,'connect',self.connect)):
+                     patch.object(source_imports,'connect',self.connect),
+                     patch.object(source_imports,'reader_revision',return_value='build')):
             stub.start()
             self.addCleanup(stub.stop)
         self.source,self.version=uuid4(),uuid4()
@@ -173,22 +174,22 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute("UPDATE climb_requirements SET state='blocked' WHERE id=%s",(absence,))
             self.assertEqual(grade(),0)
 
-    def test_same_pixels_stay_blocked_and_a_released_reader_wakes_them_once(self):
-        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+    def test_same_pixels_stay_blocked_across_an_unapproved_reader_release(self):
+        with self.connect() as db:
             old=source_imports.submit_current(db,self.source)
         self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'ambiguous_junction'})))
-        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+        with self.connect() as db:
             self.assertEqual(source_imports.submit_current(db,self.source),old)
             source_imports.admit_reader_update(db)
         self.assertFalse(source_imports.once(lambda job:self.fail('unchanged reading ran again')))
         with patch.object(source_imports,'reader_revision',return_value='new'),self.connect() as db:
-            source_imports.admit_reader_update(db)
-            source_imports.admit_reader_update(db)
-        self.assertTrue(source_imports.once(lambda job:('completed',{'reader':job['input']['reader']})))
-        self.assertFalse(source_imports.once())
+            self.assertEqual(source_imports.admit_reader_update(db),[])
+            self.assertEqual(source_imports.admit_reader_update(db),[])
+            self.assertEqual(source_imports.submit_current(db,self.source),old)
+            self.assertFalse(source_imports.once())
         with self.connect() as db:
             rows=db.execute("SELECT state,attempts FROM source_import_runs ORDER BY state").fetchall()
-            self.assertEqual([(r['state'],r['attempts']) for r in rows],[('completed',1),('superseded',1)])
+            self.assertEqual([(r['state'],r['attempts']) for r in rows],[('blocked',1)])
 
     def test_pdf_reader_release_leaves_blocked_website_sectors_parked(self):
         website,version=uuid4(),uuid4()
@@ -203,8 +204,7 @@ class SourceRecoveryTests(unittest.TestCase):
             revisions['application/pdf']='pdf-new'
             source_imports.admit_reader_update(db)
             source_imports.admit_reader_update(db)
-            self.assertEqual(db.execute("SELECT version_id FROM source_import_runs WHERE state='ready'").fetchall(),
-                             [{'version_id':self.version}])
+            self.assertEqual(db.execute("SELECT version_id FROM source_import_runs WHERE state='ready'").fetchall(),[])
             self.assertEqual(db.execute("SELECT state,attempts FROM source_import_runs WHERE id=%s",(sector,)).fetchone(),
                              {'state':'blocked','attempts':1})
             self.assertEqual(db.execute('SELECT count(*) n FROM source_import_runs WHERE version_id=%s',(version,)).fetchone()['n'],2)
@@ -319,6 +319,28 @@ class SourceRecoveryTests(unittest.TestCase):
         original=client.get(f"/sources/{source['id']}/editions/{version['id']}/original")
         self.assertEqual((original.status_code,original.content),(200,payload))
         return version['id']
+
+    def test_identical_url_registration_reports_its_waiting_reader_after_an_upgrade(self):
+        body={'startUrl':'https://publisher.test/'}
+        with self.web_intake(lambda request:self.fail('Registration must not fetch the publisher'),progress=True) as client:
+            response=client.post('/web-sources',json=body)
+            self.assertEqual(response.status_code,200,response.text)
+            before=response.json()['webSource']
+            with self.connect() as db:
+                [job]=db.execute('SELECT id,input,state,attempts FROM source_import_runs').fetchall()
+            with patch.object(source_imports,'reader_revision',return_value='later-release'):
+                repeat=client.post('/web-sources',json=body)
+                self.assertEqual(repeat.json()['webSource'],before)
+                progress=client.get(f"/sources/{before['id']}/import-progress")
+                self.assertEqual(progress.status_code,200,progress.text)
+                [paused]=progress.json()['readerCompatibility']
+                self.assertEqual((paused['id'],paused['reason']),(str(job['id']),'compatible_reader_not_installed'))
+                other=client.post('/web-sources',json={'startUrl':'https://new-publisher.test/'})
+                self.assertEqual(other.status_code,200,other.text)
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT id,input,state,attempts FROM source_import_runs WHERE id=%s',
+                                            (job['id'],)).fetchone(),job)
+                self.assertEqual(db.execute('SELECT count(*) n FROM source_import_runs').fetchone()['n'],2)
 
     def historical_website(self, db, root, *, sha, kind='web', url=None, scope='page',
                            media='application/zip', closed=True, parent=None, origin=None, retired=False,
@@ -1085,7 +1107,7 @@ class SourceRecoveryTests(unittest.TestCase):
         self.assertEqual(row,{'state':'blocked','outcome':comparison})
 
     def test_recovered_import_clears_failure_and_reopened_basis_starts_clean(self):
-        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+        with self.connect() as db:
             recovered=source_imports.submit(db,self.version,'numbered_pdf')
         outage={'reason':'owner_snapshot_unavailable','retryOn':'service_recovery',
                 'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'}
@@ -1105,17 +1127,18 @@ class SourceRecoveryTests(unittest.TestCase):
             return 'completed',{'readerStatus':'delivered','artifacts':{'run.json':'b'*64}}
 
         self.assertTrue(source_imports.once(finish))
-        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+        with self.connect() as db:
             row=db.execute('SELECT state,outcome FROM source_import_runs WHERE id=%s',(recovered,)).fetchone()
             self.assertEqual(row,{'state':'completed','outcome':{'readerStatus':'delivered','artifacts':{'run.json':'b'*64}}})
-            first_basis=source_imports.submit(db,self.version,'website:sector')
+            first_basis=source_imports.submit(db,self.version,'website:sector',gallery='original')
         self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'missing_first_input'})))
         with patch.object(source_imports,'reader_revision',return_value='new'),self.connect() as db:
-            other_basis=source_imports.submit(db,self.version,'website:sector')
+            self.assertEqual(source_imports.submit(db,self.version,'website:sector',gallery='original'),first_basis)
+            other_basis=source_imports.submit(db,self.version,'website:sector',gallery='new-companion')
             self.assertNotEqual(first_basis,other_basis)
             self.assertIsNone(db.execute('SELECT outcome FROM source_import_runs WHERE id=%s',(other_basis,)).fetchone()['outcome'])
-        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
-            self.assertEqual(source_imports.submit(db,self.version,'website:sector'),first_basis)
+        with self.connect() as db:
+            self.assertEqual(source_imports.submit(db,self.version,'website:sector',gallery='original'),first_basis)
         self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'new_failure_episode'})))
         with self.connect() as db:
             row=db.execute('SELECT outcome FROM source_import_runs WHERE id=%s',(first_basis,)).fetchone()
