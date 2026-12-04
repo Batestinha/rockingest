@@ -182,7 +182,7 @@ class ArchivedPitchTests(unittest.TestCase):
             with httpx.Client(transport=httpx.MockTransport(serve)) as client, \
                     patch.object(source_web_capture,'connect',connect), patch.object(source_web_capture,'captured',retained), \
                     patch.object(source_web_capture,'submit_current'), patch.object(source_web_capture.website_map_capture,'freeze',return_value=([],None)), \
-                    patch.object(website_pitch_capture.capture,'fetch',side_effect=lambda url,**kwargs:stream(url,client=client,validate=public,**kwargs)):
+                    patch.object(website_pitch_capture.capture,'fetch',side_effect=lambda url,**kwargs:stream(url,**(kwargs | {'client':client,'validate':public}))):
                 state, outcome = source_web_capture.seal(version)
             self.assertEqual(state,'completed')
             self.assertEqual(lookups,checked)
