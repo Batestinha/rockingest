@@ -25,6 +25,7 @@ MAX_PDF_PAGES = 201
 HTML_SPACES = re.compile(r'[\t\n\f\r ]+')
 ROW_IDENTITY_COLUMNS = frozenset(('#','Sub Sector','Route Name'))
 CLASSIFICATION_COLUMNS = ('Style','Type')
+INFORMATION_COLUMNS = ('Opened by','Date','Bolt Conditions','Rebolted')
 
 
 def invalid(code):
@@ -239,7 +240,7 @@ def publisher_binding(item,rows):
     return {**proof,'datasetShas':sorted({p['datasetSha256'] for p in matches})}
 
 
-def publisher_classifications(item,rows):
+def publisher_classifications(item,rows,*,columns=CLASSIFICATION_COLUMNS):
     """Preserve literal cells when another field differs only in HTML whitespace."""
     from .web_sector_reading import CATALOGUE_FIELDS
 
@@ -258,8 +259,8 @@ def publisher_classifications(item,rows):
                    rendered_cell(cells[k]['text'])==rendered_cell(values[k]) for k in CATALOGUE_FIELDS)
            for values,_ in candidates):
         return None
-    columns = [{'column':cells[k]['column'],'label':k,'quote':cells[k]['text']} for k in CLASSIFICATION_COLUMNS
-               if all(cells[k]['text']==v[k].strip() for v,_ in candidates)]
+    columns = [{'column':cells[k]['column'],'label':k,'quote':cells[k]['text']} for k in columns
+               if cells[k]['status']=='captured' and all(cells[k]['text']==v[k].strip() for v,_ in candidates)]
     if columns:
         return {'publisherRecord':dict(zip(('collection','sourceSectorId','sourceRowId'),identities.pop(),strict=True))
                 | {'datasetShas':sorted({p['datasetSha256'] for _,p in candidates})},'columns':columns}
@@ -269,8 +270,8 @@ def rendered_cell(text):
     return HTML_SPACES.sub(' ',text).strip(' ') if isinstance(text,str) else text
 
 
-def rendered_row(cells):
-    exact = ROW_IDENTITY_COLUMNS.union(CLASSIFICATION_COLUMNS)
+def rendered_row(cells,columns=CLASSIFICATION_COLUMNS):
+    exact = ROW_IDENTITY_COLUMNS.union(columns)
     return [(v['column'],v['label'],v['status'],v['text'] if v['label'] in exact else rendered_cell(v['text'])) for v in cells]
 
 
@@ -291,7 +292,7 @@ def retained_classification_rows(archive,page):
     rows = defaultdict(list)
     for block in rendered['blocks']:
         if block['kind']=='row' and (key:=native_row(block)):
-            rows[key].append(rendered_row(contents(block)[1].get('cells',[])))
+            rows[key].append(contents(block)[1].get('cells',[]))
     return rows
 
 
@@ -456,14 +457,19 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
                     entry['publisherRecord'] = proof
                     entry['publisherLanguageGroup'] = next((alt['url'] for alt in page.get('alternates',[])
                                                              if alt.get('language')=='x-default'),None)
-                if proof:=publisher_classifications(entry,publisher):
+                if proof:=publisher_classifications(entry,publisher,columns=(*CLASSIFICATION_COLUMNS,*INFORMATION_COLUMNS)):
                     if rendered_rows is None:
                         try:
                             rendered_rows = retained_classification_rows(archive,page)
                         except (HTTPException,OSError,ValueError,TypeError,KeyError):
                             rendered_rows = {}
-                    if rendered_rows.get(native_row(block))==[rendered_row(entry['cells'])]:
-                        entry['_publisherClassifications'] = proof
+                    archived = rendered_rows.get(native_row(block),())
+                    if len(archived)==1:
+                        for key,columns in (('_publisherClassifications',CLASSIFICATION_COLUMNS),
+                                            ('_publisherInformation',INFORMATION_COLUMNS)):
+                            proven = [cell for cell in proof['columns'] if cell['label'] in columns]
+                            if proven and rendered_row(archived[0],columns)==rendered_row(entry['cells'],columns):
+                                entry[key] = {**proof,'columns':proven}
                 result.append((entry,evidence))
                 if len(result)>MAX_ITEMS:
                     raise HTTPException(422,'coverage_item_limit')
