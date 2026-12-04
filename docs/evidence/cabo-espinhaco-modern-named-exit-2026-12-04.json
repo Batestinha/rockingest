@@ -1,0 +1,567 @@
+{
+  "scope": "Fresh ordinary archive upload of both unmodified language pages, their dataset contents and the two native panoramas. Bounded source-processing trial with controlled archive transport and isolated downstream services.",
+  "baseEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "candidate": "3b6c5cd8e35f5a467f04efe73b4f860d91e7c7f9",
+  "sourceSubset": {
+    "sha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55",
+    "bytes": 21954084
+  },
+  "sourceMembers": 23,
+  "reference": {
+    "file": "scripts/qualification/gold/cabo-espinhaco-cuba-variant-stations-v2.json",
+    "sha256": "336b95e59ffa4c539b3ea03bfa7e0b35a42d8f538bd5d2f49137aff5bb0c822c"
+  },
+  "freshRegistration": {
+    "archiveVerified": true,
+    "archiveBytes": 21954084,
+    "elapsedSeconds": 134.78,
+    "archiveSha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55",
+    "sourceId": "bc894c5a-1815-485e-bab8-95834d919322",
+    "versionId": "0ad90189-3294-45c5-9cf7-8caee9508dda",
+    "modelAttempts": 0,
+    "identified": 102,
+    "received": 0,
+    "views": 0,
+    "unresolved": 0,
+    "jobs": [
+      [
+        "discover",
+        "completed",
+        ""
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "blocked",
+        "platform_system_submitter_not_configured"
+      ]
+    ],
+    "climbOneSlots": [
+      22
+    ],
+    "sourcePhotoReadings": [],
+    "sectionHolds": [],
+    "traces": 172,
+    "services": [
+      [
+        "POST",
+        "/v1/source-copies/0ad90189-3294-45c5-9cf7-8caee9508dda"
+      ],
+      [
+        "POST",
+        "/v1/source-copies/0ad90189-3294-45c5-9cf7-8caee9508dda/complete"
+      ]
+    ]
+  },
+  "duplicateUpload": {
+    "activatedRuns": 0,
+    "identicalTraceRequirements": 172,
+    "identicalFactRevisions": 2392
+  },
+  "results": [
+    {
+      "slot": 6,
+      "source": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "firstPitch": {
+        "ordinal": 1,
+        "gradeReading": "7a+",
+        "nativeVertices": 25,
+        "start": [
+          5291,
+          2643
+        ],
+        "end": [
+          4816,
+          1995
+        ],
+        "distanceAtStart": 2.12,
+        "distanceAtEnd": 2.5,
+        "independentStrokeSamples": [
+          {
+            "centre": [
+              5259,
+              2570
+            ],
+            "paintWidth": 5,
+            "distance": 2.81
+          },
+          {
+            "centre": [
+              5222,
+              2460
+            ],
+            "paintWidth": 5,
+            "distance": 1.58
+          },
+          {
+            "centre": [
+              5193,
+              2380
+            ],
+            "paintWidth": 5,
+            "distance": 2.82
+          },
+          {
+            "centre": [
+              5119,
+              2293
+            ],
+            "paintWidth": 5,
+            "distance": 2.1
+          },
+          {
+            "centre": [
+              5065,
+              2209
+            ],
+            "paintWidth": 5,
+            "distance": 0.08
+          },
+          {
+            "centre": [
+              4975,
+              2085
+            ],
+            "paintWidth": 3,
+            "distance": 0.97
+          },
+          {
+            "centre": [
+              4946,
+              2025
+            ],
+            "paintWidth": 5,
+            "distance": 1.92
+          }
+        ],
+        "maxSampleDistance": 2.82
+      },
+      "thirdPitchOnPartner": {
+        "ordinal": 3,
+        "gradeReading": "7b",
+        "nativeVertices": 13,
+        "start": [
+          4761,
+          1577
+        ],
+        "end": [
+          4698,
+          1181
+        ],
+        "distanceAtStart": 1.12,
+        "distanceAtEnd": 0.5,
+        "independentStrokeSamples": [
+          {
+            "centre": [
+              4778,
+              1500
+            ],
+            "paintWidth": 4,
+            "distance": 2.42
+          },
+          {
+            "centre": [
+              4775,
+              1421
+            ],
+            "paintWidth": 7,
+            "distance": 6.01
+          },
+          {
+            "centre": [
+              4759,
+              1315
+            ],
+            "paintWidth": 4,
+            "distance": 1.63
+          },
+          {
+            "centre": [
+              4726,
+              1249
+            ],
+            "paintWidth": 4,
+            "distance": 0.01
+          }
+        ],
+        "maxSampleDistance": 6.01
+      },
+      "separationFromMainRouteExitPixels": 48.5,
+      "remainingConnection": [
+        {
+          "to": [
+            4761.61,
+            1575.89
+          ],
+          "from": [
+            4809.49,
+            1989.82
+          ],
+          "ambiguous": false
+        }
+      ],
+      "intermediateFragments": 0,
+      "fullVariantTraceDelivered": false,
+      "nativeMiddlePitchMeasurements": {
+        "slot": 6,
+        "bounds": [
+          4651,
+          1518,
+          4948,
+          2057
+        ],
+        "visibleStrokeSamples": [
+          {
+            "centre": [
+              4834,
+              1920
+            ],
+            "paintWidthPixels": 4
+          },
+          {
+            "centre": [
+              4834,
+              1819
+            ],
+            "paintWidthPixels": 3
+          },
+          {
+            "centre": [
+              4812,
+              1747
+            ],
+            "paintWidthPixels": 6
+          },
+          {
+            "centre": [
+              4789,
+              1676
+            ],
+            "paintWidthPixels": 3
+          }
+        ],
+        "sampledPathLengthPixels": 441,
+        "medianDistanceToVisibleGreen": 0.84,
+        "unseenInkOver9Pixels": [
+          {
+            "sampledSpan": 50,
+            "near": [
+              4838,
+              1854
+            ],
+            "maxDistanceToVisibleGreenPixels": 34.0,
+            "begin": [
+              4838,
+              1878
+            ],
+            "end": [
+              4835,
+              1830
+            ],
+            "localBytesMedianRGB": [
+              245,
+              225,
+              212
+            ]
+          },
+          {
+            "sampledSpan": 4,
+            "near": [
+              4761,
+              1578
+            ],
+            "maxDistanceToVisibleGreenPixels": 12.37,
+            "begin": [
+              4762,
+              1581
+            ],
+            "end": [
+              4761,
+              1578
+            ],
+            "localBytesMedianRGB": [
+              249,
+              249,
+              250
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "slot": 7,
+      "source": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "firstPitch": {
+        "ordinal": 1,
+        "gradeReading": "7a+",
+        "nativeVertices": 31,
+        "start": [
+          3529,
+          2745
+        ],
+        "end": [
+          2956,
+          1634
+        ],
+        "distanceAtStart": 1.8,
+        "distanceAtEnd": 0.5,
+        "independentStrokeSamples": [
+          {
+            "centre": [
+              3516,
+              2637
+            ],
+            "paintWidth": 6,
+            "distance": 2.93
+          },
+          {
+            "centre": [
+              3485,
+              2540
+            ],
+            "paintWidth": 5,
+            "distance": 2.25
+          },
+          {
+            "centre": [
+              3475,
+              2458
+            ],
+            "paintWidth": 6,
+            "distance": 3.72
+          },
+          {
+            "centre": [
+              3408,
+              2320
+            ],
+            "paintWidth": 7,
+            "distance": 4.12
+          },
+          {
+            "centre": [
+              3400,
+              2241
+            ],
+            "paintWidth": 6,
+            "distance": 3.0
+          },
+          {
+            "centre": [
+              3363,
+              2128
+            ],
+            "paintWidth": 4,
+            "distance": 1.41
+          },
+          {
+            "centre": [
+              3286,
+              2054
+            ],
+            "paintWidth": 5,
+            "distance": 1.07
+          },
+          {
+            "centre": [
+              3223,
+              1971
+            ],
+            "paintWidth": 5,
+            "distance": 2.51
+          },
+          {
+            "centre": [
+              3143,
+              1826
+            ],
+            "paintWidth": 5,
+            "distance": 2.66
+          },
+          {
+            "centre": [
+              3101,
+              1729
+            ],
+            "paintWidth": 5,
+            "distance": 2.83
+          },
+          {
+            "centre": [
+              3068,
+              1663
+            ],
+            "paintWidth": 7,
+            "distance": 2.68
+          }
+        ],
+        "maxSampleDistance": 4.12
+      },
+      "thirdPitchOnPartner": {
+        "ordinal": 3,
+        "gradeReading": "7b",
+        "nativeVertices": 27,
+        "start": [
+          2908,
+          940
+        ],
+        "end": [
+          2772,
+          328
+        ],
+        "distanceAtStart": 6.5,
+        "distanceAtEnd": 3.35,
+        "independentStrokeSamples": [
+          {
+            "centre": [
+              2931,
+              829
+            ],
+            "paintWidth": 7,
+            "distance": 1.82
+          },
+          {
+            "centre": [
+              2894,
+              755
+            ],
+            "paintWidth": 5,
+            "distance": 0.14
+          },
+          {
+            "centre": [
+              2860,
+              698
+            ],
+            "paintWidth": 6,
+            "distance": 1.42
+          },
+          {
+            "centre": [
+              2868,
+              611
+            ],
+            "paintWidth": 6,
+            "distance": 0.34
+          },
+          {
+            "centre": [
+              2846,
+              530
+            ],
+            "paintWidth": 6,
+            "distance": 0.76
+          },
+          {
+            "centre": [
+              2824,
+              444
+            ],
+            "paintWidth": 6,
+            "distance": 0.79
+          }
+        ],
+        "maxSampleDistance": 1.82
+      },
+      "separationFromMainRouteExitPixels": 138.46,
+      "remainingConnection": [
+        {
+          "to": [
+            2899.0,
+            923.29
+          ],
+          "from": [
+            2920.0,
+            1391.46
+          ],
+          "ambiguous": false
+        }
+      ],
+      "intermediateFragments": 1,
+      "fullVariantTraceDelivered": false,
+      "nativeMiddlePitchMeasurements": {
+        "slot": 7,
+        "bounds": [
+          2772,
+          885,
+          3071,
+          1695
+        ],
+        "visibleStrokeSamples": [
+          {
+            "centre": [
+              2965,
+              1578
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2951,
+              1482
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2931,
+              1386
+            ],
+            "paintWidthPixels": 15
+          },
+          {
+            "centre": [
+              2884,
+              1170
+            ],
+            "paintWidthPixels": 5
+          },
+          {
+            "centre": [
+              2883,
+              1039
+            ],
+            "paintWidthPixels": 5
+          }
+        ],
+        "sampledPathLengthPixels": 714,
+        "medianDistanceToVisibleGreen": 0.49,
+        "unseenInkOver9Pixels": [
+          {
+            "sampledSpan": 50,
+            "near": [
+              2893,
+              1281
+            ],
+            "maxDistanceToVisibleGreenPixels": 32.38,
+            "begin": [
+              2898,
+              1305
+            ],
+            "end": [
+              2889,
+              1258
+            ],
+            "localBytesMedianRGB": [
+              254,
+              239,
+              226
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "diagnosis": "On both native photographs the green line enters and emerges from behind the orange disc numbered 15. The first and third pitches contain the expected photographed grade and geometry. Crossing the printed disc and reading the second pitch remained unresolved.",
+  "previousAttempt": "An initial observation script retained the magazine test’s archive-size assertion and exited before submitting a source. The corrected bound matched the pre-registered subset.",
+  "ordinaryOwnerReceipts": 0,
+  "formalGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-modern-named-exit-2026-12-04.tar.gz",
+    "sha256": "5ac57de003fbe634a050381999b7e02c5ad17b6fefc6978d7851dcbb6e14ddf9",
+    "bytes": 22401829,
+    "members": 25,
+    "memberManifestSha256": "fd6536c047e75fff6652cc538773156462b1054223dd73ea4fa26c6d4e13a286",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

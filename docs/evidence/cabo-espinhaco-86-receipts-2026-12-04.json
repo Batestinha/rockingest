@@ -1,0 +1,1260 @@
+{
+  "scope": "Ordinary URL and repeat on the retained Espinhaço source and an existing private Rockexplorer. Frozen source acquisition and empty-receiver intake require separate trials.",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "registeredCandidate": {
+    "sha256": "07dc0489ad3b22f2230795f75afdae2eee159bb0450f3063b585c9f008a9f276",
+    "bytes": 19383671,
+    "manifestSha256": "6ade3a333b6a73f15f26f28d86126c51fce7177765697ec60e75f22cc1cce0c6",
+    "sourceRevision": "60ea845aaf6e823ee7eb42db47fed6679929fc19"
+  },
+  "measured": {
+    "at": "2026-12-04T07:01:42.612605+00:00",
+    "sourceRevision": "60ea845aaf6e823ee7eb42db47fed6679929fc19",
+    "reader": "5092ba7024628c468c252beda4366a93579742d162e84d3e3a4d4e51004092b9",
+    "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "beforeReceipts": 81,
+    "received": 86,
+    "expected": 102,
+    "allNumberedChecked": 9,
+    "documentaryMedia": {
+      "documented": 12,
+      "supplied": 12,
+      "received": 0,
+      "pending": 12,
+      "sourceUnresolved": 1,
+      "holds": 1
+    },
+    "observerExits": {
+      "media": 0,
+      "panorama-keys": 0,
+      "panorama-score": 0,
+      "panorama-attach": 0,
+      "appearance": 2
+    },
+    "priorEnvelopesPreserved": 678,
+    "newEnvelopes": 57,
+    "heads": 106,
+    "duplicateUrlStability": {
+      "version": true,
+      "owner": true,
+      "native": true,
+      "jobs": true,
+      "providerAttempts": true
+    },
+    "duplicateObservationSeconds": 71.20840022500488,
+    "modelAttempts": 0,
+    "formalGateEligible": false,
+    "scope": "Retained edition, existing private receiver, ordinary website URL POST"
+  },
+  "newlyReceivedGuidebookClimbs": [
+    {
+      "place": "Espinhaço",
+      "number": "5",
+      "name": "Tomatada",
+      "climbId": "5062796d-70d5-57d6-a717-bbb88e522f77",
+      "owner": {
+        "payloadSha256": "599169a376d2ff89a659a2f1cc73b03f81ba4dc75fc6b50a6bc384f3f0346936",
+        "revision": 1
+      }
+    },
+    {
+      "place": "Espinhaço",
+      "number": "24",
+      "name": "Heróis da BD",
+      "climbId": "49bed1da-f9f8-5dd8-aaf9-79f4b47704e5",
+      "owner": {
+        "payloadSha256": "169bc3fe9522c4562c5aaa0935c080f0b1e4a1d12fe46271ad3e8f76134f4c76",
+        "revision": 2
+      }
+    },
+    {
+      "place": "Espinhaço",
+      "number": "25",
+      "name": "Paralelismos",
+      "climbId": "b321ef58-45d5-54ce-ad8e-693171637395",
+      "owner": {
+        "payloadSha256": "e8ca1df44034e44a82785ffeb136f60721d85e4e43f37f3a0298c0235d45cdd8",
+        "revision": 2
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2",
+      "name": null,
+      "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+      "owner": {
+        "payloadSha256": "8b089e445ddb0724017a4a20b49c15266169e70652b50d1fe0c47ec89df59b2d",
+        "revision": 1
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3",
+      "name": "Relâmpago",
+      "climbId": "349f69c4-e508-5993-a167-36135047b669",
+      "owner": {
+        "payloadSha256": "4391cdb6e9dc6ea4cf20f8a91fdef7cafd409148398161f49362e71cf6959da9",
+        "revision": 1
+      }
+    }
+  ],
+  "unreceivedGuidebookClimbs": [
+    {
+      "place": "Espinhaço",
+      "number": "1",
+      "name": "Cavalgar o tigre",
+      "missing": [
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "unverified_number",
+            "disconnected_numbered_markers",
+            "unresolved_traverse_continuation",
+            "unresolved_pitch_sequence"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "2",
+      "name": "Já não há heróis",
+      "missing": [
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "disconnected_numbered_markers"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "disconnected_numbered_markers"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "3",
+      "name": "Kamikaze",
+      "missing": [
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "unverified_number",
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "missing": [
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "disconnected_numbered_markers",
+            "unverified_number",
+            "unresolved_pitch_sequence"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "missing": [
+        "photograph",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "panorama_swatch_trace_unverified"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "panorama_swatch_trace_unverified",
+            "numbered_pigment_continuation_unverified"
+          ]
+        },
+        {
+          "slot": 43,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+          "issues": [
+            "insufficient_repeated_numerals"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15.a",
+      "name": "Cuba livre (variante)",
+      "missing": [
+        "photograph",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "issues": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "issues": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2.1",
+      "name": null,
+      "missing": [
+        "name",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "absent",
+          "visibility": "absent",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.1",
+      "name": "Tornado",
+      "missing": [
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction",
+            "boulder_common_exit_foot_competing_exits"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "absent",
+          "visibility": "absent",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.2",
+      "name": null,
+      "missing": [
+        "name",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "absent",
+          "visibility": "absent",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "5",
+      "name": null,
+      "missing": [
+        "name",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "6",
+      "name": null,
+      "missing": [
+        "name",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_numbered_marker"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "10",
+      "name": null,
+      "missing": [
+        "name",
+        "location"
+      ],
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "views": [
+        {
+          "slot": 12,
+          "trace": "verified",
+          "visibility": "visible",
+          "original": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "11",
+      "name": null,
+      "missing": [
+        "name",
+        "location"
+      ],
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "views": [
+        {
+          "slot": 13,
+          "trace": "verified",
+          "visibility": "visible",
+          "original": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "missing": [
+        "location"
+      ],
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "views": [
+        {
+          "slot": 14,
+          "trace": "verified",
+          "visibility": "visible",
+          "original": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "missing": [
+        "name",
+        "location"
+      ],
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "views": [
+        {
+          "slot": 14,
+          "trace": "verified",
+          "visibility": "visible",
+          "original": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "4.1",
+      "name": null,
+      "missing": [
+        "name",
+        "line"
+      ],
+      "assembly": [
+        "pending_work:line"
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 10,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "trace": "blocked",
+          "visibility": "visible",
+          "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "issues": [
+            "ambiguous_junction"
+          ]
+        }
+      ]
+    }
+  ],
+  "independentNumberedViews": {
+    "completedInTrial": 9,
+    "climbs": [
+      {
+        "place": "Espinhaço",
+        "number": "5",
+        "views": 2
+      },
+      {
+        "place": "Espinhaço",
+        "number": "12",
+        "views": 6
+      },
+      {
+        "place": "Espinhaço",
+        "number": "23",
+        "views": 2
+      },
+      {
+        "place": "Moedinhas",
+        "number": "2",
+        "views": 2
+      },
+      {
+        "place": "Espinhaço",
+        "number": "25",
+        "views": 6
+      },
+      {
+        "place": "Espinhaço",
+        "number": "24",
+        "views": 6
+      },
+      {
+        "place": "Moedinhas",
+        "number": "3",
+        "views": 2
+      },
+      {
+        "place": "Moedinhas",
+        "number": "7",
+        "views": 2
+      },
+      {
+        "place": "Moedinhas",
+        "number": "8",
+        "views": 2
+      }
+    ],
+    "additionalRetainedSinglePhotoViews": 17,
+    "additionalAttachedInTrial": 0,
+    "additionalComparison": "The same current published revisions, PNGs, backgrounds and climb IDs matched the authenticated retained recording and image readbacks. Some climbs also require captioned action photos."
+  },
+  "fieldChecks": {
+    "bothStyleAndTypeCited": 86,
+    "catalogueFieldAudit": {
+      "Route Name": {
+        "source placeholder": 21,
+        "exact": 65
+      },
+      "Grade": {
+        "exact": 50,
+        "printed in source grade finding": 11,
+        "requires comparison": 10,
+        "compare separate pitch records": 7,
+        "source placeholder": 8
+      },
+      "Opened by": {
+        "source placeholder": 18,
+        "exact": 68
+      },
+      "Date": {
+        "source placeholder": 26,
+        "exact": 60
+      },
+      "Quality": {
+        "exact": 86
+      },
+      "Rock Type": {
+        "exact": 86
+      },
+      "Bolt Conditions": {
+        "exact": 75,
+        "requires comparison": 11
+      },
+      "Rebolted": {
+        "exact": 86
+      }
+    },
+    "printedGrades": {
+      "tableClimbs": 86,
+      "bothTableCitations": 86,
+      "selectedCaptionOccurrences": 16,
+      "selectedCaptionOccurrencesChecked": 16,
+      "existingRecordsWithControlChanges": [],
+      "namedChecks": {
+        "7": true,
+        "8": true,
+        "9": true,
+        "20": true
+      }
+    },
+    "boulderEquipment": 13
+  },
+  "workDuringUpgrade": {
+    "previousEnvelopesPreserved": 678,
+    "newEnvelopes": 57,
+    "distinctNewOrRevisedSubjects": 55,
+    "newPitchChildren": 4,
+    "newPitchSequenceLinks": 2,
+    "boulderEquipmentAndLocationRevisions": 11,
+    "existingRouteWithNewPhotoPairAndDrawing": 1,
+    "revisionsChangingOnlyPreparationMetadata": 34,
+    "beforeNativeRevisions": 357,
+    "afterNativeRevisions": 388,
+    "verifiedNewNativeRevisions": 31,
+    "distinctPngsAcrossNewRevisions": 19,
+    "pngHashesAbsentFromOriginalCensus": 10,
+    "interpretation": "Some shared panoramas acquired new lines. Preparation ID, verification ID or line membership changed in 34 envelopes whose existing record media bytes and geometry survived. A distinct revision can reproduce an existing image. Native necessity has not been established for every added revision."
+  },
+  "missingActionPhotos": {
+    "expected": 12,
+    "approved": [
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "8b0b89b5-b34e-5cf6-9278-74f2703fd6d3",
+          "assetSha256": "0308d0d872d53088c7c7743f156e4dce762db4363dc873c6416a6e0af49a223c",
+          "attribution": "Vasco Pedroso no Miradouro. Foto de Paulo Alves."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "a60aa7c524f3797ade1e668549b4a40e3011b85a4353d0444b495cf4e6aee4ac",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "21d3733e-affc-5d18-98c0-e6612c37634d",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "42e13e0f-28d2-57cf-aaa0-09280517c742",
+        "sourceSubjectId": "1424c9f4-8229-5aad-a1b9-c18399c4de25",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "b453bcc8-3e12-5c2f-a793-09402ce09e53",
+          "assetSha256": "d098dde7620e8199b0834aa8ee4dd0c75299be4ac846760f8568ef55ea57485a",
+          "attribution": "Paulo Roxo no final do L1 da Lunática. Foto de Paulo Roxo."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "5afe4f5e50d33ecd02a80553a37087db00b65992c8110e6838ca7101ce20db8a",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "22640298-7d11-5692-958a-23d7147d41a1",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "5a2d4f33-01d5-5f6c-82d4-56839ba254fe",
+        "sourceSubjectId": "742c84bb-1b68-542b-82e5-57225012aca3",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "639f3443-2b25-578c-ac5a-33930d786bff",
+          "assetSha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+          "attribution": "Paulo Roxo a entrar no crux da Palácio da Lua. Foto de Paulo Roxo."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "72a44db19250755bc1d677aa75af10d028a042f8578678d58228a23163b086ea",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "39b816c0-3b96-5f9b-9aa3-51730775970d",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "e27a7a21-2aeb-5ae3-ac77-45b595d066fe",
+        "sourceSubjectId": "e535e946-5c0a-51ac-8b0b-ea574e209f5c",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "953b0188-16a0-57e6-b7f3-fc95aede29ff",
+          "assetSha256": "18cb44f78de6367b5791c5c1e623a3e5a63474e734633e8e39bdb44898fcde51",
+          "attribution": "Paulo Alves na abertura da via Normal. Foto de Paulo Alves."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "06669358bfb8b98bae007170d5a56650566e2e0da8e794b40c269e58d0c9dfed",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "4cbdc9fb-a2d0-5a0e-8364-e92a1ca15d38",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "274f3a63-82e9-5995-a6f9-b64f1d322f77",
+        "sourceSubjectId": "3d51441e-f6c6-5172-849a-d5ce4b7c1fd3",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "8637315a-3893-51be-a505-e9eb9b614d0d",
+          "assetSha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+          "attribution": "Isabel Boavida  já nos puxadores do final da Palácio da Lua. Foto de Paulo Roxo."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "fb61215d351765f24f59ee2349e2da316b0be8b61aabc7a43b3eec639b211298",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "5c35a230-e454-5baa-acd7-ee22a0beb1df",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "3701e355-7bb2-5874-acd1-15c4731891d8",
+        "sourceSubjectId": "e535e946-5c0a-51ac-8b0b-ea574e209f5c",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "b914708f-994a-5ab8-95dc-e73f78564930",
+          "assetSha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+          "attribution": "Nuno Pinheiro no Palácio da Lua."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "8668bdc58c0813f42351c1f1e9e114102464e279e4a2949f15f0af8810c44bd4",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "672a44a7-d2ae-575e-892d-d40ec4e5eca8",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "b8d2bd90-2bc9-5a46-b0b6-09497586f64c",
+        "sourceSubjectId": "e535e946-5c0a-51ac-8b0b-ea574e209f5c",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "6647ec99-8e71-5637-8e8f-8d072df00fc2",
+          "assetSha256": "5771238d8e7f7064c434d85c35ef19c12e2a07bd55b699f8923a27dff393a1bf",
+          "attribution": "Jorge Matos na abertura do L1 da via da Direita. Foto de Paulo Alves."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "0634d88320c24d20e175ccb236b99c0d9dfc9d9f321034c609fa86a6be5630c6",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "910f59f8-d1b7-508a-bb92-ab06bb08a4ac",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "8aab3f1c-9ef3-5d93-8a4c-679eb416f140",
+        "sourceSubjectId": "0254ea37-98e9-50e2-a4b2-2e1316e77e18",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "5740e5d2-5542-5838-b77e-64372acb3a82",
+          "assetSha256": "0287389af6e3f1eb3c8c5a02d488a6ba716f71191d0266bf1d4b4f91bca2ee6c",
+          "attribution": "Paulo Roxo na abertura da via Olhos Tristes. Foto de Paulo Roxo,"
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "56d47ec22d409a4c453cb96b38bac38448096460147cf9e3fca263623b8da081",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "9c2a3ee5-c8bf-5669-9a3f-e5e643585ce2",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "db7cc473-61c8-55ea-b613-6c856fc71a91",
+        "sourceSubjectId": "84459473-fd98-54d2-a7a0-917cc3fc34b8",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "59110b44-204f-5229-8e34-6a302d460695",
+          "assetSha256": "8ea9ccc135027478ce8032808067c9c24f00c13d31eb3bb3a03adb186bd6ef5b",
+          "attribution": "Paulo Alves na abertura da Transatlântica. Foto de Paulo Alves."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "224f0fd1d89b825a31cecf586130ac02bc359acca854ec2e182d249d6b5d152d",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "c5b16a66-f3b2-53e1-8040-736c365f48c3",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "db0d3fa3-6aae-56d3-ad8d-949c83477b63",
+        "sourceSubjectId": "2144b38d-1b08-57fb-b2d8-da6211ce8c66",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "b7d81ff6-4c60-5867-a745-b2e0e237817c",
+          "assetSha256": "93946daf6664f56b8ebd669bce74dca6772c069e8822a9b16d0bf09dd3c3d71a",
+          "attribution": "Francisco Silva a equipar a Imaginária. Foto de Paulo Alves."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "65fc9f0f0c5236abf795599c5add3f31844715b67720cdb5d998f7e540bcd735",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "cafd0aff-512c-53a4-b9a4-349f5d9024ae",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "4e9319a7-3e7e-59e5-8766-6ad45902c7a1",
+        "sourceSubjectId": "271e51d1-3b08-54db-80fa-a07760996db3",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "d59979f6-077d-5412-b5a3-367b64d5ae77",
+          "assetSha256": "f954bef5ed76e34ba6eaf8c62d5892b7e1f896d7205ce929b4ad069d9d8245c5",
+          "attribution": "Filipe Costa e Silva no L2 da via Normal. Foto de Paulo Roxo."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "14951d14ec20a55f221fd0d0c56d223bc7532fb5d91b0b0936bffbd5a80d8674",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "cebe989c-68f0-5823-9e30-2db94e703d2d",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "e6a9f771-6e07-564f-9fa1-27677e02078c",
+        "sourceSubjectId": "3d51441e-f6c6-5172-849a-d5ce4b7c1fd3",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      },
+      {
+        "field": "source_documentary_photo",
+        "value": {
+          "assetId": "8c88648e-7af0-5468-b1f3-f1b7202313b8",
+          "assetSha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+          "attribution": "Miguel Grillo nos entalamentos de mão cheia da entrada da Palácio da lua. Foto de Paulo Roxo."
+        },
+        "citation": {
+          "pageId": "3a32cb72-09ea-5d03-b7d2-2a920f825f71",
+          "locator": {},
+          "imageUrl": null,
+          "pageNumber": 68,
+          "sourceText": "",
+          "evidenceSha256": "f84b774a4b3713a4a0928f8325e3f7f6589a23e3d387c34d38ec50e1d105a70e",
+          "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5"
+        },
+        "revision": 1,
+        "operation": "upsert",
+        "uncertain": false,
+        "derivation": {
+          "inputs": [],
+          "origin": "SOURCE",
+          "recipe": "website-publisher-row-v1/reviewed-source-revisions-v1",
+          "scannerDerived": false
+        },
+        "revisionId": "f47ebe3b-df89-5da9-8ca5-5e987757154a",
+        "visibility": "MEMBERS",
+        "subjectKind": "route",
+        "observationId": "6a09125d-0db0-5ad4-bb78-bf44a1f424b9",
+        "sourceSubjectId": "e535e946-5c0a-51ac-8b0b-ea574e209f5c",
+        "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+        "retractionReason": null,
+        "verificationNote": null,
+        "previousRevisionId": null
+      }
+    ],
+    "catalogReceipted": 12,
+    "failedAssembliesOnDistinctClimbs": 8,
+    "onCurrentOwnerHeads": 0,
+    "rejection": "topo_preparation_required",
+    "offlineSuccessor": {
+      "producer": "59747e7706edf810acacec2ae2d3dc8bf579f023",
+      "owner": "3270e518099e029910932eb517e702a24d53438a",
+      "unchangedImmutableCitationChecks": 12,
+      "candidateEnvelopesAcceptedByBothValidators": 8,
+      "hasNewOwnerReceipts": false
+    }
+  },
+  "singlePhotoVerifier": {
+    "failedInTrial": 17,
+    "reason": "The verifier compared the normalized archive PNG digest with the Catalog JPEG digest. A separate global media check also rejected two unrelated earlier panorama attestations.",
+    "manuallyVerifiedProjections": [
+      {
+        "slot": 1,
+        "original": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+        "registeredFrame": "c2f000faa08ed18b37694407e49e8bb1d9231c35024b492be29a5bf90fb7c125",
+        "projectedSha256": "20610c74bbf2777f50607ec681b10650aa683540ffe218248c5cc20336cc9e2d",
+        "width": 2400,
+        "height": 1592
+      },
+      {
+        "slot": 2,
+        "original": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+        "registeredFrame": "e53392c0c4ddeb38f3ef7455c4bdc7cadc166bbf2b81ac92208bd1d80114220c",
+        "projectedSha256": "0d6719b26834ea72cb024c89b6a5e28f57de341af1e8d312aceadb53bd6749c6",
+        "width": 2400,
+        "height": 1595
+      },
+      {
+        "slot": 22,
+        "original": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+        "registeredFrame": "2e3ba4fd8ad1e9ed8c99e50de40c91fdf1b1c7285d59c6ff341a0a6c5affb263",
+        "projectedSha256": "aabb78b3a9d7ac8e67f35c045ee93c600a85d974a4813e81d4907bad11b005c6",
+        "width": 2295,
+        "height": 1522
+      },
+      {
+        "slot": 23,
+        "original": "7a4551ae74957da7980141969eb02687079b8191ddbb00bec39674b0736a713b",
+        "registeredFrame": "1be6be010102cc66b27580617ce2610e1e8468428171c0a7285c85a71544107a",
+        "projectedSha256": "995bb345f5c1594cef37255be2a3fb5f1c6bfb82789a6ee0274d0b79787a40d2",
+        "width": 1680,
+        "height": 571
+      }
+    ],
+    "manualChecksAttached": 0
+  },
+  "hostLifecycle": {
+    "beforeAdmission": "Sparse-file allocation moved by 20,480 bytes. The exact receiver chain, image identity, clean database control and service state were checked before the unchanged application started.",
+    "afterVerdict": "The supervisor checked auto-removal of its observer before Docker finished. The other fifteen services were already safely parked. The bounded continuation verified ownership and closed all sixteen service IDs and the private network.",
+    "retainedStoppedState": {
+      "at": "2026-12-04T07:06:59.192862+00:00",
+      "closedPrivateServices": 16,
+      "exactNetwork": "0f5b4a8302f4213af7ff02fc091566738cadd848726c8d1c9a12bff25fcc98a5",
+      "reason": "Durable retained private receiver for the next independently registered ordinary-URL qualification. The disposable compute and network were removed.",
+      "replayedBeforeClosure": true,
+      "stoppedPgControlSha256": "b52ed5994709236931d345d0079af5bd3aa2e278943430d1c76b7e315fac1828",
+      "upperBytes": 1873190912,
+      "upperImage": "/srv/topomare-hot/staging/rk-esp-l8rxta9w-graded/private-pg-upper.ext4"
+    }
+  },
+  "gate": {
+    "completeSource": false,
+    "eligibleFor48HourWindow": false,
+    "productionAutomaticImports": "retired"
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-86-receipts-2026-12-04.tar.gz",
+    "sha256": "2087deaf1b86fad646ac162ad3abce2d757db5f3a7db5cd1f0e8042b93805c97",
+    "bytes": 42445082,
+    "members": 93,
+    "memberManifestSha256": "cc778a71c72f31cfd1b747ea29db6be26c58f476c393486e0a5a97d41834b4c7",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

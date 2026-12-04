@@ -50,6 +50,33 @@ reference error, preserve the old score, explain the correction with a page
 or photo citation, and version the new reference. Score a new candidate on
 the same frozen inputs as its predecessor so the change can be attributed.
 
+On December 4 the ordinary Espinhaço URL run raised the private receiver from
+81 to **86 of 102 guidebook climbs**. The five new climbs passed all ten of
+their numbered views, including the published images and native strokes.
+The run recorded nine climbs as checked on every expected numbered view.
+Separate readback matched all 17 single-photo drawings that the automated
+verifier had rejected. It had compared the archive PNG digest with the Catalog
+JPEG digest. All four JPEGs could be reproduced byte for byte. Twelve climbs
+still awaited complete lines and four awaited identification of the physical
+boulder. Repeating the URL preserved the edition, all 735 owner receipts,
+all 388 native revisions and the import jobs. The run made zero model calls.
+
+The publisher also provided twelve captioned action photos of eight received
+climbs. Rockingest approved them and Catalog stored them. The owner contract
+required topo preparation when assembling the eight revised records, so none
+of the twelve photos reached those Rockexplorer heads. An explicitly cited
+documentary photo passed both candidate validators on all eight rejected
+payloads. Delivery through the revised owner still requires an ordinary trial.
+[Receiver, replay, current photo evidence and remaining climbs](evidence/cabo-espinhaco-86-receipts-2026-12-04.json).
+
+A separate source trial examined the three-pitch Cuba livre variant on both
+modern panoramas. Each original supported the measured first pitch and the
+upper pitch on Telefuncken. On both photos an orange disc numbered 15 covers
+a portion of the middle green line. The reader retained its measured fragments
+and held publication. Repeating this source upload preserved all 172 trace
+requirements and 2,392 fact revisions. [Source pixels, itinerary measurements
+and ordinary upload](evidence/cabo-espinhaco-modern-named-exit-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.
