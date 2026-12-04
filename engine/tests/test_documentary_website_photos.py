@@ -121,11 +121,13 @@ class Producer:
 
     def stage(self,db,version,meta,checksum):
         asset = climb_assets.asset_id(checksum)
-        self.assets.setdefault(asset,{'sha256':checksum,'byteSize':len(self.bytes[checksum]),'mimeType':'image/jpeg'})
+        self.assets.setdefault(asset,{'assetId':asset,'sha256':checksum,'byteSize':len(self.bytes[checksum]),'mimeType':'image/jpeg'})
         return asset
 
     def execute(self,sql,params):
-        if 'FROM source_fact_revisions r' in sql or 'FROM source_maps' in sql:
+        if "f.field='source_documentary_photo'" in sql:
+            rows = [{'id':f['revisionId'],'source_id':uid(2),'citation':f['citation']} for f in self.current]
+        elif 'FROM source_fact_revisions r' in sql or 'FROM source_maps' in sql:
             rows = []
         elif 'SELECT receipt FROM climb_media_assets' in sql:
             rows = [{'receipt':self.assets[params[0]]}] if params[0] in self.assets else []
@@ -135,8 +137,8 @@ class Producer:
 
     def field(self,db,version,unit,entity,subject,cite,values,counts,*,placement):
         assert placement=='gallery:1'
-        fact = {'sourceSubjectId':subject,'subjectKind':entity['kind'],'operation':'upsert',
-                'field':FIELD,'value':values[FIELD],'citation':cite}
+        fact = {'sourceSubjectId':subject,'subjectKind':entity['kind'],'operation':'upsert','sourceVersionId':version['id'],
+                'uncertain':False,'revisionId':uid(45),'field':FIELD,'value':values[FIELD],'citation':cite}
         if fact not in self.current:
             self.current.append(fact)
 
@@ -178,8 +180,20 @@ class DocumentaryProducerTests(unittest.TestCase):
         self.assertIsNone(attachment['drawing'])
         self.assertEqual(attachment['media']['kind'],'PHOTO')
         self.assertEqual(attachment['media']['attribution'],'Route: Ash & Ember. Photo by N. Reed.')
+        self.assertEqual(attachment['media']['documentaryPhoto']['evidenceId'],db.current[0]['revisionId'])
+        self.assertEqual(attachment['media']['documentaryPhoto']['originalSha256'],first['originalSha256'])
         for key in ('imageView','preparation','publication'):
             self.assertNotIn(key,attachment['media'])
+
+    def test_wrong_documentary_source_revision_or_catalog_receipt_supplies_no_attachment(self):
+        db = Producer(self)
+        _,photo = materialize(db)
+        raw = db.current[0]['citation']['locator']['documentaryPhoto']
+        raw['assetSha256'] = 'f'*64
+        self.assertEqual(climb_assets.photos(db,uid(7)),([],[]))
+        raw['assetSha256'] = photo['assetSha256']
+        db.assets[photo['assetId']]['assetId'] = uid(46)
+        self.assertEqual(climb_assets.photos(db,uid(7)),([],[]))
 
     def test_png_is_projected_from_exact_original_and_mismatched_bytes_are_held(self):
         db = Producer(self)
@@ -253,7 +267,10 @@ class DocumentaryProducerTests(unittest.TestCase):
         for subject,kind,parent in ((3,'sector',1),(4,'boulder',3),(5,'problem',4)):
             fact(subject,kind,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1',
                                                  'relation':'parent','targetSourceSubjectId':uid(parent)})
-        claim = fact(5,'problem',FIELD,db.current[0]['value'])
+        fact(5,'problem',FIELD,db.current[0]['value'])
+        reviewed = rows[-1]['fact']
+        claim = reviewed['revisionId'] = db.current[0]['revisionId']
+        reviewed['citation']['evidenceSha256'] = db.current[0]['citation']['evidenceSha256']
         snapshot = {'sourceId':uid(2),'aliases':[],'records':[],'heads':[],'imports':[],'boundaryRecords':[]}
         packet = {'sourceId':uid(2),'rows':rows,'snapshot':snapshot,'settledSubjectIds':[uid(x) for x in (1,3,4,5)],
                   'pendingMediaSubjects':[],'photos':documentary}
@@ -261,6 +278,7 @@ class DocumentaryProducerTests(unittest.TestCase):
             [plain] = climb_assembly.compiler('assemble',packet)
             self.assertTrue(plain['records'],plain['errors'])
             self.assertIn('line',plain['missing'])
+            self.assertIn('photograph',plain['missing'])
             root = plain['records'][0]
             self.assertIn(claim,root['evidenceIds'])
             self.assertEqual(root['fields']['climb']['drawings'],[])
@@ -271,6 +289,7 @@ class DocumentaryProducerTests(unittest.TestCase):
                                       'context_ids':[]})
             snapshot['imports'].append({'id':root['id'],'complete':False})
             legacy = deepcopy(documentary[0])
+            del legacy['media']['documentaryPhoto']
             legacy['media']['id'] = legacy['media']['assetId'] = uid(44)
             legacy['media']['sha256'] = 'c'*64
             legacy['media']['imageView'] = {'id':uid(45),'role':'CLEANED','originalSha256':'d'*64,'processing':'READY'}
@@ -287,6 +306,16 @@ class DocumentaryProducerTests(unittest.TestCase):
             self.assertEqual(upgraded['records'][0]['fields']['climb']['drawings'],[legacy['drawing']])
             self.assertEqual(upgraded['records'][0]['fields']['media'],[legacy['media'],documentary[0]['media']])
             self.assertEqual(climb_assembly.compiler('assemble',packet),[upgraded])
+            foreign = deepcopy(documentary[0])
+            foreign['media']['documentaryPhoto']['evidenceId'] = uid(87)
+            packet['photos'] = [legacy,foreign]
+            [held] = climb_assembly.compiler('assemble',packet)
+            self.assertEqual(held['records'][0]['fields']['media'],[legacy['media']])
+            drawn = deepcopy(documentary[0])
+            drawn['drawing'] = {**legacy['drawing'],'photoId':photo['assetId'],'photoSha256':photo['assetSha256']}
+            packet['photos'] = [legacy,drawn]
+            [held] = climb_assembly.compiler('assemble',packet)
+            self.assertEqual(held['records'][0]['fields']['media'],[legacy['media']])
 
 
 if __name__=='__main__':

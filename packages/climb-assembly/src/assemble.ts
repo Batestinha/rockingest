@@ -449,7 +449,22 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     // its climbs' too: one drawing per boulder with numbered problems is the common case (032a79, 2026-11-20). A
     // photograph's original still awaiting its cleaned version (PENDING) is not copied.
     const illustration=(m:typeof input.photos[number]['media'])=>m.kind==='TOPO'&&m.imageView?.role==='ORIGINAL'&&m.imageView?.processing==='READY';
-    const photos=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&(p.media.kind==='PHOTO'||illustration(p.media))).map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
+    const selected=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&(p.media.kind==='PHOTO'||illustration(p.media)));
+    const photoFacts=new Map(own.filter(r=>r.fact.field==='source_documentary_photo').map(r=>[r.fact.revisionId,r.fact]));
+    const drawnAssets=new Set(selected.filter(p=>!p.media.documentaryPhoto).flatMap(({media:m,drawing})=>
+      [m.id,m.assetId,m.sha256,m.imageView?.originalSha256,m.preparation?.originalSha256,drawing?.photoId,drawing?.photoSha256]));
+    const photos=selected.filter(({media,drawing,subjectId})=>{
+      const proof=media.documentaryPhoto;
+      if(!proof)return true;
+      const fact=photoFacts.get(proof.evidenceId),value=fact?.value;
+      return !drawing&&ownSubjects.has(subjectId)&&proof.sourceId===input.sourceId&&proof.sourceSubjectId===subjectId&&
+        Boolean(fact&&fact.operation==='upsert'&&!fact.uncertain&&fact.sourceSubjectId===subjectId&&
+          fact.sourceVersionId===proof.sourceDocumentId&&fact.citation.sourceDocumentId===proof.sourceDocumentId&&
+          fact.citation.evidenceSha256===proof.evidenceSha256&&value&&typeof value==='object'&&'assetId' in value&&
+          value.assetId===media.assetId&&'assetSha256' in value&&value.assetSha256===media.sha256&&
+          'attribution' in value&&value.attribution===media.attribution)&&
+        ![media.id,media.assetId,media.sha256,proof.originalSha256].some(x=>drawnAssets.has(x));
+    }).map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
     climb.fields.media=[...new Map(photos.map(p=>[p.media.id,p.media])).values()];
     climb.fields.climb={schemaVersion:1,ownership:rock?'ROCK':'SECTOR',sectorId:sector?canonical(sector):null,areaId:area?canonical(area):null,regionId:region?canonical(region):null,
       rockId:rock?canonical(rock):null,routeId:route?canonical(route):null,omissions:[],drawings:photos.flatMap(p=>p.drawing?[p.drawing]:[])};
