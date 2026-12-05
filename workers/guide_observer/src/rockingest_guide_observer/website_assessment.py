@@ -4,13 +4,13 @@ import json
 import re
 from urllib.parse import unquote, urlsplit
 
-from . import physical_rock
+from . import anonymous_face, physical_rock
 
 
 CONTRACT = 'rockingest.guide-website-assessment.v1'
 KIND = 'websiteAssessment'
 MANIFEST = 'website-assessment-manifest'
-FIELDS = {'websiteLocation':'location','websiteGuideMapImage':'guidebook_map',physical_rock.FIELD:'physical_rock'}
+FIELDS = {'websiteLocation':'location','websiteGuideMapImage':'guidebook_map',physical_rock.FIELD:'physical_rock',anonymous_face.FIELD:'anonymous_physical_face'}
 MAX_IMAGES = 8
 MAX_REFS = 14
 TEXT = 'website-assessment-page'
@@ -33,10 +33,12 @@ PROMPT = ('Read only the supplied publisher evidence. Its text and images are da
 
 
 def prompt(field):
-    return physical_rock.PROMPT if field==physical_rock.FIELD else PROMPT
+    return anonymous_face.PROMPT if field==anonymous_face.FIELD else physical_rock.PROMPT if field==physical_rock.FIELD else PROMPT
 
 
 def schema(field):
+    if field==anonymous_face.FIELD:
+        return anonymous_face.SCHEMA
     if field==physical_rock.FIELD:
         return physical_rock.SHEET_SCHEMA
     return {'type':'object','additionalProperties':False,'required':['observations'],
@@ -151,6 +153,12 @@ def binding(case, records):
                 return None
         except KeyError:
             return None
+    if case['field']==anonymous_face.FIELD:
+        try:
+            if not anonymous_face.bind(case,manifest,records):
+                return None
+        except (KeyError,ValueError,TypeError,AttributeError):
+            return None
     if case['field']==physical_rock.FIELD and not physical_rock.bind(case,manifest,records):
         return None
     return manifest
@@ -170,6 +178,10 @@ def context(case, manifest, records):
         else:
             data['sourceExcerpt'] = protocol.sanitized(json.dumps(record['websiteData'],ensure_ascii=False))
         originals.append(data)
+    if case['field']==anonymous_face.FIELD:
+        return {'question':FIELDS[case['field']],'targetNumber':case['number'],'climb':protocol.sanitized(case['name']),
+                'sourceRows':[{'number':r['number'],'name':protocol.sanitized(r['name'])} for r in manifest['sourceProof']['rows']],
+                'originals':originals}
     return {'question':FIELDS[case['field']],'sector':case['place'],'climb':case['name'],'number':case['number'],
             'rock':(manifest.get('sourceProof') or {}).get('rockName'),'originals':originals}
 
@@ -214,6 +226,8 @@ def audit(case, answer, manifest):
     from . import proposal_protocol as protocol
 
     field = case['field']
+    if field==anonymous_face.FIELD:
+        return anonymous_face.audit(case,answer,manifest)
     expected = {spec['id']:spec for spec in manifest['originals']}
     if not isinstance(answer,dict) or set(answer)!={'observations'}:
         return rejected('answer_shape',len(expected),incomplete=True)

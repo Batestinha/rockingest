@@ -139,3 +139,65 @@ The physical-surface study then supplied each eligible route’s full photograph
 The engineering consumer and broker can bind a campaign to its provider, model and reasoning effort. On 4 December the two available OpenAI subscriptions returned six and two models through their authenticated native catalogues. Both omitted the required GPT-6.2-Sol. The deployed parser-repair policy selected GPT-6.1-Sol. The private check reported the unavailable campaign engineer and launched zero model turns. This session’s separately provided GPT-6.2-Sol implementation subagents continued the engineering bouts. [Exact route and current subscription observations](evidence/sidecar-pinned-engineer-admission-2026-12-04.json).
 
 On 5 December the private Ravina broker ran its vision canary and one ordinary engineering request on a commissioned GPT-6.1-Sol subscription at high reasoning. The broker rejected the response. It kept the original hold, age, event and native receipt. It created zero branches. A changed response contract now offers the model only the work identifiers, evidence, reader paths and baseline digests in that request. The broker checks each combination and records a specific refusal when it can identify the defect. A single reconsideration of a settled invalid response requires the original receipt, the same reopened evidence and a fresh canary. The checker exercised the contract on Ravina’s five evidence references and seven allowed readers. [Native outcome and independent protocol checks](evidence/reader-first-staging-and-settled-ravina-engineering-2026-12-05.json).
+
+### Explicit anonymous physical face study (review only)
+
+A source-supported unnamed cliff is not a sector name and does not require an
+invented proper name. The source must identify a distinct physical rock; the
+mere presence of a route row or parked line does not establish that identity.
+The ordinary website physical-parent proposal still requires its existing
+evidence. A separate commissioned, opt-in study can compare a numbered rock
+region without asserting a parent, accepting an anonymous identity, clearing
+an engineering hold, drawing a route, or claiming known or absent coordinates.
+
+The study asks the dedicated scoped observer endpoint
+`/guide-observer/v1/editions/{source}/{edition}/sections/{inventory}/anonymous-face-study/{subject}`
+for one **current held** subject. It requires a uniquely bound native
+publisher row, the actually cited original placement, and at least one
+separately bound current visible numbered peer on that same original. Up to
+five such rows and three distinct full-frame publisher originals are retained.
+An additional same-sector original is **context**, not a route appearance or a
+second independently attributed view. Both source and publisher-object
+identities must remain distinct; translations, renditions, or crops are not
+additional originals. The explicit study is not enumerated in the background
+proposal worker, has a distinct immutable strategy/question, and has no
+owner-attestation path. The source evidence endpoint rechecks the exact
+inventory and question and reopens archived bytes under its existing
+short-lived capability.
+
+A native response can abstain or propose one clipped image region, with
+individual numeral boxes and source stroke fragments for at least two exact
+members, including the held target. Additional views must independently
+cite their own numerals/fragments and the same members. Structural checks
+reject unknown, duplicated, crossed/out-of-region and inconsistent scopes;
+they are not independent optical or physical verification. Candidate
+identities are canonical under member/view reordering but are not an owner
+key; a different region or a different source question is a different
+candidate. Every result preserves the physical-parent and line holds, and a
+valid proposed rock has explicit unknown name and unresolved location.
+Independent source/optical review and the existing owner evidence contract
+remain necessary; this study does not define a new acceptance rule.
+
+Operator (scoped observer credentials and separate normal commissioned broker,
+private study budget only; no direct database access by the client):
+
+```sh
+python -m rockingest_guide_observer.anonymous_face_study \
+  --feed-origin "$FEED_ORIGIN" --feed-token-file "$FEED_TOKEN_FILE" \
+  --source "$SOURCE" --edition "$EDITION" --inventory "$INVENTORY" \
+  --subject "$SUBJECT"
+```
+
+This emits a no-dispatch plan with the exact current question, reopened
+evidence digests and immutable proposal key (no credentials). For an
+independently approved question, commission the broker using its normal
+`canary --website-assessment websiteAnonymousFace` operation and the existing
+provider policy, then repeat the same command with
+`--dispatch --expected-key "$WITNESSED_KEY" --broker-origin "$BROKER_ORIGIN"
+--broker-token-file "$BROKER_TOKEN_FILE"`. The field has a separate visual
+and structured-output canary with a distinct negative face; an uncommissioned
+request makes no call. The study uses only one current canaried route per
+request and the ordinary durable broker journal and budget. A replay of a
+settled attempt reopens its evidence and cannot charge again; a changed
+question must be deliberately reviewed and authorized separately. Do not
+repeat an ambiguous native outcome.
