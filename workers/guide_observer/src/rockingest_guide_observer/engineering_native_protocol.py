@@ -1,6 +1,7 @@
 """Bound the private reader model request and structured candidate edit plan."""
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import re
 from uuid import UUID
@@ -216,6 +217,26 @@ def valid_uuid(value):
         return isinstance(value,str) and str(UUID(value))==value
     except ValueError:
         return False
+
+
+# Diagnostic observations are not successful provider receipts. In particular,
+# a journal reservation with no receipt cannot assert that a provider ran.
+UNCERTAIN_OUTCOMES = frozenset(('agent_timeout','native_failure','unsettled','response_recorded'))
+
+def valid_uncertain_calls(value):
+    return (isinstance(value,list) and len(value)<=16 and
+            all(fields(row,'attemptId kind provider model route access outcome dispatch elapsedSeconds deadlineSeconds receiptSha256') and
+                valid_uuid(row['attemptId']) and row['kind'] in ('engineering_canary','reader_engineering') and
+                (row['provider'] is None or isinstance(row['provider'],str) and row['provider'] in SUBSCRIPTION_EFFORT) and
+                (row['model'] is None or matches(MODEL,row['model'])) and
+                (row['route'] is None or matches(SHA,row['route'])) and
+                row['access'] in (None,'subscription','api') and isinstance(row['outcome'],str) and row['outcome'] in UNCERTAIN_OUTCOMES and
+                row['dispatch'] in ('unconfirmed','not_dispatched','response_recorded','unsettled') and
+                (row['elapsedSeconds'] is None or type(row['elapsedSeconds']) in (int,float) and
+                 math.isfinite(row['elapsedSeconds']) and 0<=row['elapsedSeconds']<=3600) and
+                (row['deadlineSeconds'] is None or type(row['deadlineSeconds']) is int and 15<=row['deadlineSeconds']<=300) and
+                (row['receiptSha256'] is None or matches(SHA,row['receiptSha256'])) for row in value) and
+            len({row['attemptId'] for row in value})==len(value))
 
 
 def parse_request(gate,value):

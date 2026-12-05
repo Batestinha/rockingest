@@ -562,6 +562,11 @@ def confirmed_reply(reply,request,*,policy_routes=()):
         expected += ' responseContract validation'
         if 'previousInvalid' in request:
             expected += ' previousInvalid'
+    if isinstance(reply,dict) and 'uncertainCalls' in reply:
+        if (reply.get('status'),reply.get('reason'),reply.get('provider'),reply.get('output'))!=(
+                'no_code','native_attempt_unconfirmed',None,None) or not wire.valid_uncertain_calls(reply['uncertainCalls']):
+            raise WorkBlocked('reader_native_receipt_invalid')
+        expected += ' uncertainCalls'
     if (not state.fields(reply,expected) or
             reply['contract']!=wire.CONTRACT or reply['key']!=request['key'] or
             not state.matches(SHA,reply['inputSha256']) or reply['status'] not in ('candidate','no_code')):
@@ -659,6 +664,8 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
                            and reply['validation'] in wire.VALIDATION_CODES else None,
                            nativeResponseSha256=provider.get('nativeResponseSha256') if isinstance(provider,dict)
                            and state.matches(SHA,provider.get('nativeResponseSha256')) else None)
+        if phase=='uncertain' and isinstance(reply,dict) and 'uncertainCalls' in reply and wire.valid_uncertain_calls(reply['uncertainCalls']):
+            details['uncertainCalls'] = reply['uncertainCalls']
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
@@ -846,10 +853,15 @@ def main():
                             status = {'status':current_routes.get('reason') or 'reader_engineering_commissioned_route_unavailable'}
                         if result:
                             status = {key:result[key] for key in ('workId','outcome','reviewStatus')}
+                            if result.get('reason'):
+                                status['reason'] = result['reason']
                         delay = args.poll_seconds
                     except (BrokerUnavailable,state.EngineeringError) as error:
                         status = {'status':str(error)}
                         delay = max(args.poll_seconds,min(delay*2,600))
+                    alarm = state.uncertain_alarm(db)
+                    if alarm['active']:
+                        status['uncertainNativeAlarm'] = alarm
                     if engineer:
                         status['engineer'] = engineer
                     if policy_sha256:

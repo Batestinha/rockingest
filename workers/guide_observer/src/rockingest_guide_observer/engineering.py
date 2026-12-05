@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS work (
  state TEXT NOT NULL DEFAULT 'queued', claimant TEXT, generation INTEGER NOT NULL DEFAULT 0,
  lease_until INTEGER, offer TEXT, submission TEXT);
 CREATE INDEX IF NOT EXISTS engineering_due ON work(available,state,first_seen,id);
+CREATE INDEX IF NOT EXISTS engineering_uncertain_by_age ON work(first_seen,id)
+    WHERE available=1 AND state='no_code' AND json_extract(submission,'$.reason')='native_attempt_unconfirmed';
 CREATE INDEX IF NOT EXISTS engineering_claimant ON work(claimant,state);
 CREATE TABLE IF NOT EXISTS work_profiles (
  work_id TEXT PRIMARY KEY REFERENCES work(id), triage TEXT NOT NULL, group_id TEXT,
@@ -417,12 +419,22 @@ def replay(db, after, limit, work_id=None):
     return {'contract':CONTRACT,'records':records,'nextAfter':records[-1]['sequence'] if records else after,'more':more}
 
 
+def uncertain_alarm(db):
+    """Persistent, current hold alarm; not a retry or a resolution of dispatch."""
+    where = "available=1 AND state='no_code' AND json_extract(submission,'$.reason')='native_attempt_unconfirmed'"
+    totals = db.execute('SELECT count(*),min(first_seen) FROM work WHERE '+where).fetchone()
+    rows = db.execute('SELECT id,first_seen FROM work WHERE '+where+' ORDER BY first_seen,id LIMIT 16').fetchall()
+    return {'active':bool(totals[0]),'workItems':totals[0],'oldestFirstSeen':totals[1],
+            'sample':[{'workId':row[0],'firstSeen':row[1]} for row in rows],
+            'redispatchAllowed':False}
+
+
 def status(db):
     groups = db.execute('''SELECT coalesce(p.triage,'not_triaged') AS triage,w.state,w.available,
         count(*) AS workItems,count(DISTINCT p.group_id) AS distinctGroups
         FROM work w LEFT JOIN work_profiles p ON p.work_id=w.id
         GROUP BY p.triage,w.state,w.available ORDER BY p.triage,w.state,w.available''').fetchall()
-    return {'contract':CONTRACT,'accounting':[dict(record) for record in groups]}
+    return {'contract':CONTRACT,'accounting':[dict(record) for record in groups],'uncertainNativeAlarm':uncertain_alarm(db)}
 
 
 def candidate(db, work_id):

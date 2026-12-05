@@ -201,6 +201,59 @@ group can progress. Confirmed no-code readings and uncertain native attempts
 remain in the ledger for review. Each recovery preserves the original age and
 the previous outcome.
 
+An uncertain dispatch is a terminal **technical hold**, not a confirmed
+provider reply, no-code proof, or successful repair. The ordinary consumer
+reports the reason and a persistent `uncertainNativeAlarm` in its supervised
+status output while such held work remains current; `engineering status`
+also reports the total, oldest original first-seen time and a bounded sample
+of work IDs. The independent intake sweep clears the active alarm if the
+source hold genuinely ceases to be current, but retains every attempt.
+Unrelated eligible work continues. Do not resolve an uncertain request by
+changing a route, deadline, evidence, contract or code version: no new native
+dispatch is automatically admitted for that work.
+
+New uncertain receipts include a bounded `uncertainCalls` projection of
+the broker's same-job journal (the most recent 16, in insertion order).
+Separate canary and reader attempt IDs, known provider/model/route, local
+outcome, dispatch disposition, elapsed seconds and raw journal receipt
+digests remain distinct from a successful provider receipt. A reservation
+with missing durable response stays unknown; a cached canary belonging to
+a different job is not represented as a new call. The newly recorded local
+deadline is available on future failure receipts, never inferred for old
+receipts. The consumer preserves these diagnostics in `native_uncertain`
+history, but does not let them authorize a candidate. Old receipt bodies
+are unchanged. To inspect an exact old terminal result, run within the
+authorized private broker environment (not the importer or public gateway):
+
+```
+python -m rockingest_engine.guide_engineering_broker --inspect-uncertain REQUEST_KEY RECEIPT_SHA256
+```
+
+This is a bounded read-only journal operation against the existing
+configuration, checking the exact original job receipt digest; it makes no
+provider call, reserves no budget, and does not alter the old receipt.
+A mismatched key/digest is refused. `agent_timeout` here identifies a local
+native call deadline: the broker's `callSeconds` (15–300 seconds) is passed
+to `AgentRequest.timeout_seconds`, which bounds the official subscription
+client's monotonic pipe-drain and child process. This does not prove that
+a provider did not execute the request. There is no authoritative
+native-request lookup in this route.
+
+For **distinct, not yet dispatched** work, an externally authorized policy
+may choose a different deadline within the existing allowed range, or a
+currently commissioned alternative model/effort/account with a valid
+matching vision/structured canary. These options are not automatic retries
+or entitlement to a larger budget. Set the consumer request timeout long
+enough for the entire bounded broker operation (signed evidence reads,
+route checks, possible canary and planned native calls, persistence and
+reply); the existing worker lease requires a further margin of at least
+60 seconds. For a campaign with multiple allowed pre-dispatch alternatives,
+budget for all admitted canary attempts up to the existing route-try limit.
+Do not take a lease that will expire while the permitted call may be active.
+An indeterminate dispatch stops fallback even when the account is in
+cooldown and another commissioned subscription is available.
+
+
 New native work uses response contract `reader-edit-selectors-v2`. The
 outer request/receipt ABI remains v1. The model receives exact choices for
 work IDs, each target's own reopened evidence IDs, allowed reader paths and

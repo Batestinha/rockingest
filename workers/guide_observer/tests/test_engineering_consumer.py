@@ -270,6 +270,30 @@ class ConsumerTests(unittest.TestCase):
         self.assertIsNone(self.pump(broker,route=ROUTE_C,shift=2))
         self.assertEqual(len(broker.requests),1)
 
+    def test_uncertain_alarm_persists_and_distinct_work_continues(self):
+        self.observe([self.hold(1),self.hold(2)])
+        broker = FakeBroker('native_attempt_unconfirmed')
+        outcome = self.pump(broker)
+        alarm = state.status(self.db)['uncertainNativeAlarm']
+        self.assertTrue(alarm['active'])
+        self.assertFalse(alarm['redispatchAllowed'])
+        self.assertEqual(alarm['workItems'],1)
+        self.assertEqual(alarm['sample'][0]['workId'],outcome['workId'])
+        first_seen=alarm['oldestFirstSeen']
+        self.assertEqual(first_seen,alarm['sample'][0]['firstSeen'])
+        broker.reason='no_general_reader_change'
+        other=self.pump(broker,route=ROUTE_B,shift=1)
+        self.assertNotEqual(other['workId'],outcome['workId'])
+        self.assertIsNone(self.pump(broker,route=ROUTE_C,shift=2))
+        self.assertEqual(len(broker.requests),2)
+        self.assertEqual(state.status(self.db)['uncertainNativeAlarm'],alarm)
+        # Independent current capture can withdraw this hold, not the immutable
+        # no-code result; the alarm tracks current availability.
+        with self.db:
+            self.db.execute('UPDATE work SET available=0 WHERE id=?',(outcome['workId'],))
+        self.assertFalse(state.status(self.db)['uncertainNativeAlarm']['active'])
+        self.assertEqual(self.db.execute('SELECT state FROM work WHERE id=?',(outcome['workId'],)).fetchone()[0],'no_code')
+
     def test_baseline_change_reopens_missing_reader_without_reordering_targets(self):
         self.observe([self.hold(1)])
         empty = worker.CandidateRepo(self.bare,self.empty_baseline,self.gate,self.root)

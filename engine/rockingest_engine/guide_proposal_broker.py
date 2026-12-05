@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS jobs(key TEXT PRIMARY KEY,started INTEGER NOT NULL,in
 CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, job TEXT NOT NULL,route TEXT NOT NULL,started INTEGER NOT NULL,
     kind TEXT NOT NULL,reserved INTEGER NOT NULL,spend INTEGER,receipt TEXT);
 CREATE INDEX IF NOT EXISTS day_spend ON calls(started);
+CREATE INDEX IF NOT EXISTS calls_by_job ON calls(job,kind);
 CREATE TABLE IF NOT EXISTS canaries(route TEXT PRIMARY KEY,expires INTEGER NOT NULL,id TEXT NOT NULL,receipt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS route_wait(route TEXT PRIMARY KEY,next_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS source_derivations(job TEXT NOT NULL,policy TEXT NOT NULL,reading TEXT NOT NULL,
@@ -334,7 +335,7 @@ def call(db,config,job,route,prompt,schema,images,kind):
         with db:
             db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical({**meta,'outcome':code,
                        'dispatch':'not_dispatched' if not_dispatched else 'unconfirmed',
-                       'elapsedSeconds':round(monotonic()-start,3)}).decode(),identifier))
+                       'elapsedSeconds':round(monotonic()-start,3),'deadlineSeconds':config['callSeconds']}).decode(),identifier))
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+min(3600,max(60,getattr(error,'retry_after_seconds',0) or 0))))
         raise NativeAttemptFailed(code,not_dispatched) from None

@@ -152,9 +152,60 @@ def acceptance(db,config,runtime,key,route,response_contract=None):
     return receipt['attemptId']
 
 
+def uncertain_calls(db,key):
+    """Bounded projection of the exact job's journal, never raw provider text."""
+    rows = db.execute("SELECT id,kind,receipt FROM calls WHERE job=? AND kind IN (?,?) ORDER BY rowid DESC LIMIT 16",
+                      (key,JOB_KIND,'engineering_canary')).fetchall()
+    result = []
+    for row in reversed(rows):
+        if not wire.valid_uuid(row['id']):
+            continue
+        raw = row['receipt']
+        try:
+            value = wire.strict_json(raw)
+            if not isinstance(value,dict) or value.get('attemptId')!=row['id'] or value.get('kind')!=row['kind']:
+                value = {}
+        except (ValueError,TypeError):
+            value = {}
+        def checked(field,pattern):
+            return value[field] if wire.matches(pattern,value.get(field)) else None
+        outcome = ('agent_timeout' if value.get('outcome')=='agent_timeout' else
+                   'response_recorded' if checked('nativeResponseSha256',wire.SHA) else
+                   'native_failure' if value.get('dispatch') in ('unconfirmed','not_dispatched') else 'unsettled')
+        entry = {'attemptId':row['id'],'kind':row['kind'],'outcome':outcome,
+                 'provider':value.get('provider') if isinstance(value.get('provider'),str) and value['provider'] in wire.SUBSCRIPTION_EFFORT else None,
+                 'dispatch':value['dispatch'] if value.get('dispatch') in ('unconfirmed','not_dispatched') else
+                            'response_recorded' if outcome=='response_recorded' else 'unsettled',
+                 'model':checked('model',wire.MODEL),'route':checked('route',wire.SHA),
+                 'access':value.get('access') if value.get('access') in ('subscription','api') else None,
+                 'elapsedSeconds':value.get('elapsedSeconds'),'deadlineSeconds':value.get('deadlineSeconds'),
+                 'receiptSha256':wire.hexsum(raw.encode()) if isinstance(raw,str) else None}
+        # Missing or invalid numbers stay unknown, not a guessed configured timeout.
+        if not wire.valid_uncertain_calls([entry]):
+            entry.update(elapsedSeconds=None,deadlineSeconds=None)
+        if wire.valid_uncertain_calls([entry]):
+            result.append(entry)
+    return result
+
+
+def uncertain_observation(db,key,receipt_sha):
+    """Read-only legacy inspection: require the precise immutable no-code receipt."""
+    if not all(wire.matches(wire.SHA,value) for value in (key,receipt_sha)):
+        raise ValueError('reader_engineering_uncertain_identity_invalid')
+    row = db.execute("SELECT receipt FROM jobs WHERE key=? AND status='no_code'",(key,)).fetchone()
+    receipt = wire.strict_json(row['receipt']) if row else None
+    if (not isinstance(receipt,dict) or receipt.get('key')!=key or receipt.get('reason')!='native_attempt_unconfirmed' or
+            wire.digest(receipt)!=receipt_sha):
+        raise ValueError('reader_engineering_uncertain_receipt_changed')
+    return {'requestKey':key,'resultSha256':receipt_sha,'reason':'native_attempt_unconfirmed',
+            'calls':uncertain_calls(db,key),'redispatchAllowed':False}
+
+
 def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),provider=None,validation=None):
     result = {'contract':wire.CONTRACT,'key':request['key'],'inputSha256':input_sha,'status':status,
               'reason':reason,'output':output,'evidence':list(evidence),'provider':provider}
+    if reason=='native_attempt_unconfirmed':
+        result['uncertainCalls'] = uncertain_calls(db,request['key'])
     if 'responseContract' in request:
         result.update(responseContract=request['responseContract'],validation=validation)
         if 'previousInvalid' in request:
@@ -562,9 +613,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=4118)
+    parser.add_argument('--inspect-uncertain',nargs=2,metavar=('REQUEST_KEY','RECEIPT_SHA256'))
     args = parser.parse_args()
     os.umask(0o077)
     config,token = configuration()
+    if args.inspect_uncertain:
+        try:
+            path = Path(config['state'])
+            with closing(sqlite3.connect(path.resolve(strict=True).as_uri()+'?mode=ro',uri=True)) as db:
+                db.row_factory=sqlite3.Row
+                print(packed(uncertain_observation(db,*args.inspect_uncertain)))
+        except (OSError,sqlite3.Error,ValueError,TypeError):
+            raise SystemExit('reader_engineering_uncertain_inspection_refused') from None
+        return
     gate = wire.gate_module(config['gateFile'],config['gateSha256'])
     uvicorn.run(application(config,token,runtime,gate),host=args.host,port=args.port,workers=1,access_log=False)
 

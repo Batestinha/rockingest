@@ -296,6 +296,60 @@ class EngineeringBrokerTests(unittest.TestCase):
             self.assertEqual(uncertain['reason'],'native_attempt_unconfirmed')
             self.assertEqual(len(calls),count)
 
+    def test_native_timeout_exposes_attempts_without_retry_or_old_receipt_mutation(self):
+        self.commissioned_policy()
+        request=self.request(runtime=native)
+        request['responseContract']=wire.RESPONSE_CONTRACT
+        request['key']=wire.request_key(request)
+        calls=[]
+        self.config['callSeconds']=75
+        def inference(route,prompt,schema,images,config,attempt):
+            calls.append(attempt)
+            if schema==wire.CANARY_SCHEMA:
+                return json.dumps({'decision':'canary','reason':'100042','targets':[wire.CANARY_TARGET],
+                                   'edits':[wire.CANARY_EDIT]}),{}
+            raise native.AgentError('agent_timeout')
+        with patch.object(native,'native',side_effect=inference):
+            result=broker.process(self.config,native,self.gate,request)
+            routes,_=broker.configured_routes(self.config,native,request['key'])
+            allowed=[broker.public_route(r) for r in routes]
+            self.assertIsNone(worker.confirmed_reply(result,request,policy_routes=allowed))
+            self.assertEqual(result['reason'],'native_attempt_unconfirmed')
+            diagnostics=result['uncertainCalls']
+            self.assertEqual([r['attemptId'] for r in diagnostics],calls)
+            self.assertEqual([r['outcome'] for r in diagnostics],['response_recorded','agent_timeout'])
+            self.assertEqual(diagnostics[-1]['dispatch'],'unconfirmed')
+            self.assertEqual(diagnostics[-1]['deadlineSeconds'],75)
+            self.assertEqual(diagnostics[0]['route'],diagnostics[-1]['route'])
+            self.assertEqual(diagnostics[0]['provider'],diagnostics[-1]['provider'])
+            self.assertEqual(diagnostics[0]['model'],diagnostics[-1]['model'])
+            self.assertIsNone(result['provider'])
+            self.assertEqual(broker.process(self.config,native,self.gate,request),result)
+            self.assertEqual(len(calls),2)
+            forged={**result,'uncertainCalls':[dict(diagnostics[-1],dispatch='invented')]}
+            with self.assertRaises(worker.WorkBlocked):
+                worker.confirmed_reply(forged,request,policy_routes=allowed)
+            with closing(native.db_state(self.config)) as db:
+                # Historical no-code receipt is left EXACTLY as recorded. Simulate
+                # old version lacking diagnostic fields; read-only exact-key
+                # inspection uses the immutable original journal, not a new call.
+                old={key:value for key,value in result.items() if key!='uncertainCalls'}
+                with db:
+                    db.execute('UPDATE jobs SET receipt=? WHERE key=?',(json.dumps(old),request['key']))
+                    row=db.execute('SELECT receipt FROM calls WHERE id=?',(calls[-1],)).fetchone()
+                    raw=json.loads(row['receipt']);raw.pop('deadlineSeconds')
+                    db.execute('UPDATE calls SET receipt=? WHERE id=?',(json.dumps(raw),calls[-1]))
+                before=db.total_changes
+                observed=broker.uncertain_observation(db,request['key'],wire.digest(old))
+                self.assertEqual([row['attemptId'] for row in observed['calls']],calls)
+                self.assertIsNone(observed['calls'][-1]['deadlineSeconds'])
+                self.assertFalse(observed['redispatchAllowed'])
+                with self.assertRaises(ValueError):
+                    broker.uncertain_observation(db,request['key'],'a'*64)
+                self.assertEqual(db.total_changes,before)
+            self.assertEqual(broker.process(self.config,native,self.gate,request),old)
+            self.assertEqual(len(calls),2)
+
     def test_policy_fallback_uses_stock_journal_and_authenticates_the_actual_alternate_receipt(self):
         self.commissioned_policy()
         request = self.request(runtime=native)
