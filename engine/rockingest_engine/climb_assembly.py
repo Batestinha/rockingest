@@ -899,17 +899,17 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
                       website_reference_snapshot=None, _current_approach=None):
     from .climb_preparation import assessment_ids
     from . import reader_delivery
-    from .climb_approach_routing import has_source_traces
+    from .climb_approach_routing import active_gap_context,has_source_traces
     source_trace = has_source_traces(candidate)
     raw_basis = wire_digest([candidate['dependencySha256'], sorted(reader_capabilities)]) if source_trace else None
-    raw_candidate = deepcopy(candidate) if source_trace and (reader_capabilities or candidate.get('readerDelivery')) else None
+    raw_candidate = deepcopy(candidate) if source_trace else None
     if raw_candidate is not None and _current_approach is None:
         # Once an actual send required current calculations, keep that exact input
         # on the new recipe across pending work and subsequent assembly passes.
         saved = db.execute("""SELECT candidate->>'currentApproachBasis' basis FROM climb_assemblies
             WHERE version_id=%s AND climb_id=%s ORDER BY created_at DESC,id DESC LIMIT 1""",
             (version['id'], candidate['id'])).fetchone()
-        _current_approach = bool(saved and saved['basis'] == raw_basis)
+        _current_approach = bool(saved and saved['basis'] == raw_basis) or active_gap_context(candidate,owner,version['source_id'])
     if source_trace and _current_approach:
         candidate['_approachCurrent'] = True
         candidate['currentApproachBasis'] = raw_basis
@@ -1191,10 +1191,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             records.append({**record,'revision':record['referenceRevision']});continue
         hashed = wire_digest(record)
         prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
-        revision = record_revision(prior, next((s for s in owner['records'] if s['record']['id'] == record['id']), None),
-                                   'rocksuite:'+str(version['source_id'])+':'+record['id'], hashed)
-        checked.append((prior, revision, hashed, False))
-        if not comparison_mismatch and (not prior or prior['revision'] != revision or prior['content_sha256'] != hashed):
+        state=next((s for s in owner['records'] if s['record']['id']==record['id']),None)
+        key='rocksuite:'+str(version['source_id'])+':'+record['id']
+        retained_revision=retained_path_revision(prior,state,key,record,owner.get('aliases') or [])
+        revision=retained_revision if retained_revision is not None else record_revision(prior,state,key,hashed)
+        checked.append(({**prior,'content_sha256':hashed,'accepted_revision':revision} if retained_revision is not None else prior,
+                        revision,hashed,False))
+        if retained_revision is None and not comparison_mismatch and (not prior or prior['revision'] != revision or prior['content_sha256'] != hashed):
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
@@ -1270,7 +1273,7 @@ def queue(db, version, payload, owner=None, *, schedule_delivery=True):
         from .reader_delivery_capabilities import RULES, flags_of
         if payload['assembly'].get('humanReview')!=candidate.get('humanReview'):
             raise ValueError('climb_assembly_binding')
-        if candidate.get('readerDelivery') or payload['assembly'].get('rulesVersion')==RULES or flags_of(payload):
+        if candidate.get('readerDelivery') or candidate.get('currentApproachBasis') or payload['assembly'].get('rulesVersion',0)>=7 or flags_of(payload):
             if any(payload['assembly'].get(key)!=assembly_fields(candidate).get(key) for key in ('rulesVersion','publication')):
                 raise ValueError('climb_assembly_binding')
         from .climb_proposals import review_held
@@ -1527,6 +1530,18 @@ def proof(db, body, *, recent=True):
                                 (row['assembly_id'],)).fetchone()
         if comparison and not comparison['candidate'].get('retraction'):
             assert_current_delivery(db,row['version_id'],comparison['candidate'])
+    if row['payload']['operation']=='UPSERT':
+        from .source_location_evidence import hints,check as check_location_hint
+        if any(hints(row['payload'])):
+            assembly=db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
+            if not assembly:
+                raise EvidenceChanged('location_hint_evidence')
+            if not assembly['candidate'].get('retraction'):
+                try:
+                    if not check_location_hint(db,row):
+                        raise EvidenceChanged('location_hint_evidence')
+                except ValueError as error:
+                    raise EvidenceChanged('location_hint_evidence') from error
     # A withdrawal is verified the same way just before posting (snapshot, graph, authorization); repeating it
     # here exceeded the owner's 10 s seal budget for a 2,000-record source (2026-11-19).
     if recent and row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):
@@ -1667,6 +1682,47 @@ def seal(row,candidate):
     if assessed:
         unsigned['pendingAssessmentBindings']=assessed
     return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
+
+
+def retained_path_revision(prior, state, key, record, aliases):
+    """An identical accepted shared path needs no new contribution revision.
+
+    Preserve local tentative revision watermarks; the outgoing unchanged
+    context can cite the proven exact active owner source contribution. No
+    reuse for changed values, missing prior acknowledgment, aliases/replaces
+    or a different source claim.
+    """
+    if (not prior or not state or state['record'].get('stage')=='ARCHIVED' or
+            record.get('fields',{}).get('kind')!='PATH_SEGMENT' or record.get('replaces') or
+            'referenceRevision' in record or state['record'].get('id')!=record['id'] or
+            state['record'].get('kind')!='PATH_SEGMENT'):
+        return None
+    current=[c for c in state.get('contributions',()) if c.get('key')==key]
+    if len(current)!=1:
+        return None
+    claim,=current
+    revision=claim.get('revision')
+    if (type(revision) is not int or revision<=0 or
+            claim.get('withdrawn') is not False or claim.get('fields')!=record['fields'] or
+            claim.get('claimIds')!=record.get('evidenceIds') or
+            any(claim.get(k)!=record.get(k) for k in ('publicationDate','assertedFields','unverified'))):
+        return None
+    mapping=dict(aliases)
+    if any(mapping.get(alias)!=record['id'] for alias in record.get('aliases',())):
+        return None
+    if not any(c.get('mode')=='TRACE' and isinstance(c.get('gaps'),list) for c in record['fields'].get('traceComparisons',())):
+        return None
+    acknowledged=prior.get('accepted_revision')
+    if acknowledged==revision:
+        return revision
+    # Owner can acknowledge an exact same-content context while deliberately
+    # leaving its authoritative contribution revision unchanged (a no-op).
+    # If our latest content is independently receipted, retain that exact
+    # outbound revision without incrementing the invisible context again.
+    if (type(acknowledged) is int and acknowledged>revision and prior.get('revision')==acknowledged and
+            prior.get('content_sha256')==wire_digest(record)):
+        return acknowledged
+    return None
 
 
 def record_revision(prior, accepted, key, hashed):

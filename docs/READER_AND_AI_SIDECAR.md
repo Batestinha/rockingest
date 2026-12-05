@@ -374,6 +374,7 @@ guide data is copied into these diagnostics. The new profile is separately
 commissioned; cooldowns on its exact predecessor and base route continue to
 apply. Its source-question work identity is unchanged, preserving any
 existing completed or unconfirmed native job across commissioning upgrades.
+
 ### Shared physical-photo scope and immutable website pages
 
 A current website inventory can advertise ordinary anonymous-face review
@@ -397,3 +398,29 @@ authority nor changes the independent checks. If it exceeds the cap, the
 stock uncached reading remains authoritative. Transport observations
 separate deadline exhaustion from network failure and hold the latest safe
 request category/phase/status/timing instead of raw sensitive request data.
+
+### Content-only sibling revisions and source whereabouts evidence
+
+A source-provided whereabouts description cites the matching explicit location
+observations and any real context traversed to reach them. Reading another
+field on the same subject (a grade scale, historical event, photo, etc.) does
+not make that reading evidence for the location. A location reconstructed
+from a containing place instead retains its actual relation, spatial and named
+context witnesses; it never supplies a climb or cliff coordinate. A previously
+sealed revision containing unrelated hint evidence is not silently rewritten:
+the normal authenticated receipt lookup resolves its existing key first.
+Only an absent receipt allows the ordinary changed-evidence path to supersede
+and independently assemble a new payload. Earlier accepted payloads and
+receipts retain their exact historic bytes.
+
+Shared path context already accepted with the present gap-aware proof remains
+on that proof recipe when a sibling changes another source field. The current
+calculation comes from the retained source input and issuer proof, not from
+copying the owner's geometry. The producer can reuse the independently
+authenticated same-source context revision only when all claim content,
+evidence, scope and aliases match; a higher local acknowledged revision is
+reused only if its last acknowledged content hash proves the exact candidate
+and the active owner contribution still gives the same complete claim.
+Changed proof, geometry, evidence, ownership or ambiguity retains ordinary
+recalculation/review. This is not a new delivery rule or sidecar promotion
+permission.

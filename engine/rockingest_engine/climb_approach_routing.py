@@ -62,6 +62,31 @@ def trace_input(data):
     return {k: v for k, v in data.items() if k not in ('retainedProof', 'comparisonRecipe')}
 
 
+def active_gap_context(candidate, owner, source_id):
+    """Choose the current comparison recipe without copying owner geometry.
+
+    An already accepted shared path of this source can contain current
+    gap-aware TRACE proof. A later ordinary sibling must not silently
+    regress that proof to the legacy comparison just because it has no
+    pending/marked writer capability. Actual source trace receipts are still
+    recomputed and verified through the existing owner ledger.
+    """
+    states={s['record']['id']:s for s in owner.get('records',())}
+    for record in candidate.get('records',()):
+        if 'referenceRevision' in record or record.get('fields',{}).get('kind')!='PATH_SEGMENT':
+            continue
+        state=states.get(record['id'])
+        if not state or state['record'].get('stage')=='ARCHIVED':
+            continue
+        key='rocksuite:'+str(source_id)+':'+record['id']
+        claims=[c for c in state.get('contributions',()) if c.get('key')==key and c.get('withdrawn') is False]
+        if len(claims)!=1 or claims[0]['fields'].get('kind')!='PATH_SEGMENT':
+            continue
+        if any(c.get('mode')=='TRACE' and isinstance(c.get('gaps'),list) for c in claims[0]['fields'].get('traceComparisons',())):
+            return True
+    return False
+
+
 def pin_physical_revisions(candidate, owner):
     """Replayed source sections keep their immutable Trails revision. Only changed guide evidence advances it."""
     prior = {s['record']['id']: s for s in owner.get('records', [])}

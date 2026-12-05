@@ -30,10 +30,14 @@ export function sourceLocationHint(branch:readonly {kind:string;rows:readonly Cu
   const names:string[]=[];
   for(const [index,subject] of branch.entries()){
     const rows=subject.rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
-    const description=rows.filter(r=>['location_description','whereabouts','source_whereabouts'].includes(r.fact.field))
-      .map(row=>({row,text:whereabouts(row.fact.value)})).filter(item=>item.text&&item.text.length<=4000).at(-1);
+    const descriptions=rows.filter(r=>['location_description','whereabouts','source_whereabouts'].includes(r.fact.field))
+      .map(row=>({row,text:whereabouts(row.fact.value)})).filter(item=>item.text&&item.text.length<=4000);
+    const description=descriptions.at(-1);
     if(description){
-      for(const row of rows)evidenceIds.add(row.fact.revisionId);
+      // A revision of a grade, history, name, photo, etc. is not evidence for
+      // the location statement. Keep only the same independently stated
+      // whereabouts plus the already traversed relationship/context witnesses.
+      for(const item of descriptions)if(item.text===description.text)evidenceIds.add(item.row.fact.revisionId);
       return {description:description.text!,evidenceIds:[...evidenceIds]};
     }
     for(const row of rows)if(['subject_relation','spatial_observation'].includes(row.fact.field))evidenceIds.add(row.fact.revisionId);
