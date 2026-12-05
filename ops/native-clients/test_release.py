@@ -128,17 +128,19 @@ class NativeReleaseTest(unittest.TestCase):
   q={'roles':{}};r={'contract':'rockingest.native-client-isolation-qualification.v1','planSha256':'p','qualificationSha256':'q','network':'none','productionCredentialsMounted':False,'providerCalls':0,'passed':True,'roles':{}}
   for role,c in (('engine','a'),('automation','b')):
    pk={n:{'version':v,'sha256':c*64} for n,v in m.declared_versions(role).items()}
+   runtime={p:'d'*64 for p in m.isolation_runtime_paths(role)};runtime_sha=m.sha(json.dumps(runtime,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode())
    q['roles'][role]={'imageId':'sha256:'+c*64,'reference':role+'@sha256:'+c*64,'buildReceipt':{'providerPackages':pk}}
    checks={name:{'passed':True} for name in m.ISOLATION_CHECKS}
    checks['provider_refresh_identity_bound']['providers']={n:True for n in (('anthropic','google','xai') if role=='engine' else ('anthropic','google'))}
-   r['roles'][role]={'contract':'rockingest.native-client-isolation-role.v1','imageId':q['roles'][role]['imageId'],'reference':q['roles'][role]['reference'],'sourceSha256':'c'*64,'runtimeSha256':'d'*64,'passed':True,'checks':checks,'clients':{n:{'version':v['version'],'executableSha256':v['sha256']} for n,v in pk.items()}}
+   r['roles'][role]={'contract':'rockingest.native-client-isolation-role.v1','imageId':q['roles'][role]['imageId'],'reference':q['roles'][role]['reference'],'sourceSha256':'c'*64,'runtimeSha256':runtime_sha,'runtimeFiles':runtime,'passed':True,'checks':checks,'clients':{n:{'version':v['version'],'executableSha256':v['sha256']} for n,v in pk.items()}}
   m.validate_isolation(r,'p','q',q,'c'*64)
-  for mutation in ('package','provider','check','network'):
+  for mutation in ('package','provider','check','network','runtime'):
    x=json.loads(json.dumps(r))
    if mutation=='package':x['roles']['engine']['clients']['codex']['executableSha256']='e'*64
    if mutation=='provider':x['roles']['engine']['checks']['provider_refresh_identity_bound']['providers'].pop('xai')
    if mutation=='check':x['roles']['automation']['checks'].pop('real_child_uid_reaped')
    if mutation=='network':x['productionCredentialsMounted']=True
+   if mutation=='runtime':x['roles']['engine']['runtimeFiles']['engine/rockingest_engine/subscription_client.py']='e'*64
    with self.assertRaises(ValueError):m.validate_isolation(x,'p','q',q,'c'*64)
  def test_guarded_pull_exact_local_no_duplicate_network_copy(self):
   ref=m.ENGINE_REPO+'@sha256:'+'a'*64;x={'Id':'sha256:'+'b'*64,'RepoDigests':[ref]}

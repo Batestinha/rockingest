@@ -530,13 +530,20 @@ def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
         attempts.add(r['attemptId']);total+=1;evidence_time(r['checkedAt'],datetime.datetime.now(datetime.timezone.utc))
     require(commission['providerCalls']==total,'stronger_candidate_call_count_changed')
 ISOLATION_CHECKS={'stock_environment_regressions','stock_credential_loading','child_uid_canonical_denied','exact_disposable_workspace','auth_home_permissions','same_account_atomic_refresh','foreign_account_refresh_refused','ordinary_permission_profile_network_denied','provider_refresh_identity_bound','real_child_uid_reaped','installed_client_roster'}
-def validate_isolation(proof,plan_sha,qualify_sha,qualification,expected_source_sha=None):
+def isolation_runtime_paths(role):
+    common={'workers/ingestion/src/climbing_ingest_worker/codex_environment.py','workers/ingestion/src/climbing_ingest_worker/agent_runtime.py'}
+    return common|({'engine/rockingest_engine/subscription_client.py'} if role=='engine' else {'workers/ingestion/src/climbing_ingest_worker/codex_review.py'})
+def isolation_runtime_expected(source,source_meta):
+    return {role:{p:sha(git_file(source,source_meta['commit'],p)) for p in isolation_runtime_paths(role)} for role in ('engine','automation')}
+def validate_isolation(proof,plan_sha,qualify_sha,qualification,expected_source_sha=None,expected_runtime=None):
     require(proof['contract']=='rockingest.native-client-isolation-qualification.v1' and proof['planSha256']==plan_sha and proof['qualificationSha256']==qualify_sha and proof['network']=='none' and proof['productionCredentialsMounted'] is False and proof['providerCalls']==0 and proof['passed'] is True and set(proof['roles'])=={'engine','automation'},'candidate_isolation_not_bound')
     source_shas=set()
     for role,item in proof['roles'].items():
         q=qualification['roles'][role]
         require(item['contract']=='rockingest.native-client-isolation-role.v1' and item['imageId']==q['imageId'] and item['reference']==q['reference'] and item['passed'] is True and HEX.fullmatch(item['sourceSha256']) and HEX.fullmatch(item['runtimeSha256']),'candidate_isolation_role_changed')
         source_shas.add(item['sourceSha256'])
+        runtime=item['runtimeFiles'];need_hash=sha(json.dumps(runtime,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode())
+        require(set(runtime)==isolation_runtime_paths(role) and all(HEX.fullmatch(h) for h in runtime.values()) and need_hash==item['runtimeSha256'] and (expected_runtime is None or runtime==expected_runtime[role]),'candidate_isolation_installed_runtime_changed')
         checks=item['checks'];require(set(checks)==ISOLATION_CHECKS and all(x['passed'] is True for x in checks.values()),'candidate_isolation_checks_missing')
         providers=checks['provider_refresh_identity_bound']['providers'];require(set(providers)==({'anthropic','google','xai'} if role=='engine' else {'anthropic','google'}) and all(v is True for v in providers.values()),'candidate_isolation_provider_identity_check_missing')
         packaged=q['buildReceipt']['providerPackages'];clients=item['clients'];require(set(clients)==set(packaged)==set(declared_versions(role)) and all(clients[k]=={'version':v['version'],'executableSha256':v['sha256']} for k,v in packaged.items()),'candidate_isolation_native_bytes_changed')
@@ -559,7 +566,7 @@ def _approval_ref(p,a,x,q,qualification,source,source_meta):
     isolation_path=p.parent/'isolation-qualification.json'
     proof=pinned(isolation_path,route['isolationSha256'])
     require(proof==route['isolation'],'candidate_route_isolation_artifact_changed')
-    validate_isolation(proof,x,q,qualification,isolation_source_sha(source,source_meta))
+    validate_isolation(proof,x,q,qualification,isolation_source_sha(source,source_meta),isolation_runtime_expected(source,source_meta))
     validate_route_evidence(route,x,q,qualification)
     benchmark=values['benchmarkEvidence'];validate_benchmark_evidence(benchmark,a['routeEvidence']['sha256'],x,q,values['routeEvidence'])
     if benchmark['assignmentDecision']=='candidate_eligible':
