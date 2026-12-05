@@ -49,6 +49,24 @@ class TestCold(unittest.TestCase):
    self.assertEqual(len(calls),1)
   with tempfile.TemporaryDirectory() as t:
    with self.assertRaisesRegex(ValueError,'checksum_invalid'):remote.fetch(pin,Path(t),lambda:None,lambda *a,**k:Response(b'not source'),False,uid=os.getuid())
+ def test_oci_manifest_metadata_and_source_identity(self):
+  stock=load('registry-base');commit='a'*40
+  with tempfile.TemporaryDirectory() as t:
+   root=Path(t);blobs=root/'blobs'/'sha256';blobs.mkdir(parents=True)
+   def stored(kind,raw):
+    d=stock.descriptor(kind,raw);(blobs/d['digest'][7:]).write_bytes(raw);return d
+   layer=stored(stock.GZIP_LAYER[stock.OCI_MANIFEST],b'synthetic compressed bytes')
+   config=stored(stock.CONFIG[stock.OCI_MANIFEST],stock.encoded({'os':'linux','architecture':'amd64','config':{'Labels':{'org.opencontainers.image.revision':commit},'WorkingDir':'/app'},'rootfs':{'diff_ids':['sha256:'+'b'*64]}}))
+   manifest=stored(stock.OCI_MANIFEST,stock.encoded({'schemaVersion':2,'mediaType':stock.OCI_MANIFEST,'config':config,'layers':[layer]}))
+   index=stock.encoded({'schemaVersion':2,'mediaType':stock.OCI_INDEX,'manifests':[manifest]})
+   (root/'index.json').write_bytes(index);(root/'oci-layout').write_text('{"imageLayoutVersion":"1.0.0"}')
+   with patch.object(cold,'secure_open',side_effect=lambda p,cap:(p.open('rb'),p.stat())):
+    for target in (manifest['digest'],stock.digest(index)):
+     layers,cfg,raw,manifests,_=cold.opened_layout(stock,root,target,commit)
+     self.assertEqual(layers,[layer]);self.assertEqual(cfg,config);self.assertEqual(manifests[-1][0]['digest'],target)
+    with self.assertRaisesRegex(ValueError,'wrong_source'):cold.opened_layout(stock,root,manifest['digest'],'c'*40)
+    (blobs/config['digest'][7:]).write_bytes(b'x'*config['size'])
+    with self.assertRaisesRegex(ValueError,'metadata_digest_changed'):cold.opened_layout(stock,root,manifest['digest'],commit)
  def test_genuine_terminal_seed_pressure_selects_distinct_recovery(self):
   with tempfile.TemporaryDirectory() as t:
    root=Path(t);stage=root/'attempt';stage.mkdir();src=HERE.parent.parent
