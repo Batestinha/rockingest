@@ -425,6 +425,43 @@ def evidence_refs(ledger, seen):
     return refs
 
 
+def expanded_reader_context(repo,format_name,known,request,*,mode='search-v1'):
+    """Pure ordinary context preparation; no source/ledger/provider access.
+
+    Callers supply the already verified held work and evidence request.
+    Mutates only the supplied request dictionary, returning it.
+    """
+    if mode!='search-v1' or not getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
+        raise WorkBlocked('expanded_reader_access_not_commissioned')
+    readers=request.get('readers') or repo.readers(format_name)
+    if not readers:raise WorkBlocked('reader_baseline_format_unavailable')
+    catalog=repo.source_index()
+    # Rank only current offered symptom terms against actual historical
+    # path/definition text. No known repair or future path is offered.
+    terms={term for h in known for term in re.findall(r'[a-z0-9]{3,}',str(h.get('code','')).lower())
+           if term not in ('source','unresolved','missing','pending','work','reader','required','website','numbered')}
+    def priority(reader):
+        path=reader['path'].lower();text=reader['content'].lower()
+        return (-sum(12*(token in path)+min(5,text.count(token)) for token in terms),len(reader['content']),path)
+    readers=sorted(readers,key=priority)
+    editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
+    initial=[];size=0
+    for item in readers:
+        length=len(item['content'].encode())
+        if size+length<=wire.EXTENDED_CONTEXT_BYTES:
+            initial.append(item);size+=length
+    request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
+                   codeIndexMode='search-v1',editableIndex=editable,readers=initial,responseContract=wire.SEARCH_RESPONSE_CONTRACT)
+    # The catalogue is independently bound; reduce only eager code bytes,
+    # never drop paths from the diagnostic universe. Deferred patch anchors
+    # are available through actual signed code pages.
+    while len(initial)>1 and len(packed(request).encode())>wire.MAX_BODY-24*1024:
+        initial.pop()
+    if len(packed(request).encode())>wire.MAX_BODY-24*1024:
+        raise WorkBlocked('reader_code_catalog_size_limit')
+    return request
+
+
 def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,policy_sha256=None,
                  response_contract=None,previous_invalid=None):
     primary = offer['observation']
@@ -459,30 +496,7 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
     request = {'contract':wire.CONTRACT,'baseline':repo.baseline,'format':format_name,'primaryWorkId':primary['id'],
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
     if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
-        catalog=repo.source_index()
-        # Rank only current offered symptom terms against actual historical
-        # path/definition text. No known repair or future path is offered.
-        terms={term for h in known for term in re.findall(r'[a-z0-9]{3,}',str(h.get('code','')).lower())
-               if term not in ('source','unresolved','missing','pending','work','reader','required','website','numbered')}
-        def priority(reader):
-            path=reader['path'].lower();text=reader['content'].lower()
-            return (-sum(12*(token in path)+min(5,text.count(token)) for token in terms),len(reader['content']),path)
-        readers=sorted(readers,key=priority)
-        editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
-        initial=[];size=0
-        for item in readers:
-            length=len(item['content'].encode())
-            if size+length<=wire.EXTENDED_CONTEXT_BYTES:
-                initial.append(item);size+=length
-        request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
-                       codeIndexMode='search-v1',editableIndex=editable,readers=initial,responseContract=wire.SEARCH_RESPONSE_CONTRACT)
-        # The catalogue is independently bound; reduce only eager code bytes,
-        # never drop paths from the diagnostic universe. Deferred patch anchors
-        # are available through actual signed code pages.
-        while len(initial)>1 and len(packed(request).encode())>wire.MAX_BODY-24*1024:
-            initial.pop()
-        if len(packed(request).encode())>wire.MAX_BODY-24*1024:
-            raise WorkBlocked('reader_code_catalog_size_limit')
+        expanded_reader_context(repo,format_name,known,request)
         if external:request['externalFinding']=external
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
@@ -756,7 +770,7 @@ def confirmed_reply(reply,request,*,policy_routes=(),repo=None):
             spans=[]
             for turn in reply.get('diagnostics',[]):
                 for page in turn['pages']:
-                    if page['kind']=='code' and page['key']==path:
+                    if page['kind'] in ('code','code_window','code_symbol') and page['key']==path:
                         if page['sha256']!=wire.hexsum(raw) or wire.hexsum(raw[page['start']:page['end']])!=page['pageSha256']:
                             raise ValueError('deferred_reader_page_changed')
                         spans.append((page['start'],page['end']))
