@@ -121,7 +121,7 @@ def sign(key,value):
 
 def private_root(root):
     root=Path(root).absolute();s=root.lstat()
-    require(root==root.resolve(strict=True) and stat.S_ISDIR(s.st_mode) and not s.st_mode & 0o022,'external_finding_store_scope')
+    require(root==root.resolve(strict=True) and stat.S_ISDIR(s.st_mode) and not s.st_mode & 0o077 and s.st_uid in (0,os.geteuid()),'external_finding_store_scope')
     return root
 
 def load_private(path,maximum):
@@ -193,7 +193,7 @@ def register(root,record,signature,a,blobs,projection,*,trusted_keys,verify_sour
         db.execute('BEGIN IMMEDIATE')
         prior=db.execute('SELECT * FROM findings WHERE id=?',(finding,)).fetchone()
         if prior:
-            require(key_for(json.loads(prior['record']),json.loads(prior['authority']))==finding,'external_finding_existing_identity_changed')
+            decode(prior,trusted_keys)
             return {'findingId':finding,'firstSeen':prior['first_seen'],'unchanged':True}
         require(db.execute('SELECT count(*) FROM findings WHERE source=? AND edition=?',(a['sourceId'],a['editionId'])).fetchone()[0]<MAX_REPORTS,
                 'external_finding_edition_limit')
@@ -209,12 +209,12 @@ def decode(row,keys):
         (row['source'],row['edition'],row['first_seen'])==(a['sourceId'],a['editionId'],record['observedAt']),'external_finding_record_changed')
     return record,a
 
-def resolve(root,proof,signature,*,trusted_keys,verify_proof):
+def resolve(root,proof,signature,*,trusted_keys,proof_bytes,verify_proof):
     require(fields(proof,'contract findingId snapshot reporterId resolvedAt proofSha256') and proof['contract']==RESOLUTION and
         all(matches(SHA,proof[k]) for k in ('findingId','snapshot','proofSha256')) and type(proof['resolvedAt']) is int and 0<proof['resolvedAt']<=int(time.time())+300,
         'external_finding_resolution_invalid')
     require(matches(SHA,signature) and hmac.compare_digest(sign(reporter_key(trusted_keys,proof['reporterId']),proof),signature),'external_finding_resolution_signature')
-    require(verify_proof(proof['proofSha256']) is True,'external_finding_resolution_proof_changed')
+    require(isinstance(proof_bytes,bytes) and blob_digest(proof_bytes)==proof['proofSha256'] and verify_proof(proof['proofSha256']) is True,'external_finding_resolution_proof_changed')
     with closing(connect(root,True)) as db,db:
         db.execute('BEGIN IMMEDIATE')
         row=db.execute('SELECT * FROM findings WHERE id=?',(proof['findingId'],)).fetchone()
@@ -223,14 +223,29 @@ def resolve(root,proof,signature,*,trusted_keys,verify_proof):
         require(proof['reporterId']==record['reporterId'] and proof['snapshot']==marker_for(record,a)['snapshot'] and proof['resolvedAt']>=row['first_seen'],'external_finding_resolution_scope')
         old=db.execute('SELECT record,signature FROM resolutions WHERE finding_id=?',(proof['findingId'],)).fetchone()
         if old:require(tuple(old)==(canonical(proof).decode(),signature),'external_finding_resolution_conflict');return False
+        save_blob(private_root(root),proof['proofSha256'],proof_bytes,MAX_DIAGNOSTIC)
         db.execute('INSERT INTO resolutions VALUES(?,?,?)',(proof['findingId'],canonical(proof).decode(),signature));return True
+
+def checked_resolution(row,record,a,keys):
+    if row['resolution'] is None:return False
+    value=json.loads(row['resolution']);marker=marker_for(record,a)
+    require(fields(value,'contract findingId snapshot reporterId resolvedAt proofSha256') and value['contract']==RESOLUTION and
+        value['findingId']==marker['findingId'] and value['snapshot']==marker['snapshot'] and value['reporterId']==record['reporterId'] and
+        matches(SHA,value['proofSha256']) and type(value['resolvedAt']) is int and value['resolvedAt']>=row['first_seen'] and
+        hmac.compare_digest(sign(reporter_key(keys,value['reporterId']),value),row['resolution_signature']),
+        'external_finding_resolution_record_changed')
+    return True
 
 def listed(root,source,edition,keys):
     with closing(connect(root)) as db:
-        rows=db.execute('''SELECT f.* FROM findings f LEFT JOIN resolutions r ON r.finding_id=f.id
-            WHERE f.source=? AND f.edition=? AND r.finding_id IS NULL ORDER BY f.id LIMIT ?''',(source,edition,MAX_REPORTS+1)).fetchall()
+        rows=db.execute('''SELECT f.*,r.record resolution,r.signature resolution_signature FROM findings f LEFT JOIN resolutions r ON r.finding_id=f.id
+            WHERE f.source=? AND f.edition=? ORDER BY f.id LIMIT ?''',(source,edition,MAX_REPORTS+1)).fetchall()
         require(len(rows)<=MAX_REPORTS,'external_finding_edition_limit')
-        return [decode(row,keys) for row in rows]
+        result=[]
+        for row in rows:
+            record,a=decode(row,keys)
+            if not checked_resolution(row,record,a,keys):result.append((record,a))
+        return result
 
 def offer(record,a,signer):
     marker=marker_for(record,a);finding=marker['findingId']
@@ -250,9 +265,11 @@ def offer(record,a,signer):
 
 def selected(root,source,edition,finding,keys):
     with closing(connect(root)) as db:
-        row=db.execute('''SELECT f.* FROM findings f LEFT JOIN resolutions r ON r.finding_id=f.id
-          WHERE f.id=? AND f.source=? AND f.edition=? AND r.finding_id IS NULL''',(finding,source,edition)).fetchone()
-        return decode(row,keys) if row else None
+        row=db.execute('''SELECT f.*,r.record resolution,r.signature resolution_signature FROM findings f LEFT JOIN resolutions r ON r.finding_id=f.id
+          WHERE f.id=? AND f.source=? AND f.edition=?''',(finding,source,edition)).fetchone()
+        if not row:return None
+        record,a=decode(row,keys)
+        return None if checked_resolution(row,record,a,keys) else (record,a)
 
 def table_exists(db,name='external_findings'):
     return db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",(name,)).fetchone() is not None

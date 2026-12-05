@@ -163,6 +163,6 @@ def main():
     else:
         proof=document(a.proof);signature=ext.load_private(a.signature,128).decode('ascii').strip()
         raw=ext.load_private(a.proof_bytes,ext.MAX_DIAGNOSTIC)
-        result={'resolved':ext.resolve(root,proof,signature,trusted_keys=keys,verify_proof=lambda expected:ext.blob_digest(raw)==expected)}
+        result={'resolved':ext.resolve(root,proof,signature,trusted_keys=keys,proof_bytes=raw,verify_proof=lambda expected:ext.blob_digest(raw)==expected)}
     print(ext.canonical(result).decode())
 if __name__=='__main__':main()
