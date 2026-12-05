@@ -54,7 +54,7 @@ from website_station_spans import register_station_spans
 from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
-from rockingest_engine import source_appearances
+from rockingest_engine import source_appearances, owner_delivery_refusal
 from website_entry_inventory import (inventory_composite_panels, inventory_cross_view_walls, inventory_overlaid_keys, inventory_rows, inventory_side_legends, inventory_swatch_numerals,
                                      inventory_uncaptioned_panoramas, record_preparations, record_traces)
 
@@ -1204,6 +1204,11 @@ def run(args):
             candidate=by_subject.get(entry.get("subjectId"))
             if candidate:
                 entry.update(climbId=candidate["id"],assemblyErrors=candidate["errors"],missing=candidate["missing"])
+                if candidate.get("dependencySha256") and (delivery["refusals"] or candidate.get("ownerDeliveryRefusals")):
+                    assembly_id=stable_id(str(version["id"]),candidate["id"],candidate["dependencySha256"],climb_assembly.RECIPE)
+                    if refusals:=owner_delivery_refusal.for_assembly(delivery["refusals"],candidate["id"],
+                            assembly_id,candidate.get("ownerDeliveryRefusals",())):
+                        entry.update(deliveryAssemblyId=str(assembly_id),ownerDeliveryRefusals=refusals)
                 if candidate.get("pendingWork"):
                     entry["pendingWork"]=candidate["pendingWork"]
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)

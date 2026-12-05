@@ -1,0 +1,235 @@
+"""Bounded downstream owner refusal evidence, never an acceptance or retry permit."""
+from uuid import UUID
+import re
+
+from .db import audit
+from .fact_revisions import wire_digest
+
+APPROACH = 'approach_valhalla_verification_required'
+CONTRACT = 'rockingest.owner-approach-refusal.v1'
+ACTION = 'rocksuite.climb_delivery.owner_refused'
+REASONS = frozenset(('receipt_unknown','receipt_source_mismatch','graph_mismatch','outside_coverage',
+                     'stretch_mismatch','chain_broken','geometry_mismatch','route_mismatch'))
+BODY_LIMIT = 8192
+SHA = re.compile(r'[0-9a-f]{64}\Z')
+CODE = re.compile(r'[A-Za-z0-9_:-]{1,120}\Z')
+
+
+def machine_code(value):
+    return value if isinstance(value,str) and CODE.fullmatch(value) else None
+
+
+def response_body(response, *, limit=BODY_LIMIT):
+    """Never project body text, unknown keys or an over-limit response."""
+    try:
+        if len(response.content) > limit:
+            return {}
+        value = response.json()
+        return value if isinstance(value,dict) else {}
+    except (ValueError,AttributeError,TypeError):
+        return {}
+
+
+def uuid_text(value):
+    try:
+        return isinstance(value,str) and str(UUID(value)) == value
+    except (ValueError,AttributeError):
+        return False
+
+
+def record_id(value):
+    return isinstance(value,str) and 0<len(value)<=512 and not any(c.isspace() or ord(c)<32 or ord(c)==127 for c in value)
+
+
+def sha(value):
+    return isinstance(value,str) and SHA.fullmatch(value) is not None
+
+
+def approach(status, body, row):
+    """The detail is useful only if it names this exact sent contribution.
+
+    Validate the producer's immutable sealed identity and the owner's exact
+    source/idempotency/record/chunk selector. The owner cannot attribute a
+    rejection to a reference-only record or a sibling's unrelated chunk.
+    """
+    if status != 409 or not isinstance(body,dict) or body.get('error') != APPROACH:
+        return None
+    detail = body.get('detail')
+    if not isinstance(detail,dict):
+        return None
+    try:
+        payload = row['payload']
+        key,source,edition,assembly = (str(row[k]) for k in ('id','source_id','version_id','assembly_id'))
+        digest = row['payload_sha256']
+        if (not all(uuid_text(v) for v in (key,source,edition,assembly,payload.get('revisionId'))) or
+                not sha(digest) or wire_digest(payload)!=digest or payload.get('operation')!='UPSERT' or
+                payload.get('idempotencyKey')!=key or payload.get('sourceId')!=source or
+                payload.get('sourceDocumentId')!=edition or not sha(payload.get('sourceSha256')) or
+                payload.get('climbId')!=row['climb_id'] or not record_id(row['climb_id']) or
+                type(row['revision']) is not int or not 1<=row['revision']<=9007199254740991 or payload.get('revision')!=row['revision']):
+            return None
+        if detail.get('sourceSystem')!='ROCKINGEST' or detail.get('sourceId')!=source or detail.get('idempotencyKey')!=key:
+            return None
+        reason,record = detail.get('reason'), detail.get('recordId')
+        if not isinstance(reason,str) or reason not in REASONS or not record_id(record):
+            return None
+        records = payload.get('records')
+        if not isinstance(records,list) or len(records)>256:
+            return None
+        selected = [r for r in records if isinstance(r,dict) and r.get('id')==record]
+        if len(selected)!=1 or 'referenceRevision' in selected[0]:
+            return None
+        fields=selected[0].get('fields')
+        if not isinstance(fields,dict) or fields.get('kind')!='PATH_SEGMENT':
+            return None
+        comparisons=fields.get('traceComparisons',[])
+        if not isinstance(comparisons,list) or len(comparisons)>4096:
+            return None
+        witness={'contract':CONTRACT,'httpStatus':409,'code':APPROACH,'reason':reason,'sourceId':source,
+                 'editionId':edition,'sourceSha256':payload['sourceSha256'],'deliveryId':key,
+                 'climbId':row['climb_id'],'revision':row['revision'],'revisionId':payload['revisionId'],
+                 'assemblyId':assembly,'payloadSha256':digest,'recordId':record}
+        if 'chunkId' not in detail:
+            # The owner omits the chunk only when the segment had no proof
+            # comparison (or the legacy missing receipt has no chunk ID).
+            if not comparisons:
+                if reason!='receipt_unknown':
+                    return None
+            elif not any(isinstance(c,dict) and 'chunkId' not in c for c in comparisons):
+                return None
+        else:
+            chunk=detail['chunkId']
+            if not uuid_text(chunk):
+                return None
+            matches=[c for c in comparisons if isinstance(c,dict) and c.get('chunkId')==chunk]
+            if len(matches)!=1:
+                return None
+            c=matches[0]
+            if not sha(c.get('proofSha256')) or c.get('graphSha256') is not None and not sha(c['graphSha256']):
+                return None
+            witness.update(chunkId=chunk,proofSha256=c['proofSha256'],graphSha256=c.get('graphSha256'))
+            if c.get('traceSha256') is not None:
+                if not sha(c['traceSha256']):
+                    return None
+                witness['traceSha256']=c['traceSha256']
+        return witness
+    except (ValueError,KeyError,TypeError,AttributeError,OverflowError):
+        return None
+
+
+BASE_FIELDS=frozenset(('contract','httpStatus','code','reason','sourceId','editionId','sourceSha256',
+    'deliveryId','climbId','revision','revisionId','assemblyId','payloadSha256','recordId'))
+CHUNK_FIELDS=frozenset(('chunkId','proofSha256','graphSha256'))
+
+
+def witness_shape(w):
+    if not isinstance(w,dict):
+        return False
+    fields=set(w)
+    if fields not in (BASE_FIELDS,BASE_FIELDS|CHUNK_FIELDS,BASE_FIELDS|CHUNK_FIELDS|{'traceSha256'}):
+        return False
+    if (w.get('contract')!=CONTRACT or w.get('httpStatus')!=409 or w.get('code')!=APPROACH or
+            not isinstance(w.get('reason'),str) or w['reason'] not in REASONS or
+            not all(uuid_text(w[k]) for k in ('sourceId','editionId','deliveryId','revisionId','assemblyId')) or
+            not all(sha(w[k]) for k in ('sourceSha256','payloadSha256')) or
+            not all(record_id(w[k]) for k in ('climbId','recordId')) or type(w['revision']) is not int or
+            not 1<=w['revision']<=9007199254740991):
+        return False
+    return ('chunkId' not in w or (uuid_text(w['chunkId']) and sha(w['proofSha256']) and
+            (w['graphSha256'] is None or sha(w['graphSha256'])) and
+            ('traceSha256' not in w or sha(w['traceSha256']))))
+
+
+def checked_witness(row, witness):
+    """An inventory/audit copy must still reproduce exactly from its sealed row."""
+    if not witness_shape(witness):
+        return None
+    detail={'sourceSystem':'ROCKINGEST','sourceId':witness.get('sourceId'),
+            'idempotencyKey':witness.get('deliveryId'),'recordId':witness.get('recordId'),
+            'reason':witness.get('reason')}
+    if 'chunkId' in witness:
+        detail['chunkId']=witness['chunkId']
+    rebuilt=approach(witness.get('httpStatus'),{'error':witness.get('code'),'detail':detail},row)
+    return rebuilt if rebuilt is not None and rebuilt==witness else None
+
+
+def retain(db, row, witness):
+    """Indexed exact-ID append; identical retries do not grow the ledger."""
+    if not checked_witness(row,witness):
+        return False
+    locked=db.execute('''SELECT id FROM climb_outbox WHERE id=%s AND payload_sha256=%s FOR UPDATE''',
+                      (row['id'],row['payload_sha256'])).fetchone()
+    if not locked:
+        return False
+    latest=db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s
+                         ORDER BY id DESC LIMIT 1''',(row['id'],ACTION)).fetchone()
+    if latest and latest['details']==witness:
+        return True
+    audit(db,None,ACTION,row['id'],witness)
+    return True
+
+
+def retained(db, delivery_id):
+    row=db.execute('SELECT * FROM climb_outbox WHERE id=%s',(delivery_id,)).fetchone()
+    event=db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s
+                       ORDER BY id DESC LIMIT 1''',(delivery_id,ACTION)).fetchone()
+    return checked_witness(row,event['details']) if row and event else None
+
+
+def for_assembly(refusals, climb, assembly, existing=()):
+    """Only a matching current assembly may inherit a refused envelope."""
+    candidates=[*existing,*(r.get('ownerRefusal') for r in refusals if r.get('climbId')==climb)]
+    selected={}
+    for witness in candidates:
+        if (witness_shape(witness) and witness.get('climbId')==climb and witness.get('assemblyId')==str(assembly)):
+            selected[witness['deliveryId']]=witness
+    newest=max((w['revision'] for w in selected.values()),default=0)
+    return [w for w in selected.values() if w['revision']==newest]
+
+
+def current_entries(db, source, edition, edition_sha, rows, deliveries):
+    """Read only named immutable IDs and matching audit witnesses.
+
+    A past receipt remains visible, but a later refusal is an outstanding
+    publication hold. A delivered or superseded-for-other-reasons seal no
+    longer represents a current refusal. Old inventory copies are immutable.
+    No full envelope, owner body or unrelated audit fields leave this query.
+    """
+    selected=[]
+    for row in rows:
+        for witness in row.get('ownerDeliveryRefusals',()) or ():
+            if (witness_shape(witness) and witness.get('sourceId')==str(source) and
+                    witness.get('editionId')==str(edition) and witness.get('sourceSha256')==edition_sha):
+                selected.append(witness)
+    ids=sorted({w['deliveryId'] for w in selected})
+    sealed={str(r['id']):r for r in db.execute('SELECT id,assembly_id,climb_id,revision,payload_sha256,state,error_code '
+        'FROM climb_outbox WHERE source_id=%s AND version_id=%s AND id=ANY(%s::uuid[])',(source,edition,ids))} if ids else {}
+    # Read just the latest typed event on each exact sealed ID. It may
+    # legitimately name a different failed chunk on a later attempt of the
+    # same unchanged envelope; previous observations remain audit history.
+    audited={str(e['resource_id']):e['details'] for e in db.execute('''SELECT DISTINCT ON (resource_id) resource_id,details
+        FROM audit WHERE resource_id=ANY(%s::uuid[]) AND action=%s
+        ORDER BY resource_id,id DESC''',(ids,ACTION))} if ids else {}
+    for row in rows:
+        if 'ownerDeliveryRefusals' not in row:
+            continue
+        result=[]
+        receipt=deliveries.get(row.get('climbId'))
+        for marker in row['ownerDeliveryRefusals'] or ():
+            if not witness_shape(marker) or not (outbox:=sealed.get(marker.get('deliveryId'))):
+                continue
+            witness=audited.get(str(outbox['id']))
+            if not witness_shape(witness):
+                continue
+            if (witness['deliveryId']!=str(outbox['id']) or witness['sourceId']!=str(source) or
+                    witness['editionId']!=str(edition) or witness['sourceSha256']!=edition_sha or
+                    outbox['climb_id']!=row.get('climbId') or witness.get('climbId')!=outbox['climb_id'] or
+                    str(outbox['assembly_id'])!=row.get('deliveryAssemblyId') or witness.get('assemblyId')!=str(outbox['assembly_id']) or
+                    witness.get('payloadSha256')!=outbox['payload_sha256'] or witness.get('revision')!=outbox['revision'] or
+                    receipt and receipt['revision']>=outbox['revision'] or
+                    not (outbox['state'] in ('pending','waiting') or
+                         outbox['state']=='superseded' and outbox.get('error_code')=='climb_rules_refused')):
+                continue
+            if witness not in result:
+                result.append(witness)
+        row['ownerDeliveryRefusals']=result

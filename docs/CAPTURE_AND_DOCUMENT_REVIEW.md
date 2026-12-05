@@ -338,3 +338,19 @@ optionally `QA_CDP`. Worker integration tests require the isolated
 Source relationship recipe v5 distinguishes cliff, route and pitch identities and retains explicit protection style, original grade system/text, length units, pitch order/count, gear, obligatory/aid grades and seriousness. It never infers sport/trad from pitch count or a grade system from a country's location. Missing or conflicting information remains source evidence with uncertainty. Rappel directions remain descent evidence, separate from walking navigation.
 
 The generated claim schemas are pinned to Rockexplorer 1.14.0. Structured roped/cliff/pitch-sequence claims validate against that owner registry; existing v3/v4 interpretation receipts remain compatible. Human source approval and exact evidence hashes remain the delivery authority. Readers and owner schema 15 must be ready before enabling the new producer kinds.
+
+### Owner approach proof refusals in ordinary progress
+
+After a normally sealed send, HTTP 409
+`approach_valhalla_verification_required` can be retained as a structured
+owner refusal. The producer verifies the canonical payload digest and exact
+source, edition, idempotency, revision, non-reference PATH_SEGMENT and actual
+comparison chunk before persisting the allowlisted reason and proof identities.
+Only this exact typed witness is stored under the delivery audit action
+`rocksuite.climb_delivery.owner_refused`; an identical latest result is inert,
+and materially changed reasons retain history. The ordinary website/PDF
+source inventory binds the witness to its current assembly. Scoped progress
+and the observer show the same owner-delivery hold, with any prior receipt
+separately intact. Receipt recovery, terminal foreground/worker behavior and
+sealed envelope semantics are unchanged; a refusal is not approval, missing
+source evidence, a proof refresh, or a permit to retry.

@@ -23,7 +23,8 @@ def verified_rocks(fields):
             for parent in targets if parent in boulders}
 
 
-def register_inventory(version, source, fields=(), verified=(), holds=(), stage=0):
+def register_inventory(version, source, fields=(), verified=(), holds=(), stage=0, *, delivery_refusals=()):
+    from rockingest_engine import owner_delivery_refusal
     entries,panels,subjects,variants={},{},{},{}
     rocks=verified_rocks(fields)
     for cell in fields:
@@ -72,6 +73,9 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                     row['rock']['recordId']=native['parentRecordId']
             if native:
                 row.update(climbId=native['climbId'],assemblyErrors=native['errors'],missing=native['missing'])
+                if native.get('assemblyId') and (refusals:=owner_delivery_refusal.for_assembly(delivery_refusals,
+                        native['climbId'],native['assemblyId'],native.get('ownerDeliveryRefusals',()))):
+                    row.update(deliveryAssemblyId=str(native['assemblyId']),ownerDeliveryRefusals=refusals)
                 if key[0]:
                     omissions=native.get('sourceOmissions') or []
                     verified_elements={o['element'] for o in omissions}

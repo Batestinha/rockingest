@@ -13,7 +13,7 @@ ATTACHMENT = frozenset(('ambiguous_numbered_marker','number_or_station_contacts_
 GRADE = frozenset(('graded_join_printed_grade_unverified','no_unique_route_grade_on_stroke'))
 LEGEND = frozenset(('composite_legend_number_unlocated','composite_numeral_capacity','composite_numeral_context_unverified',
                     'composite_panel_number_inventory_incomplete','composite_shared_legend_transcription_incomplete'))
-DOWNSTREAM_KINDS = frozenset(('pendingWork','publication','documentaryPhoto','reviewHolds'))
+DOWNSTREAM_KINDS = frozenset(('pendingWork','publication','documentaryPhoto','reviewHolds','ownerDelivery'))
 DOWNSTREAM_ASSEMBLY = frozenset(('approach_routing_pending','container_map_assessment_pending'))
 VISUAL_EVIDENCE = frozenset(('source-image','source-preview','source-crop','page-image'))
 

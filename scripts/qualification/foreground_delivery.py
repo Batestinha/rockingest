@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 
-from rockingest_engine import climb_assembly
+from rockingest_engine import climb_assembly, owner_delivery_refusal
 from rockingest_engine.db import audit, connect
 from rockingest_engine.delivery import checked_json, token, owner_deliveries_paused
 
@@ -86,6 +86,7 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
             key=str(row["id"])
             path=origin+"/v1/climbing/climb-deliveries/"+key+"/receipt"
             query={"payloadSha256":row["payload_sha256"]}
+            owner_witness=None
             try:
                 lookup=client.get(path,params=query,headers=headers)
                 if lookup.status_code==404:
@@ -101,14 +102,14 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                     if response.is_error:
                         if response.status_code in (408,425,429,500,502,503,504):
                             response.raise_for_status()
-                        try:
-                            detail=climb_assembly.refusal_code(response.json())
-                        except (ValueError, AttributeError):
-                            detail=None
+                        body=owner_delivery_refusal.response_body(response,limit=65536)
+                        detail=owner_delivery_refusal.machine_code(climb_assembly.refusal_code(body))
                         if response.status_code==409 and detail in (
                                 "climb_revision_conflict","SOURCE_REVISION_CONFLICT","DELIVERY_CONFLICT","climb_context_withdrawal_required"):
-                            raise climb_assembly.CompilerFailure("climb_owner_changed",json.dumps(response.json(),sort_keys=True)[:2048])
-                        raise RuntimeError(f"owner HTTP {response.status_code} {str(detail or '')[:140]}")
+                            raise climb_assembly.CompilerFailure("climb_owner_changed",json.dumps({"error":detail},sort_keys=True))
+                        owner_witness=owner_delivery_refusal.approach(response.status_code,
+                            owner_delivery_refusal.response_body(response),row)
+                        raise RuntimeError(f"owner HTTP {response.status_code} {detail or ''}")
                     sent=checked_json(response)
                     lookup=client.get(path,params=query,headers=headers)
                     if checked_json(lookup)!=sent:
@@ -120,6 +121,12 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
                 code=str(exc)[:180]
                 refusal={"id":key,"climbId":row["climb_id"],"code":code}
+                if owner_witness:
+                    with connect() as db:
+                        if owner_delivery_refusal.retain(db,row,owner_witness):
+                            refusal["ownerRefusal"]=owner_witness
+                        else:
+                            refusal["ownerRefusalStatus"]="sealed_refusal_not_retained"
                 if isinstance(exc,httpx.TransportError) or (isinstance(exc,httpx.HTTPStatusError) and
                         exc.response.status_code in (408,425,429,500,502,503,504)) or code in ("delivery_service_unavailable","climb_receipt_lookup_pending"):
                     refusal["retryOn"]="service_recovery"

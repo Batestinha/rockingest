@@ -1003,6 +1003,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     refused = db.execute('''SELECT id FROM climb_outbox WHERE assembly_id=%s
             AND state='superseded' AND error_code='climb_rules_refused' ORDER BY revision DESC LIMIT 1''', (identifier,)).fetchone()
     reason = owner_refusal(db, refused['id']) if refused and not candidate['errors'] else None
+    if reason=='approach_valhalla_verification_required':
+        from .owner_delivery_refusal import retained
+        if (witness:=retained(db,refused['id'])) is not None:
+            candidate['ownerDeliveryRefusals']=[witness]
     # Older workers superseded the sealed envelope when marked readings were
     # disabled. The same content can now pass after the owner enables them.
     if not candidate['errors'] and refused and reason != UNVERIFIED_DISABLED:
@@ -1688,6 +1692,13 @@ def deliver_once(delivery_id, attempt):
             if response.status_code==422 and refusal_code(refusal)==UNVERIFIED_DISABLED:
                 raise RuntimeError(UNVERIFIED_DISABLED)
             if terminal_refusal(response.status_code, refusal):
+                if response.status_code==409 and refusal_code(refusal)=='approach_valhalla_verification_required':
+                    from . import owner_delivery_refusal
+                    witness=owner_delivery_refusal.approach(response.status_code,
+                        owner_delivery_refusal.response_body(response),row)
+                    error=CompilerFailure('climb_rules_refused',json.dumps({'error':owner_delivery_refusal.APPROACH}))
+                    error.owner_refusal=witness
+                    raise error
                 raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
             receipt=checked_json(response)
         with connect() as db:subjects=accepted(db,row,receipt);quiet=retraction_row(db,row)
@@ -1698,6 +1709,9 @@ def deliver_once(delivery_id, attempt):
         if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb','climb_rules_refused'):
             with connect() as db:
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
+                if witness:=getattr(error,'owner_refusal',None):
+                    from .owner_delivery_refusal import retain
+                    retain(db,row,witness)
                 audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
                       {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {}),
                        **({'detail':error.detail} if getattr(error,'detail',None) else {})})
