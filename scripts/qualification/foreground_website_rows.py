@@ -1157,8 +1157,20 @@ def run(args):
     delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
     by_id = {item["id"]: item for item in candidates}
     def rebuild(fresh, ids):
-        rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
-                                   {by_id[key]["subjectId"] for key in ids},**reader_scope)
+        subjects = {by_id[key]["subjectId"] for key in ids}
+        while True:
+            rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
+                                       subjects,**reader_scope)
+            # A receipt-first stale Rules 8 seal may have only now released its
+            # single pending attempt. The next assembly can require the new
+            # approach calculation; settle those ordinary shared units before
+            # returning the rebuilt seal. The edition's attempted set prevents
+            # repeated native calls on unchanged unavailable evidence.
+            if not any(item.get("currentApproachBasis") and any(
+                    error.startswith("approach_routing_pending:") for error in item["errors"]) for item in rebuilt):
+                break
+            if not check_approaches(args.version_id, routing):
+                break
         by_id.update((item["id"], item) for item in rebuilt)
         return [{"climbId": item["id"], "assemblyId": sealed.get(item["id"]), "errors": item["errors"]}
                 for item in rebuilt]
