@@ -78,14 +78,42 @@ class ExternalFindingsTest(unittest.TestCase):
                 self.assertEqual(state.intake(work,ledger,NOW+62,10),1)
                 self.assertEqual(work.execute('SELECT first_seen,available FROM work').fetchone()[:],(NOW-500,0))
                 self.assertEqual(ledger.execute('SELECT count(*) FROM external_findings').fetchone()[0],1)
+    def test_stock_expanded_consumer_admits_only_independently_registered_external_scope(self):
+        from test_engineering_consumer import ConsumerTests,worker,wire
+        fixture=ConsumerTests('test_one_legacy_invalid_response_migration_and_immutable_lineage')
+        fixture.setUp();self.addCleanup(fixture.doCleanups)
+        repo=worker.CandidateRepo(fixture.bare,fixture.baseline,fixture.gate,self.root,access_profile=wire.EXTENDED_PROFILE)
+        self.a['format']='website';self.record['sourceAuthoritySha256']=ext.digest(self.a)
+        self.register();value=ext.offer(self.record,self.a,lambda ticket:ext.sign(KEY,ticket))
+        class Feed:
+            last_request=None
+            def page(self,*_):
+                return {'items':[value],'snapshot':ext.digest([value['observation']['externalFinding']]),'total':1,'nextOffset':None}
+        with closing(database(self.root/'observer.sqlite')) as ledger,closing(state.writable(self.root/'work.sqlite')) as work:
+            with ledger:
+                ledger.execute('INSERT INTO observed_editions VALUES(?,?,?,?)',(S,E,O,'application/zip'))
+                ledger.execute('INSERT INTO discovery(key,source,edition,status) VALUES(?,?,?,?)',(S+'/'+E,S,E,'active'))
+            ext.poll(ledger,Feed(),NOW,30);state.intake(work,ledger,NOW,10)
+            offer=state.claim(work,ledger,'engineering',NOW,60)
+            args=(fixture.gate,ledger,repo)
+            with self.assertRaisesRegex(worker.WorkBlocked,'independent_scope_unavailable'):
+                worker.make_request(*args,{},offer,route_epoch='1'*64,policy_sha256='2'*64)
+            scopes={(S,E,O,None,'website'):'independent-external-scope'}
+            request=worker.make_request(*args,scopes,offer,route_epoch='1'*64,policy_sha256='2'*64)
+            self.assertEqual(request['externalFinding'],value['observation']['externalFinding'])
+            self.assertIsNone(request['holds'][0]['inventoryId']);self.assertIsNone(request['holds'][0]['section'])
+            self.assertEqual(len(request['holds']),1);self.assertEqual(request['refs'],value['refs'])
+            self.assertEqual(wire.parse_request(fixture.gate,request),request)
+
     def test_signed_resolution_not_a_model_decision(self):
         result=self.register();marker=ext.marker_for(self.record,self.a)
-        proof={'contract':ext.RESOLUTION,'findingId':result['findingId'],'snapshot':marker['snapshot'],'reporterId':'independent','resolvedAt':NOW,'proofSha256':'9'*64}
+        body=b'independently verified resolution evidence'
+        proof={'contract':ext.RESOLUTION,'findingId':result['findingId'],'snapshot':marker['snapshot'],'reporterId':'independent','resolvedAt':NOW,'proofSha256':ext.blob_digest(body)}
         sig=ext.sign(KEY,proof)
         with self.assertRaisesRegex(ext.Invalid,'proof_changed'):
-            ext.resolve(self.store,proof,sig,trusted_keys=KEYS,verify_proof=lambda _:False)
-        self.assertTrue(ext.resolve(self.store,proof,sig,trusted_keys=KEYS,verify_proof=lambda h:h=='9'*64))
-        self.assertFalse(ext.resolve(self.store,proof,sig,trusted_keys=KEYS,verify_proof=lambda _:True))
+            ext.resolve(self.store,proof,sig,trusted_keys=KEYS,proof_bytes=body,verify_proof=lambda _:False)
+        self.assertTrue(ext.resolve(self.store,proof,sig,trusted_keys=KEYS,proof_bytes=body,verify_proof=lambda h:h==ext.blob_digest(body)))
+        self.assertFalse(ext.resolve(self.store,proof,sig,trusted_keys=KEYS,proof_bytes=body,verify_proof=lambda _:True))
         self.assertEqual(ext.listed(self.store,S,E,KEYS),[])
         self.assertIsNone(ext.selected(self.store,S,E,result['findingId'],KEYS))
 
