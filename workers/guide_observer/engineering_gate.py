@@ -163,9 +163,83 @@ def numeric_grid(node):
         for point in node.elts)
 
 
+def regex_pattern_constructors(tree):
+    """Only unambiguous module-level standard re pattern construction.
+
+    Never evaluate the pattern. The exemption is not based on the attribute
+    spelling alone, and other literal/dynamic-payload checks still apply.
+    Unknown binding or use keeps the original conservative refusal.
+    """
+    parents={child:node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    direct=[node for node in tree.body if isinstance(node,ast.Import) and
+            any(a.name=='re' and a.asname is None for a in node.names)]
+    if len(direct)!=1:return set()
+    imported=direct[0]
+    methods={'compile','match','fullmatch','search','findall','finditer','split','sub','subn','escape'}
+    flags={'A','ASCII','I','IGNORECASE','L','LOCALE','M','MULTILINE','S','DOTALL','U','UNICODE','X','VERBOSE','NOFLAG'}
+    for node in ast.walk(tree):
+        if isinstance(node,(ast.Import,ast.ImportFrom)):
+            if isinstance(node,ast.ImportFrom) and (node.module in ('re','sys','importlib','builtins') or any(a.name in ('*','re') for a in node.names)):
+                return set()
+            for a in node.names:
+                bound=a.asname or a.name.split('.')[0]
+                if node is imported and a.name=='re' and a.asname is None:continue
+                if bound=='re' or isinstance(node,ast.Import) and a.name.split('.')[0] in ('re','sys','importlib','builtins'):return set()
+        if (isinstance(node,ast.arg) and node.arg=='re' or
+            isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and node.name=='re' or
+            isinstance(node,ast.MatchMapping) and node.rest=='re' or
+            isinstance(node,(ast.Global,ast.Nonlocal)) and 're' in node.names):return set()
+        if isinstance(node,ast.Name) and node.id=='re':
+            parent=parents.get(node)
+            if not (isinstance(node.ctx,ast.Load) and isinstance(parent,ast.Attribute) and parent.value is node and isinstance(parent.ctx,ast.Load)):
+                return set()
+            caller=parents.get(parent)
+            if parent.attr not in flags and not (parent.attr in methods and isinstance(caller,ast.Call) and caller.func is parent):
+                return set()
+        # No direct access to a module registry, dynamic importer or namespace
+        # reflection in a module relying on this narrowly proved identity.
+        if isinstance(node,ast.Attribute) and node.attr in ('modules','__dict__','__globals__','__builtins__'):
+            return set()
+        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id in ('globals','locals','vars','__import__','exec','eval','setattr','delattr'):
+            return set()
+
+    # Establish strings only by single unconditional earlier assignments;
+    # interpolation can refer to these known strings, not arbitrary code.
+    bindings={};all_stores=Counter()
+    for n in ast.walk(tree):
+        if isinstance(n,ast.Name) and isinstance(n.ctx,(ast.Store,ast.Del)):all_stores[n.id]+=1
+        elif isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef,ast.ExceptHandler,ast.MatchAs,ast.MatchStar)) and n.name:all_stores[n.name]+=1
+        elif isinstance(n,ast.MatchMapping) and n.rest:all_stores[n.rest]+=1
+        elif isinstance(n,ast.arg):all_stores[n.arg]+=1
+        elif isinstance(n,(ast.Import,ast.ImportFrom)):
+            for alias in n.names:all_stores[alias.asname or alias.name.split('.')[0]]+=1
+        elif isinstance(n,(ast.Global,ast.Nonlocal)):
+            all_stores.update(n.names)
+    def pattern(node):
+        if isinstance(node,ast.Constant):return isinstance(node.value,(str,bytes))
+        if isinstance(node,ast.Name):return node.id in bindings
+        if isinstance(node,ast.JoinedStr):return all(
+            isinstance(v,ast.Constant) and isinstance(v.value,str) or
+            isinstance(v,ast.FormattedValue) and v.conversion==-1 and v.format_spec is None and
+                isinstance(v.value,ast.Name) and v.value.id in bindings for v in node.values)
+        return False
+    accepted=set();ready=False
+    for statement in tree.body:
+        if statement is imported:ready=True
+        if isinstance(statement,ast.Assign) and len(statement.targets)==1 and isinstance(statement.targets[0],ast.Name):
+            target=statement.targets[0];value=statement.value
+            if all_stores[target.id]==1 and pattern(value):bindings[target.id]=value
+            if (ready and isinstance(value,ast.Call) and isinstance(value.func,ast.Attribute) and
+                isinstance(value.func.value,ast.Name) and value.func.value.id=='re' and value.func.attr=='compile' and
+                len(value.args)==1 and not value.keywords and pattern(value.args[0])):
+                accepted.add(value)
+    return accepted
+
+
 def risky_literals(raw,blocked):
     found=Counter()
     tree=ast.parse(raw)
+    patterns=regex_pattern_constructors(tree)
     for node in ast.walk(tree):
         if isinstance(node,ast.Constant) and isinstance(node.value,(str,bytes)):
             text=node.value.decode('utf-8','ignore') if isinstance(node.value,bytes) else node.value
@@ -184,7 +258,7 @@ def risky_literals(raw,blocked):
         elif isinstance(node,ast.Call):
             target=node.func
             name=target.id if isinstance(target,ast.Name) else target.attr if isinstance(target,ast.Attribute) else None
-            if name in ('eval','exec','compile','__import__','b64decode','exec_module','import_module','loads'):
+            if name in ('eval','exec','compile','__import__','b64decode','exec_module','import_module','loads') and node not in patterns:
                 # JSON decoding published source metadata is common. A literal
                 # encoded program or fixture is never a new source dependency.
                 if name!='loads' or any(isinstance(arg,ast.Constant) for arg in node.args):

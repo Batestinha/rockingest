@@ -422,3 +422,61 @@ configuration and credential mount. Its config uses the same contract with
 and `apiTokenFile`. Start it explicitly with `publish --enable --config …`.
 It processes only a passed checker receipt through `engineering_publish.py`.
 Use `publication-status` to replay the resulting draft or reconciliation state.
+
+### Independent recheck of a settled static-verifier refusal (zero dispatch)
+
+A native response can be a genuine structured `candidate` even if the
+worker hands off no code because the trusted static gate refuses the tree.
+Future refusals retain a `native_static_rejected` history event, original
+native result digest and prospective private commit, exact gate file SHA,
+code and reader path. The ordinary work submission still records
+`reader_candidate_failed_static_gate_policy`; this does not requeue or
+redispatch a settled candidate. A candidate rejected before this diagnostic
+existed is recheckable only with all of the original independent artifacts.
+
+The external verifier operator, **not** the automatic reader-editing role,
+can re-evaluate that exact retained native result with the changed trusted
+verifier. Keep the closed SQLite copies and original plan, approved scope
+registry, and structured output in a private protected directory. Do not
+expose retained signed handles, native connection identity or raw SQLite
+contents to an untrusted candidate. Keep the old verifier bytes and its
+independent SHA. A separate writable private bare candidate repository
+(no remote, exact original baseline) and a protected writable output
+directory are required. From the trusted checkout, use:
+
+```sh
+PYTHONPATH=workers/guide_observer/src python -B workers/guide_observer/engineering_recheck.py \
+  --work WORK.sqlite --work-sha EXACT_WORK_SHA \
+  --ledger OBSERVER.sqlite --ledger-sha EXACT_LEDGER_SHA \
+  --broker BROKER.sqlite --broker-sha EXACT_BROKER_SHA \
+  --plan ORIGINAL_PLAN.json --plan-sha EXACT_PLAN_SHA \
+  --scope ORIGINAL_SCOPE.json --scope-sha EXACT_SCOPE_SHA \
+  --native-output ORIGINAL_STRUCTURED_OUTPUT.json --native-output-sha EXACT_OUTPUT_SHA \
+  --previous-gate OLD_TRUSTED_GATE.py --previous-gate-sha EXACT_OLD_GATE_SHA \
+  --gate workers/guide_observer/engineering_gate.py --gate-sha EXACT_NEW_GATE_SHA \
+  --broker-receipt-sha EXACT_RETAINED_BROKER_JOB_RECEIPT_SHA \
+  --baseline EXACT_ORIGINAL_BASE --git-dir PRIVATE_BARE_REPO \
+  --output-directory PRIVATE_NEW_RESULTS
+```
+
+The tool reconstructs the original request key and byte SHA from the
+retained offer, ordinary ledger, base reader bytes and original scope and
+route. It checks the immutable broker candidate, exact native/canary call
+IDs and evidence-byte digests, including the actually used subset of the
+original signed preflight reads. It proves the old static refusal on the
+same deterministic commit and runs the new static verifier. No feed or
+broker network call is made; no worker state or broker journal is changed.
+Only a statically accepted candidate receives an unreviewed private branch
+and a separate normal independent-review handoff. The report explicitly
+records prior worker refusal and native outcome, both verifier results,
+all input pins, zero dispatch and no promotion authority. Replaying exact
+inputs reuses the same immutable result; mismatched inputs and a still
+refused candidate never construct an approved handoff. This observes a
+historical snapshot, not a new authorization of a current source hold.
+
+Use the emitted candidate file with the normal `engineering_review.py`
+independent checker, supplying the **separately trusted** current
+qualification evidence and original baseline. Static acceptance does not
+prove the named hold was clearable, the prior native task was substantively
+correct, or any affected/unchanged official route is safe. Do not publish,
+retry or promote on the strength of static recheck alone.

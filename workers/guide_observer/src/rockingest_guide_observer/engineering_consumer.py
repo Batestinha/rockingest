@@ -45,6 +45,15 @@ class WorkBlocked(Exception):
     pass
 
 
+class StaticGateBlocked(WorkBlocked):
+    """A genuine settled candidate refused by the trusted static verifier."""
+    def __init__(self,candidate,gate,issue):
+        super().__init__('reader_candidate_failed_static_gate_policy')
+        self.candidate=candidate
+        self.proof={'gateSha256':wire.hexsum(Path(gate.__file__).read_bytes()),'code':issue['code']}
+        if isinstance(issue.get('path'),str):self.proof['path']=issue['path']
+
+
 class BrokerUnavailable(Exception):
     pass
 
@@ -494,8 +503,8 @@ class CandidateRepo:
             candidate = self.git('commit-tree',tree,'-p',self.baseline,'-m',f"Reader candidate {request['key']}",env=env).decode('ascii')
         try:
             result = self.gate.git_changes(self.path,self.baseline,candidate,[request['format']])
-        except self.gate.GateError:
-            raise WorkBlocked('reader_candidate_failed_static_gate_policy') from None
+        except self.gate.GateError as error:
+            raise StaticGateBlocked(candidate,self.gate,error.issue) from None
         if {change['path'] for change in result['files']}!=replacements.keys():
             raise WorkBlocked('reader_candidate_files_differ_from_declared_edits')
         return candidate
@@ -626,7 +635,7 @@ def confirmed_reply(reply,request,*,policy_routes=()):
     return answer
 
 
-def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
+def record_native(db,offer,request,now,phase,*,candidate=None,reply=None,static_gate=None):
     digest = wire.digest(reply) if reply is not None else None
     with state.transaction(db):
         found = db.execute('SELECT * FROM native_runs WHERE key=?',(request['key'],)).fetchone()
@@ -637,7 +646,7 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
             if found['phase']==phase or phase=='prepared' and found['phase']!='not_dispatched':
                 return
         if phase=='prepared' and db.execute("""SELECT 1 FROM native_runs WHERE work_id=? AND key<>?
-                AND phase IN ('prepared','staged','uncertain') LIMIT 1""",(offer['workId'],request['key'])).fetchone():
+                AND phase IN ('prepared','staged','uncertain','static_rejected') LIMIT 1""",(offer['workId'],request['key'])).fetchone():
             # A different proof/route produces a new key. The earlier request
             # has no recorded outcome, so a new provider call is unsafe.
             raise WorkBlocked('native_attempt_unconfirmed')
@@ -664,6 +673,8 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
                            and reply['validation'] in wire.VALIDATION_CODES else None,
                            nativeResponseSha256=provider.get('nativeResponseSha256') if isinstance(provider,dict)
                            and state.matches(SHA,provider.get('nativeResponseSha256')) else None)
+        if phase=='static_rejected' and static_gate is not None:
+            details['staticGate']=static_gate
         if phase=='uncertain' and isinstance(reply,dict) and 'uncertainCalls' in reply and wire.valid_uncertain_calls(reply['uncertainCalls']):
             details['uncertainCalls'] = reply['uncertainCalls']
         state.event(db,offer['workId'],now,'native_'+phase,details)
@@ -706,7 +717,7 @@ def current_request(db,ledger,repo,scopes,offer,route_epoch,engineer=None,*,poli
     # the work result must replay the identical key, never silently charge a
     # changed request. Prior completed prerequisites still have a no_code event.
     last = db.execute("""SELECT kind,details FROM events WHERE work_id=? AND
-         kind IN ('native_no_code','native_invalid_receipt','native_uncertain','no_code','candidate')
+         kind IN ('native_no_code','native_invalid_receipt','native_uncertain','native_static_rejected','no_code','candidate')
          ORDER BY sequence DESC LIMIT 1""",(offer['workId'],)).fetchone()
     if last and last['kind'].startswith('native_') and json.loads(last['details']).get('requestKey')!=request['key']:
         raise WorkBlocked('native_attempt_unconfirmed')
@@ -766,6 +777,12 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
             if wait is not None and wait['attempts']>=MAX_TRANSIENT_EVIDENCE_WAITS:
                 return finish_no_code(db,ledger,repo,offer,work,'scoped_source_evidence_unavailable',route_epoch)
         return state.defer(db,offer,int(time.time()),str(error))
+    except StaticGateBlocked as error:
+        # No new native reservation or candidate ref. Retain the exact
+        # original settled response digest and actual verifier refusal.
+        record_native(db,offer,request,int(time.time()),'static_rejected',candidate=error.candidate,reply=reply,static_gate=error.proof)
+        if paused():return None
+        return finish_no_code(db,ledger,repo,offer,work,str(error),route_epoch)
     except WorkBlocked as error:
         if paused():
             return None
