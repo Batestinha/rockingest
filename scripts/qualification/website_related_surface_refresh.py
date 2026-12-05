@@ -130,7 +130,7 @@ def exact_original(archive,manifest,view,doc):
     return gallery,roster[0],raw
 
 
-def refresh(version,section,expected_inventory,expected_job,*,apply=False):
+def refresh(version,section,expected_inventory,expected_job,*,apply=False,expected_observation_traces=None):
     with connect() as db:
         head=selected(db,version,section);job=current_job(db,version,section)
         if not head or str(head['inventory_id'])!=expected_inventory or str(job['id'])!=expected_job:
@@ -210,6 +210,9 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False):
             'observations':{key:view.get(FIELD) for key,(_,view) in held(revised).items()},
             'readingMode':'retained_verified_checkpoint' if checkpoint else 'reopened_original_targeted_reader',
             'changed':old!=revised,'published':False}
+    if expected_observation_traces is not None and {key for key,value in report["observations"].items() if value}!=set(expected_observation_traces):
+        report.update(refusal="related_surface_independent_observation_roster_changed")
+        return report
     if not apply or old==revised:return report
     # Only mutate the additional observation inventory, atomically after rechecking
     # all prerequisites. No approval or owner-visible facts are published here.
@@ -245,10 +248,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--edition',required=True);parser.add_argument('--section',required=True)
     parser.add_argument('--inventory',required=True);parser.add_argument('--source-job',required=True)
+    parser.add_argument('--expected-observation-trace',action='append')
     parser.add_argument('--apply',action='store_true');args=parser.parse_args()
     import cv2
     cv2.setNumThreads(1)
-    print(json.dumps(refresh(args.edition,args.section,args.inventory,args.source_job,apply=args.apply),
+    print(json.dumps(refresh(args.edition,args.section,args.inventory,args.source_job,apply=args.apply,expected_observation_traces=args.expected_observation_trace),
                      ensure_ascii=False,sort_keys=True))
 
 if __name__=='__main__':main()
