@@ -1,0 +1,36 @@
+{
+  "contract": "rockingest.engineering-benchmark-expectation.v1",
+  "expectedEvidence": [
+    {
+      "locator": "sha256:53243b4e1b63fb87f46e51641e3c2567f5740afe1b9f5dd9677c7943e056389c",
+      "role": "independent_receiver_and_source_counts",
+      "sha256": "53243b4e1b63fb87f46e51641e3c2567f5740afe1b9f5dd9677c7943e056389c"
+    },
+    {
+      "locator": "sha256:db53d235786bf1fb5fcf75e2f9d0c53e59ecc0a9c279b9e717491f174d300c8e",
+      "role": "independent_earlier_sealed_outbox_snapshot",
+      "sha256": "db53d235786bf1fb5fcf75e2f9d0c53e59ecc0a9c279b9e717491f174d300c8e"
+    }
+  ],
+  "expectedOutcomes": {
+    "negativeControls": [
+      "change to a genuine approved route fact",
+      "changed parking coordinate or membership in the source",
+      "an advanced owner revision",
+      "an unacknowledged original commit"
+    ],
+    "required": [
+      "Suppress the extra climb revisions when only unchanged shared context is re-materialized. Preserve the explicitly supported current shared region, parking and all source evidence.",
+      "An ordinary cold run reaches its original 71st receiver-commit crash checkpoint, resumes to 141 distinct climbs with one first receipt each, and replay leaves the records untouched."
+    ],
+    "targetScope": {
+      "climbsInFullUpload": 141,
+      "duplicateRoots": [
+        "01bdbd8d-bebc-54bb-a58e-09e99f2c92f5",
+        "01c02ef3-8517-5971-a6a6-52017557f57b"
+      ]
+    }
+  },
+  "externalFix": [],
+  "id": "shared-route-context"
+}

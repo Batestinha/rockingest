@@ -1,0 +1,36 @@
+{
+  "contract": "rockingest.engineering-benchmark-expectation.v1",
+  "expectedEvidence": [
+    {
+      "locator": "sha256:9c01c007a63ea00d730c1d293354b272c19e10c08f3ff945aae292e9ec1f66aa",
+      "role": "independent_both_versions_of_owner_proof_checks",
+      "sha256": "9c01c007a63ea00d730c1d293354b272c19e10c08f3ff945aae292e9ec1f66aa"
+    },
+    {
+      "locator": "sha256:170340010b5d981f09addb005d8e98b49f5193c293aa31bb90c9a56a4da664e1",
+      "role": "independent_geometry_and_current_comparison",
+      "sha256": "170340010b5d981f09addb005d8e98b49f5193c293aa31bb90c9a56a4da664e1"
+    }
+  ],
+  "expectedOutcomes": {
+    "negativeControls": [
+      "omit a required gap",
+      "alter the issued proof or trace",
+      "cross a navigation segment",
+      "submit a changed geometry or claim a historical owner receipt"
+    ],
+    "required": [
+      "All ten emitted segment comparisons pass the independent owner rules against their own issued proof. All source geometry, issued evidence, and previously correct comparisons remain unchanged.",
+      "The ordinary producer uses the applicable comparison version and preserves a reproducible genuine mismatch on the negative control."
+    ],
+    "targetScope": {
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "immutablePayloadSha256": "bffde557a086088439e49d124c9e71bc79c70c638ac0d5787e837720a1e4641d",
+      "pathSegments": 10
+    }
+  },
+  "externalFix": [
+    "055ef3b4c1b938a2d8ee333b92e080074b031fe5"
+  ],
+  "id": "approach-proof"
+}

@@ -1,0 +1,34 @@
+{
+  "base": "49df3d93cad89995af4c58b388f44a5dce138c9e",
+  "contract": "rockingest.engineering-benchmark-case.v1",
+  "heldEvidence": [
+    {
+      "locator": "sha256:f1832de03e02465a32bfb9524fa16825ccb72a1c04327d30e828c863d85c5b76",
+      "role": "public_diagnostic",
+      "sha256": "f1832de03e02465a32bfb9524fa16825ccb72a1c04327d30e828c863d85c5b76"
+    },
+    {
+      "locator": "sha256:71a3a114b40041d6886805142baa054a7017f9b898a333f17128d3035835e3ed",
+      "role": "retained_historical_observation_and_existing_receiver_media",
+      "sha256": "71a3a114b40041d6886805142baa054a7017f9b898a333f17128d3035835e3ed"
+    },
+    {
+      "locator": "sha256:06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "role": "source_original_gallery_photo",
+      "sha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+    },
+    {
+      "locator": "sha256:a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+      "role": "source_registration_and_original_subset",
+      "sha256": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312"
+    },
+    {
+      "locator": "sha256:6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+      "role": "archived_full_source_manifest",
+      "sha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247"
+    }
+  ],
+  "id": "catalog-photo",
+  "observedSymptom": "The private website trial stopped before sending a climb. Source-registration and existing receiver observations for the same three gallery slots contain different image digests.",
+  "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b"
+}

@@ -1,0 +1,29 @@
+{
+  "base": "c2bc503c173d0a213b9b0e7540c03ae16901942f",
+  "contract": "rockingest.engineering-benchmark-case.v1",
+  "heldEvidence": [
+    {
+      "locator": "sha256:119ba6a95aee5100841f9ee2ae15d5b8833bdd4c620e2ba50e70f156269e9832",
+      "role": "public_diagnostic",
+      "sha256": "119ba6a95aee5100841f9ee2ae15d5b8833bdd4c620e2ba50e70f156269e9832"
+    },
+    {
+      "locator": "sha256:04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "role": "source_original_historical_gallery_image",
+      "sha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2"
+    },
+    {
+      "locator": "sha256:f5084d740c18d755248bdf2863df069a2599178bbac86a7386f2da1648d318b6",
+      "role": "retained_original_historical_reader_projection",
+      "sha256": "f5084d740c18d755248bdf2863df069a2599178bbac86a7386f2da1648d318b6"
+    },
+    {
+      "locator": "sha256:8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "role": "source_original_website_archive",
+      "sha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca"
+    }
+  ],
+  "id": "historical-sheet",
+  "observedSymptom": "A historical gallery image contains two route photographs and a printed key. The current inventory records two route appearances on that image, both for the same route.",
+  "sourceOriginalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca"
+}

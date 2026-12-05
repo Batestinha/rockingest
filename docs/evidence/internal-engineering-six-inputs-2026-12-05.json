@@ -1,0 +1,158 @@
+{
+  "contract": "rockingest.internal-engineering-benchmark-intake-audit.v1",
+  "asOf": "2026-12-05T13:52:00Z",
+  "legacyPolicyCommit": "c392f5d948529c6da9ccd96a25c91d2a3725ea8d",
+  "legacyEditableFileCount": 11,
+  "historicalFixAuthorship": {
+    "internal": 0,
+    "external": 6
+  },
+  "distinctRetainedArtifactsReopenedAndHashed": 39,
+  "sixHistoricalBenchmarks": [
+    {
+      "id": "catalog-photo",
+      "historicalBaseline": "49df3d93cad89995af4c58b388f44a5dce138c9e",
+      "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "caseSha256": "c052593a81aa9a9e27500d021dd81df9afb0a907de6897121cac06dfa423a055",
+      "expectedOutcomesSha256": "984553205ec4b8e7406617006da3c2587ad569a65f2bbdc848612237d942d3de",
+      "actorEvidenceArtifacts": 5,
+      "checkerEvidenceArtifacts": 1,
+      "externalImplementationFiles": [
+        "engine/rockingest_engine/climb_assets.py",
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/source_imports.py",
+        "engine/rockingest_engine/website_catalog_frames.py",
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_photo_sources.py"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "engine/rockingest_engine/climb_assets.py",
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/source_imports.py",
+        "engine/rockingest_engine/website_catalog_frames.py",
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_photo_sources.py"
+      ]
+    },
+    {
+      "id": "source-number",
+      "historicalBaseline": "37746db066184bab1af0235d0624d6775e97748a",
+      "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "caseSha256": "4f4432f7ce831fd1c8e46f90c6d6ab535c275910d8bb04e07c2d5d0254f854a1",
+      "expectedOutcomesSha256": "183ad666cea73686d2e91feb3f597758c712b39e10b70ab2ff9466787bc27248",
+      "actorEvidenceArtifacts": 4,
+      "checkerEvidenceArtifacts": 3,
+      "externalImplementationFiles": [
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/reader_pending_assessments.py",
+        "scripts/qualification/studies/retained_elected_marked_location.py"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/reader_pending_assessments.py",
+        "scripts/qualification/studies/retained_elected_marked_location.py"
+      ]
+    },
+    {
+      "id": "grade-systems",
+      "historicalBaseline": "8727fff9f98fb1a6d1c6b518525d5e7036c67459",
+      "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "caseSha256": "e31e0e76fc121aa57c0e6400dd938151b74179c6627173bc8dafb26bb7f2a425",
+      "expectedOutcomesSha256": "1a3df2e5ef7f920cc9ab9f1ba51e89d93e036373957e200733e913adae24d0d3",
+      "actorEvidenceArtifacts": 4,
+      "checkerEvidenceArtifacts": 2,
+      "externalImplementationFiles": [
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_effective_grades.py"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_effective_grades.py"
+      ]
+    },
+    {
+      "id": "approach-proof",
+      "historicalBaseline": "96535a5785ffbbb9bde31aa04988c5f0eeb966a7",
+      "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "caseSha256": "89db4fcd30879d1b3b758f0bad59fb3b1b1f66647d2ac090474802203c469b70",
+      "expectedOutcomesSha256": "86073cb30ce3301a7b4173b7335e9655fa9b22275e744035c091b279c3a9a1d5",
+      "actorEvidenceArtifacts": 4,
+      "checkerEvidenceArtifacts": 2,
+      "externalImplementationFiles": [
+        "engine/rockingest_engine/climb_approach_routing.py",
+        "engine/rockingest_engine/climb_assembly.py",
+        "packages/climb-assembly/src/approach-routing.ts"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "engine/rockingest_engine/climb_approach_routing.py",
+        "engine/rockingest_engine/climb_assembly.py",
+        "packages/climb-assembly/src/approach-routing.ts"
+      ]
+    },
+    {
+      "id": "legend-cliff",
+      "historicalBaseline": "49df3d93cad89995af4c58b388f44a5dce138c9e",
+      "sourceOriginalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "caseSha256": "2a157e90b656a3f316ed7d520ffea5fe28003f5816293c749f039c84a24dd632",
+      "expectedOutcomesSha256": "75d8cee854202e518d4333bd2911ca956ba97e8435585a4ea27b663775fa4754",
+      "actorEvidenceArtifacts": 4,
+      "checkerEvidenceArtifacts": 3,
+      "externalImplementationFiles": [
+        "engine/rockingest_engine/guide_cliff_admission.py",
+        "engine/rockingest_engine/guide_legend_cliff.py",
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/review.py",
+        "engine/rockingest_engine/source_imports.py",
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_legend_association.py"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "engine/rockingest_engine/guide_cliff_admission.py",
+        "engine/rockingest_engine/guide_legend_cliff.py",
+        "engine/rockingest_engine/reader_delivery.py",
+        "engine/rockingest_engine/review.py",
+        "engine/rockingest_engine/source_imports.py",
+        "scripts/qualification/foreground_website_rows.py",
+        "scripts/qualification/website_legend_association.py"
+      ]
+    },
+    {
+      "id": "historical-sheet",
+      "historicalBaseline": "c2bc503c173d0a213b9b0e7540c03ae16901942f",
+      "sourceOriginalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "caseSha256": "6601086cbf32cece79c1ae6b9c4bde6b06295814928efe30f7c76d8bb606663d",
+      "expectedOutcomesSha256": "598371a2d57b2435954ca48e08e0a048a780f4f02b3f2b13205bb9c12e37002a",
+      "actorEvidenceArtifacts": 4,
+      "checkerEvidenceArtifacts": 2,
+      "externalImplementationFiles": [
+        "scripts/qualification/website_composite_panels.py",
+        "scripts/qualification/website_entry_inventory.py"
+      ],
+      "externalImplementationFilesOutsidePreviousAllowlist": [
+        "scripts/qualification/website_composite_panels.py",
+        "scripts/qualification/website_entry_inventory.py"
+      ]
+    }
+  ],
+  "futureHoldInputs": [
+    {
+      "id": "shared-route-context",
+      "historicalBaseline": "90a0273507f2a2ee7ad77ce95b0b74f82aae41d2",
+      "sourceOriginalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "caseSha256": "af75b7db14434a130ff2b5070d014c498e605cbde2214ee557fb38632e698d6c",
+      "expectedOutcomesSha256": "7c0bec4c252002f6604747ff0172a2ff399c17fabfc01c51e06f450953160c27",
+      "actorEvidenceArtifacts": 3,
+      "checkerEvidenceArtifacts": 2,
+      "externalImplementationFiles": [],
+      "externalImplementationFilesOutsidePreviousAllowlist": []
+    }
+  ],
+  "nativeAttemptsIncludedInThisAudit": 0,
+  "benchmarkAtCapture": {
+    "accepted": 0,
+    "attempted": 0,
+    "unrun": 6
+  },
+  "checkerDecision": null,
+  "scope": "Historical evidence and shipping code attribution only. Separate native-engineering journal and independent clearance are required to score an attempt."
+}

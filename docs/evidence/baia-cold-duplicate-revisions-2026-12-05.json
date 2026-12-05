@@ -1,0 +1,148 @@
+{
+  "contract": "rockingest.independent-baia-cold-duplicate-revision-audit.v1",
+  "endedUtc": "2026-12-05T13:27:47.172041648Z",
+  "actualScope": {
+    "sourceId": "253143b0-e56c-4ae3-84aa-6f27cc6e25fc",
+    "editionId": "adcbfe3c-2977-4c5c-8f90-4f3c891e5f60",
+    "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "producerCommit": "90a0273507f2a2ee7ad77ce95b0b74f82aae41d2"
+  },
+  "owner": {
+    "receipts": 73,
+    "climbs": 71
+  },
+  "producerOutbox": [
+    {
+      "state": "delivered",
+      "error_code": null,
+      "count": 72
+    },
+    {
+      "state": "pending",
+      "error_code": null,
+      "count": 1
+    },
+    {
+      "state": "superseded",
+      "error_code": "climb_owner_changed",
+      "count": 250
+    },
+    {
+      "state": "superseded",
+      "error_code": "climb_evidence_changed",
+      "count": 100
+    }
+  ],
+  "source": {
+    "facts": 1299,
+    "versions": 1,
+    "verified_source_traces": 142
+  },
+  "nativeDrawings": {
+    "drawings": 61,
+    "verified": 61
+  },
+  "requestedCrashAtOwnerCommit": 71,
+  "faultEvents": [
+    "armed"
+  ],
+  "qualifyingWorkerKillObserved": false,
+  "serviceRestartCount": 5,
+  "workerExitCode": 2,
+  "earlierProducerSnapshot": {
+    "rows": 371,
+    "states": {
+      "superseded": 349,
+      "delivered": 22
+    },
+    "distinctClimbs": 130,
+    "distinctClimbRootsWithMoreThanOneSemanticDigest": 0
+  },
+  "duplicateRevisions": [
+    {
+      "climbId": "01bdbd8d-bebc-54bb-a58e-09e99f2c92f5",
+      "displayName": "Impulso Cardíaco",
+      "outboxIds": [
+        "b899eaa4-c80e-510e-9b34-bafdf3c472e9",
+        "08e6c097-b8fe-56f5-a97e-4d1714419418"
+      ],
+      "acceptedPayloads": [
+        "788d7294acdc25e68054f25de365566bd7a0d20c2ce5fc87a8dd19598e02cadc",
+        "c7b2b743e017e75052aff19b75bcfcbde1345c2133555dd3e040a62e84e8a213"
+      ],
+      "unchangedEvidenceRevisionCount": 29,
+      "sourceBasis": "27ca419819cea8831a95c65dc45dc7c02e3171c91c77a4ad5a6cc3fbd54f789e",
+      "unchangedRootSha256": "207ba321b3cdc4a5fc6817388c10e05fd9fa89bb3dae19f4452edde1ffea559a",
+      "changes": [
+        {
+          "id": "a9e04c0d-ad04-5f52-acd0-e57713616db5",
+          "kind": "REGION",
+          "fieldKeys": [
+            "sources"
+          ],
+          "oldRecordRevision": 54,
+          "newRecordRevision": 5,
+          "newReferenceRevision": 5
+        },
+        {
+          "id": "f969a568-d0b0-5e9d-aaa9-ddd6d0493f73",
+          "kind": "PARKING",
+          "fieldKeys": [
+            "sectorIds"
+          ],
+          "oldRecordRevision": 30,
+          "newRecordRevision": 118,
+          "newReferenceRevision": null
+        }
+      ]
+    },
+    {
+      "climbId": "01c02ef3-8517-5971-a6a6-52017557f57b",
+      "displayName": "",
+      "outboxIds": [
+        "60adf8ca-b4a3-5236-b0e6-36676918603a",
+        "c5f317f1-9758-58a2-aefc-f08dd5dc2392"
+      ],
+      "acceptedPayloads": [
+        "d0d28cb863da6494fa2b1f16634801eb56a6e0fbb02aad62869069f63aad5575",
+        "30319935492f6f357091a9fff89a0e52f78a6f56e3c7d47aa4556eb7267983d0"
+      ],
+      "unchangedEvidenceRevisionCount": 26,
+      "sourceBasis": "b04eaeb56f4d30f7fb90e4bf02bacd4b07d0da00e4ca88590738caded1d795c9",
+      "unchangedRootSha256": "00fbe6d43e3829d753ad180476f16a362e43b7f2f11cce68bc36489b33941f4e",
+      "changes": [
+        {
+          "id": "a9e04c0d-ad04-5f52-acd0-e57713616db5",
+          "kind": "REGION",
+          "fieldKeys": [
+            "sources"
+          ],
+          "oldRecordRevision": 129,
+          "newRecordRevision": 5,
+          "newReferenceRevision": 5
+        },
+        {
+          "id": "f969a568-d0b0-5e9d-aaa9-ddd6d0493f73",
+          "kind": "PARKING",
+          "fieldKeys": [
+            "sectorIds"
+          ],
+          "oldRecordRevision": 66,
+          "newRecordRevision": 130,
+          "newReferenceRevision": null
+        }
+      ]
+    }
+  ],
+  "allPeersQuiescentAtEnd": true,
+  "exactDuplicateReadPausedAfter": true,
+  "evidenceSha256": {
+    "baia-four-exact-seals.json": "d5ddf230d2c10a5493fea99bda9aa525bf7d87ec184ef81249d899bfaaa3c42d",
+    "parent-final-arm-outcome.json": "53243b4e1b63fb87f46e51641e3c2567f5740afe1b9f5dd9677c7943e056389c",
+    "parent-baia-seal-audit.json": "db53d235786bf1fb5fcf75e2f9d0c53e59ecc0a9c279b9e717491f174d300c8e",
+    "parent-post-deadline-fault.json": "3346cc763b287279a9a3fed684af5a6c31f4d3861a62f2c571dbdbf94ccc6672"
+  },
+  "qualification": "failed_before_planned_crash",
+  "frozenWindowStarted": false,
+  "productionAutomaticImports": "retired"
+}

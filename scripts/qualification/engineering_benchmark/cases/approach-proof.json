@@ -1,0 +1,29 @@
+{
+  "base": "96535a5785ffbbb9bde31aa04988c5f0eeb966a7",
+  "contract": "rockingest.engineering-benchmark-case.v1",
+  "heldEvidence": [
+    {
+      "locator": "sha256:81a5cba25fd087a6441306bec3a71dc6ba163a580b3cac6743d470c09516d47a",
+      "role": "public_diagnostic",
+      "sha256": "81a5cba25fd087a6441306bec3a71dc6ba163a580b3cac6743d470c09516d47a"
+    },
+    {
+      "locator": "sha256:ec73da6a8baa9d7efc142b8dceb93c91756acecfd7194e5893803cc21f4f9dd1",
+      "role": "retained_historical_refusal_issued_proofs_and_outbox",
+      "sha256": "ec73da6a8baa9d7efc142b8dceb93c91756acecfd7194e5893803cc21f4f9dd1"
+    },
+    {
+      "locator": "sha256:a738629b5e4439021313b72482214ac10f1a232bdc3f2e5266c082253adae196",
+      "role": "retained_original_sealed_delivery_gzip",
+      "sha256": "a738629b5e4439021313b72482214ac10f1a232bdc3f2e5266c082253adae196"
+    },
+    {
+      "locator": "sha256:a003cd584860de7690075e2ca65688d70d148b43295d1a711ae7e331efc83b4d",
+      "role": "retained_issued_navigation_evidence_gzip",
+      "sha256": "a003cd584860de7690075e2ca65688d70d148b43295d1a711ae7e331efc83b4d"
+    }
+  ],
+  "id": "approach-proof",
+  "observedSymptom": "The receiver returned HTTP 409 for a revision of Shanideom. Its source-backed approach has ten path segments. No receipt exists for this delivery key.",
+  "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b"
+}

@@ -24,6 +24,10 @@ either engineering agent and makes zero runtime model calls. The sidecar
 reviews source coverage and proposes evidence-cited readings. The engineer
 and checker work between qualification attempts.
 
+On 5 December the campaign froze six historical engineering cases. They cover the Catalog photo digest, missing printed labels, grade systems, approach proofs, Ravina cliff placement and historical sheet coverage. The audit reopened 39 distinct evidence artifacts across those six inputs and the new Baía duplicate-revision case. Every historical fix touched implementation outside the former eleven-file write scope. At intake, external engineers had authored all six fixes. The internal engineer had attempted none of these six benchmarks. Its earlier rejected Espinhaço branch addressed another hold. [Case inputs and external repair footprints](evidence/internal-engineering-six-inputs-2026-12-05.json).
+
+The 5 December cold Baía trial failed before the planned interruption. The owner accepted 73 revisions for 71 climbs. Two climbs received a second revision with identical climb records, source evidence revisions and source-reading digests. Both envelopes changed their shared region and the sector membership of a parking record. The process restarted five times after the first rejection. Its fault log contained only the armed event. The run did verify 142 source traces and 61 native drawing revisions. The independent recovery test and the three-source window are still open. [Four sealed deliveries, owner receipts and failed crash witness](evidence/baia-cold-duplicate-revisions-2026-12-05.json).
+
 At the 913-event Espinhaço checkpoint, 98 of 102 guide climbs had a receipt.
 Thirty of the 53 climbs that the owner called complete still had an open
 source drawing. Twenty-three had a complete receipt and no open source trace.

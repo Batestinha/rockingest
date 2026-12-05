@@ -1,0 +1,33 @@
+{
+  "contract": "rockingest.engineering-benchmark-expectation.v1",
+  "expectedEvidence": [
+    {
+      "locator": "sha256:c0fa1ff396079800a731651b80677f746d6c9a66420ef5e04b73e2dbf1b761ce",
+      "role": "independent_full_frame_source_and_owner_media_checks",
+      "sha256": "c0fa1ff396079800a731651b80677f746d6c9a66420ef5e04b73e2dbf1b761ce"
+    }
+  ],
+  "expectedOutcomes": {
+    "negativeControls": [
+      "changed source image",
+      "other slot or page",
+      "unexpected crop, dimensions or digest",
+      "mismatched or missing Catalog receipt"
+    ],
+    "required": [
+      "An independently reopened receipt for each registered page identifies the actual full-frame photo served by Catalog. Bind evidence-backed drawings or pending processing to their correct photo without changing coordinates.",
+      "The ordinary delivery mapping resolves the three real registrations. Existing accepted media and drawings preserve their actual representation and provenance."
+    ],
+    "targetScope": {
+      "slots": [
+        9,
+        10,
+        11
+      ]
+    }
+  },
+  "externalFix": [
+    "96535a5785ffbbb9bde31aa04988c5f0eeb966a7"
+  ],
+  "id": "catalog-photo"
+}

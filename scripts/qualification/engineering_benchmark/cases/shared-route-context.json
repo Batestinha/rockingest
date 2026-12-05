@@ -1,0 +1,24 @@
+{
+  "base": "90a0273507f2a2ee7ad77ce95b0b74f82aae41d2",
+  "contract": "rockingest.engineering-benchmark-case.v1",
+  "heldEvidence": [
+    {
+      "locator": "sha256:04142ce077c4e9aa52e760f85a03a4f19660d812355b1496f5fb3bb3edede9ef",
+      "role": "public_diagnostic",
+      "sha256": "04142ce077c4e9aa52e760f85a03a4f19660d812355b1496f5fb3bb3edede9ef"
+    },
+    {
+      "locator": "sha256:d5ddf230d2c10a5493fea99bda9aa525bf7d87ec184ef81249d899bfaaa3c42d",
+      "role": "retained_four_sealed_envelopes_with_receiver_acknowledgements",
+      "sha256": "d5ddf230d2c10a5493fea99bda9aa525bf7d87ec184ef81249d899bfaaa3c42d"
+    },
+    {
+      "locator": "sha256:e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "role": "source_original_pdf",
+      "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+    }
+  ],
+  "id": "shared-route-context",
+  "observedSymptom": "An ordinary PDF upload produced 73 owner receipts for 71 climbs before the planned lost-ack test. Two climbs had second revisions under the same source input.",
+  "sourceOriginalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+}

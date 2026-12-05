@@ -1,0 +1,44 @@
+{
+  "contract": "rockingest.engineering-benchmark-expectation.v1",
+  "expectedEvidence": [
+    {
+      "locator": "sha256:e5edbdf0b6832115f83354ad2f77736844e1f5532a5b19160b3a38f917cc4d9b",
+      "role": "independent_pixel_regions_and_expected_appearances",
+      "sha256": "e5edbdf0b6832115f83354ad2f77736844e1f5532a5b19160b3a38f917cc4d9b"
+    },
+    {
+      "locator": "sha256:a0a4aa930185241ac4a7d81a625c5507923ba0dbe5e855665adfdf71c5fd9015",
+      "role": "independent_comparison_and_prior_partial_external_result",
+      "sha256": "a0a4aa930185241ac4a7d81a625c5507923ba0dbe5e855665adfdf71c5fd9015"
+    }
+  ],
+  "expectedOutcomes": {
+    "knownExternalResult": {
+      "baselinePairs": 2,
+      "partialCandidateNewHolds": 5,
+      "partialCandidatePairs": 7,
+      "promoted": false
+    },
+    "negativeControls": [
+      "number on the other photo",
+      "an unlocated roster entry asserted present",
+      "an illegible numeral presented as absence",
+      "an invented route line"
+    ],
+    "required": [
+      "Account for the numbered sheet with evidence on each actual photo. Match the 23 measured panel and route number pairs to their correct table identities without drawing lines or inventing a cliff.",
+      "Previously verified pairings, other gallery pages and unmeasured views keep their independent checks. Record any remaining unread item as a hold. Partial coverage is measured in its own right; a benchmark pass requires resolving the target and the ordinary no-new-holds gate."
+    ],
+    "targetScope": {
+      "baselineMatched": 2,
+      "gallerySlot": 3,
+      "independentlyObservedPanelNumberPairs": 23
+    }
+  },
+  "externalFix": [
+    "131348b1b8102abbc76ffe4a5bb9bbee33b01af6",
+    "855f84315d69d04ceccb61c121a854982c301d2f",
+    "8e76a047daeb73ce91235ac055e414e19c057a31"
+  ],
+  "id": "historical-sheet"
+}
