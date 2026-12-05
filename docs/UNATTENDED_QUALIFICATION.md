@@ -17,6 +17,17 @@ its original `not_started` status.
 
 ## Engineering campaign
 
+On 5 December the internal engineer ran three of the six frozen historical
+repairs against their pre-fix code and source evidence. It returned no patch
+for the Espinhaço grade systems or the Ravina legend cliff. Its Espinhaço
+source-number patch changed the public label on named routes. The historical
+assembler passed 114 of 114 tests before the patch and 113 afterward. The
+independent checker rejected the patch. At this checkpoint external engineers
+had made the six original repairs, and the internal engineer had reproduced
+zero under the acceptance rules. The sidecar used three commissioning canaries
+and ten substantive responses. No candidate was promoted.
+[Case-by-case evidence and test results](evidence/internal-engineer-historical-benchmark-round-one-2026-12-05.json).
+
 Rockingest’s production engine switched to the official 2.15.3 reader on 5 December. The normal release also recreated the API container on the same image. Its read-only mount moved to the new release directory and the mounted bytes matched. An independent check confirmed HTTP 200, unchanged schema 75 and four retired automatic-import units. The previous engine passed rollback planning without a build or a migration. The stock activation receipt and the initial checker failure are both retained. [Engine activation and rollback evidence](evidence/production-documentary-reader-2153-activation-2026-12-05.json).
 
 GPT-6.2-Astra at max reasoning owns testing, source and receiver audits,
