@@ -137,7 +137,13 @@ def selection(assignment,catalogues,*,now=None):
             if name==old['model']:continue
             newgen=model_generation(provider,name);new_age=concrete_age(provider,name,model)
             if new_age is None:
-                if not rough_generation(provider,name) or name.endswith(('-latest','-default','-preview')):continue
+                if name in ('latest','default') or name.endswith(('-latest','-default','-preview')):
+                    opportunities.append({**info,'model':name,'status':'ineligible','reason':'native_model_alias_not_concrete'});continue
+                # An actual authenticated concrete ID can be unfamiliar
+                # without having an inferable release generation. Preserve
+                # this unknown instead of reporting all models current.
+                if isinstance(model.get('inputModalities'),list) and 'image' not in model['inputModalities']:
+                    opportunities.append({**info,'model':name,'status':'ineligible','reason':'vision_not_offered'});continue
                 pending=True;opportunities.append({**info,'model':name,'status':'pending','reason':'new_model_identity_not_comparable'});continue
             if old_age is None:
                 pending=True;opportunities.append({**info,'model':name,'status':'pending','reason':'incumbent_model_identity_not_comparable'});continue

@@ -888,3 +888,12 @@ changed tag, authorization/transport failure or repository outside the
 declared engine/automation role roster is a hold, not evidence of absence.
 The immutable digest is subsequently used by the normal guarded image pull
 and role verifier; registry readback alone is not qualification.
+
+Final integrated registration retains the immutable V3 archive and its
+original regression claims. The V4.4 successor adapts only its unmounted
+selector test fixture to the intentionally stronger account-binding and
+generation rules, not its independent checker or meter/custody controls.
+An offered concrete model whose generation cannot be established remains
+explicitly pending (a known alias or explicit nonvision offer is not a
+candidate). The exact old and successor embedded test modules run against
+their respective hash-pinned runtime trees; they are not model evidence.

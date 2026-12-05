@@ -139,6 +139,18 @@ def build(original,output,source_commit):
             meta['files'][rel]=actual
     meta['qualificationOverlays']={'baseRuntimeSha256':RT,'sourceCommit':source_commit,'files':changed}
     setbody('daily-runtime/runtime.json',json.dumps(meta,sort_keys=True,separators=(',',':'))+'\n')
+    # The original V3 archive remains immutable. Adapt only the
+    # successor's unmounted test fixture to the intentional account-bound
+    # selector changes; all original checker/meter/custody tests stay.
+    test='registered/test_registered.py';previous=body(test)
+    start=previous.index('class Select(unittest.TestCase):')
+    end=previous.index('class Checker(unittest.TestCase):',start)
+    current=previous[:start]+(P/'registered_v4_select_tests.py').read_text()+'\n\n'+previous[end:]
+    current=current.replace(RT,sha(members['daily-runtime/runtime.json'][1]))
+    old="        with self.assertRaises(ValueError):daily_budget(S,m,{**route,'provider':'anthropic'},{**acct,'provider':'anthropic'})"
+    need(current.count(old)==1,'registered_v3_budget_control_changed')
+    current=current.replace(old,"        self.assertEqual(daily_budget(S,m,{**route,'provider':'anthropic','reasoningSettings':{'effort':'high'}},{**acct,'provider':'anthropic'})['maxAttempts'],25)")
+    setbody(test,current)
     registration='registered/register.py'
     patch(registration,RT,sha(members['daily-runtime/runtime.json'][1]))
     patch(registration,"len(runtime_data['files'])==726","len(runtime_data['files'])==731 and runtime_data['qualificationOverlays']['baseRuntimeSha256']=='"+RT+"'")
@@ -154,7 +166,7 @@ def build(original,output,source_commit):
 if __name__=='__main__':
     a=argparse.ArgumentParser(description=__doc__);a.add_argument('original',type=Path);a.add_argument('output',type=Path);a.add_argument('--source-commit',required=True);n=a.parse_args()
     repo=P.parents[1]
-    for f in (*FILES,'registered_select.py',Path(__file__).name):
+    for f in (*FILES,'registered_select.py','registered_v4_select_tests.py',Path(__file__).name):
         path='ops/native-clients/'+f
         raw=subprocess.check_output(['git','-C',str(repo),'show',n.source_commit+':'+path],timeout=10)
         need(raw==(P/f).read_bytes(),'registered_v4_source_commit_bytes_changed:'+f)
