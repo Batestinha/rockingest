@@ -1007,7 +1007,15 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
                     not set(candidate['errors'])-reader_delivery.LINE_ERRORS and
                     (binding:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
                     reader_delivery.automatic_source(db,version)):
-                assessed = omissions(db,version,reader_delivery.assessed_scope(candidate,provisional_line=True),identifier,plan=False)
+                # A scoped pending location + line can exhaust the entire
+                # remaining question set even while the wider archive stays
+                # open. There are then no absence statements to verify. Do
+                # not ask the omission verifier to authorize source closure
+                # for an empty list; leave its full gate on every real
+                # omitted element, and still require both pending witnesses.
+                remaining = reader_delivery.assessed_scope(candidate,provisional_line=True)
+                assessed = (omissions(db,version,remaining,identifier,plan=False)
+                            if remaining['missing'] else [])
                 if assessed is not None:
                     line_pending = binding
         if assessed is not None:
