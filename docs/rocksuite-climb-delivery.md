@@ -1104,3 +1104,39 @@ root's approved source-label evidence may identify a route that does not
 surface its numerical label in the published fields. A missing, mismatched
 or competing approved numeral is not a pending-line or pending-location
 basis.
+
+When a new compatible normal reader is installed, a current website job
+that was held on an exact publisher panel's potential marked-cliff relation
+is eligible for one ordinary complete-sector re-read only if all four
+authenticated reader capabilities are available. The current complete
+scope, source/edition, bilingual catalogue row and image/panel identity
+must agree; an already received or verified-rock row is not a new marked
+admission. The normal claim/inventory and approval checks are unchanged.
+Admission does not assert a position, mark or approval; the ordinary
+source stage and elected-fact checks reconstruct them independently.
+
+An acknowledged **pending** ordinary website climb can retain its exact
+owner head when the same source's accepted AREA/REGION contributions are
+subsequently used as pure context references. The producer must confirm
+the prior immutable envelope and incomplete receipt, same source edition,
+approvals, pending evidence and non-reference records, the exact current
+owner head and boundary revisions, and all active previously owned
+contributions against accepted local revision hashes. Mere assessment
+identifier churn is insufficient: any changed approach comparison must
+be an exact current calculation from the same independently retained
+proof, input and result; other assessment changes take the ordinary
+delivery path. Fresh, changed or missing content, released context,
+and stale or newly marked references do not qualify for this no-op.
+The existing owner history stays intact; the producer records an unchanged
+pending receipt rather than sending a second envelope.
+
+For the ordinary website path an open archive can still have an exact,
+independently established sector and current source-scoped pending
+location and pending line statements. When those individual witnesses
+exhaust every missing element, there are no omission statements to verify;
+the producer materializes the mark and both pending work statements without
+requiring an empty whole-archive absence assessment. Any additional actual
+missing element still uses the existing omission verifier, and a failed
+placement/line/current-scope/election check prevents the combined delivery.
+An uncertain grade is not made definitive and no route or cliff coordinate
+is inferred by this combination.

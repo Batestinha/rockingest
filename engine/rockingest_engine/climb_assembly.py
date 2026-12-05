@@ -1007,7 +1007,15 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
                     not set(candidate['errors'])-reader_delivery.LINE_ERRORS and
                     (binding:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
                     reader_delivery.automatic_source(db,version)):
-                assessed = omissions(db,version,reader_delivery.assessed_scope(candidate,provisional_line=True),identifier,plan=False)
+                # A scoped pending location + line can exhaust the entire
+                # remaining question set even while the wider archive stays
+                # open. There are then no absence statements to verify. Do
+                # not ask the omission verifier to authorize source closure
+                # for an empty list; leave its full gate on every real
+                # omitted element, and still require both pending witnesses.
+                remaining = reader_delivery.assessed_scope(candidate,provisional_line=True)
+                assessed = (omissions(db,version,remaining,identifier,plan=False)
+                            if remaining['missing'] else [])
                 if assessed is not None:
                     line_pending = binding
         if assessed is not None:
@@ -1151,6 +1159,22 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             return
         db.execute("""UPDATE climb_assemblies SET candidate=%s WHERE id=%s
             AND candidate ? 'retainedPhotoPreparations'""",(Jsonb(candidate),identifier))
+    reference_context = [r for r in candidate['records'] if 'referenceRevision' in r]
+    strict_pending_references = bool(website_photo_stability and reference_context and
+        all(r['fields']['kind'] in ('AREA','REGION') for r in reference_context))
+    if strict_pending_references and head and delivered and reader_evidence and not comparison_mismatch:
+        from .website_pending_stability import unchanged_pending_context
+        previous = db.execute('''SELECT o.payload,o.receipt,o.payload_sha256,o.version_id,a.candidate
+            FROM climb_outbox o JOIN climb_assemblies a ON a.id=o.assembly_id
+            WHERE o.source_id=%s AND o.climb_id=%s AND o.state='delivered' AND o.payload->>'revisionId'=%s''',
+            (version['source_id'],candidate['id'],str(head['revision_id']))).fetchone()
+        if (previous and previous['payload']==delivered['payload'] and inventory_current(db,version['id'],candidate) and
+                sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
+                       if r['payload']['sourceSubjectId'] in candidate['dependencies'])==candidate['evidenceRevisionIds'] and
+                unchanged_pending_context(db,version,candidate,owner,head,previous,approvals,sources,assessments,
+                                          refresh_owner=website_reference_snapshot) is not None):
+            remember_unchanged(db,identifier,candidate,head,previous['payload']['records'],complete=False)
+            return
     if numbered_pdf_reader and head:
         from .climb_pdf_resume import already_committed
         retained = db.execute("""SELECT o.id,o.payload,o.payload_sha256,o.receipt,
@@ -1179,7 +1203,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
         AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
     added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
-    if head and reader_evidence:
+    if head and reader_evidence and not strict_pending_references:
         previous = db.execute('''SELECT o.payload,o.receipt,o.payload_sha256,a.candidate FROM climb_outbox o
             JOIN climb_assemblies a ON a.id=o.assembly_id WHERE o.source_id=%s AND o.climb_id=%s
             AND o.state='delivered' AND o.payload->>'revisionId'=%s''',

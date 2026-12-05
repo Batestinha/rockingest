@@ -174,11 +174,21 @@ class MarkedCliffPending(unittest.TestCase):
                     return SimpleNamespace(fetchone=lambda:{'exists':True})
                 return super().execute(sql,args)
         db=AssemblyStorage(row,relation)
+        from rockingest_engine.climb_assessment import omissions as stock_omissions
+        version={**VERSION,'capture_closed':False}
+        empty_rechecks=[]
         def omissions(db,version,candidate,identifier,*,outstanding=None,plan=True):
             if outstanding is not None:
                 outstanding.update({name:'ordinary test work' for name in candidate['missing']})
                 return None
-            return [] if not candidate['missing'] else None
+            if not candidate['missing']:
+                # The previous assembly control returned [] by construction,
+                # hiding the open-archive bug. The real stock function
+                # refuses this call: no pending field selects a sector scope.
+                empty_rechecks.append(True)
+                return stock_omissions(db,version,candidate,identifier,plan=plan)
+            return None
+        self.assertIsNone(stock_omissions(db,version,{**sample,'missing':[]},'test-id',plan=False))
         with ExitStack() as stack:
             for name,kwargs in {
                 'rockingest_engine.climb_assembly.label_held_roots':{'return_value':None},
@@ -191,12 +201,80 @@ class MarkedCliffPending(unittest.TestCase):
                 'rockingest_engine.pending_delivery.correction_pending':{'return_value':False},
                 'rockingest_engine.climb_assembly.retire_superseded':{'return_value':None},
             }.items():stack.enter_context(patch(name,**kwargs))
-            climb_assembly.persist_candidate(db,VERSION,sample,rows,self.owner,
+            climb_assembly.persist_candidate(db,version,sample,rows,self.owner,
                 reader_section=SECTION,reader_capabilities={'pendingSourceAssessments','pendingSourceLines','markedCliffPlacement','markedPublicReview'})
         captured,state=db.persisted
+        self.assertEqual(empty_rechecks,[])
         self.assertEqual(state,'ready')
         self.assertEqual(captured['errors'],[])
         self.assertEqual(reader.assembly_fields(captured),{'rulesVersion':9,'publication':'MARKED_PENDING'})
         self.assertEqual([w['element'] for w in captured['records'][0]['fields']['climb']['processing']],['line','location'])
         self.assertEqual(captured['records'][0]['fields']['climb']['drawings'],[])
         self.assertIsNone(captured['records'][0]['fields']['grade'])
+
+    def test_actual_exported_readback_combination_is_materialized_by_ordinary_assembly(self):
+        import os,json
+        from pathlib import Path
+        path=os.environ.get('ROCKINGEST_CURRENT_MARKED_G1_DIAGNOSIS')
+        if not path:self.skipTest('Requires independent actual current readback with prevalidated pending witnesses')
+        path=Path(path);proof=json.loads(path.read_bytes())
+        # Inputs reopen a genuine current source/witness artifact; not a receiver
+        # simulator. Previous delivery state and outside services remain read-only.
+        original=proof['candidate']['candidate']
+        sample=deepcopy(original)
+        sample['errors']=['pending_work:line','pending_work:location']
+        sample['pendingWork']=[]
+        version={'id':proof['editionId'],'source_id':proof['sourceId'],
+                 'sha256':proof['scope']['originalSha256'],'media_type':'application/zip','capture_closed':False}
+        owner=json.loads(path.with_name('all16-after.json').read_bytes())['owner']['body']
+        rows=proof['currentSelectedFacts']
+        self.assertEqual(proof['stockApprovalRecheck'],'accepted')
+        self.assertTrue(proof['currentPanel'] and proof['operationApprovesDoubts'])
+        self.assertTrue(all(v['accepted'] for v in proof['productionGateTrace']))
+        class Storage:
+            persisted=None
+            def execute(self,sql,args):
+                if 'publication_date' in sql:
+                    return SimpleNamespace(fetchone=lambda: {'publication_date':None})
+                if 'INSERT INTO climb_assemblies' in sql:
+                    self.persisted=deepcopy(args[5].obj),args[6];return None
+                if 'SELECT id FROM climb_outbox' in sql:
+                    return SimpleNamespace(fetchone=lambda:None)
+                if 'SELECT 1 FROM climb_outbox' in sql:
+                    return SimpleNamespace(fetchone=lambda:{'exists':True})
+                raise AssertionError(sql)
+        db=Storage()
+        from rockingest_engine.climb_assessment import omissions as stock_omissions
+        def omissions(db,version,candidate,identifier,*,outstanding=None,plan=True):
+            if outstanding is not None:
+                outstanding.update(dict.fromkeys(candidate['missing'],'retained current assessment work'))
+                return None
+            if not candidate['missing']:
+                return stock_omissions(db,version,candidate,identifier,plan=plan)
+            return None
+        witness=proof['pendingLocationBinding']
+        self.assertEqual(reader.marked_cliff(version,sample,rows,owner),proof['prospectiveMark'])
+        with ExitStack() as stack:
+            for name,kwargs in {
+                'rockingest_engine.climb_assembly.reference_book_region':{'return_value':None},
+                'rockingest_engine.climb_assembly.label_held_roots':{'return_value':None},
+                'rockingest_engine.climb_preparation.prepare':{'return_value':None},
+                'rockingest_engine.climb_approach_routing.pin_physical_revisions':{'return_value':None},
+                'rockingest_engine.climb_assessment.omissions':{'side_effect':omissions},
+                'rockingest_engine.reader_delivery.automatic_source':{'return_value':True},
+                'rockingest_engine.reader_delivery.missing_line':{'return_value':proof['pendingLineBinding']},
+                'rockingest_engine.reader_pending_assessments.binding':{'return_value':witness},
+                'rockingest_engine.pending_delivery.correction_pending':{'return_value':False},
+                'rockingest_engine.climb_assembly.retire_superseded':{'return_value':None},
+            }.items():stack.enter_context(patch(name,**kwargs))
+            climb_assembly.persist_candidate(db,version,sample,rows,owner,reader_section=proof['scope']['section'],
+                reader_capabilities={'pendingSourceAssessments','pendingSourceLines','markedCliffPlacement','markedPublicReview'})
+        captured,state=db.persisted;root=captured['records'][0]
+        self.assertEqual((state,captured['errors']),('ready',[]))
+        self.assertEqual(reader.assembly_fields(captured),{'rulesVersion':9,'publication':'MARKED_PENDING'})
+        self.assertSetEqual({w['element'] for w in root['fields']['climb']['processing']},{'line','location','container_maps'})
+        self.assertEqual(root['fields']['climb']['drawings'],original['records'][0]['fields']['climb']['drawings'])
+        self.assertEqual(root['fields']['grade'],original['records'][0]['fields']['grade'])
+        self.assertEqual(root['fields']['climb']['omissions'],[])
+        self.assertEqual(root['unverified'],[proof['prospectiveMark']['statement']])
+        self.assertTrue(reader.exact_marked_location(captured,witness))
