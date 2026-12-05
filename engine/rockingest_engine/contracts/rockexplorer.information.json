@@ -22,12 +22,23 @@
       "PITCH"
     ],
     "equipment": [
+      "PROBLEM",
       "ROUTE",
       "PITCH"
     ],
     "descents": [
       "BOULDER",
       "CLIFF",
+      "PROBLEM",
+      "ROUTE",
+      "PITCH"
+    ],
+    "classifications": [
+      "PROBLEM",
+      "ROUTE",
+      "PITCH"
+    ],
+    "gradeReadings": [
       "PROBLEM",
       "ROUTE",
       "PITCH"
@@ -67,6 +78,30 @@
       "path": "descents",
       "operation": "uniqueBy",
       "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "classifications",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "gradeReadings",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "subjectKind": "PROBLEM",
+      "path": "equipment[]",
+      "operation": "forbidKeys",
+      "fields": [
+        "component",
+        "condition",
+        "material",
+        "belayId"
+      ]
     },
     {
       "schema": "record_information",

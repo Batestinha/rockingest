@@ -1,12 +1,10 @@
 {
-  "version": "2.11.0",
-  "artifact": "rockexplorer-2.11.0-ec5622ddd8edebce.tgz",
-  "sha256": "ec5622ddd8edebced8510f710c98c85fcc2890651242f4657259a4499ed58840",
-  "integrity": "sha512-HgSWmtL6PCXehgx28VLuEGtBjUwA9x8JGUDbFq8Bu7eY47W4VO2JopKpb7bD7R4u62P7MfORFWyg1lUlbwpeiw==",
+  "version": "2.14.0",
+  "artifact": "rockexplorer-2.14.0-1052811febc49717.tgz",
+  "sha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "commit": "ab73af8a448654d05a7b5462aa15657690fd906f",
-  "tree": "3d5500c4b213df53f07914355d7008c56c7d2852",
-  "packedBy": "032a79, strongsidecar:~/container-open-20261119 (the live owner's core, a2 2026-11-22)",
-  "replaces": "2.4.4-boundary.1 (its dropWhen: train 16 vendors rockexplorer 2.8.7 or later; 2.11.0 carries the 2.8.7 pairing)",
-  "approvedBy": "sidecar-e7 2026-11-22 (train 20: E′ + M + bundle move)"
+  "integrity": "sha512-BxJVVHBmy4rhnPqjVRUjYE9yR31zZVkW0lnsazc/plG6ftvLHMbd4btvM2gMt0qFji4nLj6/IFX+cjlkCdxe3Q==",
+  "commit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+  "tree": "a994be0bc4deb916404d1ef4d17fcc87d41688af",
+  "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.14.0"
 }

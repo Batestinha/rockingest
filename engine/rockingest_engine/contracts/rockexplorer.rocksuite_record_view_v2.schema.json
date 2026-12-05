@@ -2758,6 +2758,116 @@
                 "additionalProperties": false
               },
               "maxItems": 64
+            },
+            "classifications": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "maxItems": 64
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "sourceDate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "STYLE",
+                      "TYPE"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "id",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 64
+            },
+            "gradeReadings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "sourceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "maxItems": 64
+                  },
+                  "observedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "sourceDate": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 240
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "TABLE",
+                      "PHOTO_CAPTION"
+                    ]
+                  }
+                },
+                "required": [
+                  "text",
+                  "id",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 64
             }
           },
           "required": [
@@ -3367,6 +3477,44 @@
                   "outcome",
                   "reason",
                   "lineMatchingSha256"
+                ],
+                "additionalProperties": false
+              },
+              "documentaryPhoto": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sourceDocumentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sourceSubjectId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "evidenceId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "evidenceSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "originalSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  }
+                },
+                "required": [
+                  "sourceId",
+                  "sourceDocumentId",
+                  "sourceSubjectId",
+                  "evidenceId",
+                  "evidenceSha256",
+                  "originalSha256"
                 ],
                 "additionalProperties": false
               },
@@ -4143,6 +4291,44 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "sourceDocumentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "sourceSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "originalPhotoSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "projectedPhotoSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512,
+                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 64
+                      }
+                    },
+                    "required": [
+                      "sourceDocumentId",
+                      "sourceSha256",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -7520,6 +7706,17 @@
                     "minLength": 1,
                     "maxLength": 200,
                     "pattern": "^[^\\r\\n]*$"
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
                   }
                 },
                 "required": [
@@ -7538,6 +7735,14 @@
             "unverified"
           ],
           "additionalProperties": false
+        },
+        "review": {
+          "type": "string",
+          "enum": [
+            "PENDING",
+            "ACCEPTED",
+            "MARKED_PENDING"
+          ]
         },
         "approachMetrics": {
           "anyOf": [
@@ -9088,6 +9293,44 @@
             ],
             "additionalProperties": false
           },
+          "documentaryPhoto": {
+            "type": "object",
+            "properties": {
+              "sourceId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sourceDocumentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sourceSubjectId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "evidenceId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "evidenceSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "originalSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            },
+            "required": [
+              "sourceId",
+              "sourceDocumentId",
+              "sourceSubjectId",
+              "evidenceId",
+              "evidenceSha256",
+              "originalSha256"
+            ],
+            "additionalProperties": false
+          },
           "source": {
             "type": "object",
             "properties": {
@@ -9263,6 +9506,89 @@
               "APPROACH",
               "PATH_SEGMENT"
             ]
+          },
+          "verification": {
+            "type": "object",
+            "properties": {
+              "unverified": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "name",
+                        "description",
+                        "grade",
+                        "printedLabel",
+                        "characteristics",
+                        "information",
+                        "roped",
+                        "cliff",
+                        "climb"
+                      ]
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "SETTLED_UNREVIEWED",
+                        "DOUBTFUL"
+                      ]
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "reason",
+                    "sourceIds",
+                    "since"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "unverified"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -9575,6 +9901,17 @@
                       "minLength": 1,
                       "maxLength": 200,
                       "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
                     }
                   },
                   "required": [
@@ -9593,6 +9930,98 @@
               "unverified"
             ],
             "additionalProperties": false
+          },
+          "processing": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                },
+                "element": {
+                  "type": "string",
+                  "enum": [
+                    "name",
+                    "photograph",
+                    "line",
+                    "location",
+                    "sector",
+                    "area",
+                    "region",
+                    "source_review",
+                    "container_maps",
+                    "access",
+                    "topo_render"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "FAILED"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "sourceDocumentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "originalPhotoSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "projectedPhotoSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "sourceDocumentId",
+                    "sourceSha256",
+                    "evidenceIds"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "key",
+                "element",
+                "status",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 512
+          },
+          "review": {
+            "type": "string",
+            "const": "MARKED_PENDING"
           },
           "printedLabel": {
             "type": "string",
@@ -13936,6 +14365,116 @@
                   "additionalProperties": false
                 },
                 "maxItems": 64
+              },
+              "classifications": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "maxItems": 64
+                    },
+                    "observedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "sourceDate": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "STYLE",
+                        "TYPE"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "id",
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 64
+              },
+              "gradeReadings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "sourceId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "maxItems": 64
+                    },
+                    "observedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "sourceDate": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 240
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "TABLE",
+                        "PHOTO_CAPTION"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "id",
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 64
               }
             },
             "required": [
@@ -14545,6 +15084,44 @@
                     "outcome",
                     "reason",
                     "lineMatchingSha256"
+                  ],
+                  "additionalProperties": false
+                },
+                "documentaryPhoto": {
+                  "type": "object",
+                  "properties": {
+                    "sourceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceDocumentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceSubjectId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "evidenceId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "evidenceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "originalSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    }
+                  },
+                  "required": [
+                    "sourceId",
+                    "sourceDocumentId",
+                    "sourceSubjectId",
+                    "evidenceId",
+                    "evidenceSha256",
+                    "originalSha256"
                   ],
                   "additionalProperties": false
                 },
@@ -15321,6 +15898,44 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 2000
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "sourceDocumentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "sourceSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "originalPhotoSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "projectedPhotoSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 64
+                        }
+                      },
+                      "required": [
+                        "sourceDocumentId",
+                        "sourceSha256",
+                        "evidenceIds"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -18698,6 +19313,17 @@
                       "minLength": 1,
                       "maxLength": 200,
                       "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
                     }
                   },
                   "required": [
@@ -18716,6 +19342,14 @@
               "unverified"
             ],
             "additionalProperties": false
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "ACCEPTED",
+              "MARKED_PENDING"
+            ]
           },
           "approachMetrics": {
             "anyOf": [

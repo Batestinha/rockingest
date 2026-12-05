@@ -371,6 +371,57 @@
     "valid": true
   },
   {
+    "name": "cited boulder problem equipment wording",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts",
+          "sourceId": "guide",
+          "evidenceIds": [
+            "table-cell"
+          ]
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "problem equipment does not assert structured hardware",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts",
+          "component": "BOLTS",
+          "condition": "MISSING"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "problem equipment does not belong to a physical boulder",
+    "kind": "BOULDER",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Bolt Conditions: No bolts"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
     "name": "boulder descent",
     "kind": "BOULDER",
     "field": "record_information",
@@ -412,6 +463,149 @@
           "id": "descent",
           "kind": "DOWNCLIMB",
           "text": "Destrepe pela placa do lado direito."
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "printed route style and type are separate statements",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Adventure"
+        },
+        {
+          "id": "type",
+          "kind": "TYPE",
+          "text": "Multipitch"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "printed boulder style",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Boulder"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "climb classifications do not apply to sectors",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Aid"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "classification cannot assert protection",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Adventure",
+          "protectionStyle": "TRAD"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "distinct printed table and caption grades stay literal",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "table",
+          "kind": "TABLE",
+          "text": "V+V+, 6c+?/A0, 6a?"
+        },
+        {
+          "id": "caption",
+          "kind": "PHOTO_CAPTION",
+          "text": "V+, 6c+?/A0, 6a?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "literal unknown grade is a printed reading",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "unknown",
+          "kind": "TABLE",
+          "text": "?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "grade readings require a climb",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "reading",
+          "kind": "TABLE",
+          "text": "6a"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "a printed grade cannot assert normalized difficulty",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "table",
+          "kind": "TABLE",
+          "text": "?",
+          "grade": {
+            "system": "French",
+            "value": "6a"
+          }
         }
       ]
     },
