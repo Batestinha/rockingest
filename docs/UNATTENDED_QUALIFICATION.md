@@ -24,6 +24,17 @@ either engineering agent and makes zero runtime model calls. The sidecar
 reviews source coverage and proposes evidence-cited readings. The engineer
 and checker work between qualification attempts.
 
+At the 913-event Espinhaço checkpoint, 98 of 102 guide climbs had a receipt.
+Thirty of the 53 climbs that the owner called complete still had an open
+source drawing. Twenty-three had a complete receipt and no open source trace.
+Among the 45 climbs with a pending receipt, 31 had no open source trace and
+14 had one or more. All four climbs without a receipt had verified source
+traces and unresolved physical placement. The historical Sector Perdido
+diagram accounted for 13 of the 76 open traces. An independent checker
+measured seven printed paths on its original 2,301 × 1,416 image before
+testing a new reader. The remaining six paths still need independent checks
+if a candidate changes them. [Per-climb comparison, image digests and historical drawing reference](evidence/espinhaco-owner-completeness-and-source-traces-2026-12-05.json).
+
 On 5 December the optimized RockDB and RockDev 2.15.3 readers displayed all seven documentary photos from four Espinhaço climbs with their source credits on desktop and mobile. The replay used eight captured app responses and 382,379 bytes of actual JPEGs. Sixteen hosted browser cases also passed. RockDev’s full backend suite failed the same 113 tests on the candidate and the two comparison commits. The Rockingest engine candidate passed its runtime checks on schema 75 with 36 published climbing schemas. This measured reader compatibility. The private import still had receipts for 98 of 102 guide climbs and 53 owner-complete receipts. [Browser evidence, build digests and limits of the replay](evidence/reader-first-documentary-2153-2026-12-05.json).
 
 The private Espinhaço owner accepted documentary photo revisions for Palácio da lua, Imaginária, Miradouro and Via da direita. All 909 prior receipts matched the post-run history, and a second pass sent zero submissions. The edition stood at 98 of 102 distinct climbs received, including 53 owner-complete climbs. Palácio da lua retained its pending work. The seven photos matched the frozen publisher images, captions and climb identities. RockDB and RockDev each returned all seven expected JPEGs and preserved their citations in the full record. Both apps omitted the documentary classification in the shorter media summary on every one of the four climbs. That public projection still required a reader correction. [Four receipts, independent source checks and eight authenticated app responses](evidence/espinhaco-four-documentary-revisions-and-app-provenance-2026-12-05.json).

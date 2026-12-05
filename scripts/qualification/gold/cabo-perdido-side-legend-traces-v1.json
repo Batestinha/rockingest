@@ -1,0 +1,674 @@
+{
+  "schema": "rockingest.qualification.historical-side-legend-traces.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "publisherPage": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "gallerySlot": 5,
+  "originalSha256": "191976938e703c32aba652ccdde11f0cadaf54d1023b116a898b3a5a7584b0c3",
+  "nativeWidth": 2301,
+  "nativeHeight": 1416,
+  "measurementWidth": 1000,
+  "toleranceAtWidth1000": 9,
+  "method": "An independent checker followed the original dashes from the lower numbered ledge toward the upper station or last visible dash on the historical diagram. The checker inspected the entire original at native resolution, measured the paths on coordinate-labelled original crops and compared a drawn overlay with the printed strokes. Numbering refers to the printed diagram. Route names and catalogue numbers bind the same climbs across views. Coordinates are native horizontal and vertical pixels from the top left.",
+  "comparison": "Check the printed number, lower and upper endpoints in order and the full distance in both directions between the sampled curves. Retain the source ink and clean-background checks separately. A short overlapping segment does not establish a complete drawing.",
+  "otherPrintedNumbers": [
+    "1",
+    "2",
+    "3",
+    "4",
+    "11",
+    "12"
+  ],
+  "otherPrintedNumberScope": "These six traces remain unmeasured in this reference. Compare all changed readings on them independently before promotion.",
+  "sourceControls": [
+    "The dashed access line and the arrows near the upper edge lead to access or descent features.",
+    "The thirteen numbered rings in the list on the right label the legend. The access inset at lower right lies outside the measured climbing surface.",
+    "The grade text, bolts, station crosses, rock outline and black footpath are distinct from the printed route dashes.",
+    "The upper exits of printed 5 and 6 have one common station. Their trajectories separate below it."
+  ],
+  "rows": [
+    {
+      "printedNumber": "5",
+      "catalogueNumber": "5",
+      "catalogueName": "O assassino do pescador",
+      "printedNumberCenterNativeXY": [
+        1313,
+        931
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          1305,
+          885
+        ],
+        [
+          1301,
+          861
+        ],
+        [
+          1292,
+          831
+        ],
+        [
+          1272,
+          794
+        ],
+        [
+          1255,
+          759
+        ],
+        [
+          1243,
+          731
+        ],
+        [
+          1223,
+          688
+        ],
+        [
+          1201,
+          641
+        ],
+        [
+          1187,
+          603
+        ],
+        [
+          1180,
+          582
+        ],
+        [
+          1161,
+          561
+        ],
+        [
+          1146,
+          549
+        ],
+        [
+          1130,
+          529
+        ],
+        [
+          1127,
+          514
+        ],
+        [
+          1125,
+          503
+        ]
+      ],
+      "stationCenterNativeXY": [
+        1124,
+        502
+      ]
+    },
+    {
+      "printedNumber": "6",
+      "catalogueNumber": "6",
+      "catalogueName": "Meio grau… marca a diferença",
+      "printedNumberCenterNativeXY": [
+        1224,
+        941
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          1230,
+          881
+        ],
+        [
+          1229,
+          860
+        ],
+        [
+          1225,
+          833
+        ],
+        [
+          1215,
+          802
+        ],
+        [
+          1198,
+          774
+        ],
+        [
+          1180,
+          762
+        ],
+        [
+          1155,
+          749
+        ],
+        [
+          1140,
+          736
+        ],
+        [
+          1130,
+          712
+        ],
+        [
+          1126,
+          681
+        ],
+        [
+          1127,
+          647
+        ],
+        [
+          1123,
+          615
+        ],
+        [
+          1115,
+          582
+        ],
+        [
+          1109,
+          553
+        ],
+        [
+          1113,
+          530
+        ],
+        [
+          1122,
+          503
+        ]
+      ],
+      "stationCenterNativeXY": [
+        1124,
+        502
+      ]
+    },
+    {
+      "printedNumber": "7",
+      "catalogueNumber": "8",
+      "catalogueName": "Canto do cisne",
+      "printedNumberCenterNativeXY": [
+        786,
+        1163
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          763,
+          1125
+        ],
+        [
+          762,
+          1077
+        ],
+        [
+          764,
+          1040
+        ],
+        [
+          765,
+          998
+        ],
+        [
+          765,
+          950
+        ],
+        [
+          765,
+          916
+        ],
+        [
+          768,
+          867
+        ],
+        [
+          772,
+          817
+        ],
+        [
+          770,
+          771
+        ],
+        [
+          767,
+          726
+        ],
+        [
+          770,
+          679
+        ],
+        [
+          764,
+          647
+        ],
+        [
+          753,
+          622
+        ],
+        [
+          745,
+          586
+        ],
+        [
+          749,
+          568
+        ],
+        [
+          752,
+          551
+        ],
+        [
+          744,
+          536
+        ],
+        [
+          746,
+          516
+        ],
+        [
+          750,
+          508
+        ]
+      ],
+      "stationCenterNativeXY": [
+        751,
+        507
+      ]
+    },
+    {
+      "printedNumber": "8",
+      "catalogueNumber": "9",
+      "catalogueName": "O rei do aço inox",
+      "printedNumberCenterNativeXY": [
+        724,
+        1163
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          725,
+          1131
+        ],
+        [
+          725,
+          1100
+        ],
+        [
+          722,
+          1059
+        ],
+        [
+          717,
+          1038
+        ],
+        [
+          708,
+          1025
+        ],
+        [
+          687,
+          1005
+        ],
+        [
+          669,
+          992
+        ],
+        [
+          632,
+          974
+        ],
+        [
+          609,
+          955
+        ],
+        [
+          593,
+          939
+        ],
+        [
+          589,
+          924
+        ],
+        [
+          593,
+          893
+        ],
+        [
+          602,
+          861
+        ],
+        [
+          614,
+          829
+        ],
+        [
+          633,
+          794
+        ],
+        [
+          651,
+          765
+        ],
+        [
+          657,
+          748
+        ],
+        [
+          664,
+          723
+        ],
+        [
+          664,
+          702
+        ],
+        [
+          661,
+          683
+        ],
+        [
+          658,
+          655
+        ],
+        [
+          658,
+          644
+        ]
+      ],
+      "stationCenterNativeXY": [
+        658,
+        647
+      ]
+    },
+    {
+      "printedNumber": "9",
+      "catalogueNumber": "10",
+      "catalogueName": "Coxos do Oeste",
+      "printedNumberCenterNativeXY": [
+        557,
+        1182
+      ],
+      "upperTerminal": "uppermost coloured dash below the black ledge",
+      "lineNativeXY": [
+        [
+          561,
+          1155
+        ],
+        [
+          554,
+          1131
+        ],
+        [
+          554,
+          1104
+        ],
+        [
+          558,
+          1074
+        ],
+        [
+          561,
+          1027
+        ],
+        [
+          564,
+          991
+        ],
+        [
+          563,
+          946
+        ],
+        [
+          562,
+          900
+        ],
+        [
+          561,
+          861
+        ],
+        [
+          560,
+          820
+        ],
+        [
+          561,
+          786
+        ],
+        [
+          572,
+          757
+        ],
+        [
+          573,
+          737
+        ],
+        [
+          574,
+          709
+        ],
+        [
+          576,
+          675
+        ],
+        [
+          583,
+          645
+        ],
+        [
+          589,
+          615
+        ],
+        [
+          595,
+          586
+        ],
+        [
+          602,
+          567
+        ],
+        [
+          605,
+          566
+        ]
+      ]
+    },
+    {
+      "printedNumber": "10",
+      "catalogueNumber": "11",
+      "catalogueName": "Mundo de sombras",
+      "printedNumberCenterNativeXY": [
+        368,
+        1148
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          337,
+          1186
+        ],
+        [
+          326,
+          1152
+        ],
+        [
+          328,
+          1124
+        ],
+        [
+          331,
+          1100
+        ],
+        [
+          339,
+          1072
+        ],
+        [
+          337,
+          1040
+        ],
+        [
+          346,
+          1001
+        ],
+        [
+          348,
+          955
+        ],
+        [
+          345,
+          924
+        ],
+        [
+          344,
+          903
+        ],
+        [
+          353,
+          867
+        ],
+        [
+          367,
+          852
+        ],
+        [
+          389,
+          827
+        ],
+        [
+          400,
+          802
+        ],
+        [
+          398,
+          779
+        ],
+        [
+          391,
+          751
+        ],
+        [
+          391,
+          735
+        ],
+        [
+          395,
+          706
+        ],
+        [
+          408,
+          672
+        ],
+        [
+          430,
+          638
+        ],
+        [
+          450,
+          610
+        ],
+        [
+          476,
+          574
+        ],
+        [
+          500,
+          544
+        ],
+        [
+          521,
+          527
+        ]
+      ],
+      "stationCenterNativeXY": [
+        522,
+        527
+      ]
+    },
+    {
+      "printedNumber": "13",
+      "catalogueNumber": "7",
+      "catalogueName": "Três tristes trintões",
+      "printedNumberCenterNativeXY": [
+        932,
+        1154
+      ],
+      "upperTerminal": "circled station",
+      "lineNativeXY": [
+        [
+          926,
+          1107
+        ],
+        [
+          921,
+          1083
+        ],
+        [
+          916,
+          1057
+        ],
+        [
+          911,
+          1033
+        ],
+        [
+          905,
+          1001
+        ],
+        [
+          899,
+          969
+        ],
+        [
+          894,
+          939
+        ],
+        [
+          887,
+          903
+        ],
+        [
+          883,
+          872
+        ],
+        [
+          882,
+          835
+        ],
+        [
+          880,
+          796
+        ],
+        [
+          879,
+          764
+        ],
+        [
+          877,
+          724
+        ],
+        [
+          876,
+          687
+        ],
+        [
+          875,
+          657
+        ],
+        [
+          875,
+          630
+        ],
+        [
+          874,
+          602
+        ],
+        [
+          874,
+          581
+        ]
+      ],
+      "stationCenterNativeXY": [
+        875,
+        585
+      ]
+    }
+  ]
+}

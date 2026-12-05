@@ -1,0 +1,1052 @@
+{
+  "scope": "Offline independent comparison of the actual private Espinhaço source inventory, every current trace state and all current unique-climb receipts at the 913-event cut.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "archiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "inventoryId": "a08c774c-7b97-5b6d-b9a4-8d294a4e9354",
+  "inventoryKey": "ef7ba3bb3d98276fc0d2918e7ab7fcb001ed97f8f742d041edf9194820d6ce85",
+  "ownerHistorySha256": "71f71f59e7d20c48a4d269a336bc793742ebf6a6dd818b57ce97866c8744726f",
+  "currentOwnerReceiptHistoryEvents": 913,
+  "sourceGuideRows": 102,
+  "distinctReceivedClimbs": 98,
+  "sourceAppearances": 210,
+  "distinctTraceRequirements": 201,
+  "verifiedSourceTraces": 125,
+  "openSourceTraces": 76,
+  "matrix": [
+    {
+      "ownerReceipt": "complete",
+      "climbsWithOpenSourceTrace": 30,
+      "climbsWithoutOpenSourceTrace": 23
+    },
+    {
+      "ownerReceipt": "pending",
+      "climbsWithOpenSourceTrace": 14,
+      "climbsWithoutOpenSourceTrace": 31
+    },
+    {
+      "ownerReceipt": "missing",
+      "climbsWithOpenSourceTrace": 0,
+      "climbsWithoutOpenSourceTrace": 4
+    }
+  ],
+  "interpretation": "Receipt completion is the owner’s assessment of the submitted revision. A separate source trace remains open wherever the source inventory records a blocked trace. Neither measure establishes full public verification.",
+  "originalsWithOpenTraces": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "openByReceiptState": {
+        "complete": 18,
+        "pending": 5
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 4
+      },
+      "sourceIssueCodes": {
+        "close_photographed_grade_unverified": 1,
+        "wide_grade_or_stroke_disagrees": 3,
+        "wide_stroke_belay_or_grade_unverified": 4,
+        "wide_wall_local_texture_unverified": 1,
+        "unverified_number": 3,
+        "disconnected_numbered_markers": 6,
+        "linked_pitch_prose_needs_photographic_stroke_and_station_corroboration": 11,
+        "unresolved_pitch_sequence": 6,
+        "linked_pitch_final_turn_and_finish_unverified": 1,
+        "unresolved_traverse_continuation": 1,
+        "captioned_repeated_number_ink_present_full_trace_unverified": 4,
+        "linked_repeated_pitch_sections_do_not_establish_complete_itinerary": 1,
+        "linked_repeated_pitch_section_peer_unverified": 1,
+        "panorama_swatch_trace_unverified": 1,
+        "repeated_pitch_intermediate_station_unverified": 1,
+        "graded_join_ambiguous_finish": 1,
+        "number_or_station_contacts_ambiguous": 1,
+        "station_span_lower_ring_unverified": 2,
+        "graded_join_number_unverified": 1,
+        "same_visible_number_belongs_to_another_wall": 1
+      }
+    },
+    {
+      "slot": 5,
+      "originalSha256": "191976938e703c32aba652ccdde11f0cadaf54d1023b116a898b3a5a7584b0c3",
+      "openByReceiptState": {
+        "complete": 13
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 4
+      },
+      "sourceIssueCodes": {
+        "historical_side_legend_stroke_and_endpoints_unverified": 13
+      }
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "openByReceiptState": {
+        "pending": 5,
+        "complete": 4
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 3
+      },
+      "sourceIssueCodes": {
+        "linked_pitch_prose_needs_photographic_stroke_and_station_corroboration": 6,
+        "disconnected_numbered_markers": 5,
+        "captioned_repeated_number_ink_present_full_trace_unverified": 4,
+        "unresolved_pitch_sequence": 3,
+        "linked_repeated_pitch_sections_do_not_establish_complete_itinerary": 1,
+        "linked_repeated_pitch_section_peer_unverified": 1,
+        "unverified_number": 1,
+        "numbered_pigment_continuation_unverified": 1,
+        "panorama_swatch_trace_unverified": 1,
+        "ambiguous_junction": 3
+      }
+    },
+    {
+      "slot": 43,
+      "originalSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+      "openByReceiptState": {
+        "complete": 5,
+        "pending": 1
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 1
+      },
+      "sourceIssueCodes": {
+        "linked_pitch_prose_needs_photographic_stroke_and_station_corroboration": 6,
+        "insufficient_repeated_numerals": 4,
+        "discontinuous_scanned_route_ink": 1,
+        "ambiguous_numeral_leader": 1
+      }
+    },
+    {
+      "slot": 9,
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "openByReceiptState": {
+        "complete": 1,
+        "pending": 5
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 1
+      },
+      "sourceIssueCodes": {
+        "numbered_span_disconnected_or_ambiguous": 1,
+        "ambiguous_junction": 4,
+        "decimal_boulder_endpoints_ambiguous": 1,
+        "project_boulder_independent_terminal_foot_unverified": 1,
+        "ambiguous_numbered_marker": 1
+      }
+    },
+    {
+      "slot": 10,
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "openByReceiptState": {
+        "pending": 6
+      },
+      "onlyOpenTraceOnClimb": {},
+      "sourceIssueCodes": {
+        "ambiguous_junction": 5,
+        "decimal_boulder_endpoints_ambiguous": 1,
+        "boulder_common_exit_foot_competing_exits": 1,
+        "project_boulder_independent_terminal_foot_unverified": 1
+      }
+    },
+    {
+      "slot": 42,
+      "originalSha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "openByReceiptState": {
+        "complete": 5
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 1
+      },
+      "sourceIssueCodes": {
+        "overlaid_photo_key_glyph_unlocated": 5
+      }
+    },
+    {
+      "slot": 11,
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "openByReceiptState": {
+        "pending": 4
+      },
+      "onlyOpenTraceOnClimb": {
+        "pending": 1
+      },
+      "sourceIssueCodes": {
+        "ambiguous_junction": 2,
+        "project_boulder_independent_terminal_foot_unverified": 2
+      }
+    },
+    {
+      "slot": 8,
+      "originalSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+      "openByReceiptState": {
+        "complete": 2
+      },
+      "onlyOpenTraceOnClimb": {
+        "complete": 1
+      },
+      "sourceIssueCodes": {
+        "linked_pitch_prose_needs_photographic_stroke_and_station_corroboration": 2,
+        "disconnected_numbered_markers": 1,
+        "no_unique_route_grade_on_stroke": 1
+      }
+    },
+    {
+      "slot": 16,
+      "originalSha256": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "openByReceiptState": {
+        "pending": 2
+      },
+      "onlyOpenTraceOnClimb": {
+        "pending": 2
+      },
+      "sourceIssueCodes": {
+        "ambiguous_junction": 2
+      }
+    }
+  ],
+  "independentHistoricalSheetReference": {
+    "path": "scripts/qualification/gold/cabo-perdido-side-legend-traces-v1.json",
+    "sha256": "5a870ab0a1c358664bbc416ca90a9ec18f3bb59dc8ddcebb2072deac9d64865c",
+    "measuredPrintedNumbers": [
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      13
+    ],
+    "unmeasuredPrintedNumbers": [
+      1,
+      2,
+      3,
+      4,
+      11,
+      12
+    ]
+  },
+  "climbs": [
+    {
+      "subsector": "Força na Verga",
+      "catalogueNumber": "1",
+      "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Força na Verga",
+      "catalogueNumber": "2",
+      "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Força na Verga",
+      "catalogueNumber": "3",
+      "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Força na Verga",
+      "catalogueNumber": "4",
+      "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Força na Verga",
+      "catalogueNumber": "5",
+      "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "1",
+      "climbId": "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "2",
+      "climbId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "3",
+      "climbId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "4",
+      "climbId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "5",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Bloco Superior",
+      "catalogueNumber": "6",
+      "climbId": "16a815f8-356a-5b8c-a85c-61047e99493a",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "1",
+      "climbId": "f4ad9d91-d82d-52f2-ab0f-827ef8191d96",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "2",
+      "climbId": "f309e0fc-8415-5c5e-a7be-ace5869eda60",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "3",
+      "climbId": "b9856831-d010-5697-a5b0-8a38d26d3ec3",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "4",
+      "climbId": "8ede460c-4d94-53c3-ae26-cae3d86926cb",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "5",
+      "climbId": "bc1f3fe6-48f0-5d02-a85e-a748669dd7ce",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "6",
+      "climbId": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "7",
+      "climbId": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "8",
+      "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "9",
+      "climbId": "16f64c03-8e5d-571f-ac63-9e3462051107",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "10",
+      "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "11",
+      "climbId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "12",
+      "climbId": "84d56a65-9c4e-523a-a163-ea99cda9a3b9",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Sector Perdido",
+      "catalogueNumber": "13",
+      "climbId": "5d9b138f-890d-5471-ae7e-097822d8ad4a",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "1",
+      "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "2",
+      "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "3",
+      "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "4",
+      "climbId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 3
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "5",
+      "climbId": "5062796d-70d5-57d6-a717-bbb88e522f77",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "6",
+      "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "7",
+      "climbId": "b017dd4c-fced-5f5d-a484-b7f0a50e6e53",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "8",
+      "climbId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+      "receipt": "complete",
+      "verifiedSourceTraces": 4,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "9",
+      "climbId": "443162dd-6e11-547f-af8f-4c083dd00c4b",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "10",
+      "climbId": "c84dc52d-91c4-5c85-a744-acab6503a749",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "11",
+      "climbId": "a389760a-9087-5b17-afdc-5088951d4b1d",
+      "receipt": "complete",
+      "verifiedSourceTraces": 3,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "12",
+      "climbId": "95d94b5d-723c-5fd8-a79e-de90599640f2",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "13",
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "receipt": "complete",
+      "verifiedSourceTraces": 3,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "15",
+      "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 3
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "14",
+      "climbId": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "15.a",
+      "climbId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "16",
+      "climbId": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 4
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "17",
+      "climbId": "0f54c050-1c18-59bb-a6f8-7e8de7404247",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "18",
+      "climbId": "b9affd8d-835f-5c36-ae64-7cfb29586947",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "19",
+      "climbId": "5a658bbb-2a9e-5acf-a123-ee9a2fcf36ef",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "20",
+      "climbId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "21",
+      "climbId": "775f13c5-71d4-5d08-afa2-db0d2df69f20",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "22",
+      "climbId": "76373d21-4aa8-55a2-ab5f-e11ab4e8731c",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "23",
+      "climbId": "fde44bf6-99e9-5025-ad90-f88e28e20f46",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "24",
+      "climbId": "49bed1da-f9f8-5dd8-aaf9-79f4b47704e5",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "25",
+      "climbId": "b321ef58-45d5-54ce-ad8e-693171637395",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "26",
+      "climbId": "8b544df1-b814-553d-a2c4-7f5e4a103a21",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "27",
+      "climbId": "d24e4f40-80c4-5b0d-abd8-6f98881c365e",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "28",
+      "climbId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "29",
+      "climbId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "30",
+      "climbId": "f2b245c0-ca0c-59a7-acdc-4ced78b24e28",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "31",
+      "climbId": "f8276976-90ba-50e7-a241-0536ceafec46",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "32",
+      "climbId": "578ab5a8-b72e-5aa3-a1e6-4fe8acbff478",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "33",
+      "climbId": "5a610353-4f3f-5f90-a2d3-47c7c65aa801",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Espinhaço",
+      "catalogueNumber": "34",
+      "climbId": "6d211d6e-9007-56f4-adde-069bdf542f05",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "1",
+      "climbId": "5e7d5a6e-32e4-5545-ae54-3002c194323e",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "2",
+      "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+      "receipt": "pending",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "2.1",
+      "climbId": "c3fb4885-1270-503d-a550-c9661eab9a3b",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "3",
+      "climbId": "349f69c4-e508-5993-a167-36135047b669",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "3.1",
+      "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "3.2",
+      "climbId": "33dc5e69-bae2-531e-abbd-88c5fe68d760",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "4",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 2
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "5",
+      "climbId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "receipt": "pending",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "6",
+      "climbId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 3
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "7",
+      "climbId": "f0586b6a-7b9b-51d4-a58f-0ec7ae134cff",
+      "receipt": "complete",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "8",
+      "climbId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+      "receipt": "pending",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "9",
+      "climbId": "2eba61d8-5de8-554b-ae2a-1351ce1783d9",
+      "receipt": "pending",
+      "verifiedSourceTraces": 2,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "10",
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "receipt": "missing",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "11",
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "receipt": "missing",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "12",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "receipt": "missing",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "13",
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "receipt": "missing",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "14",
+      "climbId": "0d84f79b-f016-5cf1-af0b-12a70591a59c",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "15",
+      "climbId": "ba7b582c-b543-59b0-a180-a666e68bac18",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "16",
+      "climbId": "54557a87-e2f5-56b9-a8a7-5d68d0567626",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "17",
+      "climbId": "b0d88954-e202-51e0-aa45-90a05f4f1153",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "18",
+      "climbId": "72e29925-d863-5403-a2f8-8a4571f1625c",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "19",
+      "climbId": "b13d8d57-15d8-5ff3-aeac-c685bce4adea",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "catalogueNumber": "1",
+      "climbId": "2f6243cd-cc2b-59c6-a17c-437cc767b33b",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "catalogueNumber": "2",
+      "climbId": "a2efa6bf-ef0f-5370-a278-066ebfe70cd1",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 1
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "catalogueNumber": "3",
+      "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "catalogueNumber": "4",
+      "climbId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "catalogueNumber": "5",
+      "climbId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "catalogueNumber": "1",
+      "climbId": "8078661c-5b61-5e1d-a453-8679972f9188",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "catalogueNumber": "2",
+      "climbId": "76688867-cd78-5b17-ae47-e1f5fc3a74b2",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "catalogueNumber": "3",
+      "climbId": "fd53c954-447d-591b-aee4-3bea5344f82c",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "catalogueNumber": "4",
+      "climbId": "ea0d236b-7856-5f31-a2f9-185d7396823e",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "catalogueNumber": "5",
+      "climbId": "e0bafed8-51c7-5310-a57a-3aefc5102fc8",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 2",
+      "catalogueNumber": "1",
+      "climbId": "49d71d26-2de1-5c67-a4a6-3c69bd13e9f1",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 2",
+      "catalogueNumber": "2",
+      "climbId": "ccfbeaa4-3c4d-5290-a807-db841a53a0b0",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 2",
+      "catalogueNumber": "3",
+      "climbId": "b38950da-daf1-5376-a294-c509fdb0d6de",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sérgio Bruno 2",
+      "catalogueNumber": "4",
+      "climbId": "cefe969b-9271-520f-a8d6-137c9d026c9c",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "1",
+      "climbId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "2",
+      "climbId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "3",
+      "climbId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "4",
+      "climbId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "5",
+      "climbId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+      "receipt": "complete",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Sector Baieta",
+      "catalogueNumber": "6",
+      "climbId": "cc8f1c74-df7b-5841-a375-c9ccebc1629a",
+      "receipt": "pending",
+      "verifiedSourceTraces": 1,
+      "openSourceTraces": 0
+    },
+    {
+      "subsector": "Moedinhas",
+      "catalogueNumber": "4.1",
+      "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+      "receipt": "pending",
+      "verifiedSourceTraces": 0,
+      "openSourceTraces": 3
+    }
+  ],
+  "witnesses": {
+    "W-stage3-line-1796463458077752591-after-core.json": "44783f90565473e2c13d9a0bb589fb651dc8819de6e6358a79a791a191486311",
+    "documentary-private-source-after.json": "1c37239b63fcb942ae4bf0f8f0dd5a855dd8dd0c0af529d2dd8d3754c56bcc32"
+  }
+}
