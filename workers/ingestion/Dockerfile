@@ -3,11 +3,13 @@ FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818c
 
 WORKDIR /app/workers/ingestion
 
+COPY ops/images/rockingest-docx-renderer.pref /etc/apt/preferences.d/rockingest-docx-renderer
+
 RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
     file \
-    libreoffice-writer=4:25.2.3-2+deb13u7 \
+    libreoffice-writer=4:25.2.3-2+deb13u9 \
     libseccomp2 \
     fonts-dejavu-core=2.37-8 \
     libgl1=1.7.0-1+b2 \
@@ -18,6 +20,8 @@ RUN apt-get update \
     tesseract-ocr-por=1:4.1.0-2 \
     gdal-bin=3.10.3+dfsg-1 \
     proj-bin=9.6.0-1 \
+  && test "$(dpkg-query -W -f='${Version}' libreoffice-writer)" = '4:25.2.3-2+deb13u9' \
+  && libreoffice --version | grep -E '^LibreOffice 25\.2\.3\.2 ' \
   && printf '%s  %s\n' \
     57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e \
     /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf | sha256sum --check - \
@@ -73,6 +77,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1 \
     HOME=/tmp/rockingest
+COPY ops/images/check-docx-renderer.py /app/check-docx-renderer.py
 USER 62005:62005
+RUN --network=none python /app/check-docx-renderer.py
 RUN --network=none python -c "from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
 CMD ["rockingest-worker"]
