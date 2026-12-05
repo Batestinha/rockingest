@@ -1,0 +1,96 @@
+{
+  "schema": "rockingest.independent.ravina-caption-cliff-preregistration.v1",
+  "date": "2026-12-05",
+  "question": "Which named physical cliff is explicitly assigned to each printed climb in this local legend?",
+  "basis": "Independent visual reading of the registered publisher JPEG and comparison with the separately registered ordinary edition. The named cliff and the line geometry are separate fields.",
+  "editionId": "dac19430-6f9c-4c4b-8ec2-a17199e55f19",
+  "ordinarySourceProjectionSha256": "c7bd01f98f2374e62881954eaca2cc9befe5c8c32c3f8458b5daa36597d3ffb1",
+  "sourcePhotoSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+  "width": 720,
+  "height": 540,
+  "pixelWindows": {
+    "convention": "[left, top, right, bottom) in the unscaled original, target windows inclusive of margins",
+    "rightCliffTitle": [
+      409,
+      8,
+      717,
+      34
+    ],
+    "rightLegendRows": [
+      409,
+      34,
+      718,
+      82
+    ],
+    "leftCliffTitleAndLegend": [
+      0,
+      439,
+      384,
+      507
+    ]
+  },
+  "positiveBinds": [
+    {
+      "number": 1,
+      "printedTableName": "Linha de tiro",
+      "currentSubjectId": "f61ad8c8-34ec-520f-9f7a-f7f1aecc3273",
+      "currentCliff": "Placa do ricochete",
+      "photoLegendName": "Linha de tiro",
+      "title": "Placa do ricochete"
+    },
+    {
+      "number": 13,
+      "printedTableName": "Sultão do swing",
+      "currentSubjectId": "8bd32343-5a71-5e25-ad29-b40f74bfb126",
+      "currentCliff": null,
+      "photoLegendName": "Sultão do Swing",
+      "title": "Sultão"
+    },
+    {
+      "number": 14,
+      "printedTableName": "Revelação",
+      "currentSubjectId": "c8465cbb-caf8-57b8-91c5-5724445e33af",
+      "currentCliff": "Sultão",
+      "photoLegendName": "Revelação",
+      "title": "Sultão"
+    },
+    {
+      "number": 15,
+      "printedTableName": "Gendarme",
+      "currentSubjectId": "cad52d11-d9e8-5011-b8eb-68048a4bbb9b",
+      "currentCliff": "Sultão",
+      "photoLegendName": "Gendarme",
+      "title": "Sultão"
+    }
+  ],
+  "unlistedControls": [
+    {
+      "number": 5,
+      "printedTableName": "Dilema do prisioneiro",
+      "currentSubjectId": "6fa9ea0b-31aa-561c-a893-5d547bce4f27",
+      "currentCliff": null
+    },
+    {
+      "number": 7,
+      "printedTableName": "Pfeiffer syndrome",
+      "currentSubjectId": "045d9277-cf89-53d5-8886-ee3af87995a3",
+      "currentCliff": null
+    }
+  ],
+  "target": {
+    "number": 13,
+    "existingPhysicalCliffId": "024e187f-b182-5c39-a81b-10bde6aaeb5d",
+    "priorCliff": null,
+    "acceptance": "A submission based on an AI reading of this edition must cite the exact original and numbered local legend, retain the review-required cliff mark on public surfaces, and keep unresolved line processing visible.",
+    "checkedGeometry": "No geometry was adjudicated by this reference. The current trace on this photo is held as composite_panel_trace_unverified."
+  },
+  "controlConditions": [
+    "The route names for 5 and 7 do not appear in either local legend. The presence of coloured numbers on the left image does not establish their cliff assignment under this test.",
+    "The title on the left belongs to entry 1. Its use for entry 13 fails the panel check.",
+    "The wider sector name is not either physical cliff title on this sheet.",
+    "An edition mismatch, a route number without its matching name, and a proposal lacking a current evidence binding each leave the assignment held.",
+    "Current deterministic cliff assignments for 1, 14 and 15 retain their verified state and content."
+  ],
+  "alreadyReceivedInThisRead": 0,
+  "readerImplementerHasNoReferenceWriteAccess": true
+}
