@@ -35,4 +35,3 @@ def no_calls_refusal(path,plan,qualification):
                 if actual['reserveSatisfied'] is False:holds.append(sha256(p.read_bytes()).hexdigest())
             except (ValueError,KeyError,TypeError,OSError,StopIteration):return False
     return bool(holds)
-
