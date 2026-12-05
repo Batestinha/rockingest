@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Guarded role packaging and normal direct-release handoff (no provider credentials)."""
-import argparse,datetime,fcntl,hashlib,importlib.util,json,os,re,signal,stat,subprocess as sp,sys,time
+import argparse,datetime,fcntl,hashlib,importlib.util,json,os,re,signal,stat,subprocess as sp,sys,tempfile,time
 from pathlib import Path
 OLD=OLD_TREE=BASE_REF=BASE_ID=OLD_AUTOMATION=BASE_RUNTIME_REVISION=None
 REGISTRY='169.254.74.1:5055/topomare/'
@@ -19,11 +19,60 @@ def require(ok,why):
     if not ok:raise ValueError(why)
 def sha(data):return hashlib.sha256(data).hexdigest()
 def canonical(x):return (json.dumps(x,sort_keys=True,separators=(',',':'))+'\n').encode()
+HEAVY_LOCK=Path('/run/topomare/heavy-work.lock')
+HEAVY_FD_ENV='ROCKINGEST_HEAVY_WORK_FD'
+_PENDING_GUARDS=[] # exact child handles; never unlock or kill uncertain guard
+class HeavyLaneDeferred(ValueError):pass
+def inherited_heavy_fd(*,required=False,lock_path=None,expected_uid=0):
+    raw=os.environ.get(HEAVY_FD_ENV)
+    if raw is None:
+        require(not required,'native_release_heavy_work_fd_missing')
+        return None
+    require(re.fullmatch(r'[1-9][0-9]{0,8}',raw) and int(raw)>2,'native_release_heavy_work_fd_invalid')
+    fd=int(raw);target=lock_path or HEAVY_LOCK
+    try:
+        st=os.fstat(fd);pathstat=target.lstat()
+        require(target.resolve(strict=True)==target and stat.S_ISREG(st.st_mode) and stat.S_ISREG(pathstat.st_mode)
+                and st.st_uid==pathstat.st_uid==expected_uid and st.st_nlink==pathstat.st_nlink==1
+                and (st.st_dev,st.st_ino)==(pathstat.st_dev,pathstat.st_ino),'native_release_heavy_work_fd_wrong_file')
+        # fdinfo is tied to this actual inherited open file description.
+        # Unlike flock(LOCK_EX), this proof cannot acquire a missing lock.
+        with open('/proc/self/fdinfo/'+str(fd),'r',encoding='ascii') as f:info=f.read(8192)
+        locked=[]
+        for line in info.splitlines():
+            q=re.fullmatch(r'lock:\s+\d+:\s+FLOCK\s+ADVISORY\s+WRITE\s+-?\d+\s+([0-9a-fA-F]+):([0-9a-fA-F]+):(\d+)\s+0\s+EOF',line)
+            if q:locked.append((int(q[1],16),int(q[2],16),int(q[3])))
+        require(any(ino==st.st_ino for _,_,ino in locked),'native_release_heavy_work_fd_not_exclusively_locked')
+        # Kernel fdinfo may report the backing device for an overlay mount;
+        # path/fd equality above uses the visible VFS device and inode. The
+        # lock records here belong to that exact open file description.
+    except (FileNotFoundError,OSError,UnicodeError) as e:
+        raise ValueError('native_release_heavy_work_fd_unavailable') from e
+    return fd
+def guarded_inheritance():
+    fd=inherited_heavy_fd()
+    return {'pass_fds':(fd,)} if fd is not None else {}
 def cmd(*args,timeout=30,body=None):
-    x=sp.run([str(v) for v in args],input=body,stdout=sp.PIPE,stderr=sp.PIPE,timeout=timeout)
-    require(x.returncode==0,'command_failed:'+str(args[0])+':'+str(args[1] if len(args)>1 else '')+':'+str(x.returncode))
-    require(len(x.stdout)<=8*1024*1024,'command_output_too_large')
-    return x.stdout
+    argv=[str(v) for v in args]
+    if argv[0]==GUARD:
+        # The guard may still own its stock storage lease after a caller
+        # timeout. Retain the same heavy-work FD in that actual process and
+        # do not terminate the wrapper or close its output pipe underneath it.
+        kwargs=guarded_inheritance()
+        with tempfile.TemporaryFile() as out,tempfile.TemporaryFile() as err:
+            child=sp.Popen(argv,stdin=sp.PIPE if body is not None else sp.DEVNULL,stdout=out,stderr=err,**kwargs)
+            try:child.communicate(body,timeout=timeout)
+            except sp.TimeoutExpired:
+                if child.poll() is None:
+                    _PENDING_GUARDS.append(child);raise RuntimeError('guarded_build_cancel_is_pending_leave_lease') from None
+                raise
+            out.seek(0);stdout=out.read(8*1024*1024+1)
+        require(child.returncode==0,'command_failed:'+argv[0]+':'+argv[1]+':'+str(child.returncode))
+    else:
+        x=sp.run(argv,input=body,stdout=sp.PIPE,stderr=sp.PIPE,timeout=timeout)
+        require(x.returncode==0,'command_failed:'+argv[0]+':'+str(argv[1] if len(argv)>1 else '')+':'+str(x.returncode));stdout=x.stdout
+    require(len(stdout)<=8*1024*1024,'command_output_too_large')
+    return stdout
 def git(src,*args):return cmd('git','-C',src,*args)
 def git_file(src,rev,name):return git(src,'show',rev+':'+name)
 def direct(p,limit=8*1024*1024):
@@ -206,7 +255,7 @@ def guarded(args,role,expected,body):
     log=args.root/(role+'-build.log')
     require(not log.exists(),'one_build_attempt_requires_independent_reconcile')
     with log.open('xb') as f:
-        child=sp.Popen(guard,stdout=f,stderr=sp.STDOUT);cancelled=False;cancelled_at=None;peak=0.0;started=time.monotonic()
+        child=sp.Popen(guard,stdout=f,stderr=sp.STDOUT,**guarded_inheritance());cancelled=False;cancelled_at=None;peak=0.0;started=time.monotonic()
         while child.poll() is None:
             time.sleep(1);value=current_pressure();peak=max(peak,value)
             if not cancelled:
@@ -216,7 +265,8 @@ def guarded(args,role,expected,body):
                     matches=[p for p in descendants(child.pid) if verify_build_child(p,expected)]
                     if len(matches)==1 and verify_build_child(matches[0],expected):
                         os.kill(matches[0],signal.SIGINT);cancelled=True;cancelled_at=time.monotonic()
-            if cancelled and time.monotonic()-cancelled_at>300:raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
+            if cancelled and time.monotonic()-cancelled_at>300:
+                _PENDING_GUARDS.append(child);raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
         f.flush();os.fsync(f.fileno())
     report={'returncode':child.returncode,'cancelledByGuard':cancelled,'maxKernelIoFullAvg10':peak}
     write(args.root/(role+'-build-exit.json'),report)
@@ -627,8 +677,10 @@ def activate(args,rollback=False):
         require(supplied['planSha256']==args.plan_sha and supplied['qualificationSha256']==args.qualify_sha,'release_wrong_prior_approval')
     else:approve(args,x,q)
     m=module()
-    with open('/run/topomare/heavy-work.lock','a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    require(os.environ.get(HEAVY_FD_ENV) is None,'native_release_activation_inherited_lock_refused')
+    with open(HEAVY_LOCK,'a') as lock:
+        try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise HeavyLaneDeferred('heavy_work_lane_busy') from None
         m.pressure()
         new=x['source'];e=q['roles']['engine'];aut=q['roles']['automation'];reader=x['readersSha256']
         if rollback:
@@ -689,7 +741,7 @@ def main():
     else:
         x,src=plan_open(a)
         if a.phase=='build':
-            require(a.role,'role_required');build(a)
+            require(a.role,'role_required');inherited_heavy_fd(required=True);build(a)
         elif a.phase=='qualify':qualify(a)
         elif a.phase=='verify':
             require(a.qualification==a.root/'qualification.json' and a.qualify_sha,'qualification_pin_required');verify(a)
@@ -699,6 +751,6 @@ if __name__=='__main__':
     try:main()
     except (ValueError,RuntimeError,sp.TimeoutExpired,sp.CalledProcessError,OSError) as e:
         reason=str(e)[:240]
-        if isinstance(e,BlockingIOError) or reason in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
+        if isinstance(e,HeavyLaneDeferred) or reason in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
             print(json.dumps({'contract':'rockingest.native-client-release-deferred.v1','reason':reason,'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False},sort_keys=True));sys.exit(75)
         print('native release refused: '+reason,file=sys.stderr);sys.exit(1)

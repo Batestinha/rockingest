@@ -1,4 +1,4 @@
-import datetime
+import datetime,fcntl,os,subprocess,sys,time
 import importlib.util
 import json
 import pathlib
@@ -150,4 +150,57 @@ class NativeReleaseTest(unittest.TestCase):
    self.assertEqual(m.guarded_pull('engine',ref),x)
    argv=run.call_args.args;self.assertEqual(argv[0],m.GUARD);self.assertEqual(argv[-5:],('docker','pull','--platform','linux/amd64',ref))
  def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
+ def test_inherited_lock_is_exact_exclusive_and_survives_parent_close(self):
+  with tempfile.TemporaryDirectory() as directory:
+   lock=pathlib.Path(directory)/'heavy.lock';lock.touch();other=pathlib.Path(directory)/'wrong.lock';other.touch()
+   fd=os.open(lock,os.O_WRONLY);wrong=os.open(other,os.O_WRONLY);nextfd=os.open(lock,os.O_WRONLY)
+   try:
+    with patch.dict(os.environ,{m.HEAVY_FD_ENV:str(fd)}):
+     with self.assertRaisesRegex(ValueError,'not_exclusively_locked'):m.inherited_heavy_fd(required=True,lock_path=lock,expected_uid=os.getuid())
+     fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+     self.assertEqual(m.inherited_heavy_fd(required=True,lock_path=lock,expected_uid=os.getuid()),fd)
+     with self.assertRaisesRegex(ValueError,'wrong_file'):m.inherited_heavy_fd(required=True,lock_path=other,expected_uid=os.getuid())
+     with patch.object(m,'inherited_heavy_fd',return_value=fd):
+      child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(.5)'],**m.guarded_inheritance())
+     os.close(fd);fd=None
+     with self.assertRaises(BlockingIOError):fcntl.flock(nextfd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+     child.wait(timeout=3);fcntl.flock(nextfd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    with patch.dict(os.environ,{m.HEAVY_FD_ENV:str(wrong)}):
+     with self.assertRaisesRegex(ValueError,'wrong_file'):m.inherited_heavy_fd(required=True,lock_path=lock,expected_uid=os.getuid())
+   finally:
+    for i in (fd,wrong,nextfd):
+     if i is not None:os.close(i)
+ def test_guard_timeout_leaves_inherited_lock_held_until_exact_child_finishes(self):
+  with tempfile.TemporaryDirectory() as directory:
+   lock=pathlib.Path(directory)/'heavy.lock';lock.touch()
+   fd=os.open(lock,os.O_WRONLY);other=os.open(lock,os.O_WRONLY);fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+   original=m.inherited_heavy_fd
+   with patch.dict(os.environ,{m.HEAVY_FD_ENV:str(fd)}),patch.object(m,'GUARD',sys.executable),patch.object(m,'inherited_heavy_fd',side_effect=lambda:original(lock_path=lock,expected_uid=os.getuid())):
+    with self.assertRaisesRegex(RuntimeError,'guarded_build_cancel_is_pending_leave_lease'):
+     m.cmd(sys.executable,'-c','import time; time.sleep(.5)',timeout=.05)
+   os.close(fd)
+   try:
+    with self.assertRaises(BlockingIOError):fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    deadline=time.monotonic()+3
+    while True:
+     try:fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+     except BlockingIOError:
+      if time.monotonic()>deadline:self.fail('guard child did not release retained lock')
+      time.sleep(.05)
+   finally:
+    os.close(other)
+    for child in m._PENDING_GUARDS:child.wait(timeout=3)
+    m._PENDING_GUARDS.clear()
+ def test_activation_contended_lock_is_pre_dispatch_only(self):
+  with tempfile.TemporaryDirectory() as directory:
+   root=pathlib.Path(directory);lock=root/'heavy.lock';lock.touch()
+   fd=os.open(lock,os.O_WRONLY);fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+   a=SimpleNamespace(root=root,qualify_sha='q',plan_sha='p',approval=root/'approval.json',approval_sha='a')
+   q={'contract':'rockingest.native-client-packaging-qualification.v1','planSha256':'p'}
+   try:
+    with patch.object(m,'HEAVY_LOCK',lock),patch.object(m,'plan_open',return_value=({},root)),patch.object(m,'pinned',return_value=q),patch.object(m,'read_intent',return_value=None),patch.object(m,'approve'),patch.object(m,'module') as runtime:
+     with self.assertRaisesRegex(m.HeavyLaneDeferred,'heavy_work_lane_busy'):m.activate(a)
+     runtime.return_value.pressure.assert_not_called()
+     self.assertFalse((root/'active-intent.json').exists())
+   finally:os.close(fd)
 if __name__=='__main__':unittest.main()

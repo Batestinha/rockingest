@@ -237,3 +237,15 @@ separate. A published pending payload may resume its composition without
 repeating a native install; an unproven prior push or differing tag is a
 hold, not a force overwrite. A stock Node base update also requires
 independently refreshed raw manifest/config, not a floating base assumption.
+
+The daily build subprocess requires the inherited, already exclusively
+locked stock heavy-work file descriptor (`ROCKINGEST_HEAVY_WORK_FD`).
+The release operator independently checks the stock root-owned file's
+device/inode against the inherited FD and the Linux open-file-description
+FLOCK record, without acquiring or unlocking it. The FD enters the exact
+stock guarded build/pull/push/composition wrapper, so an unresolved process
+or its supervised work cannot release the slot merely because the updater
+or release operator exited. Timeout defers to exact guard reconciliation;
+it does not terminate the stock wrapper. Activation instead takes its
+own normal nonblocking host lock and refuses an inherited lock; a busy
+slot returns a typed pre-dispatch deferral before activation intent.
