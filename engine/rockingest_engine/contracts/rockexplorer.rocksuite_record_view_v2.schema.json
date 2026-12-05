@@ -4291,6 +4291,44 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000
+                  },
+                  "source": {
+                    "type": "object",
+                    "properties": {
+                      "sourceDocumentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "sourceSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "originalPhotoSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "projectedPhotoSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512,
+                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 64
+                      }
+                    },
+                    "required": [
+                      "sourceDocumentId",
+                      "sourceSha256",
+                      "evidenceIds"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -7668,6 +7706,17 @@
                     "minLength": 1,
                     "maxLength": 200,
                     "pattern": "^[^\\r\\n]*$"
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
                   }
                 },
                 "required": [
@@ -7691,7 +7740,8 @@
           "type": "string",
           "enum": [
             "PENDING",
-            "ACCEPTED"
+            "ACCEPTED",
+            "MARKED_PENDING"
           ]
         },
         "approachMetrics": {
@@ -9456,6 +9506,89 @@
               "APPROACH",
               "PATH_SEGMENT"
             ]
+          },
+          "verification": {
+            "type": "object",
+            "properties": {
+              "unverified": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "name",
+                        "description",
+                        "grade",
+                        "printedLabel",
+                        "characteristics",
+                        "information",
+                        "roped",
+                        "cliff",
+                        "climb"
+                      ]
+                    },
+                    "key": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "SETTLED_UNREVIEWED",
+                        "DOUBTFUL"
+                      ]
+                    },
+                    "sourceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 240
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    },
+                    "since": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "reason",
+                    "sourceIds",
+                    "since"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 1
+              }
+            },
+            "required": [
+              "unverified"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -9768,6 +9901,17 @@
                       "minLength": 1,
                       "maxLength": 200,
                       "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
                     }
                   },
                   "required": [
@@ -9786,6 +9930,98 @@
               "unverified"
             ],
             "additionalProperties": false
+          },
+          "processing": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                },
+                "element": {
+                  "type": "string",
+                  "enum": [
+                    "name",
+                    "photograph",
+                    "line",
+                    "location",
+                    "sector",
+                    "area",
+                    "region",
+                    "source_review",
+                    "container_maps",
+                    "access",
+                    "topo_render"
+                  ]
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "PENDING",
+                    "FAILED"
+                  ]
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2000
+                },
+                "source": {
+                  "type": "object",
+                  "properties": {
+                    "sourceDocumentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "originalPhotoSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "projectedPhotoSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "sourceDocumentId",
+                    "sourceSha256",
+                    "evidenceIds"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "key",
+                "element",
+                "status",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 512
+          },
+          "review": {
+            "type": "string",
+            "const": "MARKED_PENDING"
           },
           "printedLabel": {
             "type": "string",
@@ -15662,6 +15898,44 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 2000
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "sourceDocumentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "sourceSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "originalPhotoSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "projectedPhotoSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 64
+                        }
+                      },
+                      "required": [
+                        "sourceDocumentId",
+                        "sourceSha256",
+                        "evidenceIds"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -19039,6 +19313,17 @@
                       "minLength": 1,
                       "maxLength": 200,
                       "pattern": "^[^\\r\\n]*$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512,
+                        "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
                     }
                   },
                   "required": [
@@ -19062,7 +19347,8 @@
             "type": "string",
             "enum": [
               "PENDING",
-              "ACCEPTED"
+              "ACCEPTED",
+              "MARKED_PENDING"
             ]
           },
           "approachMetrics": {

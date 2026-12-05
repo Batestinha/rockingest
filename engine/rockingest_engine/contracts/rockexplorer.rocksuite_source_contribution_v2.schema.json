@@ -89,7 +89,8 @@
             4,
             5,
             6,
-            7
+            7,
+            8
           ]
         },
         "completedAt": {
@@ -110,6 +111,10 @@
             "REQUIRED",
             "SETTLED"
           ]
+        },
+        "publication": {
+          "type": "string",
+          "const": "MARKED_PENDING"
         }
       },
       "required": [
@@ -4413,6 +4418,44 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 2000
+                        },
+                        "source": {
+                          "type": "object",
+                          "properties": {
+                            "sourceDocumentId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "sourceSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "originalPhotoSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "projectedPhotoSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "evidenceIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512,
+                                "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          },
+                          "required": [
+                            "sourceDocumentId",
+                            "sourceSha256",
+                            "evidenceIds"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -7790,6 +7833,17 @@
                           "minLength": 1,
                           "maxLength": 200,
                           "pattern": "^[^\\r\\n]*$"
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512,
+                            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 64
                         }
                       },
                       "required": [
@@ -7813,7 +7867,8 @@
                 "type": "string",
                 "enum": [
                   "PENDING",
-                  "ACCEPTED"
+                  "ACCEPTED",
+                  "MARKED_PENDING"
                 ]
               },
               "approachMetrics": {
@@ -8878,6 +8933,17 @@
                   "minLength": 1,
                   "maxLength": 200,
                   "pattern": "^[^\\r\\n]*$"
+                },
+                "evidenceIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 64
                 }
               },
               "required": [

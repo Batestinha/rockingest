@@ -1,0 +1,32 @@
+{
+  "type": "object",
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "rocksuite.climb-delivery-capabilities.v1"
+    },
+    "rulesVersion": {
+      "type": "number",
+      "const": 8
+    },
+    "pendingSourceLines": {
+      "type": "boolean"
+    },
+    "markedCliffPlacement": {
+      "type": "boolean"
+    },
+    "markedPublicReview": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "contract",
+    "rulesVersion",
+    "pendingSourceLines",
+    "markedCliffPlacement",
+    "markedPublicReview"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/rocksuite_climb_delivery_capabilities_v1.schema.json"
+}

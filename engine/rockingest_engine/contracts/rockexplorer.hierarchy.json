@@ -95,6 +95,13 @@
     "unknownRockAllowed": false,
     "verifiedSubsetsVisible": false,
     "positionedRocks": false,
-    "containerGeometry": "SOURCE_OR_EXPLICIT_UNKNOWN"
+    "containerGeometry": "SOURCE_OR_EXPLICIT_UNKNOWN",
+    "optIn": {
+      "version": 8,
+      "pendingSourceLines": true,
+      "markedCliffPlacement": true,
+      "markedPublicReview": true,
+      "defaultWrites": false
+    }
   }
 }
