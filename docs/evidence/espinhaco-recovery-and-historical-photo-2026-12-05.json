@@ -1,0 +1,163 @@
+{
+  "code": {
+    "checkpointCandidate": "7811362b804f680248581f719c231a4800c8a201",
+    "historicalPhotoCandidate": "e410e5d6f2362f9f3c431383cff66519ddc6a048",
+    "oldSourceReader": "b75c29eb"
+  },
+  "scope": "Private Espinhaço source and checkpoint engineering checks",
+  "sourcePhoto": {
+    "currentDisposition": "The historical photo was absent from the accepted Cuba livre root. The full stroke remains held. The original, printed key, approved local source listing and both registered assets were independently reopened.",
+    "currentInventorySize": 102,
+    "currentOwnerEnvelopes": 874,
+    "currentSourceAppearances": 210,
+    "currentSourceReadSha256": "1438eb5f046f443c89be4233a7ccfc11622cc32b4c2a0aee5e6bdd1720b3584d",
+    "distinctReceiptRoots": 98,
+    "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "historicalSourceAppearancesWithPendingStroke": 6,
+    "historicalTrace": [
+      {
+        "id": "dd1daa31-f018-5b31-9b53-fd9990c067b7",
+        "kind": "source_appearance_trace",
+        "reason": "insufficient_repeated_numerals",
+        "state": "blocked"
+      }
+    ],
+    "independentlyReopenedCrops": [
+      {
+        "available": true,
+        "bytes": 24410,
+        "pixels": [
+          111,
+          110
+        ],
+        "sha256": "38ac729e0d0c381ec09ced2a2057ff75ff868b3ced4dbe88cd3756a83d21fbaa"
+      },
+      {
+        "available": true,
+        "bytes": 16039,
+        "pixels": [
+          368,
+          54
+        ],
+        "sha256": "c176bc071ab54a73abcc49a3c665d3f88a5ed646b7a62ffc58fd3c0cc054ad1d"
+      },
+      {
+        "available": true,
+        "bytes": 12598,
+        "pixels": [
+          203,
+          55
+        ],
+        "sha256": "e91ee1ded15c72986e25958e2d4270af34dee3e93af7da057da4bc92251dd58b"
+      }
+    ],
+    "leafDigestTransport": "bada02950ed85e1d9a23671a103e2e2c744708d41bf27e6ddd38caeec02f186e",
+    "modernTargetPhotosBoundToFiveReceipts": 10,
+    "newOwnerEnvelopesDuringRead": 0,
+    "ordinaryCurrentCatalogFrameUnits": 0,
+    "privatePeersReparked": 15,
+    "rootOmission": {
+      "name": "Cuba livre",
+      "photo": "9",
+      "subject": "43c400f0-fc79-5627-95e2-e9668fe0c8bd",
+      "table": "15"
+    },
+    "slot": 43,
+    "sourceCatalogAssets": [
+      {
+        "asset_id": "13235f7c-3fd0-5009-8f1b-88217971379d",
+        "height": 1840,
+        "sha256": "de8b6d56bc0d2f563e35d2b7c37b4a32608d3cd5fe985cadfaa4c9cfdc20cb8f",
+        "width": 1344
+      },
+      {
+        "asset_id": "732bce2d-ee41-532a-8478-c400a0881c0c",
+        "height": 1840,
+        "sha256": "a78ec8d4a6d69a810c14f6582e9b7ef3ec2a0acc1e08ff3c6786a257f0dd37fd",
+        "width": 1344
+      }
+    ],
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "sourceRegistration": {
+      "id": "b420fe1e-a4bd-53a0-b8a5-b56d5375358d",
+      "kind": "foreground_photo_check",
+      "number": 703,
+      "sha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+      "url": "https://static.wixstatic.com/media/d3d205_cc8668a0fc084beb8022ffad6a4db338~mv2.png"
+    },
+    "sourceTableToPhotoNumber": [
+      {
+        "name": "Transatlântica",
+        "photo": "1",
+        "subject": "2144b38d-1b08-57fb-b2d8-da6211ce8c66",
+        "table": "4"
+      },
+      {
+        "name": "Normal",
+        "photo": "3",
+        "subject": "3d51441e-f6c6-5172-849a-d5ce4b7c1fd3",
+        "table": "10"
+      },
+      {
+        "name": "Lunática",
+        "photo": "4",
+        "subject": "742c84bb-1b68-542b-82e5-57225012aca3",
+        "table": "11"
+      },
+      {
+        "name": "Imaginária",
+        "photo": "5",
+        "subject": "271e51d1-3b08-54db-80fa-a07760996db3",
+        "table": "13"
+      },
+      {
+        "name": "Cuba livre",
+        "photo": "9",
+        "subject": "43c400f0-fc79-5627-95e2-e9668fe0c8bd",
+        "table": "15"
+      },
+      {
+        "name": "Miradouro",
+        "photo": "7",
+        "subject": "1424c9f4-8229-5aad-a1b9-c18399c4de25",
+        "table": "16"
+      }
+    ]
+  },
+  "typedContinuation": {
+    "actualCatalogueRows": 101,
+    "aggregateSha256": "091b297414bd99f03d81ae85f2d5adeab9bb8588360878c3747d2befa15794f8",
+    "contract": "genuine-source-optical-subset-native-scalar-reproducer",
+    "factsCodecRoundtrip": {
+      "compressedBytes": 433070,
+      "nodes": 121691,
+      "numpyScalars": {
+        "float64": 14
+      },
+      "rawBytes": 2861205
+    },
+    "nativeOriginalReads": {
+      "6": 3,
+      "7": 2,
+      "8": 1
+    },
+    "newCode": "7811362b",
+    "oldCode": "b75c29eb",
+    "opticalSlots": 43,
+    "ordinaryIntakeOrOwnerAccepted": false,
+    "preFactsCodecRoundtrip": {
+      "compressedBytes": 432889,
+      "nodes": 121659,
+      "numpyScalars": {
+        "float64": 14
+      },
+      "rawBytes": 2860956
+    },
+    "scope": "Recovered exact native source anchors and station coordinates. The codec inputs use retained source plates and synthetic values for independent unrelated fields. No database or owner delivery occurred in this reproduction.",
+    "unsupportedBeforeBySourceField": {
+      "6:8:sourceAnchors": 8,
+      "6:8:stationEvidence:openOrSlashed": 6
+    },
+    "witnessSha256": "3d60c6b62637c574e9aa44a466fdc497fe73cc99aab0b91562d48bb05a1c98e3"
+  }
+}
