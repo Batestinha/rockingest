@@ -1710,7 +1710,7 @@ def retained_path_revision(prior, state, key, record, aliases):
     mapping=dict(aliases)
     if any(mapping.get(alias)!=record['id'] for alias in record.get('aliases',())):
         return None
-    if not any(c.get('mode')=='TRACE' and c.get('gaps') for c in record['fields'].get('traceComparisons',())):
+    if not any(c.get('mode')=='TRACE' and isinstance(c.get('gaps'),list) for c in record['fields'].get('traceComparisons',())):
         return None
     return revision
 

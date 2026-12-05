@@ -82,7 +82,7 @@ def active_gap_context(candidate, owner, source_id):
         claims=[c for c in state.get('contributions',()) if c.get('key')==key and c.get('withdrawn') is False]
         if len(claims)!=1 or claims[0]['fields'].get('kind')!='PATH_SEGMENT':
             continue
-        if any(c.get('mode')=='TRACE' and c.get('gaps') for c in claims[0]['fields'].get('traceComparisons',())):
+        if any(c.get('mode')=='TRACE' and isinstance(c.get('gaps'),list) for c in claims[0]['fields'].get('traceComparisons',())):
             return True
     return False
 
