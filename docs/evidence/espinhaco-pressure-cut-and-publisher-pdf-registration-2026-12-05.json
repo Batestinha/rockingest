@@ -1,0 +1,186 @@
+{
+  "scope": "Private Espinhaço URL edition, cutoff after two pressure-limited engineering trials and subsequent publisher supplement registration on 5 December.",
+  "frozenQualification": false,
+  "source": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sector": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b"
+  },
+  "owner": {
+    "distinctGuidebookHeadsConfirmed": 93,
+    "guidebookRoster": 102,
+    "retainedHistoricalReceipts": 869,
+    "identityCheck": "current_producer_and_authenticated_owner_and_official_history",
+    "historicalReceiptSetIdentical": true,
+    "registrationOwnerPosts": 0
+  },
+  "pressureStop": {
+    "reason": "RuntimeError: kernel_io_full_avg10_above_8",
+    "quiescedPrivatePeers": 15,
+    "sendJournalObserved": false,
+    "postFactsCheckpointsObserved": 0,
+    "unchangedSiblingSectionPointers": 20
+  },
+  "opticalInventory": {
+    "lastObservedOpticalId": "1fffd7be-24b2-5ac7-b71f-93827ddd7cf0",
+    "lastObservedOpticalTraceStates": {
+      "verified": 125,
+      "blocked": 76,
+      "absent": 9
+    },
+    "lastObservedVerifiedTraceIdsRetained": 125,
+    "laterCurrentId": "8d3d29af-90b8-57e9-8aae-b53c0945374b",
+    "laterCurrentInputKey": "b9220bc3322ead99ee050f4708cb90c2f272dbf1dabfd75ee568a8aff9c08898",
+    "laterCurrentStage": 0,
+    "laterCurrentTraceStates": {
+      "awaiting_reader": 210
+    },
+    "currentRoster": 102
+  },
+  "systemPublisherSupplement": {
+    "registered": true,
+    "readerCandidate": "142cba9bdb613a582d697cda277bfabd10457e8e",
+    "publisherPdfSha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+    "publisherPdfBytes": 107992,
+    "pages": 6,
+    "documentUrl": "https://d3d2052d-474d-4ec5-8029-0fad6323396d.usrfiles.com/ugd/d3d205_c9ba3936791a454099c5ecc84500f0b3.pdf",
+    "typedSupplementSha256": "34f3213382adb937f2dbcfa9bb5c92c95fab38329a41718d3fa7f56e054f5c2b",
+    "authorizationPayloadSha256": "87a297b5057aaf5e1b6e74b30f57e642db3f9c60b9d624077eddd036c883635b",
+    "sourceHadRecordedUploader": false,
+    "unchangedSourceSectionPointersOnRegistration": 21,
+    "sourceImportJob": {
+      "id": "d3d7e8e3-18e6-5c43-aa70-eec3f48f50fe",
+      "inputBasis": "537667e740fedee31056c259d9fbe64075949ae74e7343e6df3788aac6d8b9ec",
+      "readerDigest": "20d07e60838d2e58e043d778e7a972e1552373c62492da7253dbc9e035ce6118",
+      "state": "ready",
+      "attempts": 0,
+      "sectorPages": 2,
+      "previousSupersededId": "41320516-90c4-5ad1-9073-e1721988cbe7"
+    },
+    "unpublishedHistoryTargets": [
+      {
+        "name": "Imaginária",
+        "page": 3,
+        "record": "28752fa3-3def-5638-a9ad-24728735b44f",
+        "eventId": "development:504d4d74ba2ca9bd4915e6a1513347eae6199a62e9eb0a5ea7f59eefd7c95a70"
+      },
+      {
+        "name": "Via da direita",
+        "page": 4,
+        "record": "c6a73c37-c4d6-568a-a954-a10de9989208",
+        "eventId": "development:b3d33876204396c32741aa2d5b71e7412430c5fe213e67acffa6158263020b2e"
+      },
+      {
+        "name": "Miradouro",
+        "page": 4,
+        "record": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+        "eventId": "development:4d3f002ca11d4877c71dc6a91c5cf120e4c5d41d5ca1e320d0b797fcea0c0b57"
+      },
+      {
+        "name": "Heróis da BD",
+        "page": 5,
+        "record": "49bed1da-f9f8-5dd8-aaf9-79f4b47704e5",
+        "eventId": "development:94958bdda60c707b8d11aacf9a2b486e22923644f3355930840392a365612fda"
+      },
+      {
+        "name": "Paralelismos",
+        "page": 5,
+        "record": "b321ef58-45d5-54ce-ad8e-693171637395",
+        "eventId": "development:96ddbad4b81d87c03bebe57777493e6e5eaabfd9a0dc38da6a5092afa9c73e66"
+      }
+    ]
+  },
+  "photographIoReplay": {
+    "sourceSha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+    "sourceGallerySlot": 42,
+    "sourcePhotoBytes": 408916,
+    "affectedAppearancesOnPhoto": 5,
+    "observations": [
+      {
+        "commit": "0e52b900040f9c68aa828fd9268ae809e1483c8c",
+        "case": "baseline",
+        "identicalRetry": {
+          "io": {
+            "wchar": 408916,
+            "write_bytes": 475136,
+            "cancelled_write_bytes": 0
+          },
+          "fsyncFiles": 1,
+          "fsyncDirectories": 1,
+          "scratchPublishAttempts": 1,
+          "scratchPublishBytes": 408916
+        },
+        "sameInode": true
+      },
+      {
+        "commit": "8068ee5f92842b0930634ef2f603d1496333f238",
+        "case": "scoped photo storage",
+        "identicalRetry": {
+          "io": {
+            "wchar": 0,
+            "write_bytes": 65536,
+            "cancelled_write_bytes": 0
+          },
+          "fsyncFiles": 1,
+          "fsyncDirectories": 1,
+          "scratchPublishAttempts": 0,
+          "scratchPublishBytes": 0
+        },
+        "sameInode": true,
+        "repeatInSameProcess": {
+          "io": {
+            "wchar": 0,
+            "write_bytes": 0,
+            "cancelled_write_bytes": 0
+          },
+          "fsyncFiles": 0,
+          "fsyncDirectories": 0,
+          "scratchPublishAttempts": 0,
+          "scratchPublishBytes": 0
+        }
+      },
+      {
+        "commit": "d55a1e27fe02bd069ba4d050f9a7b8307978c4cb",
+        "case": "generic content-addressed storage",
+        "identicalRetry": {
+          "io": {
+            "wchar": 0,
+            "write_bytes": 49152,
+            "cancelled_write_bytes": 0
+          },
+          "fsyncFiles": 1,
+          "fsyncDirectories": 1,
+          "scratchPublishAttempts": 0,
+          "scratchPublishBytes": 0
+        },
+        "sameInode": true,
+        "repeatInSameProcess": {
+          "io": {
+            "wchar": 0,
+            "write_bytes": 0,
+            "cancelled_write_bytes": 0
+          },
+          "fsyncFiles": 1,
+          "fsyncDirectories": 1,
+          "scratchPublishAttempts": 0,
+          "scratchPublishBytes": 0
+        }
+      }
+    ]
+  },
+  "witnessSha256": {
+    "W-line-v3-1796459929620916542-before.json": "1786e98785d36da5bd265ee5e3244524d01317bd0a0855715947e4107b97e2a2",
+    "parent-actual-source-after-guard.json": "00cb3ebfd3b37b9b2ed9fb1e3c5dd631d9659e413269e4e2ee6f67d3f5f88ab0",
+    "W-line-v3-1796459929620916542-closure.json": "c85887953ce9c41717b2eee9b2b3925a3f92228e803eeee648bafa01325d7682",
+    "parent-one-source-photo-baseline.json": "5fd6b126a0ac7f9716ba37456cea9776e6bac59ea233c6cffff816578842ad91",
+    "parent-one-source-photo-scoped.json": "533277ec9debd51bb63565376a4bf9996272150f5059b056dcb5c51b2e55cc7c",
+    "parent-one-source-photo-generic.json": "b21df55a65016cb667bdc2a7a5d2a47cfd6648ed04297f68f973b226a8fe554b",
+    "W-system-pdf-1796460374470225173-registered.json": "2c2cecd2eb58e5d25c17cd735066620faf29c67f655e73ae90097e6ff96d70e4",
+    "W-system-pdf-1796460374470225173-result.json": "1a0f5f9199964b257d35af360c632c3299c7a1cab4beaff502ba949e394b1b35",
+    "parent-actual-current-zero-and-jobs.json": "49a2f7675ead13a6b087d39aa4d1c38c87d0b4ebdbf1be726e460a235e6776f0",
+    "parent-exact-owner-history.json": "0aa72392a7a081f37f20ed9ed5fa99e03d99473edf2c73216bd5a1d1f6fc58f1",
+    "targets.json": "b7d7d845d90c7a1228cbb56df603965c40031b082112bb5d721955925c6c8c2f",
+    "W-current-after-existing-child-stop.json": "2954487702e49db88e3acaae0003387971ea2e2aaef4722ea1ad31eaa9cb9e95"
+  }
+}
