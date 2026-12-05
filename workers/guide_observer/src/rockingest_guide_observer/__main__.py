@@ -193,13 +193,13 @@ CREATE TABLE IF NOT EXISTS observed_items(
 
 
 def database(path):
-    from . import review
+    from . import review,external_finding
 
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     db.execute('PRAGMA journal_mode=WAL')
-    db.executescript(SCHEMA+review.SCHEMA)
+    db.executescript(SCHEMA+review.SCHEMA+external_finding.OBSERVER_SCHEMA)
     db.execute("INSERT OR IGNORE INTO discovery(key) VALUES('catalog')")
     db.commit()
     return db
@@ -611,15 +611,24 @@ def report(db,now,overdue):
           json_extract(h.observation,'$.hold.detail.evidenceState') AS evidence_state
         FROM holds h LEFT JOIN discovery d ON d.key=h.source||'/'||h.edition
         WHERE h.section='' AND h.state='open' ORDER BY h.first_seen,h.key LIMIT 100""")]
-    return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
+    result={'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
             'feedIssues':scopes,'catalogIssues':catalogs,'feedDiagnostics':feed_diagnostics(db),'editionReaderHolds':reader_jobs,
             'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
             'independentReviewAlarm':review.alarm(db,now,overdue),
             'providerLivenessAlarm':proposal_liveness.alarm(db,now,overdue),
-            'sourceScopes':source_liveness.report(db,now,overdue)}
+             'sourceScopes':source_liveness.report(db,now,overdue)}
+    from . import external_finding
+    if external_finding.table_exists(db) and db.execute('SELECT 1 FROM external_scans LIMIT 1').fetchone():
+        result['externalFindingAlarm']={
+            'retained':db.execute('SELECT count(*) FROM external_findings').fetchone()[0],
+            'sourceScopes':[dict(row) for row in db.execute('SELECT source,edition,status,error,last_scan FROM external_scans ORDER BY source,edition LIMIT 100')],
+            'overdue':[dict(row) for row in db.execute("""SELECT f.finding_id,f.source,f.edition,f.first_seen,x.status,
+              json_extract(f.observation,'$.issue.code') code FROM external_findings f JOIN external_scans x USING(source,edition)
+              WHERE f.available=1 AND f.first_seen<=? ORDER BY f.first_seen,f.finding_id LIMIT 100""",(now-overdue,))]}
+    return result
 
 
-def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):
+def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None,external_findings=False):
     previous = None
     while not stop.is_set():
         if runtime and runtime.gate.paused():
@@ -642,6 +651,9 @@ def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):
             if row := due(db,'sections',now):
                 if not supervision.perform(runtime,'observing',lambda: section_step(db,feed,row,now,interval)):
                     break
+        if external_findings and not stop.is_set():
+            from . import external_finding
+            supervision.perform(runtime,'observing',lambda: external_finding.poll(db,feed,int(time.time()),interval))
         def report_turn():
             nonlocal previous
             result = report(db,int(time.time()),overdue)
@@ -688,6 +700,7 @@ def main():
     parser.add_argument('--batch',type=bounded(1,16),default=4,help='Discovery and section request slots per poll')
     parser.add_argument('--overdue-seconds',type=bounded(60,30*86400),default=3600)
     parser.add_argument('--once',action='store_true',help='Perform one bounded polling turn')
+    parser.add_argument('--external-findings',action='store_true',help='Poll independently authenticated external reviewer findings')
     parser.add_argument('--status',action='store_true',help='Read local alarms without HTTP or writes')
     parser.add_argument('--source-holds',nargs=2,metavar=('SOURCE_ID','EDITION_ID'),help='Read a paged current/historical subject hold roster')
     parser.add_argument('--after-hold-key',default='')
@@ -753,7 +766,7 @@ def main():
             return
         with closing(db):
             run(db,feed,stop,interval=args.poll_seconds,
-                batch=args.batch,overdue=args.overdue_seconds,once=args.once,runtime=runtime)
+                batch=args.batch,overdue=args.overdue_seconds,once=args.once,runtime=runtime,external_findings=args.external_findings)
 
 
 if __name__=='__main__':

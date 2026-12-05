@@ -14,7 +14,7 @@ from threading import Event
 import time
 
 from .__main__ import SHA, bounded, packed
-from . import engineering_triage
+from . import engineering_triage,external_finding
 
 CONTRACT = 'rockingest.reader-engineering.v1'
 GATE_CONTRACT = 'rockingest.reader-engineering-gate.v1'
@@ -34,6 +34,8 @@ NATIVE_PREREQUISITES = {
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS intake (singleton INTEGER PRIMARY KEY CHECK(singleton=1), after_key TEXT NOT NULL);
 INSERT OR IGNORE INTO intake VALUES(1,'');
+CREATE TABLE IF NOT EXISTS external_intake (singleton INTEGER PRIMARY KEY CHECK(singleton=1),after_key TEXT NOT NULL);
+INSERT OR IGNORE INTO external_intake VALUES(1,'');
 CREATE TABLE IF NOT EXISTS work (
  id TEXT PRIMARY KEY, hold_key TEXT NOT NULL UNIQUE, first_seen INTEGER NOT NULL,
  available INTEGER NOT NULL, observation TEXT NOT NULL,
@@ -194,7 +196,7 @@ def intake(db, ledger, now, limit):
         following = rows[-1]['key'] if len(rows)==limit else ''
         if cursor!=following:
             db.execute('UPDATE intake SET after_key=? WHERE singleton=1',(following,))
-        return count
+        return count+external_finding.intake(db,ledger,now,limit,sys.modules[__name__])
 
 
 def store_profile(db, seen):
@@ -211,7 +213,7 @@ def current(ledger, key):
         data = json.loads(row['observation'])
         if active(row,data):
             return observation(ledger,row,data)
-    return None
+    return external_finding.current(ledger,key)
 
 
 def claimable(seen):
@@ -319,7 +321,7 @@ def declared_targets(db, ledger, work_id, declaration, affected):
             raise EngineeringError('declared_hold_already_has_engineering_outcome')
         row, view = seen['row'],seen['appearance']
         locator = [view.get('slot'),view.get('page'),view.get('panelId')] if view else None
-        selectors_for_row = (None,) if seen['itemKind']!='entry' else (
+        selectors_for_row = (None,) if seen['itemKind'] not in ('entry','externalFinding') or not row.get('place') or not row.get('number') else (
             [row['place'],row['number'],None], [row['place'],row['number'],row['name']])
         if target['row'] not in selectors_for_row or target['view']!=locator or target['code']!=seen['issue']['code']:
             raise EngineeringError('reader_target_does_not_match_observer_hold')
