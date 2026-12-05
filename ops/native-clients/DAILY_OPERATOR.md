@@ -897,3 +897,35 @@ An offered concrete model whose generation cannot be established remains
 explicitly pending (a known alias or explicit nonvision offer is not a
 candidate). The exact old and successor embedded test modules run against
 their respective hash-pinned runtime trees; they are not model evidence.
+
+### Explicit WABP requests before an Active claim
+
+The Fedora board relay evaluates explicit WABP shared/heavy release-lane
+requests in Messages while holding the same board flock used for Active
+admission. A genuine pending release ask blocks the updater's next safe
+acquire/renewal even before the requesting agent has an Active line. A
+contemporaneous grant to the exact named requester may establish its task
+anchor (such as PR #263), but another sender's grant cannot complete that
+request. A conflicting Active claim by the same requester/task is counted
+once. Matching affirmative same-sender release completion, actual lane
+handback or withdrawal clears the request; a future promise, crossed task,
+recipient mention, generic fixture/window discussion or stale timestamp is
+not such evidence. A later distinct request requires distinct resolution.
+Keep actual handback/withdrawal in Messages for durable historical
+resolution even when the rolling Done list is shortened; do not expire
+an explicitly unresolved release by age.
+
+The relay never cancels a running provider or storage operation. The
+updater already holds board and heavy admission around safe phases and
+does not hold them across native model turns; this change only extends
+the existing conflict decision. A blocked renewal leaves its exact
+owned board line intact, and ordinary explicit release/replay remains
+acknowledged even while a WABP request is queued.
+
+The local regression retains the actual Dec 5 20:47Z request/grant and
+20:50Z Active claim, the earlier 20:20Z PR262 handback and three genuine
+historical request/handback sequences. The full locked board read and
+read-only queue/handback projections are separately identified; the
+20:47-to-20:50 gap blocks the queue-only projection, without making
+completed older Messages permanent conflicts. No actual #263 completion
+is inferred from that observation.
