@@ -1,0 +1,67 @@
+{
+  "scope": "Production owner capability activation 2026-12-05 07:32 UTC",
+  "ownerRevision": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+  "ownerImage": "sha256:800d786aa6ba0014e3537d52fcb1fa7dd08c596306fa395452c96d9872d0e213",
+  "ownerDatabase": "0b9167bb492dedef93af99356667ea31e16b18f1a4307f13f6b13efe619f7d0b",
+  "ownerSchema": 26,
+  "rule": "A named source route with an unresolved map or location assessment may receive an incomplete receipt. A source-cited question records the pending work. Both public applications retain the unknown geometry.",
+  "setting": "CLIMBING_PENDING_SOURCE_ASSESSMENTS",
+  "currentCapability": {
+    "anonymousStatus": 401,
+    "cacheControlNoStore": true,
+    "capabilities": {
+      "contract": "rocksuite.climb-delivery-capabilities.v1",
+      "markedCliffPlacement": false,
+      "markedPublicReview": false,
+      "pendingSourceAssessments": true,
+      "pendingSourceLines": true,
+      "rulesVersion": 9
+    },
+    "foreignBearerStatus": 401,
+    "method": "GET",
+    "ownerPosts": 0,
+    "producerRoute": true,
+    "status": 200
+  },
+  "effectiveFlags": {
+    "CLIMBING_DOCUMENTARY_PHOTOS": "off",
+    "CLIMBING_MARKED_CLIFF_PLACEMENT": "off",
+    "CLIMBING_MARKED_PUBLIC_REVIEW": "off",
+    "CLIMBING_PENDING_SOURCE_ASSESSMENTS": "on:readers-checked:f29851eecc95015729fde08da1bce38f34628b4c0f9148b417885e861b8d5d40",
+    "CLIMBING_PENDING_SOURCE_LINES": "on:readers-checked:06decb82c17e11616cbc0a1f8630f5b7c9ed7c7250cc49c10c1b8bbb0e7d6c77",
+    "CLIMBING_UNVERIFIED_READINGS": "on:readers-checked:codex@2026-11-27T12:27Z"
+  },
+  "previousActivationSha256": "798b5fd4adb4675dfad720915d2d753e3b56f6b4e04aa91070c47a1a5dc293c9",
+  "qualification": {
+    "privateOwnerReceiptIds": [
+      "cc61238d-fae5-4f9d-9681-a24b639af2e0",
+      "74ebc22f-b71d-42aa-95ba-582b87e514eb"
+    ],
+    "twoPrivateReceiptsForOneClimb": true,
+    "privateCurrentAppEvidence": "ravina-current-apps-marked-placement-2026-12-05.json",
+    "previousTwoRules8SealsStillValidate": [
+      "b84c21dd-8d6f-4edc-b77a-6d1842121b6f",
+      "13c69a59-620c-453f-a816-481078c109fc"
+    ],
+    "readerCertificate": "fa7703477526ac87ef4f6b0ade9705b6cf83970c7f4465480d83c24aff718714",
+    "qualificationEvidenceSha256": "399ba346074be2395b5fe972d5637a05cd205c3ce50b2f95d71d324d11744ee8",
+    "independentApprovalSha256": "f29851eecc95015729fde08da1bce38f34628b4c0f9148b417885e861b8d5d40"
+  },
+  "actionId": "writer-assessments-g1-20261205-v1",
+  "planSha256": "ea7b1beeb99af37648ec339691fb5ed57f9ae93a710b7d8c15ba42bc2e2beffe",
+  "activeSha256": "ce760b054f57f81c8588ffd5acfb71c86c3a5ae10307f050b3921936c99e9f67",
+  "engineUnitsAtReadback": {
+    "topomare-rockingest-workers": "inactive",
+    "topomare-rockingest-engine-parser": "inactive",
+    "topomare-rockingest-topo-repair": "inactive",
+    "topomare-rockingest-v4c-qualification": "inactive"
+  },
+  "rollback": {
+    "operator": "/srv/topomare-hot/staging/reader-first-writer-capabilities-471bdada60d1/writer-capabilities.py",
+    "action": "rollback",
+    "approvePlan": "ea7b1beeb99af37648ec339691fb5ed57f9ae93a710b7d8c15ba42bc2e2beffe",
+    "activeSha256": "ce760b054f57f81c8588ffd5acfb71c86c3a5ae10307f050b3921936c99e9f67",
+    "effect": "Restores the preceding pending-lines capability state."
+  },
+  "qualificationWindowStarted": false
+}

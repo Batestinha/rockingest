@@ -1,0 +1,194 @@
+{
+  "scope": "Ordinary private Ravina sector qualification on the original retained source",
+  "producerCommit": "2765247b55221a5a43e74a8a0d160c79c8fc18e7",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "identified": 16,
+  "distinctWithOwnerReceipt": 4,
+  "historicalOwnerEnvelopes": 5,
+  "previousThreeEnvelopesExact": true,
+  "unrelatedBaiaRowsPreserved": 35,
+  "newPrivateDeliveries": [
+    {
+      "printedNumber": "14",
+      "name": "Revelação",
+      "receipt": {
+        "climbId": "adaaf041-347f-515d-a583-e3548bd24e2d",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "e19d765f-01af-4962-8258-dc0cd74521f7",
+        "idempotencyKey": "ea8f5d87-427a-53ea-9fae-44abc7195d91",
+        "operation": "UPSERT",
+        "payloadSha256": "fba8259feade8a13b0fa781b2a6cafb6cd509bbb10d02ad9c71a68ff57ebbb51",
+        "receivedAt": "2026-12-05T07:29:27.483Z",
+        "revision": 1,
+        "revisionId": "5b28aec3-1a00-5330-98cf-29819adb27de",
+        "schemaVersion": 1,
+        "through": "122"
+      },
+      "cliffId": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "kind": "ROUTE",
+      "climbPoint": null,
+      "effectiveGrade": null,
+      "sourceGrades": [
+        {
+          "kind": "TABLE",
+          "literal": "6c"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "literal": "6c"
+        }
+      ],
+      "historicSource": "14 - Revelação, 25m, 6c+?;",
+      "historicGradeInOwnerFields": true,
+      "originalTraceBySlot": {
+        "1": "blocked",
+        "2": "verified"
+      },
+      "pendingElements": [
+        "line",
+        "line",
+        "container_maps",
+        "location"
+      ],
+      "drawingsDelivered": 0
+    },
+    {
+      "printedNumber": "15",
+      "name": "Gendarme",
+      "receipt": {
+        "climbId": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "8150c436-956e-4b2d-a1e8-79f7733db99e",
+        "idempotencyKey": "8a19171d-b933-5ecd-b1d6-ac37770c32ee",
+        "operation": "UPSERT",
+        "payloadSha256": "833153ca07e29207990eb81503638c0d2ea189f2ad4d6efffeedb5f71ffe7124",
+        "receivedAt": "2026-12-05T07:29:28.715Z",
+        "revision": 1,
+        "revisionId": "78f30395-1fa0-5102-9005-908850864695",
+        "schemaVersion": 1,
+        "through": "123"
+      },
+      "cliffId": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "kind": "ROUTE",
+      "climbPoint": null,
+      "effectiveGrade": null,
+      "sourceGrades": [
+        {
+          "kind": "PHOTO_CAPTION",
+          "literal": "6b, V+."
+        },
+        {
+          "kind": "TABLE",
+          "literal": "6b, V+."
+        }
+      ],
+      "historicSource": "15 - Gendarme, 45m, 6b?.",
+      "historicGradeInOwnerFields": true,
+      "originalTraceBySlot": {
+        "1": "blocked",
+        "2": "verified"
+      },
+      "pendingElements": [
+        "line",
+        "line",
+        "container_maps",
+        "location"
+      ],
+      "drawingsDelivered": 0
+    }
+  ],
+  "remaining": [
+    {
+      "printedNumber": "2",
+      "name": "A justa luta do bicho da fruta",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "3",
+      "name": "Rimas de um antigo escalador",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "4",
+      "name": "Mar de sonhos",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "5",
+      "name": "Dilema do prisioneiro",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "6",
+      "name": "Ciclone",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "7",
+      "name": "Pfeiffer syndrome",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "8",
+      "name": "O noivo da noiva",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "9",
+      "name": "Ambiente de parapente",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "10",
+      "name": "Dourada",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "11",
+      "name": "Açucar Refinado",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "12",
+      "name": "Noite das cordas longas",
+      "hold": "physical_rock_unresolved"
+    },
+    {
+      "printedNumber": "16",
+      "name": "Via normal",
+      "hold": "physical_rock_unresolved"
+    }
+  ],
+  "modelAttempts": 0,
+  "publicApplicationAtSourceCut": {
+    "qualified": false,
+    "failure": {
+      "code": "private_docker_exec_failed",
+      "function": "check",
+      "line": 34,
+      "type": "ValueError"
+    }
+  },
+  "evidence": {
+    "archive": "rockingest-ravina-four-private-owner-receipts-2026-12-05.tar.gz",
+    "sha256": "b6683e44b7a0b6b1792c80dd0f0102041cbe7d3213a3e16d17c27186afa0943c",
+    "bytes": 141296,
+    "files": {
+      "all16-before.json": "1a9ab5f3a51200948c6c551f5ef6f16528871d0f567dda310281a323a5892a63",
+      "all16-after.json": "f24be0a6966bdbc317ea33aecd122139f73417ebb33c37ed62860069402b2c14",
+      "all16-owner-after.json": "e44e28acb0a7284f57a833d86be90de071c54d4c78caf472ee0f4be4aea79205",
+      "all16-baia-after.json": "642d5b5c4bdb8eea0a8a628b23b39b757389e2b56835d2fd4a907f2b360afc89",
+      "all16-source-verdict.json": "6f5bbcd3d2a868a54f799c56d1e05e712398ddd9e4f8cb514af0ea8475935e49",
+      "all16-verdict.json": "7cb1b6f42843d5f2483ae40f43f13dceec49a6d43403e0f19f9e8e9069f3f676",
+      "closure.json": "984711a0503e8c4b6bd3a5f766c072799caa9909ef176e3b18b69c01f190c5de",
+      "public-readback-failure.json": "f331ade6f5bfa3537ca9f00d5904ebe4a4d40ce3d8adffb24b6f3c398857132e",
+      "actual-Ravina-12-physical-holds.json": "dba80ab2b3a7700ae8f0501cab1ec2bd3b741a4ca93126cc14c416f50455668b"
+    },
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep until source qualification and independent receipt and application audits are complete."
+  },
+  "qualificationWindowStarted": false
+}
