@@ -157,8 +157,21 @@ historical `originalDeletedAt` field. DOCX originals and ZIP transports remain
 retained. Historical source documents, rendered evidence, stamps and receipts
 remain immutable; “Prepare cleaned successor” creates a new source version.
 
-DOCX conversion uses offline LibreOffice 25.2.3.2 with macros disabled. Package
-validation rejects active and externally retrieved content. ZIP is transport:
+DOCX conversion uses offline LibreOffice 25.2.3.2 with macros disabled. Both
+ingestion and automation qualify the same Debian Trixie
+`libreoffice-writer=4:25.2.3-2+deb13u9` and version-matched LibreOffice/UNO
+family. The prior u7 Debian revision was removed from normal signed repos
+(2026-12-05). Debian security now offers 26.8.3.1, which changes the existing
+exact converter version contract; it is not adopted without separate
+renderer/source preparation qualification. The scoped APT preference
+selects only the reviewed LibreOffice/UNO family at u9; signed security
+repositories and all unrelated package updates remain enabled. Both image
+builds assert the exact Debian package and actual upstream CLI version and
+perform the actual offline converter twice as the unprivileged worker on a
+small authored DOCX: same visible page/text, retained original and disabled
+macros/network. This is a cold runtime prerequisite, not a claim of
+bit-identical historical u7 PDF bytes or a new guide qualification.
+Package validation rejects active and externally retrieved content. ZIP is transport:
 500 entries, 10,000,000,000 streamed bytes and 100:1 per-entry compression limits
 apply before publishing child memberships. Paths are normalized and checked for
 duplicates and traversal; encrypted entries, links, devices, nested transports

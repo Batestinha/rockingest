@@ -11,6 +11,8 @@ ENV NPM_VERSION=12.0.2 \
     PYTHON_SETUPTOOLS_VERSION=84.0.0 \
     PYTHON_WHEEL_VERSION=0.48.0
 
+COPY ops/images/rockingest-docx-renderer.pref /etc/apt/preferences.d/rockingest-docx-renderer
+
 RUN apt-get update \
   && apt-get dist-upgrade -y \
   && apt-get install -y --no-install-recommends \
@@ -21,7 +23,7 @@ RUN apt-get update \
     jq \
     openssh-client \
     libseccomp2 \
-    libreoffice-writer=4:25.2.3-2+deb13u7 \
+    libreoffice-writer=4:25.2.3-2+deb13u9 \
     python3 \
     python3-venv \
     libgl1=1.7.0-1+b2 \
@@ -32,6 +34,8 @@ RUN apt-get update \
     tesseract-ocr-por=1:4.1.0-2 \
     gdal-bin=3.10.3+dfsg-1 \
     proj-bin=9.6.0-1 \
+  && test "$(dpkg-query -W -f='${Version}' libreoffice-writer)" = '4:25.2.3-2+deb13u9' \
+  && libreoffice --version | grep -E '^LibreOffice 25\.2\.3\.2 ' \
   && printf '%s  %s\n' \
     57f73e11f51999432bf7ab22ce55b6f945d5eca1bf824404cfa9ec2e3718c84e \
     /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf | sha256sum --check - \
@@ -159,6 +163,9 @@ RUN groupadd --gid 62005 rockingest \
 # Candidate parser verification runs as the unprivileged Codex child. Root-only
 # validation would miss the same model permission failure as ingestion.
 RUN /app/.venv/bin/python -c "import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
+
+# Actual deterministic DOCX converter, as the unprivileged worker, with no network.
+RUN --network=none /app/.venv/bin/python -c "import os,runpy; os.setgid(62010); os.setuid(62010); runpy.run_path('/app/ops/images/check-docx-renderer.py',run_name='__main__')"
 
 RUN --network=none /app/.venv/bin/python -c "import os; os.setgid(62010); os.setuid(62010); os.execv('/usr/local/bin/node',['node','/app/native-client-install.mjs','verify','auto_patch','/usr/local','/app/native-client-pins.json'])"
 

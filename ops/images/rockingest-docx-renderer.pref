@@ -1,0 +1,6 @@
+# DOCX preparation deliberately qualifies the exact 25.2.3.2 renderer.
+# Select only the matching Debian LibreOffice/UNO family; unrelated Debian
+# and Debian security updates retain their usual signed repository policy.
+Package: libreoffice-* libuno-* uno-libs-private ure
+Pin: version 4:25.2.3-2+deb13u9
+Pin-Priority: 990
