@@ -171,7 +171,7 @@ def scope_registry(path,gate):
     for entry in raw:
         if (not state.fields(entry,'scope sourceId editionId originalSha256 section format') or
                 not gate.token(entry['scope']) or not all(wire.valid_uuid(entry[key]) for key in ('sourceId','editionId')) or
-                not state.matches(SHA,entry['originalSha256']) or not wire.text(entry['section'],2048) or
+                not state.matches(SHA,entry['originalSha256']) or not (wire.text(entry['section'],2048) or entry['section'] is None) or
                 entry['format'] not in gate.READERS):
             raise ValueError('reader_engineering_scope_registry_invalid')
         identity = scope_identity(entry,entry['format'])
@@ -204,7 +204,7 @@ def scope_identity(item, format_name):
 
 def recover_scope(db, scopes, now, limit=64):
     """Reopen prior scope prerequisite outcomes once for each registry revision."""
-    basis = wire.digest(sorted(scopes.items()))
+    basis = wire.digest(sorted(scopes.items(),key=lambda entry:packed(entry)))
     scan = db.execute("SELECT * FROM native_recovery_scans WHERE kind='scope'").fetchone()
     if scan is not None and scan['basis']==basis and scan['complete']:
         return
@@ -321,7 +321,7 @@ def recover_prerequisite(db,ledger,repo,kind,route_epoch,now,limit=32):
 def recover_response_contract(db,ledger,repo,scopes,now,limit=32):
     """One upgrade of a settled invalid response; never a retry of ambiguity."""
     kind = 'response_contract'
-    basis = wire.digest([wire.RESPONSE_CONTRACT,repo.baseline,sorted((list(key),value) for key,value in scopes.items()),
+    basis = wire.digest([wire.RESPONSE_CONTRACT,repo.baseline,sorted(((list(key),value) for key,value in scopes.items()),key=lambda entry:packed(entry)),
                          observer_epoch(ledger)])
     scan = db.execute('SELECT * FROM native_recovery_scans WHERE kind=?',(kind,)).fetchone()
     if scan is not None and scan['basis']==basis and scan['complete']:
@@ -369,11 +369,34 @@ def hold_summary(seen, scope):
     row,view = seen['row'],seen['appearance']
     return {**{key:seen[key] for key in ('sourceId','editionId','originalSha256','section','inventoryId','itemKey')},
             'workId':seen['id'],'scope':scope,'code':seen['issue']['code'],
-            'row':[row['place'],row['number'],row['name']] if seen['itemKind']=='entry' else None,
+            'row':[row['place'],row['number'],row['name']] if (seen['itemKind']=='entry' or
+                seen.get('externalFinding') and all(isinstance(row.get(key),str) and row[key] for key in ('place','number'))) else None,
             'view':[view.get('slot'),view.get('page'),view.get('panelId')] if view else None}
 
 
 def evidence_refs(ledger, seen):
+    if marker:=seen.get('externalFinding'):
+        if not ledger.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='external_findings'").fetchone():
+            return []
+        row=ledger.execute('SELECT observation,refs,available FROM external_findings WHERE finding_id=?',(seen['holdKey'],)).fetchone()
+        if not row or not row['available']:
+            return []
+        try:
+            saved=json.loads(row['observation']);refs=json.loads(row['refs'])
+            if saved!=seen or not isinstance(refs,list) or not refs:
+                return []
+            allowed={spec['id'] for spec in seen['evidence']}
+            result=[]
+            for item in refs:
+                if (not state.fields(item,'workId itemKey evidenceId snapshot capability') or
+                        item['workId']!=seen['id'] or item['itemKey']!=seen['itemKey'] or item['snapshot']!=marker['snapshot'] or
+                        item['evidenceId'] not in allowed or not state.matches(wire.TICKET,item['capability'])):
+                    return []
+                result.append(item)
+            if len({item['evidenceId'] for item in result})!=len(result):return []
+            return result[:wire.MAX_EVIDENCE]
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return []
     supported = [spec for spec in seen['evidence'] if spec.get('kind') in REFERENCES and state.matches(SHA,spec.get('id'))]
     options = sorted(supported,key=lambda spec:(REFERENCES.index(spec['kind']),spec['id']))
     refs = []
@@ -393,8 +416,9 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
                  response_contract=None,previous_invalid=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
+    external=primary.get('externalFinding')
     known, options = [],[]
-    for seen in [primary,*offer.get('relatedHolds',[])]:
+    for seen in [primary,*([] if external else offer.get('relatedHolds',[]))]:
         scope = scopes.get(scope_identity(seen,format_name))
         if scope is None:
             if seen is primary:
@@ -431,6 +455,7 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
                 initial.append(item);size+=length
         request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
                        editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+        if external:request['externalFinding']=external
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
     if engineer is not None:
@@ -698,9 +723,20 @@ def confirmed_reply(reply,request,*,policy_routes=(),repo=None):
             if repo is None:raise ValueError('deferred_reader_unavailable')
             found=repo.base_file(path)
             if not found:raise ValueError('deferred_reader_unavailable')
-            if not any(page['kind']=='code' and page['key']==path for turn in reply.get('diagnostics',[]) for page in turn['pages']):
-                raise ValueError('deferred_reader_not_read')
-            return found[1]
+            raw=found[1];before=edit['before'].encode();start=raw.find(before)
+            if start<0 or raw.find(before,start+1)>=0:raise ValueError('deferred_reader_anchor_invalid')
+            spans=[]
+            for turn in reply.get('diagnostics',[]):
+                for page in turn['pages']:
+                    if page['kind']=='code' and page['key']==path:
+                        if page['sha256']!=wire.hexsum(raw) or wire.hexsum(raw[page['start']:page['end']])!=page['pageSha256']:
+                            raise ValueError('deferred_reader_page_changed')
+                        spans.append((page['start'],page['end']))
+            end=start
+            for left,right in sorted(spans):
+                if left<=end<right:end=right
+            if end<start+len(before):raise ValueError('deferred_reader_not_read')
+            return raw
         answer = wire.parse_answer(reply['output'],request,evidence,read_file=exact_file)
     except (TypeError,ValueError,KeyError):
         raise WorkBlocked('reader_native_receipt_invalid') from None

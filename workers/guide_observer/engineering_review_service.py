@@ -327,7 +327,9 @@ def independent_manifest(settings,pin,raw_sha,job,submission,request):
     reader = gate.Artifacts(path.parent)
     # A missing immutable artifact must arrive before the first immutable gate
     # receipt. Otherwise a later arrival could require two answers for one pin.
-    for artifact in descriptors:
+    seen=set()
+    while descriptors:
+        artifact=descriptors.pop(0)
         if not fields(artifact,'path sha256') or not isinstance(artifact['path'],str):
             raise WaitForEvidence('independent_gate_artifact_descriptor_invalid')
         artifact_path = path.parent/artifact['path']
@@ -338,10 +340,26 @@ def independent_manifest(settings,pin,raw_sha,job,submission,request):
         info = artifact_path.lstat()
         if info.st_uid not in (0,settings['artifactUid']) or info.st_mode & 0o022:
             raise WaitForEvidence('independent_gate_artifact_permissions_invalid')
+        identity=(artifact['path'],artifact['sha256'])
+        if identity in seen:continue
+        seen.add(identity)
         try:
             reader.read(artifact,decode=False)
-        except gate.GateError as error:
-            raise WaitForEvidence('independent_gate_artifact_'+error.issue['code']) from None
+            if settings['qualification']['profile']==gate.FULL_REPLAY:
+                # Full replay's nested custody descriptors receive the same
+                # checker uid/path/digest checks before an immutable review.
+                # JSON artifacts too; the reference may be arbitrary bytes.
+                try:value=reader.read(artifact)
+                except (ValueError,TypeError,UnicodeError):value=None
+                if isinstance(value,dict):
+                    if value.get('contract')=='rockingest.independent-ordinary-source-replay.v1':
+                        descriptors.extend([value['intake']['receipt'],value['readback']['receipt'],
+                                            value['admissionCheckpoint'],value['fork']])
+                    elif value.get('contract')=='rockingest.independent-intake-http.v1':
+                        descriptors.append(value['originalAdmission'])
+        except (KeyError,TypeError,gate.GateError) as error:
+            reason=error.issue['code'] if isinstance(error,gate.GateError) else 'descriptor_invalid'
+            raise WaitForEvidence('independent_gate_artifact_'+reason) from None
     return path,spec['sha256']
 
 
@@ -458,6 +476,8 @@ def poll_review(settings,db,src,now):
 
 
 def poll_publication(settings,db,src,now):
+    if (settings['control']/'freeze-promotions').exists():
+        return {'status':'promotion_frozen'}
     cursor = db.execute('SELECT sequence FROM cursor').fetchone()[0]
     rows = src.execute('SELECT sequence,status,details FROM history WHERE sequence>? ORDER BY sequence LIMIT 48',
                        (cursor,)).fetchall()

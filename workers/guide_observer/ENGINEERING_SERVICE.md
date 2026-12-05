@@ -633,7 +633,7 @@ read-only independent bare baseline Git copy), `readBaseline` (exact historical
 commit) and `diagnosticTurns` (0–3). No checkout, Git network, raw database
 credentials, owner credentials, or shell are available to native inference.
 
-The new native schema is `reader-source-mapping-edits-v2`: final candidate or
+The new native schema is `reader-source-mapping-edits-v3`: final candidate or
 no-code results carry `reads:[]`; an intermediate `read_context` returns an empty
 reason/targets/edits and at most four typed selectors `{kind,key,page}`.
 `code` selects an exact baseline code path from the pinned Git object catalogue;
@@ -664,3 +664,30 @@ independent replay or a native abstention remains held. Candidate-only Git
 branches are unreviewed, and no external publication is enabled by this
 profile. The existing pause and separate publisher setting remain required;
 a frozen release must not enable promotion.
+
+The v3 request separates `editableIndex` (every currently authorized exact
+baseline path and content SHA-256) from bounded initial `readers` (at most
+380 KiB of exact text). A deferred editable file must first be genuinely read
+through typed diagnostic pages covering the returned unique anchor; the
+broker and worker independently reopen that anchor from their pinned Git
+tree. An absent helper file may have any new generic pure
+`reader_extension_<identifier>.py` name in an approved source directory;
+future implementation filenames are never supplied as historical hints.
+Mixed modules allow alternate nonshadowing new pure helpers while their
+existing protected functions and dependency imports stay byte-identical.
+
+A restart resumes only a documented intermediate model read decision if
+its exact prior native call receipt, requested pages, original evidence,
+commissioned route and local diagnostic cap all still bind. A terminal
+stop or any unconfirmed subsequent paid call is retained instead of retried.
+The supervisor and publisher both respect the separately operator-owned
+`freeze-promotions` marker beside `pause`; review and private study can
+continue but no branch or PR write is admitted.
+
+An independently authorized retrospective finding uses the separately typed
+`externalFinding` marker, one bound primary work (no section/inventory
+invention), and the existing evidence capability with external-finding
+digest headers. It needs separately protected broker configuration
+`externalFindings:true`. The external observer adapter owns independent
+finding registration and grant validation; this transport does not issue
+findings or turn a retrospective claim into ordinary current source evidence.

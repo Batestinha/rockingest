@@ -101,6 +101,14 @@ class ExpandedGate(unittest.TestCase):
             inv=json.loads((f.trusted/template['inventory']['path']).read_bytes())
             inv['bind'].update(scope=ident,editionId=scope['editionId'],originalSha256=original)
             scope['inventory']=f.artifact(f'{ident}-inventory.json',inv)
+            source_bind={k:scope[k] for k in ('sourceId','editionId','originalSha256')}
+            original_admission=f.artifact(f'{ident}-original-admission.json',{'contract':'rockingest.independent-original-intake-http.v1',
+                'bind':source_bind,'method':'ordinary_upload','status':200,'bodySha256':'1'*64,'admittedState':'queued_before_reader'})
+            zero={'sourceFacts':0,'sourceInventories':0,'ownerReceipts':0,'sourceOutbox':0}
+            state={'producerStateSha256':'2'*64,'receiverStateSha256':'3'*64,'storageStateSha256':'4'*64}
+            checkpoint=f.artifact(f'{ident}-checkpoint.json',{'contract':'rockingest.independent-pre-reader-admission.v1',**source_bind,
+                'method':'ordinary_upload','intakeHttpSha256':original_admission['sha256'],'checkpointId':f'checkpoint-{ident}',
+                **state,'derived':zero,'current':True})
             for side in ('baseline','candidate'):
                 old_side=side if index==0 else 'baseline'
                 old=template[old_side]
@@ -115,7 +123,11 @@ class ExpandedGate(unittest.TestCase):
                 bind={'runId':run,**common}
                 hashes={name+'Sha256':value['sha256'] for name,value in assets.items()}
                 intake=f.artifact(f'{ident}-{side}-intake.json',{'contract':'rockingest.independent-intake-http.v1',
-                    'bind':bind,'method':'ordinary_upload','status':200,'bodySha256':'b'*64})
+                    'bind':bind,'method':'ordinary_upload','status':200,'bodySha256':'b'*64,
+                    'originalAdmissionHttpSha256':original_admission['sha256'],'originalAdmission':original_admission})
+                fork=f.artifact(f'{ident}-{side}-fork.json',{'contract':'rockingest.independent-reader-fork.v1',**bind,
+                    'admissionCheckpointSha256':checkpoint['sha256'],'processId':f'process-{run}','receiverId':f'receiver-{run}',
+                    **state,'beforeReader':zero,'mode':'isolated_pre_reader_checkpoint','startedFromVerifiedCheckpoint':True})
                 receiver=f.artifact(f'{ident}-{side}-receiver.json',{'contract':'rockingest.independent-owner-readback-http.v1',
                     'bind':bind,'status':200,'receiptCount':len(receipts),'entryCount':len(ledger['entries']),**hashes})
                 replay={'contract':'rockingest.independent-ordinary-source-replay.v1','profile':gate.FULL_REPLAY,
@@ -123,7 +135,8 @@ class ExpandedGate(unittest.TestCase):
                     'scopes':[ident],**hashes,'runId':run,'entryCount':len(ledger['entries']),'receiptCount':len(receipts),
                     'startedAt':'2026-12-01T00:00:00Z','finishedAt':'2026-12-01T00:05:00Z',
                     'intake':{'method':'ordinary_upload','receipt':intake,'sourceSha256':original},
-                    'readback':{'method':'ordinary_authenticated_owner','receipt':receiver,'settled':True}}
+                    'readback':{'method':'ordinary_authenticated_owner','receipt':receiver,'settled':True},
+                    'admissionCheckpoint':checkpoint,'fork':fork}
                 assets['replay']=f.artifact(f'{ident}-{side}-replay.json',replay)
                 checks=source('checks')
                 checks['bind'].update(scope=ident,section=scope['section'],**common,**hashes,replaySha256=assets['replay']['sha256'])
@@ -150,6 +163,27 @@ class ExpandedGate(unittest.TestCase):
         result=f.run_gate(2)
         self.assertEqual(result['missingEvidence'][0]['code'],'three_source_replay_original_roster_missing')
         scope['originalSha256']=original
+
+    def test_21_section_edition_census_and_independent_roster_cannot_omit_siblings(self):
+        f=self.full_fixture()
+        source=f.trust['sectors'][0];roster=f.trust['fullSourceRoster'][0]
+        for n in range(1,21):
+            scope={**source,'id':f'cabo-scope-{n}','section':f'Publisher sector {n}'}
+            f.trust['sectors'].append(scope);roster['scopes'].append(scope['id'])
+        scopes={s['id']:s for s in f.trust['sectors']}
+        self.assertEqual(len(gate.full_replay_roster(f.trust,scopes)[source['originalSha256']]['scopes']),21)
+        ledger={'entries':[],'sections':[{'section':s['section'],'unresolved':[]} for s in scopes.values()
+            if s['originalSha256']==source['originalSha256']]}
+        check=gate.Comparison()
+        sections,_=gate.source_accounting(ledger,source,f.trust,check,{'side':'baseline'})
+        self.assertEqual(len(sections),21)
+        self.assertFalse(check.missing)
+        ledger['sections'].pop()
+        gate.source_accounting(ledger,source,f.trust,check,{'side':'candidate'})
+        self.assertTrue(any(m['code']=='edition_section_census_unbound' for m in check.missing))
+        removed=roster['scopes'].pop()
+        with self.assertRaises(gate.GateError):
+            gate.full_replay_roster(f.trust,scopes)
 
     def test_read_catalog_excludes_reference_material_and_paths(self):
         for path in ('scripts/qualification/gold/answers.py','workers/guide_observer/tests/test_case.py',
@@ -209,3 +243,27 @@ class ExpandedWorker(unittest.TestCase):
         self.assertTrue(value['sourceEvidence'])
         self.assertIsNone(f.pump(external,repo=repo,shift=1))
         self.assertEqual(len(external.requests),1)
+
+class RetainedActualSectionRoster(unittest.TestCase):
+    import os
+    @unittest.skipUnless(os.environ.get('ROCKINGEST_GATE_ACTUAL_SECTION_CENSUS'),'requires retained actual 21-section inventory head census')
+    def test_exact_publisher_section_roster(self):
+        import os
+        from pathlib import Path
+        raw=Path(os.environ['ROCKINGEST_GATE_ACTUAL_SECTION_CENSUS']).read_bytes()
+        self.assertEqual(sha256(raw).hexdigest(),'00cb3ebfd3b37b9b2ed9fb1e3c5dd631d9659e413269e4e2ee6f67d3f5f88ab0')
+        observed=json.loads(raw)['sectionHeads']
+        self.assertEqual(len(observed),21)
+        # Only exact independently captured section labels are used here. The
+        # retained cut did not enumerate all hold arrays, so this is a census
+        # bounds/omission test, not verified row/owner comparison credit.
+        source={'id':'first','sourceId':'actual-source','editionId':'actual-edition','section':observed[0]['section']}
+        trust={'sectors':[dict(source,id=f'p{n}',section=row['section']) for n,row in enumerate(observed)]}
+        source=trust['sectors'][0]
+        ledger={'sections':[{'section':row['section'],'unresolved':[]} for row in observed],'entries':[]}
+        check=gate.Comparison()
+        self.assertEqual(len(gate.source_accounting(ledger,source,trust,check,{'side':'baseline'})[0]),21)
+        self.assertFalse(check.missing)
+        ledger['sections']=ledger['sections'][:-1]
+        gate.source_accounting(ledger,source,trust,check,{'side':'candidate'})
+        self.assertEqual(check.missing[-1]['missing'],[observed[-1]['section']])

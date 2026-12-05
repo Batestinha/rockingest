@@ -13,6 +13,7 @@ CONTRACT = 'rockingest.reader-engineering-native.v1'
 RESPONSE_CONTRACT = 'reader-edit-selectors-v2'
 EXTENDED_RESPONSE_CONTRACT = 'reader-source-mapping-edits-v3'
 EXTENDED_PROFILE = 'reader-source-mapping-v1'
+EXTERNAL_FINDING='rockingest.external-reader-finding.v1'
 INVALID_REASON = 'native_reader_edit_invalid'
 PATH = '/guide-engineering/v1/candidate'
 ROUTING_PATH = '/guide-engineering/v1/routes'
@@ -253,6 +254,7 @@ def request_key(value):
     if 'accessProfile' in value:
         core.append({'accessProfile':value['accessProfile'],'sourceIndexSha256':value['sourceIndexSha256'],
                      'editableIndex':value['editableIndex']})
+        if 'externalFinding' in value:core.append({'externalFinding':value['externalFinding']})
     return digest(core)
 
 
@@ -308,6 +310,13 @@ def parse_request(gate,value):
             raise ValueError('reader_model_read_catalog_invalid')
         if not isinstance(value.get('editableIndex'),list):raise ValueError('reader_model_edit_catalog_invalid')
         keys+=' accessProfile sourceIndex sourceIndexSha256 editableIndex'
+    external=value.get('externalFinding') if expanded else None
+    if isinstance(value,dict) and 'externalFinding' in value:
+        if (not expanded or not fields(external,'contract findingId sourceId editionId originalSha256 snapshot evidenceSetSha256') or
+                external['contract']!=EXTERNAL_FINDING or not all(matches(SHA,external[k]) for k in ('findingId','originalSha256','snapshot','evidenceSetSha256')) or
+                not all(valid_uuid(external[k]) for k in ('sourceId','editionId'))):
+            raise ValueError('reader_model_external_finding_invalid')
+        keys+=' externalFinding'
     if isinstance(value,dict) and 'responseContract' in value:
         if value['responseContract']!=(EXTENDED_RESPONSE_CONTRACT if expanded else RESPONSE_CONTRACT):
             raise ValueError('reader_model_response_contract_invalid')
@@ -355,8 +364,11 @@ def parse_request(gate,value):
     for hold in holds:
         if (not fields(hold,'workId scope sourceId editionId originalSha256 section inventoryId itemKey row view code') or
                 not all(matches(SHA,hold[key]) for key in ('workId','itemKey','originalSha256')) or
-                not all(valid_uuid(hold[key]) for key in ('sourceId','editionId','inventoryId')) or
-                not gate.token(hold['scope']) or not text(hold['section'],2048) or
+                not all(valid_uuid(hold[key]) for key in ('sourceId','editionId')) or
+                not (valid_uuid(hold['inventoryId']) and text(hold['section'],2048) or
+                     external and hold['inventoryId'] is None and hold['section'] is None and
+                     all(hold[k]==external[k] for k in ('sourceId','editionId','originalSha256'))) or
+                not gate.token(hold['scope']) or
                 not matches(SHORT_CODE,hold['code']) or hold['workId'] in seen):
             raise ValueError('reader_model_hold_invalid')
         gate.target_key({'row':hold['row'],'view':hold['view'],'code':hold['code']})
@@ -369,6 +381,10 @@ def parse_request(gate,value):
                 bindings[ref['workId']]['itemKey']!=ref['itemKey'] or (ref['workId'],ref['evidenceId']) in identities):
             raise ValueError('reader_model_evidence_handle_invalid')
         identities.add((ref['workId'],ref['evidenceId']))
+    if external and (len(holds)!=1 or holds[0]['workId']!=value['primaryWorkId'] or
+            holds[0]['inventoryId'] is not None or holds[0]['section'] is not None or
+            any(ref['snapshot']!=external['snapshot'] for ref in refs)):
+        raise ValueError('reader_model_external_finding_scope_invalid')
     if (value['primaryWorkId'] not in seen or seen!={work for work,_ in identities} or
             total>max_context or request_key(value)!=value['key'] or len(packed(value).encode())>MAX_BODY):
         raise ValueError('reader_model_input_identity_invalid')
@@ -467,6 +483,7 @@ def parse_answer(answer, request, evidence, *, read_file=None):
     if request['primaryWorkId'] not in seen:
         raise AnswerInvalid('primary_target_missing')
     readers = {reader['path']:reader for reader in request['readers']}
+    initial_paths=set(readers)
     ranges = {}
     for edit in answer['edits']:
         if not fields(edit,'path baseSha256 before after'):
@@ -474,8 +491,8 @@ def parse_answer(answer, request, evidence, *, read_file=None):
         path=edit['path']
         if not isinstance(path,str):raise AnswerInvalid('edit_path')
         reader=readers.get(path)
-        if reader is None:
-            deferred=next((r for r in request.get('editableIndex',[]) if r['path']==path),None)
+        deferred=next((r for r in request.get('editableIndex',[]) if r['path']==path),None) if path not in initial_paths else None
+        if reader is None or deferred is not None:
             if deferred and read_file is not None:
                 try:raw=read_file(path,edit)
                 except (OSError,ValueError,TypeError,KeyError,UnicodeError):raise AnswerInvalid('edit_path') from None

@@ -718,6 +718,7 @@ class ExpandedBrokerTests(unittest.TestCase):
         path=source/'scripts/qualification';path.mkdir(parents=True)
         (path/'website_printed_grades.py').write_text('threshold = 2\n')
         (path/'source_extra.py').write_text('é'*8000+'\n')
+        (path/'website_station_spans.py').write_text('# bounded prior code\n'+'#'*(wire.READ_PAGE_BYTES+20)+'\nthreshold = 4\n')
         (path/'gold').mkdir();(path/'gold/answer.py').write_text('secret expected answer')
         git('-C',str(source),'add','.')
         git('-C',str(source),'-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','-qm','baseline')
@@ -739,8 +740,8 @@ class ExpandedBrokerTests(unittest.TestCase):
         request['key']=wire.request_key(request)
         return wire.parse_request(self.gate,request)
 
-    def exercise(self,budget=False):
-        request=self.expanded(); calls=[]
+    def exercise(self,budget=False,interrupt=False,ambiguous=False):
+        request=self.expanded(); calls=[];cut=[bool(interrupt)]
         def invoke(db,config,key,route,prompt,schema,images,kind):
             self.assertEqual(key,request['key'])
             if kind=='engineering_canary':
@@ -752,6 +753,13 @@ class ExpandedBrokerTests(unittest.TestCase):
                         'reads':[{'kind':'code','key':self.code,'page':0}]}
             elif budget:
                 raise self.runtime.Refusal(429,'budget_exhausted')
+            elif cut[0]:
+                cut[0]=False
+                if ambiguous:
+                    attempt=str(uuid4())
+                    with db:db.execute('INSERT INTO calls VALUES(?,?,?,NULL)',(attempt,key,kind))
+                    calls.append((kind,attempt))
+                raise KeyboardInterrupt
             else:
                 self.assertIn('continueAfterReads',prompt)
                 self.assertIn('éééé',prompt)
@@ -764,6 +772,9 @@ class ExpandedBrokerTests(unittest.TestCase):
             calls.append((kind,attempt))
             return raw,receipt
         self.runtime.call=invoke
+        if interrupt:
+            with self.assertRaises(KeyboardInterrupt):
+                broker.propose(self.db,self.config,self.runtime,request,self.gate)
         result=broker.propose(self.db,self.config,self.runtime,request,self.gate)
         return result,calls,request
 
@@ -780,6 +791,53 @@ class ExpandedBrokerTests(unittest.TestCase):
         self.assertIsNone(page['nextPage'])
         with self.assertRaises(ValueError):
             broker.code_page(self.gate,self.config,request,{'kind':'code','key':'scripts/qualification/gold/answer.py','page':0})
+
+    def test_restart_continues_only_documented_read_and_never_ambiguous_attempt(self):
+        result,calls,request=self.exercise(interrupt=True)
+        self.assertEqual(result['reason'],'outside_reader_scope')
+        self.assertEqual(len(calls),3)
+        self.assertEqual(len(result['diagnostics']),1)
+
+    def test_restart_with_unconfirmed_second_call_never_dispatches(self):
+        result,calls,request=self.exercise(interrupt=True,ambiguous=True)
+        self.assertEqual(result['reason'],'native_attempt_unconfirmed')
+        self.assertEqual(len(calls),3)
+        self.assertEqual(result,broker.propose(self.db,self.config,self.runtime,request,self.gate))
+        self.assertEqual(len(calls),3)
+
+    def test_deferred_edit_needs_the_actual_anchor_page(self):
+        request=self.expanded()
+        path='scripts/qualification/website_station_spans.py'
+        request['readers']=[r for r in request['readers'] if r['path']!=path]
+        request['key']=wire.request_key(request)
+        wire.parse_request(self.gate,request)
+        digest=next(r['sha256'] for r in request['editableIndex'] if r['path']==path)
+        read=lambda page:{'kind':'code','key':path,'page':page}
+        edit={'path':path,'baseSha256':digest,'before':'threshold = 4','after':'threshold = 5'}
+        prov={'attemptId':str(uuid4()),'route':'a'*64,'nativeResponseSha256':'b'*64}
+        broker.save_diagnostic(self.db,request,1,prov,[read(0)],[broker.code_page(self.gate,self.config,request,read(0))])
+        with self.assertRaises(ValueError):
+            broker.deferred_reader(self.db,self.gate,self.config,request,path,edit)
+        prov['attemptId']=str(uuid4())
+        broker.save_diagnostic(self.db,request,2,prov,[read(1)],[broker.code_page(self.gate,self.config,request,read(1))])
+        raw=broker.deferred_reader(self.db,self.gate,self.config,request,path,edit)
+        self.assertIn(edit['before'].encode(),raw)
+
+    def test_external_finding_nullable_inventory_only_exact_independent_marker(self):
+        request=self.expanded();hold=request['holds'][0];ref=request['refs'][0]
+        hold.update(inventoryId=None,section=None)
+        request['key']=wire.request_key(request)
+        with self.assertRaises(ValueError):wire.parse_request(self.gate,request)
+        request['externalFinding']={'contract':wire.EXTERNAL_FINDING,'findingId':'e'*64,
+            **{k:hold[k] for k in ('sourceId','editionId','originalSha256')},
+            'snapshot':ref['snapshot'],'evidenceSetSha256':'a'*64}
+        request['key']=wire.request_key(request)
+        self.assertEqual(wire.parse_request(self.gate,request),request)
+        with self.assertRaises(self.runtime.Refusal) as blocked:
+            broker.propose(self.db,self.config,self.runtime,request,self.gate)
+        self.assertEqual(blocked.exception.reason,'reader_external_finding_not_commissioned')
+        request['externalFinding']['sourceId']=str(uuid4());request['key']=wire.request_key(request)
+        with self.assertRaises(ValueError):wire.parse_request(self.gate,request)
 
     def test_context_stop_does_not_charge_or_replay_budget_block(self):
         result,calls,request=self.exercise(budget=True)

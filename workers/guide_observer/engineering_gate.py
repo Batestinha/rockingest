@@ -2,7 +2,8 @@
 """Compare independently retained reader runs. Launch from a trusted checkout."""
 import argparse
 import ast
-from collections import Counter
+from collections import Counter,OrderedDict
+from datetime import datetime
 from hashlib import sha256
 import json
 import os
@@ -19,6 +20,7 @@ CONTRACT='rockingest.reader-engineering-gate.v1'
 MAX_FILE=32*1024**2
 MAX_INPUT=128*1024**2
 MAX_SCOPES=64
+MAX_SCOPES_PER_EDITION=32
 MAX_ROWS=2000
 MAX_VIEWS=8000
 MAX_GIT=512*1024
@@ -128,6 +130,9 @@ class Artifacts:
     def __init__(self,root):
         self.root=root
         self.left=MAX_INPUT
+        self.seen={}
+        self.cache=OrderedDict()
+        self.cache_bytes=0
 
     def read(self,spec,*,decode=True):
         if not isinstance(spec,dict) or set(spec)!={'path','sha256'} or not valid_sha(spec['sha256']):
@@ -135,14 +140,36 @@ class Artifacts:
         path=self.root/spec['path']
         if Path(spec['path']).is_absolute() or path!=path.resolve() or not path.is_relative_to(self.root):
             raise GateError('artifact_path_not_trusted')
+        identity=(path,spec['sha256'])
         try:
-            raw=file_bytes(path,min(MAX_FILE,self.left))
+            info=path.lstat()
+            stamp=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
         except FileNotFoundError:
-            raise GateError('artifact_missing')
-        self.left-=len(raw)
+            raise GateError('artifact_missing') from None
+        if identity in self.seen and self.seen[identity]!=stamp:
+            raise GateError('artifact_digest_mismatch')
+        if identity in self.cache:
+            raw,value=self.cache[identity]
+            self.cache.move_to_end(identity)
+            if decode and value is None:
+                value=json_bytes(raw);self.cache[identity]=(raw,value)
+            return value if decode else None
+        try:
+            raw=file_bytes(path,MAX_FILE if identity in self.seen else min(MAX_FILE,self.left))
+        except FileNotFoundError:
+            raise GateError('artifact_missing') from None
         if sha256(raw).hexdigest()!=spec['sha256']:
             raise GateError('artifact_digest_mismatch')
-        return json_bytes(raw) if decode else None
+        if identity not in self.seen:
+            self.left-=len(raw);self.seen[identity]=stamp
+        value=json_bytes(raw) if decode else None
+        # One source-wide ledger/owner/receipts bundle is shared by all its
+        # sectors. Count each immutable input once and avoid reopening it 21x.
+        while self.cache and self.cache_bytes+len(raw)>MAX_FILE:
+            _,(old,_)=self.cache.popitem(last=False);self.cache_bytes-=len(old)
+        if len(raw)<=MAX_FILE:
+            self.cache[identity]=(raw,value);self.cache_bytes+=len(raw)
+        return value if decode else None
 
 
 def valid_sha(value):
@@ -708,7 +735,7 @@ def source_accounting(ledger,scope,trust,review,where):
             raise GateError('ledger_section_identity_invalid',**where)
         return value['section']
 
-    sections=unique(ledger['sections'],summary_key,'ambiguous_source_sections',MAX_SCOPES)
+    sections=unique(ledger['sections'],summary_key,'ambiguous_source_sections',MAX_SCOPES_PER_EDITION)
     expected={s['section'] for s in trust.get('sectors',[scope])
               if (s['sourceId'],s['editionId'])==(scope['sourceId'],scope['editionId'])}
     unknown=set(sections)-expected
@@ -754,6 +781,8 @@ class Comparison:
         self.diff=[]
         self.targets=[]
         self.full_runs={}
+        self.admission_checkpoints={}
+        self.forks={}
         self.source_runs={}
 
     def fail(self,code,**where):
@@ -778,6 +807,8 @@ def full_replay_roster(trust,scopes):
         if prior['identity']!=identity:
             raise GateError('three_source_replay_original_has_multiple_editions')
         prior['scopes'].add(key)
+        if len(prior['scopes'])>MAX_SCOPES_PER_EDITION:
+            raise GateError('three_source_replay_edition_section_limit')
     for original,entry in expected.items():
         wanted='numbered_pdf' if original=='e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c' else 'website'
         if entry['identity'][2]!=wanted:
@@ -814,10 +845,15 @@ def full_replay_binding(files,data,scope,git_side,trust,side,ledger,receipts,rev
         'checkerId':trust['checkerId'],'runnerId':trust['runnerId'],'referenceSha256':trust['reference']['sha256'],
         'scopes':scopes,**git_side,'ledgerSha256':data['ledger']['sha256'],'ownerSha256':data['owner']['sha256'],
         'receiptsSha256':data['receipts']['sha256'],'entryCount':len(ledger['entries']),'receiptCount':len(receipts)}
-    if (not isinstance(witness,dict) or set(witness)!=set(expected)|{'intake','readback','runId','startedAt','finishedAt'} or
+    if (not isinstance(witness,dict) or set(witness)!=set(expected)|{'intake','readback','runId','startedAt','finishedAt','admissionCheckpoint','fork'} or
             any(witness[k]!=v for k,v in expected.items()) or not token(witness['runId']) or
-            not token(witness['startedAt']) or not token(witness['finishedAt']) or witness['startedAt']>=witness['finishedAt']):
+            not token(witness['startedAt']) or not token(witness['finishedAt'])):
         raise GateError('ordinary_replay_execution_binding_differs',**where)
+    try:
+        started=datetime.fromisoformat(witness['startedAt']);finished=datetime.fromisoformat(witness['finishedAt'])
+        if started.tzinfo is None or finished.tzinfo is None or started>=finished:raise ValueError
+    except (ValueError,TypeError):
+        raise GateError('ordinary_replay_execution_time_invalid',**where) from None
     intake=witness['intake'];readback=witness['readback']
     if (not isinstance(intake,dict) or set(intake)!={'method','receipt','sourceSha256'} or
             intake['method'] not in ('ordinary_upload','ordinary_url') or
@@ -841,6 +877,52 @@ def full_replay_binding(files,data,scope,git_side,trust,side,ledger,receipts,rev
             receiver.get('receiptsSha256')!=expected['receiptsSha256'] or receiver.get('status')!=200 or
             receiver.get('receiptCount')!=expected['receiptCount'] or receiver.get('entryCount')!=expected['entryCount']):
         raise GateError('ordinary_replay_http_witness_binding_differs',**where)
+    # Both runs start independently from exactly the same captured admission
+    # before any source-reader facts, inventory or outgoing/owner receipts.
+    # This is a replay pair, not credit for two fresh independent uploads.
+    try:
+        checkpoint=files.read(witness['admissionCheckpoint']);fork=files.read(witness['fork'])
+    except GateError as issue:
+        if issue.issue['code']!='artifact_missing':raise
+        review.need('ordinary_replay_pre_reader_checkpoint_missing',**where);return None
+    source_bind={k:expected[k] for k in ('sourceId','editionId','originalSha256')}
+    zero={'sourceFacts':0,'sourceInventories':0,'ownerReceipts':0,'sourceOutbox':0}
+    if (not isinstance(checkpoint,dict) or set(checkpoint)!={'contract',*source_bind,'method','intakeHttpSha256',
+            'checkpointId','producerStateSha256','receiverStateSha256','storageStateSha256','derived','current'} or
+            checkpoint.get('contract')!='rockingest.independent-pre-reader-admission.v1' or
+            any(checkpoint.get(k)!=v for k,v in source_bind.items()) or checkpoint.get('method')!=intake['method'] or
+            not token(checkpoint.get('checkpointId')) or checkpoint.get('derived')!=zero or checkpoint.get('current') is not True or
+            not all(valid_sha(checkpoint.get(k)) for k in ('intakeHttpSha256','producerStateSha256','receiverStateSha256','storageStateSha256')) or
+            checkpoint['intakeHttpSha256']!=admission.get('originalAdmissionHttpSha256')):
+        raise GateError('ordinary_replay_pre_reader_checkpoint_invalid',**where)
+    try:
+        original_spec=admission['originalAdmission']
+        if original_spec['sha256']!=checkpoint['intakeHttpSha256']:raise ValueError
+        original_intake=files.read(original_spec)
+    except GateError as issue:
+        if issue.issue['code']!='artifact_missing':raise
+        review.need('ordinary_replay_original_http_admission_missing',**where);return None
+    except (TypeError,ValueError,KeyError):
+        raise GateError('ordinary_replay_original_http_admission_invalid',**where) from None
+    if (not isinstance(original_intake,dict) or original_intake.get('contract')!='rockingest.independent-original-intake-http.v1' or
+            original_intake.get('bind')!=source_bind or original_intake.get('method')!=intake['method'] or
+            type(original_intake.get('status')) is not int or not 200<=original_intake['status']<300 or
+            not valid_sha(original_intake.get('bodySha256')) or original_intake.get('admittedState')!='queued_before_reader'):
+        raise GateError('ordinary_replay_original_http_admission_invalid',**where)
+    fork_bind={**bind,'admissionCheckpointSha256':witness['admissionCheckpoint']['sha256'],
+               **{k:checkpoint[k] for k in ('producerStateSha256','receiverStateSha256','storageStateSha256')}}
+    if (not isinstance(fork,dict) or set(fork)!={'contract',*fork_bind,'processId','receiverId','beforeReader','mode','startedFromVerifiedCheckpoint'} or
+            fork.get('contract')!='rockingest.independent-reader-fork.v1' or
+            any(fork.get(k)!=v for k,v in fork_bind.items()) or not all(token(fork.get(k)) for k in ('processId','receiverId')) or
+            fork.get('beforeReader')!=zero or fork.get('mode')!='isolated_pre_reader_checkpoint' or
+            fork.get('startedFromVerifiedCheckpoint') is not True):
+        raise GateError('ordinary_replay_pre_reader_fork_invalid',**where)
+    original=scope['originalSha256']; checkpoint_sha=witness['admissionCheckpoint']['sha256']
+    if review.admission_checkpoints.setdefault(original,checkpoint_sha)!=checkpoint_sha:
+        raise GateError('ordinary_replay_pre_reader_checkpoint_differs',**where)
+    fork_key=(original,side); fork_value=(fork['processId'],fork['receiverId'],witness['fork']['sha256'])
+    if review.forks.setdefault(fork_key,fork_value)!=fork_value:
+        raise GateError('ordinary_replay_pre_reader_fork_differs_between_sections',**where)
     # No subset or reader-only pair can be relabelled after the fact: the
     # independent run identity and exact full edition projections are sealed
     # into both its per-scope checks and the audit.
@@ -1308,14 +1390,18 @@ def evaluate(repo,request,trust,files,trust_sha):
     if full:
         if set(report.full_runs)!={(sha,side) for sha in FULL_ORIGINALS for side in ('baseline','candidate')}:
             report.need('three_source_replay_execution_incomplete')
-        if len({run for _,run in report.full_runs.values()})!=len(report.full_runs):
+        if (len({run for _,run in report.full_runs.values()})!=len(report.full_runs) or
+                len({fork[0] for fork in report.forks.values()})!=len(report.forks) or
+                len({fork[1] for fork in report.forks.values()})!=len(report.forks)):
             report.fail('three_source_replay_execution_identity_repeated')
     decision='rejected' if report.failures else 'inconclusive' if report.missing else 'passed'
     return {'contract':CONTRACT,'decision':decision,'checkerId':trust['checkerId'],'runnerId':trust['runnerId'],
             'trustSha256':trust_sha,'baseline':request['baseline'],'candidate':request['candidate'],'git':changes,
             'comparison':report.diff,'sourceAccounting':source_changes,'targets':report.targets,
             'failures':report.failures,'missingEvidence':report.missing,
-            **({'fullReplay':[{'originalSha256':sha,'side':side,'executionSha256':proof[0],'runId':proof[1]}
+            **({'fullReplay':[{'originalSha256':sha,'side':side,'executionSha256':proof[0],'runId':proof[1],
+                'admissionCheckpointSha256':report.admission_checkpoints[sha],'forkSha256':report.forks[sha,side][2],
+                'processId':report.forks[sha,side][0],'receiverId':report.forks[sha,side][1]}
                 for (sha,side),proof in sorted(report.full_runs.items())]} if full else {})}
 
 

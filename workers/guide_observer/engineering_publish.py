@@ -144,11 +144,15 @@ def verify_review(repo, reviews, review_id, checker_id, reviewer_uid, baseline):
     if observed.get('qualification')==gate.FULL_REPLAY:
         full=result.get('fullReplay')
         if (not isinstance(full,list) or len(full)!=6 or
-                any(not isinstance(row,dict) or set(row)!={'originalSha256','side','executionSha256','runId'} or
-                    not gate.valid_sha(row['executionSha256']) or not gate.token(row['runId']) for row in full) or
+                any(not isinstance(row,dict) or set(row)!={'originalSha256','side','executionSha256','runId',
+                    'admissionCheckpointSha256','forkSha256','processId','receiverId'} or
+                    not all(gate.valid_sha(row[k]) for k in ('executionSha256','admissionCheckpointSha256','forkSha256')) or
+                    not all(gate.token(row[k]) for k in ('runId','processId','receiverId')) for row in full) or
                 {(row['originalSha256'],row['side']) for row in full}!=
                     {(source,side) for source in gate.FULL_ORIGINALS for side in ('baseline','candidate')} or
-                len({row['runId'] for row in full})!=6):
+                any(len({row[k] for row in full})!=6 for k in ('runId','processId','receiverId','forkSha256')) or
+                any(len({row['admissionCheckpointSha256'] for row in full if row['originalSha256']==source})!=1
+                    for source in gate.FULL_ORIGINALS)):
             raise PublishError('three_source_replay_receipt_invalid')
     return report
 
@@ -175,6 +179,10 @@ def remote_refs(repo,config,remote,base,branch):
     return refs
 
 
+def promotion_paused(pause):
+    return pause.exists() or pause.with_name('freeze-promotions').exists()
+
+
 def ensure_branch(repo, config, remote, base, report, state_dir, pause):
     base_ref, branch_ref = f'refs/heads/{base}',f"refs/heads/{report['branch']}"
     git_transport(repo,config,'check-ref-format',base_ref)
@@ -185,7 +193,7 @@ def ensure_branch(repo, config, remote, base, report, state_dir, pause):
         raise PublishError('upstream_review_branch_already_points_elsewhere')
     if branch_ref in refs:
         return
-    if pause.exists():
+    if promotion_paused(pause):
         raise PublishError('reader_publication_paused')
     # The hook refuses an existing ref at advertisement time. Receive-pack uses
     # the advertised (empty) old object ID as a compare-and-swap on the server.
@@ -262,7 +270,7 @@ def create_or_reconcile(db,peer,report,args,destination,saved):
             return None,{**status,'status':'pull_request_creation_needs_review','postAttempts':saved['post_attempts']}
         if now<saved['since']+POST_SETTLE_SECONDS:
             return None,{**status,'retryAt':saved['since']+POST_SETTLE_SECONDS,'postAttempts':saved['post_attempts']}
-    if args.pause_file.exists():
+    if promotion_paused(args.pause_file):
         return None,{'contract':CONTRACT,'status':'paused_or_disabled'}
     attempts = 1 if saved is None else saved['post_attempts']+1
     # Persist intent before sending. Previous attempts must have settled and an
@@ -304,9 +312,11 @@ def publish(args):
             saved = db.execute('SELECT * FROM attempts WHERE destination=?',(destination,)).fetchone()
             if saved is not None and saved['phase']=='submitted':
                 return json.loads(saved['receipt'])
-            if args.pause_file.exists():
+            if promotion_paused(args.pause_file):
                 return {'contract':CONTRACT,'status':'paused_or_disabled'}
             ensure_branch(repo,config,args.git_remote,base,report,state_dir,args.pause_file)
+            if promotion_paused(args.pause_file):
+                return {'contract':CONTRACT,'status':'paused_or_disabled'}
             observed,pending = create_or_reconcile(db,peer,report,args,destination,saved)
             if pending is not None:
                 return pending
@@ -338,7 +348,7 @@ def main():
     parser.add_argument('--repository',required=True)
     parser.add_argument('--api-token-file',type=Path)
     args = parser.parse_args()
-    if not args.enable or args.pause_file is None or args.pause_file.exists():
+    if not args.enable or args.pause_file is None or promotion_paused(args.pause_file):
         print(gate.canonical({'contract':CONTRACT,'status':'paused_or_disabled'}).decode())
         return
     os.umask(0o077)

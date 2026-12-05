@@ -915,9 +915,26 @@ def reader_diagnostic_result(db,row,bound,projection,item,snapshot,inventory):
         WHERE version_id=%s AND state<>'superseded' AND input->>'step'<>'discover'
           AND (input->>'section'=%s OR (input->>'step'='numbered_pdf' AND %s::text IN ('numbered PDF','')))
         ORDER BY id LIMIT 12""",(row['id'],section,section or '')).fetchall()
-    safe=lambda value:value if isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.: -]{1,120}',value) else None
-    public_logs=[{'id':str(log['id']),'state':safe(log['state']),'basis':log['basis'] if sha(log['basis']) else None,
-                  'step':safe(log['step']),'reason':log['reason'] if isinstance(log['reason'],str) and re.fullmatch(r'[a-z][a-z0-9_.:-]{0,119}',log['reason']) else None,'phase':safe(log['phase'])} for log in logs]
+    # Operational reason detail can contain exception messages or external
+    # service text. Only fixed safe reason/phase categories are exported;
+    # everything else has a comparison digest, never arbitrary raw logs.
+    phases={'bind original','receiver baseline','reconcile retained owner acknowledgements','archive frozen original',
+            'read original','verify printed cells and request automatic approval','verify photographic route appearances',
+            'prepare original and cleaned assets at RockDB','assemble approved source observations',
+            'deliver sealed climbs and reconcile receipts','read captured website','source facts','assemble source records'}
+    reasons=READER_LAYOUT_REASONS|{'reader_unresolved','service_recovery','climb_assembler_timeout',
+        'website_inventory_refresh_pending','climb_owner_changed','climb_evidence_changed','climb_processing_pending'}
+    public_logs=[]
+    for log in logs:
+        reason=log['reason'];phase=log['phase'];step=log['step']
+        public_logs.append({'id':str(log['id']),'state':log['state'] if log['state'] in
+            ('ready','running','waiting','blocked','completed') else 'unknown',
+            'basis':log['basis'] if sha(log['basis']) else None,
+            'step':'numbered_pdf' if step=='numbered_pdf' else 'website_section' if isinstance(step,str) and step.startswith('website:') else 'unknown',
+            'reason':reason if isinstance(reason,str) and reason in reasons else None,
+            'reasonSha256':sha256(reason.encode()).hexdigest() if isinstance(reason,str) else None,
+            'phase':phase if isinstance(phase,str) and phase in phases else None,
+            'phaseSha256':sha256(phase.encode()).hexdigest() if isinstance(phase,str) else None})
     public={**projection,'evidence':[dict(ref) for ref in projection.get('evidence',[])]}
     for ref in public['evidence']:ref.pop('capability',None)
     result={'contract':'rockingest.guide-reader-diagnostic.v1',**identity(row['source_id'],row['id']),

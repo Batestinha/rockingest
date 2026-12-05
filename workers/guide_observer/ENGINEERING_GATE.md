@@ -187,3 +187,19 @@ six distinct, original/side-bound execution receipt hashes for a broad pass;
 no actor-created receipt or single-scope replay can promote it. This
 implementation does not itself run the three independent stacks or claim
 their qualification.
+
+A full replay compares two independently executed isolated forks of the
+same authentic pre-reader ordinary admission for each original. Each
+execution receipt references a common `admissionCheckpoint` and its own
+`fork` artifact. Checkpoint binds source/edition/original, original intake
+HTTP witness, checkpoint identity, producer/receiver/storage state digests
+and zero derived source facts/inventories/owner receipts/source outbox.
+The fork binds those same state digests, exact source and commit/tree,
+distinct run/process/receiver identity, zero before-reader counts and
+`isolated_pre_reader_checkpoint`. The original intake HTTP witness is
+reopened, not re-labelled a fresh second upload. This comparison qualifies
+reader candidate replay only; the separate frozen release still owes fresh
+ordinary upload/URL qualification. All six independent execution/runtime
+identities must differ and the two checkpoints per original must match.
+The 64-total / 32-per-edition bound supports the authentic 21-section
+Cabo census; omission or cross-identity remains a hold.
