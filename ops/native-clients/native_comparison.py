@@ -133,7 +133,7 @@ def model_effort(model,provider,settings,*,explicit=False):
 
 def shortlist_catalogue(value,account,now,*,model=None):
     need(isinstance(value,dict) and value.get('accountRef')==account['accountRef'] and value.get('provider')==account['provider'] and
-         value.get('accessType')=='subscription' and value.get('accountBinding')=='registered_credential_login_confirmed' and
+         value.get('accessType')=='subscription' and value.get('complete') is True and value.get('accountBinding')=='registered_credential_login_confirmed' and
          value.get('credentialGenerationSha256')==account['credentialGenerationSha256'] and
          isinstance(value.get('profileAccountSha256'),str) and SHA.fullmatch(value['profileAccountSha256']),'native_comparison_catalogue_unbound')
     try:at=datetime.fromisoformat(value['checkedAt'].replace('Z','+00:00')).timestamp()

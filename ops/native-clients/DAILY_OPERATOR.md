@@ -602,3 +602,20 @@ authorize stronger assignment until those independent proofs exist. See the
 [Gemini quota guide](https://geminicli.com/docs/resources/quota-and-pricing/) and
 [Grok native sessions documentation](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md).
 No new account is enabled, no API inference fallback or quota reset is permitted.
+
+The add-only registered daily V4 successor is reproducible from the previously
+sealed V3 archive by `build-registered-comparator-v4.py`. It keeps the six
+same frozen inputs, independent checker, V5 source mapping contract and per-arm
+25 attempt limit. It creates a distinct private authority/meter; no historical
+usage ledger is reset or copied into a falsely empty predecessor. Every actual
+reservation observes its own native account quota, including observations at
+the same call count after a refusal. The whole pre-observation plus actual
+stock dispatch is serialized within the shared campaign lock. Its runtime
+manifest retains the historical base commit and names every changed or added
+operator file by old/new digest and the verified qualification source commit;
+it does not represent the overlays as the original historical commit.
+Cross-provider opportunities are separately visible; a candidate that is not
+independently commissioned for the same role/tasks cannot replace an incumbent
+by changing its credential or provider label. The V4 enrollment is a
+within-account route upgrade, not authority to silently rewrite cross-provider
+assignments, and does not alter the separately controlled human benchmark.
