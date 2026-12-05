@@ -368,6 +368,56 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual([tuple(r) for r in self.db.execute('SELECT state,first_seen FROM holds ORDER BY key')],
                          [('open',51),('open',51)])
 
+    def test_retained_anonymous_face_optical_review_keeps_legacy_and_hold_age(self):
+        from rockingest_guide_observer import anonymous_face, anonymous_face_optical as optical
+        first,second=map(lambda n:str(UUID(int=n)),(43,44))
+        self.store('A',page('A',A,[{**entry(HOLD1,'physical_rock_unresolved'),'sourceSubjectId':first},
+                                  {**entry('2'*64,'physical_rock_unresolved'),'sourceSubjectId':second}]),now=51)
+        key=protocol.digest('retained face study')
+        item={'kind':website_assessment.KIND,'key':key,'field':anonymous_face.FIELD,'targeted':True,
+              'questionKey':protocol.digest('retained question'),'place':'Spur','name':'Moon','number':'4','slot':2,
+              'sourceSubjectId':first,'sharedReviewScope':{'key':protocol.digest('source roster'),'subjectIds':[first,second]},
+              'evidence':[signed(['retained face packet',r],r) for r in
+                          (website_assessment.TEXT,website_assessment.IMAGE,website_assessment.MANIFEST)]}
+        self.capture('A',coverage([item]))
+        with self.db:proposals.choose_targets(self.db,120,'stable',0)
+        p=self.db.execute('SELECT * FROM proposal_targets WHERE key=?',(key,)).fetchone()
+        case=json.loads(p['case_json']);refs,reason=proposals.selection(self.db,p,case)
+        self.assertIsNone(reason)
+        attempt=str(UUID(int=333))
+        original={'key':protocol.proposal_key(case,refs),'status':'website_assessment_observed',
+                  'anonymousFaceStrategy':anonymous_face.STRATEGY,'provider':{'attemptId':attempt},
+                  'checks':{'ownerDisposition':'refused','ownerRefusal':anonymous_face.REASON,
+                            'opticalValidation':'not_performed','scopeSha256':item['questionKey']},
+                  'output':{'decision':'propose','views':[]},'evidence':[{'evidenceId':r['evidenceId'],
+                    'readSha256':'1'*64,'sourceSha256':'2'*64} for r in refs]}
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',(original['key'],key,119,observer.packed({**original,'case':case})))
+            self.db.execute("UPDATE proposal_targets SET result_key=?,runs=1,last_attempt=119,evidence_state=? WHERE key=?",
+                            (original['key'],original['status'],key))
+        calls=[]
+        class Broker:
+            def propose(the,selected,selected_refs,recheck_of=None):
+                self.assertEqual((selected,selected_refs,recheck_of),(case,refs,attempt));calls.append(recheck_of)
+                return {**original,'anonymousFaceOpticalRecheck':{
+                    'policy':optical.POLICY,'jobKey':original['key'],'nativeAttemptId':attempt,
+                    'priorReceiptSha256':protocol.digest(original),'outputSha256':protocol.digest(original['output']),
+                    'evidenceIdentitySha256':protocol.digest([[r['evidenceId'],r['readSha256'],r['sourceSha256']]
+                                                             for r in original['evidence']]),
+                    'review':optical.unavailable('test_only_optical_unavailable')}}
+        self.assertEqual(proposals.run_one(self.db,Broker(),120,30),'anonymous_face_retained_optical_rechecked')
+        self.db.close();self.db=proposals.proposal_db(self.path)
+        # No second replay, no ordinary fresh proposal on receipt restart.
+        self.assertIsNone(proposals.anonymous_face_recheck_one(self.db,Broker(),1000,30))
+        self.assertEqual(calls,[attempt])
+        result=self.db.execute('SELECT first_seen,last_attempt,runs FROM proposal_targets WHERE key=?',(key,)).fetchone()
+        self.assertEqual(tuple(result),(51,119,1))
+        self.assertEqual([tuple(r) for r in self.db.execute('SELECT state,first_seen FROM holds ORDER BY key')],[('open',51),('open',51)])
+        events=proposals.export(self.db,0,10)['records']
+        self.assertEqual(events[0],{**original,'case':case})
+        self.assertIn('anonymousFaceOpticalRecheck',events[1])
+        self.assertEqual(proposals.export(self.db,0,10)['sourceRechecks'][0]['state'],'complete')
+
     def test_grade_conflict_uncommissioned_wait_does_not_consume_ordinary_work_or_lose_hold(self):
         code='printed_panel_grade_discrepancy'
         # The raw hold by itself is not a table-only proposal.

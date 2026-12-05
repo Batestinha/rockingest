@@ -30,7 +30,7 @@ from climbing_ingest_worker.codex_environment import (
 from rockingest_guide_observer.__main__ import Feed, FeedError, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT
 from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck, physical_rock
 from rockingest_guide_observer import proposal_protocol as protocol, supervision
-from rockingest_guide_observer import anonymous_face, grade_conflict, website_assessment as website
+from rockingest_guide_observer import anonymous_face, anonymous_face_optical, grade_conflict, website_assessment as website
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from . import guide_qualification_fence as qualification
@@ -862,6 +862,60 @@ def source_result(db,case,refs,saved,reopened,skips):
     return {**saved,'sourceDerivation':proposed}
 
 
+def retained_anonymous_face_optical(db,case,saved,records,images):
+    """Append a deterministic diagnostic to a settled native attempt, no dispatch.
+
+    The original receipt and its optical status remain immutable. The same
+    source-only request must reopen every original, including comparison
+    representations, before a cached diagnostic may be returned.
+    """
+    checks=saved.get('checks') or {}
+    if (saved.get('anonymousFaceStrategy')!=anonymous_face.STRATEGY or
+            saved.get('status')!='website_assessment_observed' or checks.get('ownerDisposition')!='refused' or
+            checks.get('ownerRefusal')!=anonymous_face.REASON or checks.get('opticalValidation')!='not_performed' or
+            not isinstance(saved.get('output'),dict) or saved['output'].get('decision')!='propose'):
+        return saved
+    job=db.execute('SELECT status,input_sha,receipt FROM jobs WHERE key=?',(saved['key'],)).fetchone()
+    if (not job or job['status']!=saved['status'] or job['input_sha']!=saved.get('inputSha256') or
+            not job['receipt'] or json.loads(job['receipt'])!=saved):
+        return saved
+    manifest=website.binding(case,records)
+    if not manifest or evidence_identity(records)!=evidence_identity(saved.get('evidence',())):
+        return saved
+    answer,reopened_checks=anonymous_face.audit(case,saved['output'],manifest)
+    if answer!=saved['output'] or not all(checks.get(k)==reopened_checks.get(k) for k in
+            ('candidateSha256','candidateMembers','scopeSha256','ownerDisposition','ownerRefusal')):
+        return saved
+    meta=saved.get('provider') or {}
+    if not guide_literal_offer.NATIVE<=meta.keys() or job_attempts(db,saved['key'])!=saved.get('attempts'):
+        return saved
+    recorded=db.execute("""SELECT receipt FROM calls WHERE job=? AND id=? AND kind='proposal' AND route=?""",
+                        (saved['key'],meta['attemptId'],meta['route'])).fetchone()
+    if not recorded or not recorded['receipt'] or json.loads(recorded['receipt'])!={k:v for k,v in meta.items() if k!='canaryId'}:
+        return saved
+    policy=anonymous_face_optical.POLICY
+    identity={'policy':policy,'jobKey':saved['key'],'nativeAttemptId':meta['attemptId'],
+              'priorReceiptSha256':protocol.digest(saved),'outputSha256':protocol.digest(answer),
+              'evidenceIdentitySha256':protocol.digest(evidence_identity(records))}
+    existing=db.execute('SELECT reading FROM source_derivations WHERE job=? AND policy=?',(saved['key'],policy)).fetchone()
+    if existing:
+        derived=json.loads(existing['reading'])
+        if {k:v for k,v in derived.items() if k!='review'}!=identity:
+            raise Refusal(409,'anonymous_face_optical_recheck_identity_changed')
+    else:
+        derived={**identity,'review':anonymous_face_optical.review(answer,manifest,records,images)}
+        with db:
+            db.execute('INSERT OR IGNORE INTO source_derivations VALUES(?,?,?)',
+                       (saved['key'],policy,protocol.canonical(derived).decode()))
+            exact=db.execute('SELECT reading FROM source_derivations WHERE job=? AND policy=?',(saved['key'],policy)).fetchone()
+            if exact['reading']!=protocol.canonical(derived).decode():
+                raise Refusal(409,'anonymous_face_optical_recheck_changed')
+    result={**saved,'anonymousFaceOpticalRecheck':derived}
+    if not anonymous_face_optical.retained_review(result,saved):
+        raise Refusal(409,'anonymous_face_optical_recheck_invalid')
+    return result
+
+
 def historical_upgrade(db,case,refs,retry_of,records):
     key=protocol.proposal_key(case,refs,legacy_historical=True)
     old=db.execute('SELECT status,receipt,input_sha FROM jobs WHERE key=?',(key,)).fetchone()
@@ -992,7 +1046,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
     physical = website_field==physical_rock.FIELD
     generic_rock = case['field']=='physicalRock'
     hosted_rock = generic_rock and not case['page'] and (case['section'] or '').startswith(('https://','http://'))
-    if website_field and (retry_of or recheck_of and not physical):
+    if website_field and (retry_of or recheck_of and not physical and website_field!=anonymous_face.FIELD):
         raise Refusal(409,'website_assessment_retry_not_available')
     if physical_upgrade_of and not physical:
         raise Refusal(409,'proposal_physical_upgrade_unavailable')
@@ -1037,6 +1091,23 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     if deferred_upgrade and (linkage!=physical_upgrade or retained.get('captureSnapshot')!=refs[0]['snapshot']):
                         raise Refusal(409,'proposal_physical_upgrade_evidence_changed')
             if recheck_of:
+                if website_field==anonymous_face.FIELD:
+                    saved=json.loads(prior['receipt']) if prior and prior['receipt'] else None
+                    if (not saved or saved.get('key')!=key or saved.get('inputSha256')!=prior['input_sha'] or
+                            prior['status']!='website_assessment_observed' or
+                            (saved.get('provider') or {}).get('attemptId')!=recheck_of):
+                        raise Refusal(409,'proposal_retained_attempt_unavailable')
+                    records,frames,skips=acquire_evidence(config,case,refs)
+                    if skips or evidence_identity(records)!=evidence_identity(saved.get('evidence',())) or not website.binding(case,records):
+                        raise Refusal(409,'proposal_retained_evidence_changed')
+                    # A newer receipt already contains the completed check.
+                    # Reopening the same attempt does not create another audit.
+                    if (saved.get('checks') or {}).get('opticalReview',{}).get('policy')==anonymous_face_optical.POLICY:
+                        return saved
+                    derived=retained_anonymous_face_optical(db,case,saved,records,frames)
+                    if 'anonymousFaceOpticalRecheck' not in derived:
+                        raise Refusal(409,'proposal_retained_anonymous_face_optical_unavailable')
+                    return derived
                 if physical:
                     saved=json.loads(prior['receipt']) if prior and prior['receipt'] else None
                     if (not saved or saved.get('key')!=key or saved.get('inputSha256')!=prior['input_sha'] or
@@ -1073,9 +1144,9 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 if (numbered_visual and retry_of and
                         (saved.get('historicalUpgrade') or {}).get('previousAttemptId')!=retry_of):
                     raise Refusal(409,'proposal_historical_legacy_attempt_unavailable')
-                reopened,skips=[],[]
+                reopened,reopened_images,skips=[],[],[]
                 if saved.get('evidence'):
-                    reopened,_,skips = acquire_evidence(config,case,refs)
+                    reopened,reopened_images,skips = acquire_evidence(config,case,refs)
                     if (evidence_identity(reopened)!=evidence_identity(saved['evidence']) or
                             website_field and (skips or not website.binding(case,reopened)) or
                             hosted_rock and (skips or not physical_rock.reopened_context(case,reopened))):
@@ -1093,6 +1164,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     if saved['nextEligibleAt']>int(time()):
                         return saved
                 elif not resuming and (numbered_visual or website_field):
+                    if website_field==anonymous_face.FIELD and not skips:
+                        return retained_anonymous_face_optical(db,case,saved,reopened,reopened_images)
                     return saved
                 if not resuming:
                     prior_attempt = (saved.get('provider') or {}).get('attemptId')
@@ -1308,7 +1381,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                         checks.update(ownerDisposition='refused',ownerRefusal='source_inspection_incomplete')
                         if physical:
                             checks.update(physical_rock.pending('source_inspection_incomplete'))
-                    reopened,_,fresh_skips = acquire_evidence(config,case,refs)
+                    reopened,reopened_images,fresh_skips = acquire_evidence(config,case,refs)
                     if (fresh_skips or not website.binding(case,reopened) or
                             evidence_identity(reopened)!=evidence_identity(records)):
                         answer,checks = None,{'status':'evidence_changed_before_audit','ownerDisposition':'refused',
@@ -1324,6 +1397,9 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                             db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
                     elif physical:
                         checks['publisherRowBindings'] = physical_inputs[2]
+                    elif website_field==anonymous_face.FIELD:
+                        optical=anonymous_face_optical.review(answer,website_manifest,reopened,reopened_images)
+                        checks.update(opticalValidation=optical['status'],opticalReview=optical)
                 else:
                     answer,checks = validated_answer(raw,records,structured_attempt,line=line,
                                                     historical_field=case['field'] if numbered_visual else None)
