@@ -228,8 +228,12 @@ immutable unit cannot replace a newer current head.
 The authenticated ordinary progress endpoint accepts an explicit historical
 read: `GET /sources/{sourceId}/import-progress?documentId={exactEditionId}&section={exactSection}&historyInventoryId={retainedId}&offset=0&limit=50`.
 It returns only a retained optical/settled ID advertised for that exact
-section, with a current ID and bounded historical entries. Dynamic owner and
-verification projections are not attached. This does not grant an observer
+section, with a current ID and bounded historical entries. Dynamic current owner and
+verification projections are not attached. A separate `sameEditionAcknowledgments`
+list on the historical page, and its corresponding retained count in ordinary
+progress, use exact immutable same-edition sealed delivery assembly/subject
+identities. They are acknowledgments at the time of reading, not claims about
+current preview subjects or a historical owner-head date. This does not grant an observer
 capability; its existing current-only evidence/item routes still reject prior
 inventory IDs. New capture/edition identities cannot inherit old readings or
 owner proof. The history indexes support already-interrupted legacy editions

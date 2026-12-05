@@ -189,7 +189,7 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
             JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
             WHERE i.version_id=%s AND u.input->>'section'=i.section ORDER BY i.section LIMIT 513""",(edition,)).fetchall()
         from . import website_inventory_continuity as continuity
-        histories={r['section']:continuity.summary(db,edition,r['section']) for r in found} if row['media_type']=='application/zip' else {}
+        histories=continuity.summaries(db,edition,[r['section'] for r in found]) if row['media_type']=='application/zip' else {}
         status = reader_status(db,row) if includeReaderStatus and not offset and row['media_type']=='application/pdf' else None
     if len(found)>512:
         raise HTTPException(422,'guide_observer_section_limit')
@@ -603,7 +603,7 @@ def ledger(db, edition, bound):
     from .guide_marked_reconciliation import decorate
     from .guide_review_output import projected
     owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
-                                                 section=bound['section'],limit=MAX_ENTRIES))
+                                                 section=bound['section'],limit=MAX_ENTRIES,include_historical_receipts=False))
     if edition.get('media_type')=='application/zip':
         from .source_optical_resolution import annotate
         annotate(db,edition,[r for r in owner['entries'] if r.get('inventoryState')!='refresh_pending'])

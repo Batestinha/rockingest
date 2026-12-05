@@ -26,8 +26,8 @@ class TestInventoryContinuity(TestCase):
              ordinal bigserial,UNIQUE(version_id,kind,input_key));
           CREATE TEMP TABLE source_import_sections(version_id uuid,section text,inventory_id uuid,
              updated_at timestamptz DEFAULT now(),PRIMARY KEY(version_id,section));
-          CREATE TEMP TABLE climb_assemblies(version_id uuid,subject_id uuid,climb_id text);
-          CREATE TEMP TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,revision int,receipt jsonb,state text);
+          CREATE TEMP TABLE climb_assemblies(id uuid PRIMARY KEY,version_id uuid,subject_id uuid,climb_id text);
+          CREATE TEMP TABLE climb_outbox(id uuid PRIMARY KEY,assembly_id uuid,source_id uuid,version_id uuid,climb_id text,payload_sha256 text,revision int,receipt jsonb,state text,payload jsonb);
           CREATE TEMP TABLE climb_requirements(version_id uuid,kind text,state text,id uuid,resource_key text,input jsonb,
              receipt jsonb,updated_at timestamptz);
           CREATE TEMP TABLE climb_reconciliation(source_id uuid,publication_observation jsonb);
@@ -55,9 +55,14 @@ class TestInventoryContinuity(TestCase):
         optical=self.write('newer-legacy',1)
         self.write('other',3,section='other')
         prior_subject=str(uuid4())
-        self.db.execute('INSERT INTO climb_assemblies VALUES(%s,%s,%s)',(self.edition,self.subject,prior_subject))
-        self.db.execute('INSERT INTO climb_outbox VALUES(%s,%s,%s,1,%s,\'delivered\')',
-                        (self.edition,prior_subject,'a'*64,Jsonb({'payloadSha256':'a'*64})))
+        assembly=uuid4()
+        self.db.execute('INSERT INTO climb_assemblies VALUES(%s,%s,%s,%s)',(assembly,self.edition,self.subject,prior_subject))
+        payload={'sourceDocumentId':str(self.edition),'sourceId':str(self.source),'sourceSha256':'c'*64,
+                 'assembly':{'id':str(assembly)},'revisionId':'revision1','operation':'UPSERT',
+                 'records':[{'id':prior_subject,'sources':[{'sourceId':str(self.source),'subjectId':str(self.subject)}]}]}
+        receipt={'payloadSha256':'a'*64,'operation':'UPSERT','climbId':prior_subject,'revision':1,'revisionId':'revision1'}
+        self.db.execute("INSERT INTO climb_outbox VALUES(%s,%s,%s,%s,%s,%s,1,%s,'delivered',%s)",
+                        (uuid4(),assembly,self.source,self.edition,prior_subject,'a'*64,Jsonb(receipt),Jsonb(payload)))
         preview=self.write('fresh',0,'b'*64)
         state=self.read()
         self.assertEqual((state['current']['inventoryId'],state['state']),(preview,'refresh_pending'))
@@ -72,6 +77,22 @@ class TestInventoryContinuity(TestCase):
         self.assertEqual((history['state'],history['currentInventoryId'],history['inventory']['inventoryId']),
                          ('historical_not_current',preview,optical))
         self.assertNotIn('ownerReceipt',history['entries'][0])
+        self.assertEqual(history['sameEditionAcknowledgments'][0]['climbId'],prior_subject)
+        # Actual stage-zero rows may have no subject identity; retained receipt
+        # counts must still describe old source-bound rows, never guess by name.
+        no_subject=self.write('fresh-anonymous',0,'b'*64,entries=[{k:v for k,v in self.entry.items() if k!='subjectId'}])
+        current=source_appearances.report(self.db,self.source,self.edition,section=self.section)
+        self.assertEqual((current['sections'][0]['inventoryContinuity']['current']['inventoryId'],
+                          current['priorReceivedDuringRefresh'],current['received']),(no_subject,1,0))
+        self.assertIsNone(current['entries'][0]['priorOwnerReceipt'])
+        wrong={**payload,'assembly':{'id':str(uuid4())}}
+        self.db.execute('UPDATE climb_outbox SET payload=%s',(Jsonb(wrong),))
+        self.assertEqual(source_appearances.report(self.db,self.source,self.edition,section=self.section)['priorReceivedDuringRefresh'],0)
+        self.db.execute('UPDATE climb_outbox SET payload=%s',(Jsonb(payload),))
+        # A fresh changed source basis may legitimately advance; the original
+        # stage-zero unit cannot be reactivated by a duplicate.
+        preview=self.write('fresh-current',0,'b'*64)
+
         for wrong in (preview,uuid4()):
             with self.assertRaises(LookupError):continuity.historical(self.db,self.edition,self.section,wrong,offset=0,limit=1)
         self.write('fresh',0,'b'*64)
@@ -90,12 +111,13 @@ class TestInventoryContinuity(TestCase):
 
     def test_actual_retained_cut_legacy_readback(self):
         paths=os.environ.get('TEST_WEBSITE_CONTINUITY_ACTUAL_CUTS','').split(':')
-        if len(paths)!=2:
-            self.skipTest('optional exact two genuine W cut files')
-        first,second=(Path(p).read_bytes() for p in paths)
+        if len(paths)!=3:
+            self.skipTest('optional exact three genuine W cut files')
+        first,second,third=(Path(p).read_bytes() for p in paths)
         self.assertEqual(hashlib.sha256(first).hexdigest(),'2954487702e49db88e3acaae0003387971ea2e2aaef4722ea1ad31eaa9cb9e95')
         self.assertEqual(hashlib.sha256(second).hexdigest(),'00cb3ebfd3b37b9b2ed9fb1e3c5dd631d9659e413269e4e2ee6f67d3f5f88ab0')
-        prior,after=json.loads(first),json.loads(second)
+        self.assertEqual(hashlib.sha256(third).hexdigest(),'49a2f7675ead13a6b087d39aa4d1c38c87d0b4ebdbf1be726e460a235e6776f0')
+        prior,after,current=json.loads(first),json.loads(second),json.loads(third)['current']
         data=prior['currentInput']
         section=data['section']
         old=next(row for row in prior['heads'] if row['section']==section)
@@ -107,19 +129,25 @@ class TestInventoryContinuity(TestCase):
         self.assertNotIn('sourceEvidenceBasis',data)
         self.db.execute('INSERT INTO units(id,version_id,kind,input_key,input) VALUES(%s,%s,%s,%s,%s)',
                         (old['id'],self.edition,'source_entry_inventory',old['key'],Jsonb(data)))
-        # The postcut retains the new stage-zero ID and count, not its immutable
-        # JSON. This intentionally reconstructed preview is NOT genuine bytes.
-        # The historical optical unit is the exact retained raw prior projection.
-        preview={'section':section,'basis':'reconstructed-current-preview','stage':0,'unresolved':[],
-                 'entries':[{'subjectId':e.get('subjectId'),'place':e['place'],'number':e['number'],
-                             'name':e['name'],'appearances':[]} for e in data['entries']]}
+        self.assertEqual((current['id'],current['input_key']),(new['id'],new['digest']))
+        self.assertEqual(current['source_id'],prior['sourceId'])
+        preview=current['input']
+        self.assertEqual((preview['stage'],preview['section']),(0,section))
+        views=[v for e in preview['entries'] for v in e['appearances']]
+        self.assertEqual((len(preview['entries']),len(views),sum(v.get('trace')=='awaiting_reader' for v in views)),(102,210,210))
         self.db.execute('INSERT INTO units(id,version_id,kind,input_key,input) VALUES(%s,%s,%s,%s,%s)',
                         (new['id'],self.edition,'source_entry_inventory',new['digest'],Jsonb(preview)))
         self.db.execute('INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,%s,%s)',
                         (self.edition,section,new['id']))
         summary=continuity.summary(self.db,self.edition,section)
+        self.assertEqual(summary['state'],'refresh_pending')
+        self.assertEqual(summary['current']['sourceEvidenceBasis'],preview['sourceEvidenceBasis'])
+        self.assertEqual(summary['retainedOptical']['sourceEvidenceRelation'],'unknown')
         self.assertEqual((summary['current']['inventoryId'],summary['retainedOptical']['inventoryId']),
                          (new['id'],old['id']))
+        report=source_appearances.report(self.db,self.source,self.edition,section=section,limit=102)
+        self.assertEqual((report['identified'],report['allViewsChecked']),(102,0))
+        self.assertEqual(sum(v.get('trace')=='awaiting_reader' for e in report['entries'] for v in e['appearances']),210)
         history=continuity.historical(self.db,self.edition,section,old['id'],offset=0,limit=102)
         views=[v for e in history['entries'] for v in e['appearances']]
         self.assertEqual((len(history['entries']),len(views),sum(v.get('trace')=='verified' for v in views)),(102,210,125))
