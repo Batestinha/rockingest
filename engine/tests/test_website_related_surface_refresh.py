@@ -31,9 +31,10 @@ class SourceOnlyRefreshTests(unittest.TestCase):
 
     def test_job_admission_existing_terminal_basis_and_no_successor(self):
         plain={'step':'website:section','section':'section'}
-        row={'id':'job','basis':digest(plain),'input':{**plain,'readerApproval':'retained'},'state':'completed','due_at':None}
+        row={'id':'job','basis':digest(plain),'input':{**plain,'readerApproval':'retained'},'state':'completed','due_at':None,'attempts':1}
         def db(rows):return SimpleNamespace(execute=lambda sql,args:SimpleNamespace(fetchall=lambda:rows))
         self.assertIs(refresh.current_job(db([row]),'version','section'),row)
+        self.assertEqual(refresh.current_job(db([{**row,'state':'ready','attempts':0,'due_at':1}]),'version','section')['state'],'ready')
         for rows in ([],[row,row],[{**row,'state':'ready'}],[{**row,'due_at':1}],[{**row,'basis':'changed'}]):
             with self.assertRaises(ValueError):refresh.current_job(db(rows),'version','section')
 

@@ -38,10 +38,16 @@ def selected(db,version,section):
 
 
 def current_job(db,version,section):
-    rows=db.execute("""SELECT id,basis,input,state,due_at FROM source_import_runs WHERE version_id=%s AND input->>'step'=%s
+    rows=db.execute("""SELECT id,basis,input,state,due_at,attempts FROM source_import_runs WHERE version_id=%s AND input->>'step'=%s
        AND state<>'superseded' ORDER BY updated_at DESC LIMIT 2""",(version,'website:'+section)).fetchall()
-    if (len(rows)!=1 or rows[0]['state'] not in ('completed','blocked') or rows[0]['due_at'] is not None or
-            digest({k:v for k,v in rows[0]['input'].items() if k!='readerApproval'})!=rows[0]['basis']):
+    if len(rows)!=1:raise ValueError('related_surface_current_source_job_unsettled')
+    row=rows[0]
+    # A separately admitted and never-dispatched successor can remain ready
+    # while this observation reopens its immutable source inputs. It is not
+    # being executed, approved, completed or made compatible by the extension.
+    if (not (row['state'] in ('completed','blocked') and row['due_at'] is None or
+             row['state']=='ready' and row['attempts']==0) or
+            digest({k:v for k,v in row['input'].items() if k!='readerApproval'})!=row['basis']):
         raise ValueError('related_surface_current_source_job_unsettled')
     return rows[0]
 
@@ -198,6 +204,7 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False):
             'section':section,'readerRevision':reader_revision('application/zip'),'oldReaderBasis':old['basis'],
             'sourceEvidenceBasis':old['sourceEvidenceBasis'],'priorInventoryId':expected_inventory,
             'priorInventoryKey':head['input_key'],'sourceJobId':expected_job,'sourceJobBasis':job['basis'],
+            'sourceJobState':job['state'],'sourceJobAttempts':job['attempts'],'sourceJobModified':False,
             'archiveManifestSha256':sha256(manifest_bytes).hexdigest(),'traceProofRosterSha256':trace_sha,
             'completeScan':scan,'priorProjectionSha256':digest(strip(old)),
             'observations':{key:view.get(FIELD) for key,(_,view) in held(revised).items()},
