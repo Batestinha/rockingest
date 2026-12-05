@@ -485,6 +485,9 @@ def entry_item(row, scope):
                 add_hold(issues,problem.get('code') or problem.get('reason'),field,view_anchor,
                          {'slot':view.get('slot'),'source':view.get('source'),
                           'originalSha256':view.get('originalSha256'),**problem},fallback=view_source)
+        if isinstance(photo_status:=view.get('photoPublication'),dict) and photo_status.get('state')=='held' and row.get('ownerReceipt'):
+            add_hold(issues,photo_status['code'],'photoPublication',view_anchor,
+                     {'slot':view.get('slot'),'originalSha256':view.get('originalSha256'),'source':view.get('source'),**photo_status},fallback=view_source)
         if not issues and view.get('trace') in ('blocked','awaiting_reader'):
             add_hold(issues,'appearance_trace_'+view['trace'],'appearance',view_anchor,{},fallback=view_source)
         if (row.get('ownerReceipt') and view.get('trace')=='verified' and not view.get('publicationCheck')
@@ -496,6 +499,7 @@ def entry_item(row, scope):
            'panelId':placement[3],'originalSha256':view.get('originalSha256'),'source':item_source(view),
            'trace':view.get('trace'),'visibility':view.get('visibility'),'traceRequirementId':view.get('traceRequirementId'),
            'cleanPhoto':view.get('cleanPhoto'),'publicationCheck':limited(view.get('publicationCheck')),
+           'photoPublication':view.get('photoPublication'),'assemblyPhoto':view.get('assemblyPhoto'),
            'absenceChecked':bool(view.get('absenceChecked')),'holds':list(issues.values())})
     result['holds'] = list(holds.values())
     return result,specs

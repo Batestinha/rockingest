@@ -529,6 +529,53 @@ def main():
     return run(args)
 
 
+def stage_historical_photo_presence(db,version,section,inventory,entries_by_subject,route_entities,plates,
+                                    photo_archive,photo_register,counts):
+    """Stage ordinary *photo-only* facts; no line, grade or new parent."""
+    from rockingest_engine import website_historical_photo_presence as historical
+    for row in inventory:
+        subject=row.get('subjectId')
+        entry=entries_by_subject.get(subject)
+        entity=route_entities.get(subject)
+        if not entry or not entity or not row.get('rock') or row.get('namedVariant'):continue
+        for view in row['appearances']:
+            if not (proof:=historical.occurrence(row,view)):continue
+            slot=view['slot'];plate=plates.get(slot)
+            refs=[r for r in entry['legends'] if r['slot']==slot and r.get('embeddedKey')]
+            source=proof['sourceBlock']
+            sources={r['citation']['sourceUrl'] for r in refs}
+            if not (plate and len(refs)==2 and len(sources)==2 and len(entry['table'])==2 and
+                    sources=={r['citation']['sourceUrl'] for r in entry['table']} and
+                    {r['citation']['language'] for r in refs}=={'pt','en'} and
+                    all(r['embeddedKey']==proof['embeddedPhotoKey'] and r['label']==proof['printedNumber'] for r in refs)
+                    and sum(r['citation']==source and r['quote']==view['quote'] for r in refs)==1
+                    and source['sourceUrl']==section and plate['original']['original']==proof['originalSha256']
+                    and plate['reading']['originalSha256']==proof['originalSha256']
+                    and proof['embeddedPhotoKey'] in plate['reading'].get('embeddedKey',{}).get('rows',())
+                    and all(any(m.get('scanNumeral') and m.get('label')==view['number'] and [m['x'],m['y']]==p
+                                for m in plate['reading'].get('marks',())) for p in proof['numberedAnchors'])):
+                view['pendingPhotoProjectionHold']={'code':'historical_photo_identity_unverified'}
+                continue
+            try:
+                sheet,image_unit=photo_register(db,version,photo_archive(plate),plate)
+                if sheet['sha256']!=proof['originalSha256'] or not historical.reopen(proof):
+                    view['pendingPhotoProjectionHold']={'code':'historical_photo_source_crop_unverified'}
+                    continue
+            except (ValueError,OSError,KeyError,BadZipFile,Image.DecompressionBombError):
+                view['pendingPhotoProjectionHold']={'code':'historical_photo_original_unavailable'}
+                continue
+            x,y,X,Y=proof['embeddedPhotoKey']['box']
+            cite=semantics.citation(sheet,view['quote'],dict(x=x,y=y,width=X-x,height=Y-y))
+            cite['locator'].update(plate.get('supplementReceipt') or {})
+            cite['locator'].update(gallerySlot=slot,printedLabel=view['number'],sourceOriginalSha256=sheet['sha256'],
+                                   sourceBlock=source,embeddedPhotoKey=proof['embeddedPhotoKey'],historicalPhotoPresence=proof)
+            value={'imageSha256':sheet['image_blob'],'meaning':plate['reading']['title'],'label':view['number'],
+                   'geometry':{'type':'box','points':[{'x':0,'y':0},{'x':1,'y':1}]}}
+            fields_for(db,version,image_unit,entity,subject,cite,{'rock_photo':value},counts,placement=sheet['sha256'])
+            view['historicalPhotoPresence']=proof
+            view.pop('pendingPhotoProjectionHold',None)
+
+
 def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_archive,rendered,*,photo_register=None):
     photo_register=photo_register or register_photo
     from rockingest_engine import website_catalog_frames
@@ -1296,6 +1343,8 @@ def run(args):
             for entry in inventory:
                 if rock:=source_rocks.get(entry["subjectId"]):
                     entry["rock"]=rock
+            stage_historical_photo_presence(db,version,args.sector_url,inventory,entries_by_subject,route_entities,plates,
+                                            photo_archive,photo_register,counts)
             from rockingest_engine import guide_legend_cliff
             from website_legend_association import association,printed_grade_discrepancy,local_named_grade_discrepancy
             capabilities = reader_scope['reader_capabilities']
@@ -1593,6 +1642,8 @@ def run(args):
                 record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]),after)
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
+        from rockingest_engine.source_appearance_media import annotate as account_photos
+        account_photos(db,args.source_id,version,inventory,{},candidates=by_subject,section=args.sector_url)
         save_inventory(db,3)
         climb_assembly.reconcile_inventory(db,version,after)
         document_progress = source_appearances.report(db,args.source_id,args.version_id,section=args.sector_url,limit=0) if documentary else {}
