@@ -58,6 +58,55 @@ class RelayTest(unittest.TestCase):
   p.write_text(json.dumps(payload));r=m.codex_cache(self.root,'0.1.2',self.t)
   self.assertEqual(r['models'],[{'model':'public-model','reasoningEfforts':['high']}]);self.assertNotIn('very-private',json.dumps(r));self.assertNotIn('hidden-model',json.dumps(r))
   self.assertEqual(m.codex_cache(self.root,'9.9.9',self.t)['models'],[])
+ def test_real_board_style_task_correlation_not_age(self):
+  active=[
+   '- 2026-12-05 16:08Z | Codex wabp-native-main-deploy | WABP core PRs 253 and 254 to main, then WABP production release on strongsidecar. Hosted candidate first, serialized guarded activation after current host work.',
+   '- 2026-12-05 16:02Z | Codex member-editions-humour | WABP branches. Local source and hosted checks first. Will coordinate Strongsidecar verification and release after current lane owner.',
+   '- 2026-12-05 15:50Z | Codex pixel-fixture | One private Messenger fixture, Pixel and isolated local companion. Bounded account and delivery lookups.',
+   '- 2026-12-04 01:12Z | Claude sidecar-86 | DONE: Event Manager 0.39.1 installed. Read-only follow-up. Nothing of mine running; WABP lanes free from my side.',
+   '- 2026-12-03 16:25Z | Claude sidecar-f1 | WABP plugin install: Community Governor 0.2.0 + Admin Assistant 1.10.1, then Keep. No other bot restart until my DONE line.',
+   '- 2026-12-03 01:00Z | Claude ambiguous | Taking heavy slot for production release 2.0.0.',
+  ]
+  messages=[
+   '- 2026-12-03 17:35Z | Claude sidecar-f1 to all agents | CHANGE: my later installation is cancelled. You may activate your core release whenever it suits you.',
+   '- 2026-12-03 16:31Z | Claude sidecar-f1 to all agents | INSTALLED: Community Governor 0.2.0 + Admin Assistant 1.10.1.',
+   '- 2026-12-03 02:00Z | Claude other to Claude ambiguous | DONE: my 2.0.0 work finished.',
+  ]
+  lines=['## Active',*active,'## Messages',*messages,'## Done']
+  self.assertEqual(m.conflicts(lines,A),[active[0],active[-1]])
+  # A later same-owner active claim defeats an earlier completion.
+  lines.insert(lines.index('## Messages')+1,'- 2026-12-03 18:00Z | Claude sidecar-f1 to all | Taking the heavy slot now.')
+  self.assertEqual(m.conflicts(lines,A),[active[0],active[-2],active[-1]])
+ def test_attempt_can_resume_after_real_release_without_erasing_history(self):
+  a=self.req('acquire');self.assertEqual(self.do(a)['state'],'acquired')
+  later=self.t+datetime.timedelta(seconds=5)
+  renewed=self.req('acquire',expected=m.iso(later+datetime.timedelta(hours=12)),clock=later)
+  self.assertEqual(self.do(renewed,later)['state'],'acquired')
+  self.assertEqual(self.do(self.req('release',outcome='blocked'))['state'],'released')
+  self.assertEqual(self.do(self.req('acquire',clock=later),later)['state'],'acquired')
+  self.assertEqual(self.do(self.req('release',outcome='completed',clock=later),later)['state'],'released')
+  self.assertEqual(self.do(self.req('release',outcome='completed',clock=later),later)['state'],'released')
+  self.assertEqual(self.board.read_text().count(m.MARKER),2)
+ def test_authenticated_claude_control_projection_no_turn_or_pii(self):
+  import subprocess
+  def fake(argv,**kwargs):
+   if argv[1:]==['auth','status']:
+    return subprocess.CompletedProcess(argv,0,json.dumps({'loggedIn':True,'email':'private@example.invalid','orgId':'secret-id'}).encode(),b'')
+   control=json.loads(kwargs['input']);self.assertEqual(control['type'],'control_request');self.assertEqual(control['request'],{'subtype':'initialize'})
+   body={'type':'control_response','response':{'request_id':control['request_id'],'subtype':'success','response':{'claude_code_version':'2.1.337','account':{'email':'private@example.invalid'},'models':[{'value':'opus','resolvedModel':'claude-opus-5-5','supportedEffortLevels':['high']},{'value':'default','supportedEffortLevels':[]}]}}}
+   return subprocess.CompletedProcess(argv,0,m.canonical({'type':'system','subtype':'ui_invalidate'})+m.canonical(body),b'')
+  with patch.object(m,'installed_client',return_value=self.root/'claude'),patch.object(m.subprocess,'run',side_effect=fake):
+   x=m.claude_control(self.root,'2.1.337',self.t)
+  self.assertEqual(x['identityConfidence'],'local_authenticated_control_same_cli')
+  self.assertEqual(x['models'][0],{'model':'claude-opus-5-5','label':'opus','concrete':True,'reasoningEfforts':['high']})
+  self.assertFalse(x['models'][1]['concrete'])
+  self.assertNotIn('private@example.invalid',json.dumps(x));self.assertNotIn('secret-id',json.dumps(x))
+  def extra_turn(argv,**kwargs):
+   r=fake(argv,**kwargs)
+   if argv[1:]==['auth','status']:return r
+   return subprocess.CompletedProcess(argv,0,r.stdout+m.canonical({'type':'assistant','message':'never expected'}),b'')
+  with patch.object(m,'installed_client',return_value=self.root/'claude'),patch.object(m.subprocess,'run',side_effect=extra_turn):
+   self.assertEqual(m.claude_control(self.root,'2.1.337',self.t)['visibility'],'model_catalog_unavailable')
  def test_noncanonical_board_and_wrong_ack(self):
   self.board.write_text(self.base.replace('## Done','## Wrong'))
   with self.assertRaises(ValueError):self.do(self.req('acquire'))

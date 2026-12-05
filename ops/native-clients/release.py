@@ -478,12 +478,43 @@ def validate_route_evidence(route,plan_sha,qualify_sha,qualification,now=None):
             if r in rows:require(offered,'assigned_model_not_in_authenticated_catalog')
             else:require(route_key(r)==wanted[r['routeKey']][0] and not offered and r.get('reason')=='model_not_offered' and not r.get('attemptId') and r.get('passed') is not True,'unavailable_route_not_proven')
     require(route['providerCalls']>=total,'native_canary_call_accounting_inconsistent')
+BENCHMARK_CASES={'catalog-photo','source-number','grade-systems','approach-proof','legend-cliff','historical-sheet'}
+def checked_pair(record):
+    case=record['case'];expected=record['caseSha256']
+    require(case in BENCHMARK_CASES and HEX.fullmatch(expected) and record['notRegressed'] is True,'stronger_case_binding_invalid')
+    arms=[]
+    for value in (record['old'],record['new']):
+        require(value['contract']=='rockingest.native-client-independent-case-check.v1' and value['case']==case and value['caseSha256']==expected and all(value[k] is True for k in ('complete','checkPassed','independent')) and value['newFailures']==0 and all(HEX.fullmatch(value[k]) for k in ('replaySha256','checkerSha256','inputSha256','scopeSha256')) and type(value['score']) is int and type(value['maximum']) is int and 0<=value['score']<=value['maximum'] and value['maximum']>0,'stronger_independent_check_invalid')
+        roster=[]
+        for key in ('passedChecks','failedChecks','heldChecks'):
+            v=value[key];require(isinstance(v,list) and len(set(v))==len(v) and all(isinstance(x,str) and 0<len(x)<=160 for x in v),'stronger_check_roster_invalid');roster.append(set(v))
+        require(len(set.union(*roster))==sum(map(len,roster))==value['maximum'] and len(roster[0])==value['score'],'stronger_check_roster_unmatched')
+        arms.append(roster)
+    old,new=record['old'],record['new']
+    require(all(old[k]==new[k] for k in ('inputSha256','scopeSha256','checkerSha256','maximum')) and old['replaySha256']!=new['replaySha256'] and set.union(*arms[0])==set.union(*arms[1]) and old['score']<=new['score'] and arms[0][0]<=arms[1][0] and arms[1][1]<=arms[0][1] and arms[1][2]<=arms[0][2],'stronger_benchmark_regressed_or_crossed_replay')
 def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
-    require(bench['contract']=='rockingest.native-client-benchmark-qualification.v1' and bench['planSha256']==plan_sha and bench['qualificationSha256']==qualify_sha and bench['routeEvidenceSha256']==route_sha and bench['passed'] is True,'native_benchmark_wrong_subject_or_not_accepted')
+    require(bench['contract']=='rockingest.native-client-benchmark-qualification.v1' and bench['planSha256']==plan_sha and bench['qualificationSha256']==qualify_sha and bench['routeEvidenceSha256']==route_sha and bench['passed'] is True and bench.get('paidApiModelCalls',0)==0,'native_benchmark_wrong_subject_or_not_accepted')
     require(bench['assignmentDecision'] in ('preserve_current','candidate_eligible'),'native_assignment_change_not_evidenced')
-    if bench['assignmentDecision']!='preserve_current':
-        checks=bench.get('independentChecks')
-        require(isinstance(checks,list) and len(checks)==6 and len({c['caseId'] for c in checks})==6 and all(c['passed'] is True and HEX.fullmatch(c['receiptSha256']) for c in checks),'stronger_assignment_missing_independent_paired_checks')
+    if 'assignmentSha256' in route:
+        require(bench.get('assignmentSha256')==route['assignmentSha256'] and bench.get('assignedRoutes')==route['assignedRoutes'],'native_benchmark_assigned_route_basis_changed')
+    if bench['assignmentDecision']=='preserve_current':
+        require(bench.get('candidateAssignment') is None,'preserve_current_contains_assignment_change');return
+    checks=bench.get('independentChecks')
+    require(bench.get('benchmarkStatus')=='qualified' and bench.get('independentChecksPassed') is True and isinstance(checks,list) and len(checks)==6 and {c['case'] for c in checks}==BENCHMARK_CASES,'stronger_assignment_missing_independent_paired_checks')
+    for c in checks:checked_pair(c)
+    expected=[{'caseId':r['case'],'passed':True,'receiptSha256':sha(json.dumps(r,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode())} for r in checks]
+    require(bench['pairedCases']==expected,'stronger_paired_receipt_hashes_changed')
+    commission=bench['candidateCommissioning'];selected=bench['candidateAssignment']
+    require(commission['contract']=='rockingest.native-client-stronger-route-commissioning.v1' and commission['assignmentSha256']==route['assignmentSha256'] and commission['passed'] is True and commission['paidApiModelCalls']==0 and commission['oldRouteKey']==selected['oldRouteKey'] and HEX.fullmatch(bench['candidateCommissioningSha256']),'stronger_candidate_commission_missing')
+    new=commission['newRoute'];old=next((r for r in route['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']),None)
+    require(old and new['tasks']==old['tasks']==selected['tasks'] and all(new[k]==selected['new'][k] for k in ('accountRef','provider','model','reasoningSettings')) and route_key(new)!=route_key(old),'stronger_candidate_route_binding_changed')
+    require(set(commission['roles'])==set(new['roles']) and 'engine' in new['roles'] and (new['provider']!='xai' or new['roles']==['engine']),'stronger_candidate_roles_invalid')
+    total=0;attempts=set()
+    for role,x in commission['roles'].items():
+        base=route['roles'][role];require(x['imageId']==base['imageId'] and x['reference']==base['reference'] and len(x['routes'])==1 and not x.get('unavailableRoutes'),'stronger_candidate_role_changed')
+        r=x['routes'][0];require(route_key(r)==route_key(new) and r['passed'] is True and all(HEX.fullmatch(r[k]) for k in ('nativeResponseSha256','imageSha256','schemaSha256')) and r['attemptId'] not in attempts,'stronger_candidate_canary_invalid')
+        attempts.add(r['attemptId']);total+=1;evidence_time(r['checkedAt'],datetime.datetime.now(datetime.timezone.utc))
+    require(commission['providerCalls']==total,'stronger_candidate_call_count_changed')
 def _approval_ref(p,a,x,q,qualification):
     # Require exact independently evidenced route/model/effort and paired
     # benchmark disposition, never generic self-attestation.
@@ -495,7 +526,10 @@ def _approval_ref(p,a,x,q,qualification):
         path=Path(entry['path']);require(path.is_absolute() and path.is_relative_to(p.parent),'evidence_outside_review_scope')
         values[key]=pinned(path,entry['sha256'])
     validate_route_evidence(values['routeEvidence'],x,q,qualification)
-    validate_benchmark_evidence(values['benchmarkEvidence'],a['routeEvidence']['sha256'],x,q,values['routeEvidence'])
+    benchmark=values['benchmarkEvidence'];validate_benchmark_evidence(benchmark,a['routeEvidence']['sha256'],x,q,values['routeEvidence'])
+    if benchmark['assignmentDecision']=='candidate_eligible':
+        actual=p.parent/'six-case'/'commission'/'new-route-commissioning.json'
+        require(pinned(actual,benchmark['candidateCommissioningSha256'])==benchmark['candidateCommissioning'],'stronger_candidate_commission_artifact_changed')
 def approve(args,x,q):
     doc=pinned(args.approval,args.approval_sha);_approval_ref(args.approval,doc,args.plan_sha,args.qualify_sha,q)
     return doc

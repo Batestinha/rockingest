@@ -170,3 +170,25 @@ differ; any relevant image, layout/config/owner service or tool difference
 holds the existing plan. The observed new signed-set SHA is retained in the
 next actual qualification/activation witness. No bypass of WABP board or
 application pressure priority.
+
+Board lease conflict detection uses affirmative terminal/handoff evidence,
+not age. Direct DONE and explicit no-running-work handoffs are inactive;
+genuine unrelated Pixel/local fixtures and source-only preparations do not
+block a heavy slot. Newer same-owner exact task-artifact installation
+plus explicit later handback/withdrawal can discharge an old Active line;
+a newer claim, mismatched owner/task or ambiguous stale lease remains a
+blocker. The real current board is never edited except the updater's own
+exact active/done line. A resumed attempt can acquire a new board epoch
+after releasing a previous blocked epoch, retaining every prior acknowledgment.
+
+The Fedora Claude observation uses the normally logged-in official client
+with a metadata-only initialize control record, no user/assistant turn,
+session persistence, tools or MCP; it validates the matching response and
+accepts only a benign ui_invalidate ancillary event. Auth status and control
+account identity may be compared in memory, but no account identifier,
+session diagnostic, email or settings are emitted. Concrete resolved model
+IDs and alias labels are separate fields; if only a label is returned it is
+not called a concrete entitlement. The local authenticated account is not
+asserted identical to any Strongsidecar subscription. The current assigned
+candidate-image route canaries and actual six independent old/new check
+rosters still govern stronger-model eligibility.

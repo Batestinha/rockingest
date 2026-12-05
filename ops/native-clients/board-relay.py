@@ -77,13 +77,13 @@ def validate_receipt(a,v):
     elif state=='observed':
         o=a['observation'];need(a['boardLineSha256'] is None and a['deadlineAt'] is None and a['reason'] is None and o['contract']==OBSERVATION and HEX.fullmatch(o['boardSha256']) and o['host']=='fedora' and o['accountIdentityBinding']=='not_proven' and type(o['conflicts']) is int and 0<=o['conflicts']<=1024 and set(o['providers'])=={'openai','anthropic','google','xai'},'relay_observation_invalid')
         commands={'openai':'codex','anthropic':'claude','google':'gemini','xai':'grok'}
-        visibility={'catalog_not_probed','client_not_installed','version_probe_unavailable','fresh_local_model_cache','stale_or_client_mismatched_cache','model_cache_unavailable'}
+        visibility={'catalog_not_probed','client_not_installed','version_probe_unavailable','fresh_local_model_cache','stale_or_client_mismatched_cache','model_cache_unavailable','model_catalog_unavailable','local_cli_not_authenticated','fresh_local_authenticated_control'}
         for name,x in o['providers'].items():
-            need(set(x)<={'command','reportedVersion','installed','visibility','executableBytes','executableMtimeNs','installedLocation','catalogSha256','fetchedAt','cacheClientVersion','identityConfidence','models'} and isinstance(x.get('models'),list) and len(x['models'])<=128,'relay_observation_provider_fields_invalid')
-            need(x['command']==commands[name] and type(x['installed']) is bool and x['visibility'] in visibility and x['identityConfidence'] in ('unknown','cache_declared_unverified') and (x['reportedVersion'] is None or re.fullmatch(r'\d+\.\d+\.\d+',x['reportedVersion'])),'relay_observation_provider_identity_invalid')
+            need(set(x)<={'command','reportedVersion','installed','visibility','executableBytes','executableMtimeNs','installedLocation','catalogSha256','fetchedAt','cacheClientVersion','catalogClientVersion','catalogSource','identityConfidence','models'} and isinstance(x.get('models'),list) and len(x['models'])<=128,'relay_observation_provider_fields_invalid')
+            need(x['command']==commands[name] and type(x['installed']) is bool and x['visibility'] in visibility and x['identityConfidence'] in ('unknown','cache_declared_unverified','local_authenticated_control_same_cli','local_authenticated_control_unmatched_account') and (x['reportedVersion'] is None or re.fullmatch(r'\d+\.\d+\.\d+',x['reportedVersion'])),'relay_observation_provider_identity_invalid')
             if 'catalogSha256' in x:
-                need(name=='openai' and HEX.fullmatch(x['catalogSha256']) and re.fullmatch(r'\d+\.\d+\.\d+',x['cacheClientVersion']),'relay_observation_cache_identity_invalid');parse(x['fetchedAt'])
-            need(all(set(m)=={'model','reasoningEfforts'} and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['model']) and isinstance(m['reasoningEfforts'],list) and len(m['reasoningEfforts'])<=12 and all(re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',s) for s in m['reasoningEfforts']) for m in x['models']),'relay_observation_model_fields_invalid')
+                need(HEX.fullmatch(x['catalogSha256']) and ((name=='openai' and re.fullmatch(r'\d+\.\d+\.\d+',x['cacheClientVersion'])) or (name=='anthropic' and x.get('catalogSource')=='claude_control_initialize' and re.fullmatch(r'\d+\.\d+\.\d+',x['catalogClientVersion']))),'relay_observation_cache_identity_invalid');parse(x['fetchedAt'])
+            need(all((set(m)=={'model','reasoningEfforts'} or (name=='anthropic' and set(m)=={'model','label','concrete','reasoningEfforts'} and type(m['concrete']) is bool and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['label']))) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['model']) and isinstance(m['reasoningEfforts'],list) and len(m['reasoningEfforts'])<=12 and all(re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',s) for s in m['reasoningEfforts']) for m in x['models']),'relay_observation_model_fields_invalid')
     else:need(isinstance(a['reason'],str) and re.fullmatch('[a-z0-9_]{1,80}',a['reason']) and a['deadlineAt'] is None and a['observation'] is None and (a['boardLineSha256'] is None or isinstance(a['boardLineSha256'],str) and HEX.fullmatch(a['boardLineSha256'])),'relay_refusal_invalid')
     return a
 class Queue:
@@ -154,17 +154,69 @@ def validate_board_line(line,attempt):
     pattern=r'- \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z \| Rockingest native client updater \| Strongsidecar exclusive guarded maintenance; WABP priority; '+MARKER+attempt+r' expected-end=([^ ]+)'
     match=re.fullmatch(pattern,line);need(match is not None,'owned_board_line_changed')
     return parse(match.group(1))
-def safe_local(line):
-    # Explicitly documented local-only work may coexist. Ambiguous or any
-    # WABP release/host-lane ownership never becomes implicit permission.
-    low=line.casefold()
-    explicit=any(x in low for x in ('local-only','local only','no host activity','no strongsidecar activity','no host operations','no host or production activity'))
+def board_entry(line):
+    m=re.match(r'- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z) \| ([^|]+) \| (.+)',line)
+    if not m:return None
+    owner=m.group(2).strip().split(' to ',1)[0]
+    return m.group(1),owner,m.group(3)
+def terminal_message(text):
+    low=text.casefold()
+    if any(x in low for x in ('taking the heavy slot','retaking the heavy slot','starting one guarded','activating wabp','installing now','no other bot restart until my done')):return False
+    return (low.startswith(('done:','done,','handoff:','handback:','handback.','finished:')) or
+            any(x in low for x in ('lane is free','lanes free from my side','heavy slot is yours','heavy slot is free','handing the lane back','returning exclusive strongsidecar slot','release lane yielded','returning the heavy slot')) or
+            ('cancelled' in low and ('may activate' in low or 'lane is yours' in low)))
+def direct_inactive(text):
+    low=text.casefold()
+    if low.startswith(('done:','done,','finished:')) and not any(x in low for x in ('starting now','taking the lane','taking the heavy slot')):return True
+    if terminal_message(text) and any(x in low for x in ('no host activity','no host operations','no running ','nothing of mine running','read-only follow-up','on fedora','lane is free','lanes free','heavy slot is free')):return True
+    return False
+def safe_local(text):
+    low=text.casefold()
+    explicit=any(x in low for x in ('local-only','local only','no host activity','no strongsidecar activity','no host operations','no host or production activity','local source and hosted checks first','source-only while','on fedora preparing'))
     hazardous=any(x in low for x in ('owns the sole','exclusive slot','owns single','owns the single','heavy lane','heavy slot','strongsidecar heavy','host lane','strongsidecar release','wabp release','wabp rollout','shared main','merging main','push main','merge to main','registry build','production release'))
-    # A line explicitly handing the slot back is still ambiguous to the relay
-    # unless its author removes it; no automatic stale-line inference.
-    return explicit and not hazardous and MARKER not in low
+    queued=any(x in low for x in ('release queued','taking the','ready for guarded','ready for its guarded','will use the heavy slot','starting a guarded'))
+    if explicit and not hazardous and not queued:return True
+    # Pixel/local competitor fixtures and bounded reads are unrelated if
+    # they explicitly contain no host/release/merge/guarded operation.
+    if ('pixel' in low or 'isolated local companion' in low) and ('fixture' in low or 'bounded' in low) and not any(x in low for x in ('strongsidecar','restart','release','build','heavy','merge','production')):return True
+    if 'local source and hosted checks first' in low and 'will coordinate' in low and not queued:return True
+    return False
+def task_anchors(text):
+    return set(re.findall(r'(?<![0-9])\d+\.\d+\.\d+(?![0-9])|#\d{2,6}',text))
+def newer_completion(entry,lines):
+    # Identity is exact sender/session, never a recipient mention. Require
+    # affirmative newer evidence, never merely old age. Claude session IDs
+    # can own many tasks: match the original release anchors before using a
+    # later explicit withdrawal/handoff for that same sender.
+    stamp,owner,task=entry;newer=[]
+    a,b,d=active_bounds(lines)
+    for line in lines[b+1:]:
+        current=board_entry(line)
+        if current and current[0]>stamp and current[1]==owner:newer.append(current)
+    if not newer:return False
+    newer.sort(key=lambda x:x[0],reverse=True)
+    latest=newer[0][2];anchors=task_anchors(task)
+    if not terminal_message(latest):return False
+    if owner.startswith('Codex '):
+        # The board's Codex field is its named task/session. Same sender and
+        # explicit latest terminal event, without a newer owned work claim.
+        if not anchors:return True
+    if anchors:
+        matching=[v for v in newer if anchors<=task_anchors(v[2]) and
+                  (terminal_message(v[2]) or v[2].casefold().startswith(('installed:','release live','live:')))]
+        return bool(matching)
+    return False
 def conflicts(lines,attempt):
-    return [line for line in active_entries(lines) if not own_line(line,attempt) and not safe_local(line)]
+    out=[]
+    for line in active_entries(lines):
+        if own_line(line,attempt):continue
+        if MARKER in line:
+            out.append(line);continue
+        entry=board_entry(line)
+        text=entry[2] if entry else line
+        if direct_inactive(text) or safe_local(text) or (entry and newer_completion(entry,lines)):continue
+        out.append(line)
+    return out
 def board_state(board):
     raw=read_direct(board,2*1024*1024,os.getuid());need(raw.endswith(b'\n'),'board_not_complete')
     return raw,raw.decode('utf-8').splitlines()
@@ -200,14 +252,16 @@ def edit_board(v,board,lock,clock=None):
                 lines.remove(existing);_,_,d=active_bounds(lines);lines.insert(d+1,line)
                 atomic(board,('\n'.join(lines)+'\n').encode(),stat.S_IMODE(board.stat().st_mode))
                 return receipt(v,'released',line=line,clock=clock)
-            if len(done)==1 and ('| outcome='+v['outcome']+' at ') in done[0]:return receipt(v,'released',line=done[0],clock=clock)
+            if done and ('| outcome='+v['outcome']+' at ') in done[0]:return receipt(v,'released',line=done[0],clock=clock)
             return receipt(v,'blocked',reason='board_lease_absent_or_outcome_changed',clock=clock)
         other=conflicts(lines,v['attemptId'])
         if other:return receipt(v,'blocked',line=existing,reason='shared_board_conflict',clock=clock)
         if v['operation']=='heartbeat' and not existing:return receipt(v,'blocked',reason='board_lease_missing',clock=clock)
         if existing:
             end=validate_board_line(existing,v['attemptId'])
-            if v['operation']=='acquire':need(parse(v['expectedEnd'])==end,'board_lease_end_changed')
+            # An acknowledged or ack-lost same attempt retains its original
+            # cutoff; another request cannot silently extend it.
+            if v['operation']=='acquire':need(parse(v['expectedEnd'])>=end,'board_lease_end_changed')
         else:
             end=parse(v['expectedEnd'])
             existing='- '+clock.strftime('%Y-%m-%d %H:%MZ')+' | Rockingest native client updater | Strongsidecar exclusive guarded maintenance; WABP priority; '+MARKER+v['attemptId']+' expected-end='+iso(end)
@@ -258,6 +312,47 @@ def codex_cache(home,version,clock):
         return {'visibility':'fresh_local_model_cache' if fresh else 'stale_or_client_mismatched_cache','catalogSha256':sha(raw),'fetchedAt':x['fetched_at'],'cacheClientVersion':x['client_version'],'identityConfidence':'cache_declared_unverified' if isinstance(x.get('identity'),str) and x['identity'] else 'unknown','models':models if fresh else []}
     except (OSError,ValueError,KeyError,TypeError):
         return {'visibility':'model_cache_unavailable','identityConfidence':'unknown','models':[]}
+def claude_control(home,version,clock):
+    path=installed_client(home,'claude')
+    unknown={'visibility':'model_catalog_unavailable','identityConfidence':'unknown','models':[]}
+    if not path:return unknown
+    env={'HOME':str(home),'PATH':str(home/'.local/bin')+':/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','TERM':'dumb'}
+    try:
+        auth=subprocess.run([str(path),'auth','status'],env=env,cwd=home,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+        need(auth.returncode==0 and len(auth.stdout)<=65536,'claude_local_auth_status_unavailable')
+        status=json.loads(auth.stdout)
+        if status.get('loggedIn') is not True:return {**unknown,'visibility':'local_cli_not_authenticated'}
+        rid=uuid.uuid4().hex
+        packet={'type':'control_request','request_id':rid,'request':{'subtype':'initialize'}}
+        args=[str(path),'-p','--input-format','stream-json','--output-format','stream-json','--verbose','--no-session-persistence','--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--setting-sources','']
+        result=subprocess.run(args,input=canonical(packet),env=env,cwd=home,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+        need(result.returncode==0 and 0<len(result.stdout)<=512*1024,'claude_control_unavailable')
+        responses=[]
+        for raw in result.stdout.splitlines():
+            x=json.loads(raw)
+            if x.get('type')=='control_response':responses.append(x['response'])
+            else:need(x.get('type')=='system' and x.get('subtype')=='ui_invalidate','claude_unexpected_nonmetadata_event')
+        need(len(responses)==1 and responses[0].get('request_id')==rid and responses[0].get('subtype')=='success','claude_control_response_unmatched')
+        response=responses[0]['response']
+        need(response['claude_code_version']==version and isinstance(response['models'],list) and len(response['models'])<=128,'claude_control_identity_changed')
+        account=response.get('account') or {}
+        local_bound=any(isinstance(status.get(k),str) and status[k] and status[k]==account.get(k) for k in ('email',))
+        # Account identifiers and details are used in-memory only. No raw
+        # status, account, commands, diagnostics, environment or session is
+        # retained or transmitted. Cross-host identity is never asserted.
+        models=[];seen=set()
+        for row in response['models']:
+            label=row['value'];resolved=row.get('resolvedModel')
+            need(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',label) and label not in seen,'claude_control_model_invalid')
+            seen.add(label)
+            concrete=isinstance(resolved,str) and bool(re.fullmatch(r'claude-[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}',resolved))
+            model=resolved if concrete else label
+            levels=row.get('supportedEffortLevels') or []
+            need(isinstance(levels,list) and len(levels)<=12 and len(set(levels))==len(levels) and all(re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',s) for s in levels),'claude_control_effort_invalid')
+            models.append({'model':model,'label':label,'concrete':concrete,'reasoningEfforts':levels})
+        return {'visibility':'fresh_local_authenticated_control','identityConfidence':'local_authenticated_control_same_cli' if local_bound else 'local_authenticated_control_unmatched_account','catalogSource':'claude_control_initialize','catalogSha256':sha(result.stdout),'fetchedAt':iso(clock),'catalogClientVersion':version,'models':models}
+    except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired,UnicodeError):
+        return unknown
 def observe_host(board_sha,count,clock=None):
     clock=clock or now();home=Path.home()
     providers={}
@@ -265,6 +360,8 @@ def observe_host(board_sha,count,clock=None):
         info=client_version(home,provider,command)
         if provider=='openai' and info['reportedVersion']:
             info.update(codex_cache(home,info['reportedVersion'],clock))
+        elif provider=='anthropic' and info['reportedVersion']:
+            info.update(claude_control(home,info['reportedVersion'],clock))
         else:info.update({'identityConfidence':'unknown','models':[]})
         providers[provider]=info
     return {'contract':OBSERVATION,'host':'fedora','observedAt':iso(clock),'boardSha256':board_sha,'conflicts':count,'providers':providers,'accountIdentityBinding':'not_proven'}

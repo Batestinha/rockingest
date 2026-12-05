@@ -92,6 +92,18 @@ class NativeReleaseTest(unittest.TestCase):
   m.validate_benchmark_evidence(b,'r','p','q',{})
   b['assignmentDecision']='assign_stronger'
   with self.assertRaises(ValueError):m.validate_benchmark_evidence(b,'r','p','q',{})
+ def test_stronger_paired_case_preserves_every_prior_check(self):
+  def arm(replay,passed,held):
+   return {'contract':'rockingest.native-client-independent-case-check.v1','case':'catalog-photo','caseSha256':'a'*64,'complete':True,'checkPassed':True,'independent':True,'newFailures':0,'replaySha256':replay*64,'checkerSha256':'c'*64,'inputSha256':'d'*64,'scopeSha256':'e'*64,'score':len(passed),'maximum':2,'passedChecks':passed,'failedChecks':[],'heldChecks':held}
+  r={'case':'catalog-photo','caseSha256':'a'*64,'old':arm('1',['a'],['b']),'new':arm('2',['a','b'],[]),'notRegressed':True}
+  m.checked_pair(r)
+  for key in ('held','input','replay','oldpass'):
+   x=json.loads(json.dumps(r))
+   if key=='held':x['new']['passedChecks']=['b'];x['new']['heldChecks']=['a'];x['new']['score']=1
+   if key=='input':x['new']['inputSha256']='f'*64
+   if key=='replay':x['new']['replaySha256']=x['old']['replaySha256']
+   if key=='oldpass':x['old']['checkPassed']=False
+   with self.assertRaises(ValueError):m.checked_pair(x)
  def test_signed_wabp_only_rebase_preserves_actual_reader_scope(self):
   original={'live':{'schema':75,'services':{'engine':'id'}},'automationReference':'old','signedReaders':{'observedSignedSetSha256':'a'*64,'roles':{'rockdb-api':{'imageId':'same'}},'toolSha256':{'release-manager':'same'},'relevantSignedServicesSha256':{'rockdb':'same','rockdev':'same'}}}
   next_set=json.loads(json.dumps(original));next_set['signedReaders']['observedSignedSetSha256']='b'*64
