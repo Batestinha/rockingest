@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "rocksuite.climb-delivery-documentary-capability.v1"
+    },
+    "documentaryPhotos": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "contract",
+    "documentaryPhotos"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/rocksuite_climb_documentary_capability_v1.schema.json"
+}

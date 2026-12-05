@@ -17,6 +17,7 @@
   },
   "files": {
     "rockexplorer.rocksuite_climb_delivery_capabilities_v1.schema.json": "48d1a96bdd5e29122a2c809fcb0b99fc307f1eb66aa70f47b2fd3c7d8739b688",
+    "rockexplorer.rocksuite_climb_documentary_capability_v1.schema.json": "a38d4ba39963ee2967e3be8598b60b690bfcbc9b60291c1b1d0cc12cd7e89212",
     "rockexplorer.rocksuite_climb_seal_v1.schema.json": "c3b2cb6d4288121976856d4c6382b88ef570c5ceb0aa086dfd3ee4cd34df027b",
     "rockexplorer.rocksuite_source_contribution_v2.schema.json": "e3ba9e4ad6511222b7d1e51a3b37c2ca85b215dea1984903b2eb32b639eb5cab",
     "rockexplorer.rocksuite_facility_contribution_v1.schema.json": "bb006226ad55a828b8654ccb7578c9898cc1fe8ed11725e2ff993b947120cd7d",

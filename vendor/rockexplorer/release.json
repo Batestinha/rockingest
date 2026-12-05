@@ -1,10 +1,10 @@
 {
-  "version": "2.15.2",
-  "artifact": "rockexplorer-2.15.2-758eb3e982045eb3.tgz",
-  "sha256": "758eb3e982045eb3dd7ac2231536460a4eca4b9ace69a45b69c908b5576e2c86",
+  "version": "2.15.3",
+  "artifact": "rockexplorer-2.15.3-9918d4918c2cfdb9.tgz",
+  "sha256": "9918d4918c2cfdb99a71cec08ca23b8cdaf3d8e798be5ec5c222b5436dcae7fd",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "integrity": "sha512-AKQNJXdbGoxHwqeFSOfkmjR4eWPJ4/252UF/VJ7blI5PSLtkjabyDp6rw0L4F+xte+fewtseeS4unRsdBVEBGg==",
-  "commit": "3623c06300b379c31d9b1ef25aa5f71270a9b10b",
-  "tree": "f7ee32f0af5892a421f822c75204f619f2f2f690",
-  "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.15.2"
+  "integrity": "sha512-5E2MMO3eowQvW+x86KHhEoRPtHhaFVxCh3dZKNCi0unUq96eDmeiP3M99I2kR2VcQZX/8C28JhOYmNWd9ezSNA==",
+  "commit": "4d4c3ed0dc81a583aeed8b650afc87b3a893f0db",
+  "tree": "0c9c04a9ecd54c4bb0b81528140dc47c135d3128",
+  "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.15.3"
 }

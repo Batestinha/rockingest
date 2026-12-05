@@ -1063,3 +1063,13 @@ pitches and displayed grade conversions. A verified sibling pitch keeps its
 own grade status. Grade display follows the existing edition and field
 evidence. The importer continues to require a supported grade before
 sealing a revision.
+
+### Documentary photo capability in Rockexplorer 2.15.3
+
+The assembler pins Rockexplorer 2.15.3 and its 36 published climbing schemas.
+Rockexplorer exposes documentary-photo support through the authenticated
+`GET /v1/climbing/climb-delivery-documentary-capability` endpoint. Its
+`documentaryPhotos` boolean says whether the owner accepts documentary photos.
+Rules 8 and 9 keep their existing capabilities response. A consumer can read
+a documentary photo's source evidence and credit from the short media summary.
+This package update grants no publication permission.
