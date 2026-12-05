@@ -82,7 +82,7 @@ class Controls(unittest.TestCase):
 class FollowOnControls(Controls):
     def setUp(self):
         super().setUp()
-        self.prior=self.stages/'rockingest-native-release-bba46bfd-v9';self.stage.rename(self.prior)
+        self.prior=self.stages/'rockingest-native-release-bba46bfd-v10';self.stage.rename(self.prior)
         self.target='1'*40;self.target_tree='2'*40
         self.pins_body=b'actual-shaped native pins\n';self.pins=m.digest(self.pins_body)
         for role,old in self.roles.items():
@@ -94,6 +94,24 @@ class FollowOnControls(Controls):
         before=self.active['after'];before['live'].update(schema={'schema':75},retired=['unit'])
         self.active['qualificationSha256']=self.qsha
         self.asha=self.write(self.prior/'active.json',self.active)
+        old_engine=self.roles['engine']
+        self.native_diff='sha256:'+'1'*64;self.native_layer='sha256:'+'2'*64
+        measured={'compressedBytes':123,'buildReceiptSha256':old_engine['buildReceipt']['buildReceiptSha256'],
+                  'executables':{k:v['sha256'] for k,v in old_engine['buildReceipt']['providerPackages'].items()}}
+        stream={'contract':'rockingest.native-client-cache-stream.v1','priorStage':str(m.V9_CACHE_STAGE),'cachedRunObserved':True,'cacheMiss':False,
+                'buildExit':0,'pinsSha256':self.pins,'filteredLayerSha256':self.native_layer,'filteredLayerDiffId':self.native_diff,
+                'filteredLayerBytes':123,'verifiedLayer':measured}
+        rsha=self.write(self.prior/'engine-stream-receipt.json',stream)
+        cp={'contract':'rockingest.streamed-native-layer-checkpoint.v1','gzipPath':str(self.prior/'native-layer.tar.gz'),'compressedSha256':self.native_layer,
+            'diffId':self.native_diff,'size':123,'buildStreamReceiptSha256':rsha}
+        csha=self.write(self.prior/'native-layer-checkpoint.json',cp)
+        publication={'contract':'rockingest.native-client-streamed-oci-publication.v1','provenance':'verified_streamed_oci_package',
+                     'buildKitImageReceiptCreated':False,'sourceCommit':C,'containerimage.digest':old_engine['reference'].rsplit('@',1)[1],
+                     'runtimeConfigDigest':old_engine['imageId'],'targetTag':'169.254.74.1:5055/topomare/rockingest-engine-qualified:native-clients-'+C[:16],
+                     'baseLayerCount':15,'payloadLayerDigest':self.native_layer,'payloadDiffId':self.native_diff,'verified':measured,
+                     'checkpointSha256':csha,'buildStreamReceiptSha256':rsha}
+        psha=self.write(self.prior/'engine-stream-publication.json',publication)
+        self.publication_pins={'initialStreamPublicationSha256':psha,'initialCheckpointSha256':csha,'initialStreamReceiptSha256':rsha}
         self.stage=self.stages/'rockingest-native-daily-runtime-target';self.stage.mkdir(mode=0o700)
         self.capsule=self.base/'capsule';self.capsule.mkdir()
         self.material={'contract':'rockingest.native-client-daily-runtime-materialization.v1','baseCommit':C,'targetCommit':self.target,'targetTree':self.target_tree,
@@ -101,10 +119,10 @@ class FollowOnControls(Controls):
         self.material_sha=self.write(self.capsule/'manifest.json',self.material)
         self.plan={'contract':'rockingest.native-client-daily-runtime-plan.v1','capsule':str(self.capsule),'manifestSha256':self.material_sha,
                    'target':self.target,'tree':self.target_tree,'nativePinsSha256':self.pins,'priorTree':T,'initialQualificationSha256':self.qsha,
-                   'initialActiveSha256':self.asha,'engine':self.roles['engine'],'automation':self.roles['automation']}
+                   'initialActiveSha256':self.asha,'engine':self.roles['engine'],'automation':self.roles['automation'],**self.publication_pins}
         self.plan_sha=self.write(self.stage/'plan.json',self.plan)
         parent=self.roles['engine'];old_image=self.images[parent['reference']]
-        old_image['RootFS']={'Layers':['layer-base','layer-native']};old_image['Config'].update(Env=['X=1','ROCKINGEST_ENGINE_REVISION='+C],User='62005:62005')
+        self.prior_layers=['layer-base-'+str(i) for i in range(15)]+[self.native_diff];old_image['RootFS']={'Layers':self.prior_layers.copy()};old_image['Config'].update(Env=['X=1','ROCKINGEST_ENGINE_REVISION='+C],User='62005:62005')
         self.followroles={};self.followrefs={};self.followcontainers={}
         for role,char in [('engine','f'),('api','9')]:
             ref='169.254.74.1:5055/topomare/rockingest-'+role+'-qualified@sha256:'+char*64;img='sha256:'+char*64
@@ -120,7 +138,7 @@ class FollowOnControls(Controls):
             labels={**original_labels,'org.opencontainers.image.revision':self.target,'de.topomare.source.tree':self.target_tree,'de.topomare.daily-runtime.base':base_ref,
                     'de.topomare.daily-runtime.materialization-sha256':self.material_sha}
             self.images[ref]={'Id':img,'RepoDigests':[ref],'Config':{'Labels':labels,'Env':['X=1','ROCKINGEST_ENGINE_REVISION='+self.target],'User':'62005:62005'},
-                              'RootFS':{'Layers':['layer-base','layer-native','layer-runtime']}}
+                              'RootFS':{'Layers':self.prior_layers+['layer-runtime']}}
             self.followrefs[role]=ref;self.followcontainers[role]={'State':{'Running':True},'Image':img}
         self.follow_q={'contract':'rockingest.native-client-daily-runtime-qualification.v1','planSha256':self.plan_sha,'manifestSha256':self.material_sha,
                        'providerCalls':0,'schemaMigration':False,'roles':self.followroles,
@@ -183,12 +201,23 @@ class FollowOnControls(Controls):
     def test_followon_refuses_changed_layer_live_api_and_native_pins(self):
         layer=self.images[self.followrefs['engine']]['RootFS']['Layers'];layer[1]='different-native'
         with self.assertRaisesRegex(ValueError,'lineage_changed'):self.validate_followon()
-        layer[1]='layer-native'
+        layer[1]=self.prior_layers[1]
         self.followcontainers['api']['State']['Running']=False
         with self.assertRaisesRegex(ValueError,'live_role_changed'):self.validate_followon()
         self.followcontainers['api']['State']['Running']=True
         (self.current.resolve()/'ops/native-clients/pins.json').write_bytes(b'changed')
         with self.assertRaisesRegex(ValueError,'current_source_changed'):self.validate_followon()
+    def test_followon_refuses_v9_predecessor_and_tampered_v10_publication(self):
+        self.assertEqual(m.FIRST_STAGE.name,'rockingest-native-release-bba46bfd-v10')
+        rows,_=self.validate_followon()
+        self.assertEqual(rows['engine'][0]['inheritedProof']['initialStreamPublicationSha256'],self.publication_pins['initialStreamPublicationSha256'])
+        original=self.prior/'engine-stream-publication.json';raw=original.read_bytes()
+        original.write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError,'receipt_changed'):self.validate_followon()
+        original.write_bytes(raw);bad=self.prior.with_name('rockingest-native-release-bba46bfd-v9');self.prior.rename(bad)
+        with self.assertRaisesRegex(ValueError,'followon_stage_scope'):
+            m.validate_followon(self.stage,self.follow_qsha,self.follow_asha,bad,stage_root=self.stages,current=self.current,
+                                envfile=self.env,stock_root=self.stock,uid=self.uid,inspect_runtime=self.inspect_followon,prior_commit=C)
     def test_followon_refuses_replaced_actual_old_receipt(self):
         (self.prior/'engine-qualified.json').write_bytes(b'{}')
         with self.assertRaisesRegex(ValueError,'receipt_changed'):self.validate_followon()

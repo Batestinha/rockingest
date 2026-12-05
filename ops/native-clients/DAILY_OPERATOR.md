@@ -415,11 +415,11 @@ activation receipt, with the already-qualified BBA automation role
 retained (dormant). Its engine inherits the original BBA native package
 layers. Index it using the same command with:
 
-    --prior-stage /srv/topomare-hot/staging/rockingest-native-release-bba46bfd-v9
+    --prior-stage /srv/topomare-hot/staging/rockingest-native-release-bba46bfd-v10
 
 The helper reopens the follow-on plan, materialization, qualification,
 role receipts and actual active stock engine+API receipt; it also reopens
-the exact predecessor V9 activation and both original native package
+the exact predecessor V10 activation and both original native package
 qualifications pinned by that plan. It checks the actual immutable image
 IDs and engine inherited layer/config/label lineage, current source and
 pins, both independent engine runtime probes and unchanged old native
@@ -523,3 +523,13 @@ legacy/new stream scope, cold source-context construction and three guarded
 phases, exact checkpoint reuse without replay, independent tar verification
 and checkpointed pressure deferrals. These are local tests; actual future
 cold-cache host qualification is distinct from V10's real retained cache.
+
+The first package role now comes only from the actual V10 streamed OCI
+publication. Its normal immutable role qualification/activation and the exact
+publication, stream and checkpoint receipts are mutually bound to the running
+engine image ID, registry manifest and actual final diff ID. V9 was a failed
+export/cache source only; it never authorizes a role index or predecessor
+activation. Follow-on plans pin all three V10 stream receipt hashes and
+reopen their original bytes before deriving an inherited package proof. This
+does not reread the large checkpoint or create a new native package/canary
+receipt. Missing or replaced V10 evidence keeps the daily engine unqualified.
