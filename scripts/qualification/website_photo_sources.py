@@ -259,6 +259,10 @@ def matched_views(entry, plates, primary, languages):
     return result
 
 
+def gallery_photo_unit(version, item):
+    return stable_id(version["id"], "archived-website-image", item["url"], item["original"])
+
+
 def register_photo(db, version, archive, plate):
     item, reading, g = plate["original"], plate["reading"], plate["gallery"]
     number = plate["pageNumber"]
@@ -269,7 +273,7 @@ def register_photo(db, version, archive, plate):
             raise ValueError("Photo coordinate frame differs from the source")
     if blobs.put(original) != item["original"] or blobs.put(image) != item["image"]:
         raise ValueError("Photo bytes changed during staging")
-    unit = stable_id(version["id"], "archived-website-image", item["url"], item["original"])
+    unit = gallery_photo_unit(version,item)
     pid = stable_id(unit, "page")
     receipt = {"originalSha256": item["original"], "imageSha256": item["image"], "sourceUrl": item["url"],
                **(plate.get("supplementReceipt") or {})}

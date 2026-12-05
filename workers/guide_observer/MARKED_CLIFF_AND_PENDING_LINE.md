@@ -15,3 +15,21 @@ An ordinary sidecar can submit a marked offer only when its broker obtained and 
 The producer reopens the current authenticated source evidence and checks the existing scoped requester grant, route, operation mode, inventory, expiry, and owner capability before accepting the offer. It recomputes the signed claim's cliff name, source subject, original photo, trace and question from the reopened evidence. It stores one offer keyed by exact content and schedules the usual reader for just that source subject. The normal approval and seal path records an uncertain relationship backed by the source photograph and publisher rows. RockSuite receives the same cliff as `parentId` and `climb.rockId` with `ROCK` ownership and a field-specific mark. A retained current cliff may be referenced directly with its independently established spatial state. The mark conveys no geographic coordinate. An ambiguous same-named cliff, conflicting parent or missing ordinary prerequisite leaves the relevant work held. Independently supported pending line entries can accompany the marked relation when each operation's owner capabilities are enabled.
 
 For source-only qualification, `python -m rockingest_engine.reader_cliff_offer --source … --edition … --section … --retained-native … --native-sha …` recomputes an unsigned diagnostic offer against the current read-only private database. The native SHA pins the retained receipt artifact, while the actual original bytes, printed evidence and live scope establish the source claim. This CLI does not mint a write capability. Product admission requires the broker-signed variant and the normal sidecar producer token. Parent qualification should separately observe the exact owner receipt, current field mark and public application projection. A receipt can be recovered by authenticated lookup with the original idempotency key before any replay. The sidecar distinguishes receipt acknowledgement, current owner mark visibility and unknown audience rendering.
+
+### Whole gallery photo scope
+
+The qualification website reader registers a pending appearance against its
+current archive edition, gallery occurrence, page and original source digest.
+The ordinary attachment renderer supplies the whole-frame Catalog JPEG. Its
+hash may differ from both the publisher bytes and the registered staging frame.
+An immutable `foreground_gallery_catalog_photo` unit records this projection,
+including the exact raster dimensions and applied crop. It provides no new
+climb association, geometry or absence inference.
+
+Pending-only whole photos use the ordinary asset staging API even if no
+existing published climb referenced them. A shared content-addressed asset may
+have first been staged by another edition; the current edition's projection
+unit and its actual matching Catalog receipt are both required. Absent,
+conflicting, cropped or stale projections retain a source hold. A later seal
+reopens the projection and exact receipt without re-encoding the image. An
+already prepared drawing on another authenticated photo is retained unchanged.
