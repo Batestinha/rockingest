@@ -426,13 +426,66 @@ def automatic_source(db,version):
     return bool(record and record['automatic'])
 
 
+def public_literal_binding(db,version,candidate,rows,owner):
+    """Bind precisely one previously admitted signed literal to its pinned old owner head.
+
+    Legacy offers have no public intent and are deliberately unaffected.
+    No caller-provided label, flag, or fact uncertainty alone authorizes this witness.
+    """
+    from fastapi import HTTPException
+    from . import guide_marked_delivery as marked
+    from .guide_literal_offer import sha, NOTE
+    from .db import digest
+    from .pending_delivery import marked_literal, exact_mark
+    literals=[row['payload'] for row in rows if marked_literal(row['payload']) and
+              row['payload']['sourceSubjectId']==candidate.get('subjectId')]
+    bindings=[]
+    for literal in literals:
+        locator=(literal.get('citation') or {}).get('locator') or {}
+        offer_key=locator.get('offerKey')
+        if not sha(offer_key):
+            if marked.public_literal_enabled():
+                raise ValueError('guide_marked_public_literal_evidence_changed')
+            continue
+        retained=marked.existing(db,version['id'],offer_key)
+        if not retained:
+            if marked.public_literal_enabled():
+                raise ValueError('guide_marked_public_literal_evidence_changed')
+            continue
+        if retained['input'].get('publicLiteral') is None:
+            continue
+        bindings.append((literal,offer_key,retained['input']))
+    if not bindings:
+        return None
+    if len(literals)!=1 or len(bindings)!=1 or owner is None:
+        raise ValueError('guide_marked_public_literal_evidence_changed')
+    literal,key,data=bindings[0]
+    revision=literal['revisionId']
+    marks=[(record['id'],mark) for record in candidate['records'] for mark in record.get('unverified',[])]
+    if (candidate.get('readerDelivery',{}).keys()-{'literal'} or
+            candidate.get('errors') or candidate.get('missing') or
+            data['offer']['sourceId']!=str(version['source_id']) or
+            data['offer']['editionId']!=str(version['id']) or
+            data['target']['climbId']!=candidate['id'] or data['target']['subjectId']!=candidate['subjectId'] or
+            data['value']!=literal['value'] or digest(data['offer'])!=key or
+            literal.get('sourceVersionId')!=str(version['id']) or literal.get('field')!='description' or
+            not literal.get('uncertain') or not exact_mark(candidate['records'],candidate['id'],revision,literal['value']) or
+            marks!=[(candidate['id'],{'field':'description','reason':'DOUBTFUL','note':NOTE})]):
+        raise ValueError('guide_marked_public_literal_evidence_changed')
+    try:
+        marked.public_literal_recheck(db,version,data,owner)
+    except HTTPException as error:
+        raise ValueError(error.detail) from error
+    return {'offerKey':key,'factRevisionId':revision,'priorHead':data['publicLiteral']}
+
+
 def assembly_fields(candidate):
     witness = candidate.get('readerDelivery')
     if not witness:
         return {'rulesVersion':6}
     from .reader_delivery_capabilities import RULES
     result = {'rulesVersion':9 if witness.get('assessments') else RULES}
-    if witness.get('cliff'):
+    if witness.get('cliff') or witness.get('literal'):
         result['publication'] = 'MARKED_PENDING'
     return result
 
@@ -448,6 +501,12 @@ def recheck(db,version,candidate,rows,owner):
                 not exact_marked_location(candidate,witness) or
                 binding(db,version,candidate,rows,witness['statement']['element'],reopen=True,
                         cliff_owner=owner if witness.get('markedCliffPlacement') else None)!=witness for witness in assessments):
+            return False
+    if literal:=expected.get('literal'):
+        try:
+            if public_literal_binding(db,version,candidate,rows,owner)!=literal or candidate.get('humanReview')!='REQUIRED':
+                return False
+        except ValueError:
             return False
     if cliff:=expected.get('cliff'):
         from .operation_modes import approves_doubts

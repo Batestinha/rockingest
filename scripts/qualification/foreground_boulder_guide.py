@@ -301,6 +301,11 @@ def assemble(source, version, owner, readings, observations, verified_appearance
     unnamed={e["subjectId"] for e in readings if e.get("explicitUnnamedHeader")}
     with connect() as db:
         version_row=db.execute("SELECT * FROM versions WHERE id=%s",(version,)).fetchone()
+    from rockingest_engine import guide_marked_delivery, reader_delivery_capabilities
+    # The literal lane uses only the public-review capability. It must not
+    # admit website-specific work, and ordinary PDF behaviour stays unchanged.
+    public_literal_capabilities = (reader_delivery_capabilities.available() & {'markedPublicReview'}
+                                   if guide_marked_delivery.public_literal_enabled() else frozenset())
     for item in candidates:
         item["_foreground"]=True
         item["evidenceRevisionIds"]=sorted(str(r["revision_id"]) for r in reviewed if r["payload"]["sourceSubjectId"] in item["dependencies"])
@@ -335,7 +340,8 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             if "line" in item["missing"]:
                 item["errors"].append("printed_topo_line_verification_outstanding")
         with connect() as db:
-            climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False,numbered_pdf_reader=reader_basis)
+            climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False,numbered_pdf_reader=reader_basis,
+                                             reader_capabilities=public_literal_capabilities)
     holds = []
     for item in candidates:
         own=next((record for record in item["records"] if record["id"]==item["id"]),None)

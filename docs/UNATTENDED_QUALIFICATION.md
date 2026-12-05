@@ -1705,3 +1705,7 @@ Late, captured publisher PDFs can use the ordinary [edition-scoped PDF
 companion](GUIDE_LINKED_PDF_SUPPLEMENTS.md). Proven Route development prose
 is staged as cited DEVELOPMENT history; unsupported extent stays visible,
 and a deterministic event is not an AI marked revision qualification.
+Scoped AI-assisted public PDF literal revisions use the separately opt-in
+[ordinary marked description lane](GUIDE_MARKED_PUBLIC_LITERAL.md). Reader
+qualification comes first; an acknowledged hidden legacy receipt is not a
+public marked revision, and already verified values remain protected.
