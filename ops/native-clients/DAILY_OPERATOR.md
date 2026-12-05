@@ -376,3 +376,36 @@ modelsSource=runtime_native (fallback local_cache), accountRef=null;
 neither proves identity equality with either commissioned pipeline
 account. Continued discrepancy alerts distinguish visibility from
 same-account availability and do not change routing by themselves.
+
+### Registered daily comparison and current image receipts
+
+Use a separately reviewed, versioned root-private registered corpus at
+`/var/lib/topomare/rockingest/native-clients/registered-daily-vN` (N is the
+actual admitted bundle version, not a mutable "latest" directory).
+Configure benchmarkManifest to its canonical
+`registered/manifest.json`; the stock bootstrap reopens the exact sibling
+`corpus-registration.json`. Do not copy just the manifest into /etc or use
+the one-off controlled-study operator/meter as the daily comparison.
+
+The shared immutable role receipt index lives separately at
+`/var/lib/topomare/rockingest/native-clients/qualified-images` (root 0700).
+The registered corpus must name this exact directory. After normal initial
+release verification, index the actual retained activated qualification:
+
+    python3 ops/native-clients/register-role-receipt.py \
+      --stage ACTUAL_RELEASE_STAGE --manifest ACTUAL_REGISTERED_MANIFEST \
+      --qualification-sha ACTUAL_QUALIFICATION_SHA \
+      --activation-sha ACTUAL_ACTIVE_RECEIPT_SHA
+
+This does not qualify/build an image or fabricate an activation. It reopens
+both original role receipts from the exact activation-bound qualification,
+current source and stock active receipt, current environment and actual
+immutable Docker image records and running engine. It preserves original
+role receipt bytes under their immutable image ID. The ordinary updater
+automatically does the same after each independently verified client-only
+or combined client release. Model-only work can therefore use its exact
+current engine receipt without a manual mapping; a missing or mismatched
+receipt remains a hold. Future independently reviewed corpus versions use
+the same index. A corpus without a full independently measured three-source
+physical replay registration cannot give candidates credit for unmeasured
+checks, and cannot authorize stronger assignment on missing/held evidence.

@@ -769,6 +769,13 @@ def continue_release(config,attempt,context):
         dump(attempt/'terminal.json',{'state':'rolled_back','approvalSha256':approval_sha},immutable=True)
         custody.unlink()
         raise ValueError('native_client_update_verification_failed_rolled_back') from None
+    # Record the exact ordinary qualified-role receipts for any subsequent
+    # model-only study. A benchmark registration may be intentionally absent,
+    # but no manually supplied image->receipt mapping is needed when present.
+    if Path(config['benchmarkManifest']).is_file():
+        stage(attempt,'qualified-role-index',lambda:run('register-role-receipt.py','--stage',attempt,
+              '--manifest',config['benchmarkManifest'],'--qualification-sha',pack_sha,
+              '--activation-sha',sha256((attempt/'active.json').read_bytes()).hexdigest(),timeout=90))
     control_clear(control)
     stage(attempt,'settings',lambda:apply_settings(commit,approval_sha,routes,benchmark))
     if bm.get('benchmarkStatus') not in ('qualified','no_stronger_candidate'):
