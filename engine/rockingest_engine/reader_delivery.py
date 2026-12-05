@@ -182,6 +182,38 @@ def keep_only_authorized_combination(candidate):
         del candidate['readerDelivery']
 
 
+def exact_marked_location(candidate,assessment):
+    cliff=assessment.get('markedCliffPlacement')
+    if not cliff:
+        return True
+    witness=candidate.get('readerDelivery') or {}
+    if witness.get('cliff')!=cliff or candidate.get('humanReview')!='REQUIRED':
+        return False
+    root=candidate['records'][0]
+    marks=[mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')]
+    evidence=cliff['statement']['evidenceIds']
+    return (marks==[cliff['statement']] and root['id']==cliff['rootId'] and
+            len(evidence)==1 and set(evidence)<=set(root['evidenceIds']) and
+            assessment['statement']['sourceAssessment']['evidenceIds']==evidence and
+            root['fields']['parentId']==cliff['cliffId']==root['fields']['climb']['rockId'])
+
+
+def keep_marked_location_combination(candidate):
+    """A prospective doubtful association never leaves as an unmarked pending assessment."""
+    witness=candidate.get('readerDelivery') or {}
+    assessments=witness.get('assessments') or []
+    kept=[item for item in assessments if exact_marked_location(candidate,item)]
+    if len(kept)==len(assessments):
+        return
+    if kept:
+        witness['assessments']=kept
+    else:
+        witness.pop('assessments',None)
+    if not witness:
+        candidate.pop('readerDelivery',None)
+    candidate['errors']=sorted(set(candidate['errors'])|{'pending_work:location'})
+
+
 def assessed_scope(candidate,*,provisional_line=False):
     witness=candidate.get('readerDelivery') or {}
     omitted={'line'} if witness.get('line') else set()
@@ -308,8 +340,10 @@ def recheck(db,version,candidate,rows,owner):
             return False
     if assessments:=expected.get('assessments'):
         from .reader_pending_assessments import binding
-        if not automatic_source(db,version) or any(binding(db,version,candidate,rows,witness['statement']['element'],reopen=True)!=witness
-                                                    for witness in assessments):
+        if not automatic_source(db,version) or any(
+                not exact_marked_location(candidate,witness) or
+                binding(db,version,candidate,rows,witness['statement']['element'],reopen=True,
+                        cliff_owner=owner if witness.get('markedCliffPlacement') else None)!=witness for witness in assessments):
             return False
     if cliff:=expected.get('cliff'):
         from .operation_modes import approves_doubts
@@ -346,7 +380,11 @@ def pending_assessment_bindings(candidate,payload):
     root=next((record for record in payload.get('records',()) if record['id']==payload['climbId']),{})
     statements=[entry for entry in (root.get('fields',{}).get('climb') or {}).get('processing',()) if entry.get('sourceAssessment')]
     retained=(candidate.get('readerDelivery') or {}).get('assessments') or []
-    if statements!=[item['statement'] for item in retained]:
+    if statements!=[item['statement'] for item in retained] or any(
+            not exact_marked_location(candidate,item) or
+            item.get('markedCliffPlacement') and [
+                mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')
+            ]!=[item['markedCliffPlacement']['statement']] for item in retained):
         raise ValueError('reader_pending_assessment_binding_changed')
     return [{'key':statement['key'],'element':statement['element'],'source':statement['sourceAssessment'],
              'originals':item['originals']} for statement,item in zip(statements,retained,strict=True)]

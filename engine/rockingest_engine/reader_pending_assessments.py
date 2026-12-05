@@ -57,7 +57,7 @@ def roster(scope, *, reopen=False):
 
 def unknown_position(fields):
     s=fields.get('spatial') or {}
-    return s.get('precision')=='UNKNOWN' and not any(s.get(key) for key in ('point','footprint','measurement'))
+    return s.get('precision')=='UNKNOWN' and not any(s.get(key) for key in ('point','footprint','measurement','measurements'))
 
 
 def pending_question(db,version,point,scope,element):
@@ -177,7 +177,92 @@ def scope_locations(scope,root,cliff,sector_record,*,reopen=False):
     return True
 
 
-def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False):
+def marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_record,row,accepted,owner):
+    """An independently listed cliff may have doubtful placement, never a doubtful coordinate.
+
+    Require the elected relation and the current deterministic panel unit, then
+    carry the exact prospective placement mark through the pending-assessment
+    witness. Do not use a remembered native offer, an arbitrary source name or
+    a conflicting verified location proof as a substitute.
+    """
+    from . import guide_legend_cliff as legend, reader_delivery as reader
+    from .operation_modes import approves_doubts
+    if (owner is None or not approves_doubts(db) or 'referenceRevision' in cliff or
+            any(head['climb_id']==candidate['id'] for head in owner['heads'])):
+        return None
+    mark=reader.marked_cliff(version,candidate,raw_rows,owner)
+    if not mark or mark['reference'] is not None or mark['statement']['reason']!='DOUBTFUL':
+        return None
+    root=candidate['records'][0]; fields=root['fields']; subject=candidate['subjectId']
+    parent=same_source(cliff,version)
+    if same_source(root,version)!=subject or not row or row.get('websiteLocationProof'):
+        return None
+    proof=row.get('websiteCliffAssociation') or {}
+    original=proof.get('original') or {}
+    publisher_rows=proof.get('publisherRows') or []
+    pages={(page['url'],page['sha256']):page.get('language') for page in scope['pages']}
+    try:
+        locators=[party['locator'] for party in publisher_rows]
+        source_rows={party['record']['sourceRowId'] for party in publisher_rows}
+        gallery=original['galleryCitations']
+        digest_url=(original['imageUrl'],original['originalSha256'])
+        px=original['pixels']; x,y,x1,y1=original['routeRowBox']
+        region={'x':x/px[0],'y':y/px[1],'width':(x1-x)/px[0],'height':(y1-y)/px[1]}
+        if ((proof['sourceId'],proof['editionId'],proof['originalSha256'],proof['section'])!=
+                (str(version['source_id']),str(version['id']),version['sha256'],scope['section']) or
+                (proof['sourceSubjectId'],proof['cliffSourceSubjectId'],proof['sectorSourceSubjectId'])!=
+                (subject,parent,same_source(sector_record,version)) or
+                (proof['name'],proof['number'],proof['cliffName'])!=
+                (fields['name'],fields['printedLabel'],cliff['fields']['name']) or
+                (mark['rootId'],mark['cliffId'],mark['cliffSubjectId'])!=(root['id'],cliff['id'],parent) or
+                row.get('number')!=proof['number'] or row.get('climbId') not in (None,root['id']) or
+                not original['panelId'] or original['heading']!=cliff['fields']['name'] or
+                original['printedRow']['number']!=proof['number'] or
+                len(publisher_rows)!=2 or len(source_rows)!=1 or not all(source_rows) or
+                len(gallery)!=2 or {p['language'] for p in locators}!={'pt','en'} or
+                {g['language'] for g in gallery}!={'pt','en'} or
+                any(pages.get((p['sourceUrl'],p['sourceSha256']))!=p['language'] for p in [*locators,*gallery]) or
+                sum((image['url'],image['sha256'])==digest_url for image in scope['images'])!=1 or
+                not 0<=x<x1<=px[0] or not 0<=y<y1<=px[1] or
+                not legend.current(db,version,proof)):
+            return None
+    except (TypeError,KeyError,IndexError,ZeroDivisionError):
+        return None
+    evidence=mark['statement']['evidenceIds']
+    if len(evidence)!=1:
+        return None
+    selected=[fact for fact in raw_rows if str(fact['revision_id'])==evidence[0]]
+    if len(selected)!=1:
+        return None
+    fact=selected[0]
+    # approved_rows deliberately strips sourceText and locator from its hot
+    # projection. Reopen only the one elected, accepted revision, and match
+    # every exposed field against that current approved projection.
+    stored=db.execute("""SELECT payload FROM source_fact_revisions
+        WHERE id=%s AND payload->>'sourceVersionId'=%s LIMIT 1""",(fact['revision_id'],str(version['id']))).fetchone()
+    if not stored:
+        return None
+    p=stored['payload']
+    citation=p.get('citation') or {}; loc=citation.get('locator') or {}
+    projection={**p,'citation':{**citation,'sourceText':'','locator':{}}}
+    if fact['payload'] not in (p,projection):
+        return None
+    if (not reader.canonical_source_fact(fact,version,subject) or p.get('field')!='subject_relation' or
+            p.get('uncertain') is not True or p.get('verificationNote')!=legend.NOTE or
+            (p.get('derivation') or {}).get('recipe','').split('/')[0]!=legend.RECIPE or
+            (p.get('value') or {}).get('relation')!='parent' or
+            (p.get('value') or {}).get('targetSourceSubjectId')!=parent or
+            evidence[0]!=p.get('revisionId') or evidence[0] not in accepted or evidence[0] not in root['evidenceIds'] or
+            loc.get('publisherCliffLegend')!=proof or loc.get('panelAssociationKey')!=digest(proof) or
+            (loc.get('sourceUrl'),loc.get('sourceOriginalSha256'))!=digest_url or
+            loc.get('sourceSha256')!=original['originalSha256'] or loc.get('imageSha256')!=original['originalSha256'] or
+            loc.get('region')!=region or citation.get('sourceText')!=proof['cliffName'] or
+            citation['evidenceSha256']!=digest({k:v for k,v in citation.items() if k!='evidenceSha256'})):
+        return None
+    return mark
+
+
+def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False,cliff_owner=None):
     root=candidate['records'][0]
     fields=root['fields']; climb=fields.get('climb') or {}
     sector_record=next((r for r in candidate['records'][1:] if r['id']==climb.get('sectorId') and r['fields']['kind']=='SECTOR'),None)
@@ -200,17 +285,25 @@ def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False):
         from .reader_delivery import current_inventory, canonical_source_fact
         subject=candidate['subjectId']; row=current_inventory(db,version,scope['section'],subject)
         proof=(row or {}).get('websiteLocationProof') or {}
+        marked=None
         if (proof.get('scopeSha256')!=scope['evidenceSha256'] or proof.get('rockSubjectId')!=same_source(cliff,version) or
                 proof.get('routeName')!=fields.get('name') or proof.get('proofSha256')!=digest({k:v for k,v in proof.items() if k!='proofSha256'})):
-            return None
+            marked=marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_record,row,accepted,cliff_owner)
+            if not marked:
+                return None
         relation=[str(r['revision_id']) for r in raw_rows if canonical_source_fact(r,version,subject)
                   and r['payload'].get('field')=='subject_relation' and not r['payload'].get('uncertain')
                   and (r['payload'].get('value') or {}).get('relation')=='parent'
                   and (r['payload'].get('value') or {}).get('targetSourceSubjectId')==same_source(cliff,version)
                   and str(r['revision_id']) in accepted and str(r['revision_id']) in root['evidenceIds']]
-        if len(set(relation))!=1:
-            return None
-        evidence=sorted(set(relation))
+        if marked:
+            if relation: # never exchange a verified relation for a doubtful one
+                return None
+            evidence=marked['statement']['evidenceIds']
+        else:
+            if len(set(relation))!=1:
+                return None
+            evidence=sorted(set(relation))
         point=root['id']; asked='location'
     elif element=='container_maps':
         if any(m['kind']=='SOURCE_MAP' for m in sector_record['fields']['media']):
@@ -229,4 +322,7 @@ def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False):
             'questionKey':question,'originalsSha256':wire_digest(originals),'evidenceIds':evidence,'sectorId':sector_record['id']}
     statement={'key':stable_id(POLICY,version['id'],point,element,question),'element':element,'status':'PENDING',
                'reason':REASONS[element],'sourceAssessment':source}
-    return {'statement':statement,'originals':originals,'section':scope['section']}
+    result={'statement':statement,'originals':originals,'section':scope['section']}
+    if element=='location' and marked:
+        result['markedCliffPlacement']=marked
+    return result

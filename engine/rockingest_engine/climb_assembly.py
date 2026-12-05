@@ -932,6 +932,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         all(error.startswith('sector_access_incomplete:') or is_work(error)
             for error in candidate['errors']))
     line_pending = None
+    allow_cliff = bool(reader_section and {'markedCliffPlacement','markedPublicReview'}<=reader_capabilities and
+                       not any(head['climb_id']==candidate['id'] for head in owner['heads']))
     if candidate['missing'] and (only_work(candidate) or assessing_beside_access):
         from .climb_assessment import OMISSION_PENDING, omissions
         outstanding = {}
@@ -945,7 +947,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
                     only_work(candidate) and
                     reader_delivery.automatic_source(db,version)):
                 from .reader_pending_assessments import binding
-                if witness:=binding(db,version,candidate,raw_rows,'location'):
+                if witness:=binding(db,version,candidate,raw_rows,'location',cliff_owner=owner if allow_cliff else None):
                     candidate.setdefault('readerDelivery',{}).setdefault('assessments',[]).append(witness)
                     candidate['errors']=[error for error in candidate['errors'] if error!='pending_work:location']
                     outstanding.pop('location',None)
@@ -995,8 +997,6 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     # The same facts becoming complete must produce a new envelope. Marks are part of
     # that identity: they are on the records before the hash, so the outbox binding matches.
     from .pending_delivery import apply as apply_pending_delivery
-    allow_cliff = bool(reader_section and {'markedCliffPlacement','markedPublicReview'}<=reader_capabilities and
-                       not any(head['climb_id']==candidate['id'] for head in owner['heads']))
     if (line_pending is None and not candidate['errors'] and 'line' not in candidate['missing'] and
             'pendingSourceLines' in reader_capabilities and
             (mixed:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
@@ -1005,6 +1005,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     if line_pending:
         reader_delivery.bind_line(candidate,line_pending)
     apply_pending_delivery(db,version,candidate,raw_rows,cliff_owner=owner if allow_cliff else None)
+    reader_delivery.keep_marked_location_combination(candidate)
     reader_delivery.keep_only_authorized_combination(candidate)
     if assessments:=(candidate.get('readerDelivery') or {}).get('assessments'):
         root=candidate['records'][0]

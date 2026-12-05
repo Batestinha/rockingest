@@ -1,0 +1,126 @@
+"""Producer-only controls. No signed owner proof, native result or geographic guess."""
+from copy import deepcopy
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from rockingest_engine import reader_pending_assessments as pending,reader_delivery as reader,guide_legend_cliff as legend
+from rockingest_engine.db import digest
+from test_reader_pending_delivery import candidate,VERSION,SUBJECT,CLIFF,ROOT,PLACE,SECTION,ident,fact
+
+SECTOR=ident(80); SECTOR_SUBJECT=ident(81)
+PHOTO_SHA='c'*64; PT_SHA='d'*64; EN_SHA='e'*64
+PHOTO=SECTION+'/photo.jpg'; PT=SECTION; EN=SECTION+'?en'
+REGION={'x':0.1,'y':0.2,'width':0.3,'height':0.2}
+
+def case():
+    sample=candidate(); root,cliff=sample['records']; fields=root['fields']
+    fields.update(name='Route fourteen',sources=[{'sourceId':VERSION['source_id'],'subjectId':SUBJECT}],grade=None)
+    fields['climb']['sectorId']=SECTOR
+    cliff['fields']['parentId']=SECTOR
+    sample['records'].append({'id':SECTOR,'evidenceIds':[],'fields':{'name':'Sector','kind':'SECTOR',
+        'media':[],'sources':[{'sourceId':VERSION['source_id'],'subjectId':SECTOR_SUBJECT}]}})
+    sample.update(dependencies=[SUBJECT,PLACE],evidenceRevisionIds=[ident(10),ident(11)])
+    scope={'section':SECTION,'complete':True,'holds':[],'originalSha256':VERSION['sha256'],
+        'pages':[{'url':url,'sha256':ref,'language':lang,'links':[]} for url,ref,lang in [(PT,PT_SHA,'pt'),(EN,EN_SHA,'en')]],
+        'images':[{'url':PHOTO,'sha256':PHOTO_SHA,'pageUrls':[PT,EN]}],'mapSha256':None}
+    scope['evidenceSha256']=digest(scope)
+    gallery=[{'language':lang,'sourceUrl':url,'sourceSha256':ref} for url,ref,lang in [(PT,PT_SHA,'pt'),(EN,EN_SHA,'en')]]
+    proof={'name':fields['name'],'number':'14','cliffName':cliff['fields']['name'],'sourceSubjectId':SUBJECT,
+           'cliffSourceSubjectId':PLACE,'sectorSourceSubjectId':SECTOR_SUBJECT,
+           'sourceId':VERSION['source_id'],'editionId':VERSION['id'],'originalSha256':VERSION['sha256'],
+           'section':SECTION,'publisherRows':[{'record':{'sourceRowId':'publisher-row'},'locator':c} for c in gallery],
+           'original':{'imageUrl':PHOTO,'originalSha256':PHOTO_SHA,'pixels':[100,100],'routeRowBox':[10,20,40,40],
+                       'heading':cliff['fields']['name'],'panelId':'panel-id','printedRow':{'number':'14'},'galleryCitations':gallery}}
+    row={'subjectId':SUBJECT,'climbId':ROOT,'number':'14','websiteCliffAssociation':proof}
+    cite={'sourceDocumentId':VERSION['id'],'sourceText':proof['cliffName'],'locator':{
+        'publisherCliffLegend':proof,'panelAssociationKey':digest(proof),'sourceUrl':PHOTO,'sourceOriginalSha256':PHOTO_SHA,
+        'sourceSha256':PHOTO_SHA,'imageSha256':PHOTO_SHA,'region':REGION}}
+    cite['evidenceSha256']=digest(cite)
+    relation=fact(10,SUBJECT,'subject_relation',{'relation':'parent','targetSourceSubjectId':PLACE},uncertain=True,
+        verificationNote=legend.NOTE,derivation={'recipe':legend.RECIPE+'/revision'},revisionId=ident(10),citation=cite)
+    named=fact(11,PLACE,'name',proof['cliffName'])
+    return sample,scope,row,relation,[relation,named]
+
+class Projection:
+    def __init__(self,row,relation):
+        self.row=row;self.proof=deepcopy(row['websiteCliffAssociation']);self.stored=deepcopy(relation['payload'])
+    def execute(self,sql,args):
+        if 'FROM versions v' in sql:
+            return SimpleNamespace(fetchone=lambda:{'entries':[self.row]})
+        if 'FROM units WHERE version_id' in sql:
+            val={'input':self.proof} if args==(VERSION['id'],legend.UNIT,digest(self.proof)) else None
+            return SimpleNamespace(fetchone=lambda:val)
+        if 'FROM source_fact_revisions' in sql:
+            val={'payload':self.stored} if args==(ident(10),VERSION['id']) else None
+            return SimpleNamespace(fetchone=lambda:val)
+        raise AssertionError(sql)
+
+class MarkedCliffPending(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch('rockingest_engine.operation_modes.approves_doubts',return_value=True))
+        # Ordinary stock question and all original raw bodies exercised by
+        # scripts/qualification/studies/retained_marked_cliff_location.py.
+        self.enterContext(patch.object(pending,'pending_question',return_value='1'*64))
+        self.enterContext(patch.object(pending,'scope_locations',return_value=True))
+        self.owner={'heads':[],'records':[],'aliases':[]}
+    def bind(self,sample,scope,row,relation,rows,db=None,owner=None):
+        return pending.binding(db or Projection(row,relation),VERSION,sample,rows,'location',scope=scope,
+                               cliff_owner=self.owner if owner is None else owner)
+    def test_exact_elected_mark_and_location_or_refuse(self):
+        sample,scope,row,relation,rows=case()
+        db=Projection(row,relation)
+        original_grade=sample['records'][0]['fields']['grade']
+        # Simulate the exact approved_rows hot projection; the nominated
+        # revision is reopened from storage rather than trusting a caller.
+        relation['payload']['citation']={**relation['payload']['citation'],'sourceText':'','locator':{}}
+        result=self.bind(sample,scope,row,relation,rows,db)
+        self.assertIsNotNone(result)
+        self.assertEqual(result['statement']['sourceAssessment']['evidenceIds'],[ident(10)])
+        self.assertEqual(result['markedCliffPlacement']['statement']['reason'],'DOUBTFUL')
+        sample['readerDelivery']={'assessments':[result]}
+        untouched=deepcopy(sample)
+        reader.keep_marked_location_combination(untouched)
+        self.assertEqual(untouched['errors'],['pending_work:location'])
+        self.assertNotIn('readerDelivery',untouched)
+        reader.record_cliff_mark(sample,result['markedCliffPlacement'])
+        reader.keep_marked_location_combination(sample)
+        self.assertEqual(sample['errors'],[])
+        self.assertEqual(sample['records'][0]['fields']['grade'],original_grade)
+        self.assertEqual(reader.assembly_fields(sample),{'rulesVersion':9,'publication':'MARKED_PENDING'})
+        self.assertTrue(reader.exact_marked_location(sample,result))
+        root=sample['records'][0]
+        root['fields']['climb']['processing']=[result['statement']]
+        payload={'climbId':ROOT,'records':deepcopy(sample['records'])}
+        self.assertEqual(reader.pending_assessment_bindings(sample,payload)[0]['key'],result['statement']['key'])
+        root['unverified'][0]['evidenceIds']=[ident(99)]
+        with self.assertRaisesRegex(ValueError,'reader_pending_assessment_binding_changed'):
+            reader.pending_assessment_bindings(sample,payload)
+    def test_crossed_source_edition_parent_panel_or_mark_and_positive_position(self):
+        for test in ('edition','source','parent','panel','name','gallery','no_mark','old_owner','wrong_fact',
+                     'positive_position','wrong_root_subject','no_current_unit','different_proof','no_approval','scope_signal'):
+            with self.subTest(test=test):
+                sample,scope,row,relation,rows=case()
+                db=Projection(row,relation)
+                proof=row['websiteCliffAssociation']
+                owner=deepcopy(self.owner)
+                if test=='edition': proof['editionId']=ident(99)
+                if test=='source': proof['sourceId']=ident(99)
+                if test=='parent': proof['cliffSourceSubjectId']=ident(99)
+                if test=='panel': proof['original']['panelId']='another'
+                if test=='name': proof['cliffName']='Other cliff'
+                if test=='gallery': proof['original']['galleryCitations'][0]['sourceSha256']='f'*64
+                if test=='no_mark': rows=[rows[1]]
+                if test=='old_owner': owner['heads']=[{'climb_id':ROOT}]
+                if test=='wrong_fact': db.stored['value']['targetSourceSubjectId']=ident(99)
+                if test=='positive_position': sample['records'][1]['fields']['spatial']['point']=[1,2]
+                if test=='wrong_root_subject': sample['records'][0]['fields']['sources'][0]['subjectId']=ident(99)
+                if test=='no_current_unit': db.proof['original']['panelId']='other'
+                if test=='different_proof': row['websiteLocationProof']={'scopeSha256':'f'*64}
+                with patch('rockingest_engine.operation_modes.approves_doubts',return_value=test!='no_approval'), \
+                     patch.object(pending,'scope_locations',return_value=test!='scope_signal'):
+                    self.assertIsNone(self.bind(sample,scope,row,relation,rows,db=db,owner=owner))
+    def test_published_proof_cannot_discard_different_verified_relation(self):
+        sample,scope,row,relation,rows=case()
+        verified=fact(12,SUBJECT,'subject_relation',{'relation':'parent','targetSourceSubjectId':PLACE})
+        sample['records'][0]['evidenceIds'].append(ident(12));sample['evidenceRevisionIds'].append(ident(12))
+        self.assertIsNone(self.bind(sample,scope,row,relation,[*rows,verified]))
