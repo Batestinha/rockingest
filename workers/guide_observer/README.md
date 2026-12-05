@@ -323,3 +323,67 @@ claimed atomically before any new canary or source attempt. An exact intent
 left by a process killed *before* the reservation is reclaimable only under
 the journal's exclusive native file lease and unchanged input digest;
 any retained reservation or uncertain attempt prevents this retry.
+
+### Frozen multi-source qualification (private only)
+
+Use an original-only read grant with the three reviewed immutable SHA-256
+values (no broad actor grant). Run the normal observer; once the ordinary
+upload/URL sources have registered their current editions, prepare a public
+window without exposing provider or owner credentials. The reviewed roster
+JSON uses contract `rockingest.guide-frozen-roster.v1`, `notBefore`, `expires`,
+`maxAttempts`, `maxCanaries`, `priorCallsSha256`, exact `routes` (each
+`connectionId`, `provider`, `model`, `settingsSha256`, `route`), and `originals`
+(three entries each containing `originalSha256`, exact `fields`, and the
+approved base `routes` SHA list). The prior digest must come from the existing
+custodied broker journal, not from a fabricated empty history. The parent
+independently reviews the actual time and budget. `0` routes is a valid
+read-only roster, with no authority to create calls. The prep command opens
+only the normal authenticated source read API and refuses a duplicate,
+foreign, unregistered or superseded original:
+
+```sh
+PYTHONPATH=workers/guide_observer/src python -B scripts/qualification/frozen_guide_window.py \
+  --feed-origin http://reader:4105 --feed-token-file /private/reader-token \
+  --reviewed /private/reviewed-roster.json --output /private/window.json
+```
+
+Run the ordinary proposal worker against the same observer SQLite state:
+
+```sh
+PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.proposals \
+  --state /private/observer/holds.sqlite --control /private/control \
+  --feed-origin http://reader:4105 --feed-token-file /private/reader-token \
+  --qualification-window-file /private/window.json --plan-only
+```
+
+For a separately approved native turn use the identical complete window as
+`qualificationWindow` in the normal private broker JSON; launch the existing
+stock broker through `serve`, and replace `--plan-only` with
+`--broker-origin http://broker:4115 --broker-token-file /private/proposal-token`.
+The worker binds the exact window digest on each normal broker request. It
+selects only reviewed source/edition/original/field scopes; the broker admits
+only their exact commissioned subscriptions. All sources, profile canaries,
+ambiguous and reserved calls share one journal and finite budget. Use one
+persistent broker journal and shared native file lease, not a fresh ledger
+per source or worker. Old `v1` single-source windows remain compatible.
+Any attempted scope, route, cap, expiry or prior-history expansion against
+that journal is rejected. There is no paid API authority. A zero-route
+window runs the plan-only service without a broker credential, and does not
+hide the unstudied cases. Keep owner delivery and signing credentials absent
+for read-only qualification.
+
+Normal long-lived proposals use the durable next-interesting-event schedule
+when no target is ready. `--until-idle-seconds 900` is an optional bounded
+watch using the same normal service entry point: it drains the current
+operation and returns when due work is settled/waiting or its watch deadline
+is reached. It is not evidence that all source holds resolved. Do not use it
+as a shortcut for the separately frozen 48-hour acceptance window.
+`--schedule --qualification-window-file /private/window.json` reads the last
+stored schedule without network or writes. `--status` and `--source-holds
+SOURCE_ID EDITION_ID [--after-hold-key …]` expose source/edition scope,
+field-level deterministic comparisons, unresolved/unscored reasons, and
+subject-level current/historical holds with exact shared face-group
+memberships. A membership is not an independent subject reading. A retained
+abstention or missing evidence remains held. External independently frozen
+reference comparisons are not accessible to these roles and remain separately
+scored; these reports cannot claim qualification passed.

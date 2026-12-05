@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, anonymous_face, anonymous_face_optical, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, anonymous_face, anonymous_face_optical, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, qualification_scope, review, supervision, finite_watch
 from . import proposal_protocol as protocol
 from .__main__ import (Feed, FeedError, bounded, cursor_after, database, packed, scope,
                        record_feed_diagnostic, feed_diagnostics, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT)
@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS proposal_source_rechecks(
  result_key TEXT NOT NULL, policy TEXT NOT NULL, target_key TEXT NOT NULL, attempts INTEGER NOT NULL,
  next_at INTEGER, state TEXT NOT NULL, reason TEXT, PRIMARY KEY(result_key,policy));
 CREATE TABLE IF NOT EXISTS proposal_budget_reopens(result_key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS proposal_turn_schedule(key TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS anonymous_face_members(
  target_key TEXT NOT NULL,source TEXT NOT NULL,edition TEXT NOT NULL,section TEXT NOT NULL,
  scope_key TEXT NOT NULL,subject_id TEXT NOT NULL,representative INTEGER NOT NULL,hold_key TEXT,
@@ -586,6 +587,19 @@ def selection(db,row,case):
 
 class Broker(Feed):
     """Fixed sole-purpose transport with no redirects or proxy inheritance."""
+    window=None
+    def status(self):
+        if self.window is None:raise ValueError('proposal_qualification_window_required')
+        request=Request(self.origin+qualification_scope.STATUS_PATH,headers={'X-Guide-Proposal-Token':self.header['X-Guide-Observer-Token'],
+                        qualification_scope.HEADER:protocol.digest(self.window)})
+        try:
+            with self.opener.open(request,timeout=min(15,self.timeout)) as response:
+                result=json.loads(self.body(response,16000,time.monotonic()+15))
+        except (HTTPError,URLError,TimeoutError,OSError,ValueError,FeedError):
+            raise FeedError(0,'proposal_qualification_window_status_unavailable') from None
+        if result.get('windowSha256')!=protocol.digest(self.window):raise FeedError(409,qualification_scope.MISMATCH)
+        return result
+
     def propose(self,case,refs,retry_of=None,recheck_of=None,physical_upgrade_of=None):
         body = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
         if retry_of:
@@ -597,7 +611,7 @@ class Broker(Feed):
         data = protocol.canonical(body)
         request = Request(self.origin+protocol.BROKER_PATH,data=data,
                           headers={'X-Guide-Proposal-Token':self.header['X-Guide-Observer-Token'],
-                                   'Content-Type':'application/json'},method='POST')
+                                   'Content-Type':'application/json',**({qualification_scope.HEADER:protocol.digest(self.window)} if self.window else {})},method='POST')
         try:
             with self.opener.open(request,timeout=self.timeout) as response:
                 raw = self.body(response,96_000,time.monotonic()+min(15,self.timeout))
@@ -620,8 +634,9 @@ class Broker(Feed):
         return result
 
 
-def fair_target(db,now,fields=None):
+def fair_target(db,now,fields=None,scope_window=None,*,earliest=False):
     selected=packed(sorted(fields)) if fields else None
+    qualified=qualification_scope.selector(scope_window)
     return db.execute("""WITH activity AS (
         SELECT source,edition,section,max(last_attempt) AS last_attempt FROM proposal_targets GROUP BY source,edition,section)
         SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,h.seen_snapshot AS hold_snapshot
@@ -631,6 +646,7 @@ def fair_target(db,now,fields=None):
         LEFT JOIN holds h ON h.key=p.key
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
           AND json_extract(p.case_json,'$.inventoryId')=s.inventory
+          AND """+qualification_scope.SQL_MATCH+"""
           AND (? IS NULL OR json_extract(p.case_json,'$.field') IN (SELECT value FROM json_each(?)))
           AND NOT (json_extract(p.case_json,'$.field') IN ('panelHeadingForNumber','legendRowForNumber')
                    AND p.evidence_state IS 'provider_structured_output_invalid')
@@ -641,12 +657,12 @@ def fair_target(db,now,fields=None):
           AND NOT EXISTS(SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
                        AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot
                        AND w.reason<>'physical_rock_requires_exact_numbered_scope')
-        ORDER BY (p.last_attempt IS NULL AND p.evidence_state IS NOT NULL),
+        ORDER BY CASE WHEN ? THEN p.next_at ELSE 0 END,(p.last_attempt IS NULL AND p.evidence_state IS NOT NULL),
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
                       'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict','websiteAnonymousFace'),
-                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,selected,selected)).fetchone()
+                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,qualified,qualified,selected,selected,earliest)).fetchone()
 
 
 def unavailable(db,row,reason):
@@ -659,7 +675,8 @@ def unavailable(db,row,reason):
                    (reason,row['key'],reason))
 
 
-def recheck_one(db,broker,now,interval,retain_marked):
+def recheck_one(db,broker,now,interval,retain_marked,scope_window=None):
+    qualified=qualification_scope.selector(scope_window)
     row=db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,
         a.case_json AS current_case,r.record,x.attempts AS rechecks
         FROM proposal_results r JOIN proposal_targets p ON p.key=r.target_key AND p.result_key=r.key
@@ -674,7 +691,8 @@ def recheck_one(db,broker,now,interval,retain_marked):
           AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
           AND a.state IN ('eligible','completed') AND p.kind='held'
           AND (x.state IS NULL OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
-        ORDER BY p.first_seen,p.key LIMIT 1""",(pdf_recheck.POLICY,pdf_recheck.MAX_RECHECKS,now)).fetchone()
+          AND """+qualification_scope.SQL_MATCH+"""
+        ORDER BY p.first_seen,p.key LIMIT 1""",(pdf_recheck.POLICY,pdf_recheck.MAX_RECHECKS,now,qualified,qualified)).fetchone()
     if not row:
         return False
     original=json.loads(row['record'])
@@ -736,7 +754,8 @@ def recheck_one(db,broker,now,interval,retain_marked):
     return True
 
 
-def historical_upgrade_one(db,broker,now,interval):
+def historical_upgrade_one(db,broker,now,interval,scope_window=None):
+    qualified=qualification_scope.selector(scope_window)
     # This is an exact retained request with a new native strategy, not an
     # ordinary malformed-output retry. Keep the old result selected until a
     # new receipt tied to its exact attempt is durable.
@@ -756,8 +775,9 @@ def historical_upgrade_one(db,broker,now,interval):
           AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
           AND a.state IN ('eligible','completed')
           AND (x.state IS NULL AND p.next_at<=? OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+          AND """+qualification_scope.SQL_MATCH+"""
         ORDER BY p.first_seen,p.key LIMIT 1""",(historical_native.CONTRACT,historical_native.LEGACY_ERROR,
-                                   now,historical_native.MAX_UPGRADE_CHECKS,now)).fetchone()
+                                   now,historical_native.MAX_UPGRADE_CHECKS,now,qualified,qualified)).fetchone()
     if not row:
         return None
     prior=json.loads(row['record'])
@@ -826,7 +846,8 @@ def historical_upgrade_one(db,broker,now,interval):
     return reason
 
 
-def physical_upgrade_one(db,broker,now,interval,*,retain_marked=False):
+def physical_upgrade_one(db,broker,now,interval,*,retain_marked=False,scope_window=None):
+    qualified=qualification_scope.selector(scope_window)
     row=db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,a.case_json AS current_case,
         r.key AS previous_key,r.record,x.attempts AS rechecks
         FROM proposal_targets p JOIN sections s USING(source,edition,section)
@@ -840,8 +861,9 @@ def physical_upgrade_one(db,broker,now,interval,*,retain_marked=False):
           AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
           AND a.state IN ('eligible','completed')
           AND (x.state IS NULL AND p.next_at<=? OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+          AND """+qualification_scope.SQL_MATCH+"""
         ORDER BY p.first_seen,p.key LIMIT 1""",(physical_rock.STRATEGY,physical_rock.FIELD,now,
-                                              physical_rock.MAX_UPGRADE_CHECKS,now)).fetchone()
+                                              physical_rock.MAX_UPGRADE_CHECKS,now,qualified,qualified)).fetchone()
     if not row:
         return None
     prior=json.loads(row['record'])
@@ -939,7 +961,8 @@ def transport_deferral(error,now,interval):
     return None
 
 
-def retained_cliff_offer(db,broker,now):
+def retained_cliff_offer(db,broker,now,scope_window=None):
+    qualified=qualification_scope.selector(scope_window)
     policy = marked_delivery.CLIFF_CONTRACT
     target = db.execute('''SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,r.record,r.key AS attempt_key
          FROM proposal_targets p JOIN sections s USING(source,edition,section)
@@ -950,8 +973,8 @@ def retained_cliff_offer(db,broker,now):
          AND json_extract(r.record,'$.provider.startedAt')>? AND r.observed_at<=?
          AND NOT EXISTS(SELECT 1 FROM marked_offers m WHERE json_extract(m.body,'$.offer.jobKey')=r.key)
          AND NOT EXISTS(SELECT 1 FROM proposal_source_rechecks x WHERE x.result_key=r.key AND x.policy=?
-                     AND (x.state='complete' OR x.attempts>=3 OR x.next_at>?)) ORDER BY r.observed_at,r.key LIMIT 1''',
-         (physical_rock.FIELD,physical_rock.STRATEGY,now-86_400,now,policy,now)).fetchone()
+                     AND (x.state='complete' OR x.attempts>=3 OR x.next_at>?)) AND '''+qualification_scope.SQL_MATCH+''' ORDER BY r.observed_at,r.key LIMIT 1''',
+         (physical_rock.FIELD,physical_rock.STRATEGY,now-86_400,now,policy,now,qualified,qualified)).fetchone()
     if not target:
         return None
     recorded = json.loads(target['record'])
@@ -978,7 +1001,8 @@ def retained_cliff_offer(db,broker,now):
     return reason
 
 
-def anonymous_face_recheck_one(db,broker,now,interval):
+def anonymous_face_recheck_one(db,broker,now,interval,scope_window=None):
+    qualified=qualification_scope.selector(scope_window)
     """One current retained anonymous-face attempt; no fresh native operation."""
     policy=anonymous_face_optical.POLICY
     row=db.execute("""SELECT p.*,a.case_json AS current_case,s.inventory AS active_inventory,c.complete_snapshot,
@@ -994,7 +1018,8 @@ def anonymous_face_recheck_one(db,broker,now,interval):
           AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
           AND a.state IN ('eligible','completed')
           AND (x.state IS NULL OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
-        ORDER BY p.first_seen,p.key LIMIT 1""",(policy,anonymous_face.FIELD,anonymous_face_optical.MAX_RECHECKS,now)).fetchone()
+          AND """+qualification_scope.SQL_MATCH+"""
+        ORDER BY p.first_seen,p.key LIMIT 1""",(policy,anonymous_face.FIELD,anonymous_face_optical.MAX_RECHECKS,now,qualified,qualified)).fetchone()
     if not row:return None
     prior=json.loads(row['record']);old_case=prior.pop('case');case=json.loads(row['current_case'])
     identity=(row['previous_key'],policy,row['key']);attempts=row['rechecks'] or 0
@@ -1032,21 +1057,21 @@ def anonymous_face_recheck_one(db,broker,now,interval):
     return 'anonymous_face_retained_optical_rechecked'
 
 
-def run_one(db,broker,now,interval,*,retain_marked=False,fields=None):
-    if (not fields or 'pdfDescription' in fields) and recheck_one(db,broker,now,interval,retain_marked):
+def run_one(db,broker,now,interval,*,retain_marked=False,fields=None,scope_window=None):
+    if (not fields or 'pdfDescription' in fields) and recheck_one(db,broker,now,interval,retain_marked,scope_window):
         return 'retained_attempt_rechecked'
     if not fields or anonymous_face.FIELD in fields:
-        if retained_face:=anonymous_face_recheck_one(db,broker,now,interval):
+        if retained_face:=anonymous_face_recheck_one(db,broker,now,interval,scope_window):
             return retained_face
     if not fields or set(fields)&set(historical_protocol.FIELDS):
-        if result:=historical_upgrade_one(db,broker,now,interval):
+        if result:=historical_upgrade_one(db,broker,now,interval,scope_window):
             return result
-    physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked) if not fields or physical_rock.FIELD in fields else None
+    physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked,scope_window=scope_window) if not fields or physical_rock.FIELD in fields else None
     if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
         return physical_upgrade
-    if retain_marked and (not fields or physical_rock.FIELD in fields) and (attested:=retained_cliff_offer(db,broker,now)):
+    if retain_marked and (not fields or physical_rock.FIELD in fields) and (attested:=retained_cliff_offer(db,broker,now,scope_window)):
         return attested
-    row = fair_target(db,now,fields)
+    row = fair_target(db,now,fields,scope_window)
     if not row:
         return physical_upgrade
     case = json.loads(row['case_json'])
@@ -1270,6 +1295,60 @@ def export_admission(db,after,limit):
             'nextAfter':window[-1]['rowid'] if window else after}}
 
 
+def turn_schedule(db,now,interval,fields=None,window=None,*,native_result=None,source_result=None,broker_status=None,native_enabled=True):
+    key=protocol.digest(window) if window else 'ordinary'
+    prior=db.execute('SELECT body FROM proposal_turn_schedule WHERE key=?',(key,)).fetchone()
+    previous=json.loads(prior[0]) if prior else {}
+    future=fair_target(db,2**62,fields,window,earliest=True) if native_enabled and (not window or qualification_scope.native_fields(window)) else None
+    target_at=future['next_at'] if future else None
+    incomplete=db.execute("""SELECT count(*) FROM sections s LEFT JOIN capture_scans c USING(source,edition,section)
+        WHERE s.status='active' AND (c.inventory IS NOT s.inventory OR c.complete_snapshot IS NULL OR c.cursor<>0)""").fetchone()[0]
+    discovery_pending=db.execute("SELECT count(*) FROM discovery WHERE status='active' AND (last_scan=0 OR cursor<>0)").fetchone()[0]
+    output_pending=db.execute("""SELECT count(*) FROM sections s LEFT JOIN review_item_scans i USING(source,edition,section)
+        WHERE s.status='active' AND (i.inventory IS NOT s.inventory OR s.last_complete IS NULL OR s.cursor<>0 OR s.error IS NOT NULL)""").fetchone()[0]
+    review_pending=db.execute("""SELECT count(*) FROM sections s JOIN capture_scans c USING(source,edition,section)
+        JOIN review_item_scans i USING(source,edition,section) LEFT JOIN review_plans r USING(source,edition,section)
+        WHERE s.status='active' AND (s.inventory=c.inventory AND s.inventory=i.inventory AND c.complete_snapshot IS NOT NULL)
+          AND (r.inventory IS NOT s.inventory OR r.capture_snapshot IS NOT c.complete_snapshot OR r.output_snapshot IS NOT i.snapshot
+               OR r.policy IS NOT ? OR json_type(r.summary,'$.fieldComparisons') IS NULL)""",(review.POLICY,)).fetchone()[0]
+    retry=db.execute("""SELECT min(x.next_at) FROM proposal_source_rechecks x JOIN proposal_targets p ON p.key=x.target_key
+        JOIN sections s USING(source,edition,section) WHERE x.state='retrying' AND x.next_at IS NOT NULL
+        AND s.status='active' AND json_extract(p.case_json,'$.inventoryId')=s.inventory AND """+qualification_scope.SQL_MATCH,
+        (qualification_scope.selector(window),qualification_scope.selector(window))).fetchone()[0]
+    if not native_enabled:retry=None
+    pending_marked=db.execute('SELECT min(next_at) FROM marked_delivery_checks WHERE next_at IS NOT NULL').fetchone()[0]
+    blocked=(broker_status or {}).get('nativeBlocked')
+    progressed=bool(native_result and native_result not in ('proposal_qualification_window_status_unavailable',))
+    ready=target_at is not None and target_at<=now
+    # Read-only/source discovery cannot be permanently suspended. A quiet
+    # window revisits periodically, while real future targets wake precisely.
+    delay=interval if incomplete or discovery_pending or output_pending or review_pending or ready or progressed else max(60,interval)
+    poll=previous.get('nextSourcePollAt')
+    if not isinstance(poll,int) or poll<=now or poll>now+delay:poll=now+delay
+    deadlines=[poll,*[when for when in (target_at,retry,pending_marked,(broker_status or {}).get('nextBudgetAt'))
+                      if isinstance(when,int) and when>now]]
+    when=min(deadlines)
+    state='source_scan_pending' if incomplete or discovery_pending or output_pending or review_pending else 'target_ready' if ready else 'awaiting_next_event'
+    if window and not qualification_scope.native_fields(window):state='read_only_no_commissioned_routes'
+    value={'contract':'rockingest.guide-proposal-schedule.v1','windowSha256':None if window is None else key,
+           'state':state,'currentTargetDue':ready,'incompleteCaptureSections':incomplete,'unscannedDiscoveryScopes':discovery_pending,
+           'incompleteOutputSections':output_pending,'incompleteReviewSections':review_pending,'nextTargetAt':target_at,
+           'nextRetainedRecheckAt':retry,'nextMarkedCheckAt':pending_marked,'nextSourcePollAt':poll,
+           'nextInterestingAt':when,'nativeBlocked':blocked,'nativeAttempts':(broker_status or {}).get('attempts'),
+           'nativeCanaries':(broker_status or {}).get('canaries'),'lastNativeDisposition':native_result,
+           'lastSourceDisposition':source_result}
+    with db:
+        db.execute("INSERT INTO proposal_turn_schedule VALUES(?,?) ON CONFLICT(key) DO UPDATE SET body=excluded.body WHERE body<>excluded.body",(key,packed(value)))
+    return value
+
+
+def read_schedule(db,window=None):
+    key=protocol.digest(window) if window else 'ordinary'
+    if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='proposal_turn_schedule'").fetchone():return None
+    row=db.execute('SELECT body FROM proposal_turn_schedule WHERE key=?',(key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state',required=True,type=Path)
@@ -1286,9 +1365,12 @@ def main():
     parser.add_argument('--seed',default='guide-quality-sample-v1')
     parser.add_argument('--samples-per-section',type=bounded(0,8),default=2)
     parser.add_argument('--once',action='store_true')
+    parser.add_argument('--until-idle-seconds',type=bounded(30,3600),help='Supervised finite watch; park when due work is settled, not when all holds are resolved')
     parser.add_argument('--export',action='store_true')
+    parser.add_argument('--schedule',action='store_true',help='Read the durable next-interesting-event report without HTTP or writes')
     parser.add_argument('--review-only',action='store_true',help='Compare scoped coverage and output without a provider')
     parser.add_argument('--plan-only',action='store_true',help='Perform ordinary evidence admission planning without a provider or owner delivery')
+    parser.add_argument('--qualification-window-file',type=Path,help='Reviewed immutable finite source/edition/original/field/route roster (no credentials)')
     parser.add_argument('--native-field',choices=sorted(protocol.FIELDS),action='append',help='Optional global finite native profile selection; ordinary holds/accounting remain unfiltered')
     parser.add_argument('--retain-marked-offers',action='store_true',help='Retain sealed broker offers locally, never send without a distinct delivery origin/token')
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
@@ -1297,10 +1379,23 @@ def main():
     parser.add_argument('--marked-after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--findings-after',type=bounded(0,2**31-1),default=0)
     args = parser.parse_args()
-    if args.export:
+    if args.once and args.until_idle_seconds:parser.error('qualification_watch_conflicting_modes')
+    window=None
+    if args.qualification_window_file:
+        with args.qualification_window_file.open('rb') as stream:raw=stream.read(65_537)
+        if len(raw)>65_536:parser.error('qualification_window_too_large')
+        try:
+            window=qualification_scope.validate(json.loads(raw))
+            if window is None:raise ValueError("missing_window")
+        except (ValueError,TypeError,KeyError):parser.error('qualification_window_invalid')
+        allowed=qualification_scope.native_fields(window)
+        if args.native_field and not set(args.native_field)<=set(allowed):parser.error('qualification_window_field_override')
+        if not allowed:args.plan_only=True
+        elif not args.native_field:args.native_field=allowed
+    if args.export or args.schedule:
         with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            print(packed(export(db,args.after,args.limit,args.admission_after,args.marked_after,args.findings_after)))
+            print(packed(read_schedule(db,window) if args.schedule else export(db,args.after,args.limit,args.admission_after,args.marked_after,args.findings_after)))
         return
     if not all((args.feed_origin,args.feed_token_file)):
         parser.error('independent coverage requires its read-only origin and token file')
@@ -1324,6 +1419,7 @@ def main():
             parser.error('another proposal runner owns this state file')
         feed = Feed(args.feed_origin,args.feed_token_file,args.feed_timeout_seconds)
         broker = None if args.review_only else Broker(args.broker_origin,args.broker_token_file,2000)
+        if broker is not None:broker.window=window
         submitter = (marked_delivery.Submitter(args.marked_delivery_origin,args.marked_delivery_token_file,12)
                      if args.marked_delivery_origin else None)
         warm_due={}
@@ -1331,10 +1427,13 @@ def main():
                                       mode='marked' if submitter else 'read-only') if args.control else None
         if runtime:
             runtime.update('starting')
+        if args.until_idle_seconds and runtime and runtime.gate.paused():
+            print(packed({'state':'watch_paused_before_start','park':True,'nextInterestingAt':None,'qualificationPassed':False}),flush=True);return
         db = supervision.open_state(runtime,stop,args.once,lambda: proposal_db(args.state))
         if db is None:
             return
         with closing(db):
+            watch_deadline=int(time.time())+args.until_idle_seconds if args.until_idle_seconds else None
             def coverage():
                 with db:
                     install_pending_scans(db)
@@ -1350,21 +1449,40 @@ def main():
                     review.step(db,int(time.time()))
 
             while not stop.is_set():
-                admitted = supervision.perform(runtime,'accounting',coverage)
+                if watch_deadline is not None and int(time.time())>=watch_deadline:
+                    print(packed({'state':'watch_deadline','park':True,'nextInterestingAt':None,'qualificationPassed':False}),flush=True);return
+                turn={};next_wait=args.poll_seconds
+                def capture_turn():
+                    turn['source']=coverage();return turn['source']
+                def native_turn():
+                    if window:
+                        try:turn['broker']=broker.status()
+                        except FeedError as error:
+                            turn['native']=error.reason;return turn['native']
+                    turn['native']=run_one(db,broker,int(time.time()),args.poll_seconds,
+                        retain_marked=bool(submitter) or args.retain_marked_offers,fields=args.native_field,scope_window=window)
+                    return turn['native']
+                admitted=supervision.perform(runtime,'accounting',capture_turn)
                 if admitted and submitter and not stop.is_set():
-                    admitted = supervision.perform(runtime,'reconciling_marked',
-                        lambda: marked_delivery.step(db,submitter,int(time.time())))
+                    admitted=supervision.perform(runtime,'reconciling_marked',lambda:marked_delivery.step(db,submitter,int(time.time())))
                 if admitted and broker and not stop.is_set():
-                    admitted = supervision.perform(runtime,'proposing',lambda: run_one(
-                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter) or args.retain_marked_offers,fields=args.native_field))
+                    admitted=supervision.perform(runtime,'proposing',native_turn)
                 if admitted and not stop.is_set():
                     supervision.perform(runtime,'reviewing',compare_acknowledged_output)
-                if args.once:
-                    return
-                if runtime:
-                    runtime.interruptible(stop,args.poll_seconds)
-                else:
-                    stop.wait(args.poll_seconds)
+                    def schedule_turn():
+                        now=int(time.time());turn['schedule']=turn_schedule(db,now,args.poll_seconds,args.native_field,window,
+                            native_result=turn.get('native'),source_result=turn.get('source'),broker_status=turn.get('broker'),native_enabled=broker is not None)
+                        return turn['schedule']['state']
+                    if supervision.perform(runtime,'scheduling',schedule_turn):
+                        now=int(time.time());next_wait=max(10,turn['schedule']['nextInterestingAt']-now)
+                        if watch_deadline is not None:
+                            watch=finite_watch.disposition(turn['schedule'],now,watch_deadline)
+                            if watch['park']:
+                                print(packed(watch),flush=True);return
+                            next_wait=watch['sleepSeconds']
+                if args.once:return
+                if runtime:runtime.interruptible(stop,next_wait)
+                else:stop.wait(next_wait)
 
 
 if __name__=='__main__':

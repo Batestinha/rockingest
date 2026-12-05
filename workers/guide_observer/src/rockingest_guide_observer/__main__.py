@@ -689,12 +689,16 @@ def main():
     parser.add_argument('--overdue-seconds',type=bounded(60,30*86400),default=3600)
     parser.add_argument('--once',action='store_true',help='Perform one bounded polling turn')
     parser.add_argument('--status',action='store_true',help='Read local alarms without HTTP or writes')
+    parser.add_argument('--source-holds',nargs=2,metavar=('SOURCE_ID','EDITION_ID'),help='Read a paged current/historical subject hold roster')
+    parser.add_argument('--after-hold-key',default='')
+    parser.add_argument('--hold-limit',type=bounded(1,100),default=100)
     parser.add_argument('--evidence',nargs=2,metavar=('HOLD_KEY','EVIDENCE_ID'),help='Read exact scoped bytes on stdout')
     args = parser.parse_args()
-    if args.status:
+    if args.status or args.source_holds:
+        from . import source_liveness
         with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            print(packed(report(db,int(time.time()),args.overdue_seconds)))
+            print(packed(source_liveness.hold_page(db,*args.source_holds,int(time.time()),args.after_hold_key,args.hold_limit) if args.source_holds else report(db,int(time.time()),args.overdue_seconds)))
         return
     if not args.origin or not args.token_file:
         parser.error('--origin and --token-file are required to poll')

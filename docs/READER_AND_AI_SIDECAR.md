@@ -426,3 +426,18 @@ and the active owner contribution still gives the same complete claim.
 Changed proof, geometry, evidence, ownership or ambiguity retains ordinary
 recalculation/review. This is not a new delivery rule or sidecar promotion
 permission.
+
+### Frozen multi-source qualification
+
+An ordinary frozen three-source roster may now bind separately registered
+current editions to one immutable aggregate native budget. Source, original,
+field and commissioned subscription route admission is enforced before native
+work; the same broker journal reserves profile canaries and calls atomically.
+An empty approved route roster still provides complete read-only planning,
+subject hold accounting and explicit unscored fields. The shared-face ledger
+retains distinct held subjects rather than adding up group membership rows.
+The ordinary finite watch parks once all due work is settled or durably
+waiting, without interrupting a native call and without claiming source
+completion. Per-source current deterministic matches/mismatches and unscored
+reasons complement, not replace, the separately controlled independent
+references. See the normal [frozen qualification entry points](../workers/guide_observer/README.md#frozen-multi-source-qualification-private-only).
