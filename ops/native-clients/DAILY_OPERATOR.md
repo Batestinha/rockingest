@@ -207,3 +207,24 @@ source changes alone are not evidence that deployed API metrics or alert
 rules were updated. Actual timer, API scrape, alert routing and read-only
 host relay must be independently witnessed before credit; no importer
 admission is enabled by these operations.
+
+For a guarded build whose engine role qualified before automation, an exact
+per-role isolation receipt can be created without another model call:
+
+    python3 ops/native-clients/isolate.py role --root STAGE --plan-sha PLAN_SHA --role engine \
+      --role-receipt STAGE/engine-qualified.json --role-receipt-sha EXACT_ROLE_SHA --source EXACT_SOURCE
+
+Then an independently selected current registered subscription can be
+queried using the zero-model metadata command:
+
+    python3 ops/native-clients/route-qualify.py early-metadata --root STAGE --role engine \
+      --plan-sha PLAN_SHA --role-receipt STAGE/engine-qualified.json --role-receipt-sha EXACT_ROLE_SHA \
+      --isolation STAGE/engine-isolation.json --isolation-sha EXACT_ISOLATION_SHA \
+      --source EXACT_SOURCE --account-ref EXACT_REGISTERED_OPAQUE_ACCOUNT
+
+The full two-role isolation stage reopens each existing per-role receipt
+against the exact final packaging role receipt, source and image. It cannot
+reinterpret an early metadata observation as a native vision/schema canary.
+Executable hashing uses bounded streaming chunks and pacing; all 17 stock
+environment tests (including the two actual privileged native controls)
+must run without skips.

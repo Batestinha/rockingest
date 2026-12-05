@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import time
 from datetime import datetime,timezone
 
 from .db import audit,connect
@@ -38,6 +39,15 @@ def validate(manifest):
          'unattended_native_client_witness_invalid')
     return manifest
 
+def paced_hash(path):
+    h=sha256();since=0
+    with Path(path).open('rb') as stream:
+        while chunk:=stream.read(1024*1024):
+            h.update(chunk);since+=len(chunk)
+            if since>=4*1024*1024:time.sleep(0.10);since=0
+    return h.hexdigest()
+
+
 def verify_runtime(manifest,*,pins_path=Path('/app/native-client-pins.json'),which=shutil.which,prefixes=None):
     validate(manifest)
     # Immutable own client bytes are independently readable inside the engine;
@@ -66,7 +76,7 @@ def verify_runtime(manifest,*,pins_path=Path('/app/native-client-pins.json'),whi
         for r in doc['providers']:
             p=(prefix/r['actualBin']).resolve(strict=True)
             need(p==active[r['command']] and r['version']==manifest['clients'][r['command']]['version'] and
-                 sha256(p.read_bytes()).hexdigest()==r['executableSha256'],'unattended_native_client_executable_changed')
+                 paced_hash(p)==r['executableSha256'],'unattended_native_client_executable_changed')
         receipts.append(sha256(raw).hexdigest())
     need(len(receipts)==1,'unattended_native_client_runtime_receipt_missing')
     return {'releaseCommit':manifest['releaseCommit'],'pinsSha256':manifest['pinsSha256'],'engineBuildReceiptSha256':receipts[0]}

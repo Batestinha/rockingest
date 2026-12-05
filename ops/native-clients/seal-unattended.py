@@ -23,7 +23,7 @@ def seal(manifest,active):
     roles={}
     for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
         actual=observe.role_versions(active,pins,role,env[key],commit)
-        need(actual['pinsSha256']==pin_sha and freeze.SHA.fullmatch(actual.get('buildReceiptSha256','')) and
+        need((actual['pinsSha256']==pin_sha or role=='auto_patch' and actual.get('rolePinsSha256')==observe.drift.role_pin_sha(pins,role)) and freeze.SHA.fullmatch(actual.get('buildReceiptSha256','')) and
              all(r['versionStatus']=='observed' for r in actual['providers'].values()),
              'unattended_native_client_live_receipt_missing')
         roles['automation' if role=='auto_patch' else role]=actual

@@ -44,6 +44,14 @@ from role_receipt import active_receipt
 receipt=active_receipt(sys.argv[1],sys.argv[2] if sys.argv[2]!='-' else None)
 result['embeddedPinSha256']=receipt['pinSha256'] if receipt else None
 result['embeddedReceiptSha256']=receipt['receiptSha256'] if receipt else None
+result['embeddedRolePinsSha256']=None
+if receipt:
+ p=pathlib.Path('/app/native-client-pins.json')
+ if p.is_file():
+  import hashlib
+  raw=p.read_bytes()
+  if hashlib.sha256(raw).hexdigest()!=receipt['pinSha256']:raise ValueError('embedded source pins changed')
+  result['embeddedRolePinsSha256']=d.role_pin_sha(json.loads(raw),sys.argv[1])
 print(json.dumps(result))
 """
     args=['docker','run','--rm','--pull','never','--network','none','--read-only','--cap-drop','ALL',
@@ -53,6 +61,7 @@ print(json.dumps(result))
     result=json.loads(command(args,timeout=60))
     embedded=result.pop('embeddedPinSha256')
     receipt_sha=result.pop('embeddedReceiptSha256')
+    role_pin_sha=result.pop('embeddedRolePinsSha256')
     labels=image.get('Config',{}).get('Labels',{}) or {}
     if role=='engine':
         running=command(['docker','inspect','--format','{{.Image}}','rockingest-engine-1']).decode().strip()
@@ -64,7 +73,7 @@ print(json.dumps(result))
     pin_sha=labels.get('de.topomare.rockingest.native-client-pins-sha256') or labels.get('de.topomare.native-client.pins-sha256') or embedded
     need(not embedded or embedded==pin_sha,'native_client_image_pin_provenance_changed')
     if pin_sha is not None:need(freeze.SHA.fullmatch(pin_sha),'native_client_image_pin_label_invalid')
-    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,'buildReceiptSha256':receipt_sha,**result}
+    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,'buildReceiptSha256':receipt_sha,'rolePinsSha256':role_pin_sha,**result}
 
 def merge_pipeline_observations(observations,public,all_results):
     for role in ('engine','auto_patch'):

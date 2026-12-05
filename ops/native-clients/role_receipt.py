@@ -4,8 +4,18 @@ import json
 from pathlib import Path
 import re
 import shutil
+import time
 
 COMMANDS={'engine':('codex','claude','gemini','grok'),'auto_patch':('codex','claude','gemini')}
+
+def paced_hash(path):
+    h=sha256();since=0
+    with Path(path).open('rb') as stream:
+        while chunk:=stream.read(1024*1024):
+            h.update(chunk);since+=len(chunk)
+            if since>=4*1024*1024:time.sleep(0.10);since=0
+    return h.hexdigest()
+
 
 def active_receipt(role,label,*,which=shutil.which,prefixes=None):
     if role not in COMMANDS:raise ValueError('native_client_role_invalid')
@@ -37,7 +47,7 @@ def active_receipt(role,label,*,which=shutil.which,prefixes=None):
             raise ValueError('native_client_active_receipt_roster_changed')
         for row in rows:
             p=(prefix/row['actualBin']).resolve(strict=True)
-            if p!=active[row['command']] or not p.is_relative_to(prefix.resolve()) or sha256(p.read_bytes()).hexdigest()!=row['executableSha256']:
+            if p!=active[row['command']] or not p.is_relative_to(prefix.resolve()) or paced_hash(p)!=row['executableSha256']:
                 raise ValueError('native_client_active_executable_receipt_changed')
         matches.append({'pinSha256':pin,'receiptSha256':sha256(raw).hexdigest(),'providers':rows})
     if len(matches)>1:raise ValueError('native_client_ambiguous_active_receipt')

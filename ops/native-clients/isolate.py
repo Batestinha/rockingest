@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import freeze
@@ -25,6 +26,15 @@ CHECKS=('stock_environment_regressions','stock_credential_loading','child_uid_ca
 
 def need(ok,code):
     if not ok:raise ValueError(code)
+
+def paced_hash(path):
+    h=sha256();since=0
+    with Path(path).open('rb') as stream:
+        while chunk:=stream.read(1024*1024):
+            h.update(chunk);since+=len(chunk)
+            if since>=4*1024*1024:time.sleep(0.10);since=0
+    return h.hexdigest()
+
 
 def canonical_auth(account,token):
     return {'auth_mode':'chatgpt','OPENAI_API_KEY':None,'tokens':{'account_id':account,'access_token':token,
@@ -51,8 +61,8 @@ def peer(role,versions,source_sha):
     stream=io.StringIO()
     suite=unittest.defaultTestLoader.discover('/stock-tests',pattern='test_codex_environment.py')
     results=unittest.TextTestRunner(stream=stream,verbosity=0).run(suite)
-    need(results.wasSuccessful() and results.testsRun>=15,'native_isolation_stock_regression_failed')
-    checks['stock_environment_regressions']={'passed':True,'tests':results.testsRun}
+    need(results.wasSuccessful() and results.testsRun==17 and not results.skipped,'native_isolation_stock_regression_failed')
+    checks['stock_environment_regressions']={'passed':True,'tests':results.testsRun,'skipped':len(results.skipped)}
     child=ce.codex_child_process_config({**os.environ,'OPENAI_API_KEY':'synthetic-api-sentinel',
           'ANTHROPIC_API_KEY':'synthetic-foreign-key','ENGINE_TOKEN_FILE':'synthetic-engine-sentinel',
           'CODEX_CHILD_UID':'62010','CODEX_CHILD_GID':'62010'})
@@ -153,55 +163,125 @@ assert pathlib.Path(sys.argv[4]).read_bytes()
         with tempfile.TemporaryDirectory(prefix='native-isolation-version-') as home:
             result=subprocess.run([str(executable),'--version'],capture_output=True,timeout=15,
                  env={'HOME':home,'PATH':os.environ['PATH'],'LANG':'C.UTF-8','TERM':'dumb'},cwd=home)
-        need(result.returncode==0 and versions[command] in result.stdout.decode(errors='replace')[:256],
+        need(result.returncode==0 and re.findall(r'\b\d+\.\d+\.\d+\b',result.stdout.decode(errors='replace')[:256])==[versions[command]],
              'native_isolation_client_version_mismatch')
-        observed[command]={'version':versions[command],'executableSha256':sha256(executable.resolve().read_bytes()).hexdigest()}
+        observed[command]={'version':versions[command],'executableSha256':paced_hash(executable.resolve())}
     checks['installed_client_roster']={'passed':True}
-    runtime_files=[Path(ce.__file__),Path(ar.__file__)]
+    runtime_files={'workers/ingestion/src/climbing_ingest_worker/codex_environment.py':Path(ce.__file__),
+                   'workers/ingestion/src/climbing_ingest_worker/agent_runtime.py':Path(ar.__file__)}
     if role=='engine':
         from rockingest_engine import subscription_client
-        runtime_files.append(Path(subscription_client.__file__))
+        runtime_files['engine/rockingest_engine/subscription_client.py']=Path(subscription_client.__file__)
     else:
         from climbing_ingest_worker import codex_review
-        runtime_files.append(Path(codex_review.__file__))
-    runtime_sha=freeze.digest({p.name:sha256(p.read_bytes()).hexdigest() for p in runtime_files})
+        runtime_files['workers/ingestion/src/climbing_ingest_worker/codex_review.py']=Path(codex_review.__file__)
+    runtime_hashes={k:sha256(p.read_bytes()).hexdigest() for k,p in runtime_files.items()}
+    runtime_sha=freeze.digest(runtime_hashes)
     need(set(checks)==set(CHECKS),'native_isolation_check_roster_changed')
-    return {'contract':'rockingest.native-client-isolation-role.v1','sourceSha256':source_sha,'runtimeSha256':runtime_sha,
+    return {'contract':'rockingest.native-client-isolation-role.v1','sourceSha256':source_sha,'runtimeSha256':runtime_sha,'runtimeFiles':runtime_hashes,
             'clients':observed,'checks':checks,'passed':True}
 
-def host(root,plan_sha,qualification_sha,qualification,source):
+
+def source_basis(source):
     source=source.resolve(strict=True)
-    pins_raw=(source/'ops/native-clients/pins.json').read_bytes();pins=json.loads(pins_raw)
-    pin_sha=sha256(pins_raw).hexdigest()
-    q=freeze.read_pin(qualification,qualification_sha,cap=4*1024*1024)
-    need(q['planSha256']==plan_sha,'native_isolation_wrong_plan')
+    raw=(source/'ops/native-clients/pins.json').read_bytes();pins=json.loads(raw);pin_sha=sha256(raw).hexdigest()
     versions={p['command']:p['version'] for p in pins['providers']}
     source_sha=freeze.digest({'pinsSha256':pin_sha,'stockTestSha256':sha256((source/'workers/ingestion/tests/test_codex_environment.py').read_bytes()).hexdigest(),
         'operatorSha256':sha256(Path(__file__).read_bytes()).hexdigest()})
+    return source,pin_sha,versions,source_sha
+
+def run_role(root,role,x,source,versions,source_sha):
+    image=x['imageId']
+    need(freeze.IMAGE.fullmatch(image),'native_isolation_wrong_role')
+    name='rockingest-native-isolation-'+root.name[-16:]+'-'+role
+    py='python3' if role=='engine' else '/app/.venv/bin/python'
+    args=['docker','run','--rm','--pull','never','--name',name,'--network','none','--read-only','--cap-drop','ALL',
+        *[part for cap in ('CHOWN','DAC_OVERRIDE','DAC_READ_SEARCH','SETUID','SETGID','KILL') for part in ('--cap-add',cap)],
+        '--security-opt','no-new-privileges','--security-opt','apparmor=unconfined','--security-opt','seccomp=unconfined','--security-opt','systempaths=unconfined',
+        '--cgroup-parent','topomare-work-light.slice','--cpu-shares','128','--memory','864m','--memory-swap','864m','--pids-limit','128',
+        '--user','0:0','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777',
+        '--tmpfs','/etc/topomare/rockingest/secrets:rw,noexec,nosuid,nodev,size=2m,mode=0700',
+        '--env','PYTHONDONTWRITEBYTECODE=1','--env','PYTHONPATH=/app/engine:/app/adapters:/operator',
+        '--mount',f'type=bind,src={Path(__file__).resolve()},dst=/operator/isolate.py,readonly',
+        '--mount',f'type=bind,src={Path(freeze.__file__).resolve()},dst=/operator/freeze.py,readonly',
+        '--mount',f'type=bind,src={source/"workers/ingestion/tests/test_codex_environment.py"},dst=/stock-tests/test_codex_environment.py,readonly',
+        '--entrypoint',py,image,'-B','/operator/isolate.py','peer','--role',role,'--versions',json.dumps(versions),'--source-sha',source_sha]
+    result=subprocess.run(args,capture_output=True,timeout=240)
+    removed=subprocess.run(['docker','container','inspect','--format','{{.Id}}',name],capture_output=True,timeout=10)
+    need(removed.returncode!=0 and (b'No such container' in removed.stderr or b'No such object' in removed.stderr),
+         'native_isolation_peer_cleanup_unconfirmed')
+    need(result.returncode==0 and 0<len(result.stdout)<=262144,'native_isolation_candidate_role_refused')
+    proof=json.loads(result.stdout)
+    need(proof['contract']=='rockingest.native-client-isolation-role.v1' and proof['sourceSha256']==source_sha and
+         proof['passed'] is True and set(proof['checks'])==set(CHECKS) and set(proof['clients'])==set(COMMANDS[role]),
+         'native_isolation_candidate_receipt_invalid')
+    need(proof['runtimeSha256']==freeze.digest(proof['runtimeFiles']) and
+         set(proof['runtimeFiles'])=={'workers/ingestion/src/climbing_ingest_worker/codex_environment.py',
+              'workers/ingestion/src/climbing_ingest_worker/agent_runtime.py',
+              'engine/rockingest_engine/subscription_client.py' if role=='engine' else
+              'workers/ingestion/src/climbing_ingest_worker/codex_review.py'} and
+         all(sha256((source/path).read_bytes()).hexdigest()==raw for path,raw in proof['runtimeFiles'].items()),
+         'native_isolation_candidate_runtime_source_changed')
+    return {'imageId':image,'reference':x['reference'],**proof}
+def validate_role_proof(proof,role,x,source,versions,source_sha):
+    paths={'workers/ingestion/src/climbing_ingest_worker/codex_environment.py',
+           'workers/ingestion/src/climbing_ingest_worker/agent_runtime.py',
+           'engine/rockingest_engine/subscription_client.py' if role=='engine' else
+           'workers/ingestion/src/climbing_ingest_worker/codex_review.py'}
+    need(proof['contract']=='rockingest.native-client-isolation-role.v1' and proof['sourceSha256']==source_sha and
+         proof['imageId']==x['imageId'] and proof['reference']==x['reference'] and proof['passed'] is True and
+         set(proof['checks'])==set(CHECKS) and all(v['passed'] is True for v in proof['checks'].values()) and
+         proof['checks']['stock_environment_regressions']['tests']==17 and
+         proof['checks']['stock_environment_regressions']['skipped']==0 and
+         set(proof['clients'])==set(COMMANDS[role]) and
+         all(proof['clients'][c]['version']==versions[c] for c in COMMANDS[role]) and
+         set(proof['runtimeFiles'])==paths and proof['runtimeSha256']==freeze.digest(proof['runtimeFiles']) and
+         all(sha256((source/path).read_bytes()).hexdigest()==raw for path,raw in proof['runtimeFiles'].items()),
+         'native_isolation_retained_role_proof_changed')
+    return proof
+
+def role_only(root,plan_sha,role,role_receipt,role_sha,source):
+    source,pin_sha,versions,source_sha=source_basis(source)
+    need(role_receipt==root/(role+'-qualified.json'),'native_isolation_role_receipt_outside_stage')
+    x=freeze.read_pin(role_receipt,role_sha,cap=4*1024*1024)
+    build=x['buildReceipt']
+    need(x['activated'] is False and build['pinSha256']==pin_sha and build['noNetwork'] is True and
+         {k:v['version'] for k,v in build['providerPackages'].items()}=={c:versions[c] for c in COMMANDS[role]},
+         'native_isolation_role_packaging_unqualified')
+    # Seal the actual existing immutable qualified role and exact source.
+    target=root/(role+'-isolation.json')
+    if target.exists():
+        prior=freeze.read_pin(target,sha256(target.read_bytes()).hexdigest(),cap=4*1024*1024)
+        need(prior['planSha256']==plan_sha and prior['roleReceiptSha256']==role_sha and prior['role']==role,
+             'native_isolation_early_role_receipt_changed')
+        validate_role_proof(prior['proof'],role,x,source,versions,source_sha)
+        return prior
+    proof=run_role(root,role,x,source,versions,source_sha)
+    validate_role_proof(proof,role,x,source,versions,source_sha)
+    value={'contract':'rockingest.native-client-isolation-single-role.v1','planSha256':plan_sha,'role':role,
+           'roleReceiptSha256':role_sha,'proof':proof,'network':'none','productionCredentialsMounted':False,
+           'providerCalls':0,'passed':True}
+    from update import dump
+    dump(target,value,immutable=True)
+    return value
+
+def host(root,plan_sha,qualification_sha,qualification,source):
+    source,pin_sha,versions,source_sha=source_basis(source)
+    q=freeze.read_pin(qualification,qualification_sha,cap=4*1024*1024)
+    need(q['planSha256']==plan_sha,'native_isolation_wrong_plan')
     roles={}
     for role in ('engine','automation'):
-        x=q['roles'][role];image=x['imageId']
-        need(freeze.IMAGE.fullmatch(image),'native_isolation_wrong_role')
-        name='rockingest-native-isolation-'+root.name[-16:]+'-'+role
-        py='python3' if role=='engine' else '/app/.venv/bin/python'
-        args=['docker','run','--rm','--pull','never','--name',name,'--network','none','--read-only','--cap-drop','ALL',
-            *[part for cap in ('CHOWN','DAC_OVERRIDE','DAC_READ_SEARCH','SETUID','SETGID','KILL') for part in ('--cap-add',cap)],
-            '--security-opt','no-new-privileges','--security-opt','apparmor=unconfined','--security-opt','seccomp=unconfined','--security-opt','systempaths=unconfined',
-            '--cgroup-parent','topomare-work-light.slice','--cpu-shares','128','--memory','864m','--memory-swap','864m','--pids-limit','128',
-            '--user','0:0','--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777',
-            '--tmpfs','/etc/topomare/rockingest/secrets:rw,noexec,nosuid,nodev,size=2m,mode=0700',
-            '--env','PYTHONDONTWRITEBYTECODE=1','--env','PYTHONPATH=/app/engine:/app/adapters:/operator',
-            '--mount',f'type=bind,src={Path(__file__).resolve()},dst=/operator/isolate.py,readonly',
-            '--mount',f'type=bind,src={Path(freeze.__file__).resolve()},dst=/operator/freeze.py,readonly',
-            '--mount',f'type=bind,src={source/"workers/ingestion/tests/test_codex_environment.py"},dst=/stock-tests/test_codex_environment.py,readonly',
-            '--entrypoint',py,image,'-B','/operator/isolate.py','peer','--role',role,'--versions',json.dumps(versions),'--source-sha',source_sha]
-        result=subprocess.run(args,capture_output=True,timeout=240)
-        need(result.returncode==0 and 0<len(result.stdout)<=262144,'native_isolation_candidate_role_refused')
-        proof=json.loads(result.stdout)
-        need(proof['contract']=='rockingest.native-client-isolation-role.v1' and proof['sourceSha256']==source_sha and
-             proof['passed'] is True and set(proof['checks'])==set(CHECKS) and set(proof['clients'])==set(COMMANDS[role]),
-             'native_isolation_candidate_receipt_invalid')
-        roles[role]={'imageId':image,'reference':x['reference'],**proof}
+        x=q['roles'][role];early=root/(role+'-isolation.json')
+        if early.exists():
+            prior=freeze.read_pin(early,sha256(early.read_bytes()).hexdigest(),cap=4*1024*1024)
+            need(prior['contract']=='rockingest.native-client-isolation-single-role.v1' and
+                 prior['planSha256']==plan_sha and prior['role']==role and
+                 prior['roleReceiptSha256']==x.get('receiptSha256') and prior['providerCalls']==0 and
+                 prior['productionCredentialsMounted'] is False,'native_isolation_early_role_receipt_changed')
+            roles[role]=validate_role_proof(prior['proof'],role,x,source,versions,source_sha)
+        else:
+            proof=run_role(root,role,x,source,versions,source_sha)
+            roles[role]=validate_role_proof(proof,role,x,source,versions,source_sha)
     value={'contract':CONTRACT,'planSha256':plan_sha,'qualificationSha256':qualification_sha,'roles':roles,
            'network':'none','productionCredentialsMounted':False,'providerCalls':0,'passed':True}
     from update import dump
@@ -213,7 +293,11 @@ def main():
     x=sub.add_parser('peer');x.add_argument('--role',choices=COMMANDS,required=True);x.add_argument('--versions',required=True);x.add_argument('--source-sha',required=True)
     x=sub.add_parser('host');x.add_argument('--root',type=Path,required=True);x.add_argument('--plan-sha',required=True)
     x.add_argument('--qualification-sha',required=True);x.add_argument('--qualification',type=Path,required=True);x.add_argument('--source',type=Path,required=True)
+    x=sub.add_parser('role');x.add_argument('--root',type=Path,required=True);x.add_argument('--plan-sha',required=True);x.add_argument('--role',choices=COMMANDS,required=True)
+    x.add_argument('--role-receipt',type=Path,required=True);x.add_argument('--role-receipt-sha',required=True);x.add_argument('--source',type=Path,required=True)
     a=p.parse_args()
-    value=peer(a.role,json.loads(a.versions),a.source_sha) if a.action=='peer' else host(a.root,a.plan_sha,a.qualification_sha,a.qualification,a.source)
+    if a.action=='peer':value=peer(a.role,json.loads(a.versions),a.source_sha)
+    elif a.action=='role':value=role_only(a.root,a.plan_sha,a.role,a.role_receipt,a.role_receipt_sha,a.source)
+    else:value=host(a.root,a.plan_sha,a.qualification_sha,a.qualification,a.source)
     print(json.dumps(value,sort_keys=True))
 if __name__=='__main__':main()

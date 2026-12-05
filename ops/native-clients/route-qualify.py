@@ -631,13 +631,48 @@ def settled_refusal(root,plan_sha,qualification_sha):
     save(root/'route-refusal.json',value);return value
 
 
+def early_metadata(root,role,plan_sha,role_receipt,role_sha,isolation_path,isolation_sha,source,account_ref):
+    # An early per-role metadata probe is zero-turn, not a canary. It uses
+    # the same exact isolated role proof later bound by full qualification.
+    import isolate
+    need(role_receipt==root/(role+'-qualified.json') and isolation_path==root/(role+'-isolation.json'),
+         'native_client_early_metadata_scope_changed')
+    q=f.read_pin(role_receipt,role_sha,cap=4*1024*1024)
+    proof=f.read_pin(isolation_path,isolation_sha,cap=4*1024*1024)
+    source,_,versions,source_sha=isolate.source_basis(source)
+    need(proof['contract']=='rockingest.native-client-isolation-single-role.v1' and proof['planSha256']==plan_sha and
+         proof['roleReceiptSha256']==role_sha and proof['role']==role and proof['productionCredentialsMounted'] is False and
+         proof['providerCalls']==0 and proof['passed'] is True,'native_client_early_metadata_isolation_unbound')
+    isolate.validate_role_proof(proof['proof'],role,q,source,versions,source_sha)
+    public,private=assigned(registry())
+    account=next((a for a in private['accounts'] if a['accountRef']==account_ref),None)
+    need(account and account['enabled'] and account['access_type']=='subscription','native_client_early_metadata_account_unavailable')
+    need(role=='engine' or account['provider']!='xai','native_client_early_metadata_role_mismatch')
+    target=root/('early-metadata-'+role+'-'+account_ref);target.mkdir(mode=0o700)
+    scope={**public,'accounts':[],'registeredAccounts':[account],'assignedRoutes':[]}
+    scope_path=target/'scope-private.json';save(scope_path,scope)
+    observed=run_role(target,role,q['imageId'],scope_path,scope,metadata_only=True)
+    need(observed['providerCalls']==0 and len(observed['catalogs'])==1 and observed['catalogs'][0]['accountRef']==account_ref,
+         'native_client_early_metadata_incomplete')
+    value={'contract':'rockingest.native-client-early-role-metadata.v1','planSha256':plan_sha,
+           'role':role,'roleReceiptSha256':role_sha,'isolationSha256':isolation_sha,'imageId':q['imageId'],
+           'accountRef':account_ref,'catalog':observed['catalogs'][0],'providerCalls':0,'paidApiModelCalls':0}
+    save(target/'receipt.json',value);return value
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);subs=p.add_subparsers(dest='action',required=True)
     x=subs.add_parser('peer');x.add_argument('--scope',type=Path,required=True);x.add_argument('--out',type=Path,required=True);x.add_argument('--role',choices=('engine','automation'),required=True);x.add_argument('--metadata-only',action='store_true')
     x=subs.add_parser('host');x.add_argument('--root',type=Path,required=True);x.add_argument('--plan-sha',required=True)
     x.add_argument('--qualification',type=Path,required=True);x.add_argument('--qualification-sha',required=True)
+    x=subs.add_parser('early-metadata');x.add_argument('--root',type=Path,required=True);x.add_argument('--role',choices=('engine','automation'),required=True)
+    x.add_argument('--plan-sha',required=True);x.add_argument('--role-receipt',type=Path,required=True);x.add_argument('--role-receipt-sha',required=True)
+    x.add_argument('--isolation',type=Path,required=True);x.add_argument('--isolation-sha',required=True);x.add_argument('--source',type=Path,required=True);x.add_argument('--account-ref',required=True)
     a=p.parse_args()
-    if a.action=='peer':value=peer(a.scope,a.out,a.role,a.metadata_only)
+    if a.action=='early-metadata':
+        need(os.geteuid()==0,'native_client_route_host_root_required')
+        value=early_metadata(a.root,a.role,a.plan_sha,a.role_receipt,a.role_receipt_sha,a.isolation,a.isolation_sha,a.source,a.account_ref)
+    elif a.action=='peer':value=peer(a.scope,a.out,a.role,a.metadata_only)
     else:
         need(os.geteuid()==0,'native_client_route_host_root_required')
         qualification,digest=read(a.qualification);need(digest==a.qualification_sha and

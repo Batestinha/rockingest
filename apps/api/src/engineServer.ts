@@ -92,12 +92,21 @@ app.get('/api/workspace/v1/native-clients',async(request,reply)=>{
   return nativeClientStatus();
 });
 const monitor=Fastify({logger:false});
-monitor.get('/metrics',async(_,reply)=>reply.type('text/plain; version=0.0.4; charset=utf-8').send(
-  nativeClientMetrics(await nativeClientStatus())));
-monitor.get('/health',async(_,reply)=>{
-  try {const response=await engine.request('/health','GET','');return reply.code(response.status).send(await response.json());}
-  catch{return reply.code(503).send({ok:false});}
+const engineReadiness=async()=>{
+  try{const response=await engine.request('/health','GET','');return {status:response.status,body:await response.json()};}
+  catch{return {status:503,body:{ok:false}};}
+};
+monitor.get('/metrics',async(_,reply)=>{
+  const [health,status]=await Promise.all([engineReadiness(),nativeClientStatus()]);
+  const ready=health.status>=200&&health.status<300;
+  return reply.type('text/plain; version=0.0.4; charset=utf-8').send(
+    '# TYPE rockingest_ready gauge\nrockingest_ready '+Number(ready)+'\n'+nativeClientMetrics(status));
 });
+const readinessRoute=async(_:FastifyRequest,reply:FastifyReply)=>{
+  const health=await engineReadiness();return reply.code(health.status).send(health.body);
+};
+monitor.get('/health',readinessRoute);
+monitor.get('/ready',readinessRoute);
 await monitor.listen({host:config.MONITORING_HOST,port:config.MONITORING_PORT});
 const activity=await startActivityProvider(query=>readEngineActivity(pool,query));
 const stop=async()=>{await app.close();await monitor.close();await provider?.close();await activity?.close();await closeDb();};
