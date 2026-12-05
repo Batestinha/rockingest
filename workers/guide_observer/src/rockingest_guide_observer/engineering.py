@@ -132,6 +132,9 @@ def observation(ledger, row, data):
         'evidence':[{key:value for key,value in spec.items() if key!='capability'} for spec in data['evidence']],
         'ownerStatus':'observed_receipt_unreviewed' if owner else 'no_observed_owner_receipt',
     }
+    if data.get('resolutionState')=='verified_source_trace' and not active(row,data):
+        seen['resolutionState']='verified_source_trace'
+        seen['issue']['resolvedBy']=hold['resolvedBy']
     if data['kind']=='readerJob':
         seen['readerJobId'] = data['readerJobId']
     triage = engineering_triage.classify(seen,row['media_type'],row['original_sha256'])
@@ -184,6 +187,8 @@ def intake(db, ledger, now, limit):
             store_profile(db,seen)
             kind = ('observation_changed' if prior['available']==available else
                     'reported_again' if available else 'no_current_observation')
+            if not available and seen.get('resolutionState')=='verified_source_trace':
+                kind='resolved_by_verified_source_trace'
             event(db,seen['id'],now,kind,seen)
             count += 1
         following = rows[-1]['key'] if len(rows)==limit else ''

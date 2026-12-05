@@ -204,24 +204,60 @@ def observe_evidence(db,scope_key,item,basis):
     return evidence
 
 
+def verified_optical_resolution(hold,view,context):
+    # Additive proof recognized only for the exact trusted producer's
+    # current verified whole-view issue. Unknown/malformed metadata is OPEN.
+    try:
+        proof=hold.get('resolvedBy');detail=hold['detail']
+        return (isinstance(proof,dict) and isinstance(view,dict) and
+            proof.get('contract')=='rockingest.source-optical-hold-resolution.v1' and
+            hold['code']==proof['code']==detail['code']=='disconnected_numbered_markers' and hold['kind']=='appearance' and
+            proof['issueSha256']==sha256(packed(detail).encode()).hexdigest() and
+            view['trace']=='verified' and view['visibility']=='visible' and not view.get('panelId') and
+            proof['traceRequirementId']==view['traceRequirementId'] and proof['subjectId']==context['sourceSubjectId'] and
+            proof['originalSha256']==view['originalSha256'] and proof['number']==view['number']==context['number'] and
+            proof['slot']==view['slot'] and all(SHA.fullmatch(proof[k]) for k in ('geometrySha256','sourceFactRevisionSha256','originalSha256')) and
+            str(UUID(proof['sourceFactRevisionId']))==proof['sourceFactRevisionId'] and
+            type(proof['groupSize']) is int and 2<=proof['groupSize']<=24 and
+            isinstance(proof['distanceNativePixels'],(int,float)) and isinstance(proof['limitNativePixels'],(int,float)) and
+            0<=proof['distanceNativePixels']<=proof['limitNativePixels'] and proof['limitNativePixels']>0)
+    except (TypeError,ValueError,AttributeError,KeyError):return False
+
+
+def resolve_view_holds(view,context):
+    holds=view.get('holds',[])
+    if any(h.get('kind')=='appearance' and h.get('code')!='disconnected_numbered_markers' for h in holds):return set()
+    # All observations in the one disconnected group must be accounted for.
+    proven=[h for h in holds if verified_optical_resolution(h,view,context)]
+    if len(proven)<2 or any(h['resolvedBy']['groupSize']!=len(proven) for h in proven):return set()
+    if len({h['resolvedBy']['issueSha256'] for h in proven})!=len(proven):return set()
+    if len({(h['resolvedBy']['traceRequirementId'],h['resolvedBy']['geometrySha256'],h['resolvedBy']['sourceFactRevisionId']) for h in proven})!=1:return set()
+    if sum(h.get('code')=='disconnected_numbered_markers' for h in holds)!=len(proven):return set()
+    return {h['key'] for h in proven}
+
+
 def observe_holds(db,scope_key,basis,known,now):
     for key,observation in known.items():
         previous = db.execute('SELECT * FROM holds WHERE key=?',(key,)).fetchone()
         if previous is not None and scope(previous)!=scope_key:
             raise FeedError(422,'feed_hold_scope_conflict')
         disposition = None
+        current=json.loads(observation)
+        desired='resolved' if current.get('resolutionState')=='verified_source_trace' else 'open'
         if previous is None:
             db.execute("""INSERT INTO holds(key,source,edition,section,first_seen,last_progress,next_eligible,
-                state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,'open',?,?)""",
-                (key,*scope_key,now,now,now,observation,basis))
-            disposition = 'observed'
-        elif previous['state']!='open' or previous['observation']!=observation:
+                state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (key,*scope_key,now,now,now,desired,observation,basis))
+            disposition = 'resolved_by_verified_source_trace' if desired=='resolved' else 'observed'
+        elif previous['state']!=desired or previous['observation']!=observation:
             prior = json.loads(previous['observation'])
             current = json.loads(observation)
             unchanged = observation_fields(prior)==observation_fields(current)
-            db.execute("""UPDATE holds SET state='open',observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
-                       (observation,basis,previous['last_progress'] if unchanged and previous['state']=='open' else now,key))
-            if previous['state']!='open':
+            db.execute("""UPDATE holds SET state=?,observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
+                       (desired,observation,basis,previous['last_progress'] if unchanged and previous['state']==desired else now,key))
+            if desired=='resolved' and (previous['state']!='resolved' or not unchanged):
+                disposition = 'resolved_by_verified_source_trace'
+            elif previous['state']!=desired:
                 disposition = 'reopened'
             elif not unchanged:
                 disposition = 'changed'
@@ -250,7 +286,8 @@ def section_updates(db,row,page,now):
                    'place':item.get('place'),'number':item.get('number'),'name':item.get('name'),
                    'editionSha256':page['originalSha256'],'readerBasis':page['readerBasis'],
                    'inventoryId':row['inventory'],'ownerReceipt':item.get('ownerReceipt')}
-        open_issues = bool(item['holds']) or any(view['holds'] for view in item.get('appearances',[]))
+        resolved={v['key']:resolve_view_holds(v,context) for v in item.get('appearances',[])}
+        open_issues = bool(item['holds']) or any(any(h['key'] not in resolved[v['key']] for h in v['holds']) for v in item.get('appearances',[]))
         projected = {k:item[k] for k in ('climbId','reviewOutput') if k in item} if 'reviewOutput' in item else {}
         db.execute("""INSERT INTO observed_items VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(source,edition,section,item_key) DO UPDATE SET snapshot=excluded.snapshot,
@@ -266,7 +303,8 @@ def section_updates(db,row,page,now):
                 key = hold['key']
                 if not SHA.fullmatch(key) or not isinstance(hold['code'],str):
                     raise FeedError(422,'feed_hold_identity_invalid')
-                record = packed({**context,'hold':hold,'appearance':appearance,'evidence':evidence_for})
+                resolution={'resolutionState':'verified_source_trace'} if view and key in resolved[view['key']] else {}
+                record = packed({**context,'hold':hold,'appearance':appearance,'evidence':evidence_for,**resolution})
                 if key in known and known[key]!=record:
                     raise FeedError(422,'feed_hold_identity_conflict')
                 known[key] = record

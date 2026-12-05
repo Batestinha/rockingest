@@ -31,7 +31,10 @@ def select_documents(archive,manifest,original,source,section_urls,source_sha,se
     """Reopen the actual parent language inventories and exact typed asset bytes."""
     from read_sector_website import captured,with_trusted_catalogue
     from website_linked_pitches import document_bytes,text_layout,PitchReadError
-    if (set(manifest)!={'schema','sourceArchiveSha256','section','documents'} or manifest['schema']!=SCHEMA or
+    system=explicit_system_scope(manifest)
+    fields={'schema','sourceArchiveSha256','section','documents'}|({'parentSourceId','parentEditionId'} if system else set())
+    if (set(manifest)!=fields or manifest['schema'] not in (SCHEMA,SYSTEM_SCHEMA) or
+            manifest['schema']==SYSTEM_SCHEMA and not system or
             manifest['sourceArchiveSha256']!=source_sha or manifest['section']!=section or
             not isinstance(manifest['documents'],list) or not 1<=len(manifest['documents'])<=MAX_FILES or
             not valid_https(section)):
@@ -107,3 +110,72 @@ class MemberArchive:
     def read(self,member):
         name=member.filename if hasattr(member,'filename') else member
         return (self.supplement if name in self.members else self.original).read(member)
+
+
+SYSTEM_SCHEMA='rockingest.linked-pdf-system-supplement.v2'
+SYSTEM_AUTH='rockingest.linked-pdf-capture-authorization.v1'
+
+
+def canonical_uuid(value):
+    from uuid import UUID
+    try:return isinstance(value,str) and str(UUID(value))==value
+    except (ValueError,TypeError):return False
+
+
+def explicit_system_scope(manifest):
+    return (manifest.get('schema')==SYSTEM_SCHEMA and
+            canonical_uuid(manifest.get('parentSourceId')) and canonical_uuid(manifest.get('parentEditionId')))
+
+
+def ownerless_website_parent(row,manifest):
+    """No generic NULL match: exact already registered canonical URL edition."""
+    from .web_inventory import website_root
+    return bool(explicit_system_scope(manifest) and row and row.get('actor_id') is None and
+                row.get('kind')=='web' and row.get('scope')=='website' and
+                str(row.get('id'))==manifest['parentEditionId'] and
+                str(row.get('source_id'))==manifest['parentSourceId'] and
+                row.get('sha256')==row.get('original_blob')==manifest.get('sourceArchiveSha256') and
+                valid_https(row.get('url')) and valid_https(manifest.get('section')) and
+                row['url']==website_root(manifest['section'])==website_root(row['url']))
+
+
+def system_binding(parent,manifest,sha,principal):
+    from .db import stable_id
+    if not ownerless_website_parent(parent,manifest) or not canonical_uuid(principal):
+        raise ValueError('linked_pitch_supplement_system_parent_scope_invalid')
+    return {'contract':SYSTEM_AUTH,'submittedByPrincipalId':principal,
+            'idempotencyKey':stable_id(parent['id'],SYSTEM_AUTH,manifest['section'],sha),
+            'sourceId':manifest['parentSourceId'],'sourceDocumentId':manifest['parentEditionId'],
+            'sourceSha256':manifest['sourceArchiveSha256'],'section':manifest['section'],'supplementSha256':sha,
+            'role':ROLE}
+
+
+def issue_system_authorization(parent,manifest,sha,uploader):
+    """Internal automatic-import grant, not a human or model-approval receipt.
+    Called only after the archive bytes/direct publisher source links validate.
+    The actual credential is used with Platform, never the submitted actor string.
+    """
+    from . import system_submitter
+    from .db import digest
+    principal=system_submitter.principal()
+    if str(uploader)!=principal:
+        raise ValueError('linked_pitch_supplement_platform_principal_mismatch')
+    binding=system_binding(parent,manifest,sha,principal)
+    value=digest(binding)
+    identifier=system_submitter.authorize(binding,value)
+    if not canonical_uuid(identifier):
+        raise ValueError('linked_pitch_supplement_system_authorization_invalid')
+    return {'binding':binding,'payloadSha256':value,'authorizationId':identifier}
+
+
+def verify_system_authorization(parent,manifest,sha,proof):
+    from . import system_submitter
+    from .db import digest
+    if not isinstance(proof,dict) or set(proof)!={'binding','payloadSha256','authorizationId'} or not canonical_uuid(proof['authorizationId']):
+        raise ValueError('linked_pitch_supplement_system_authorization_missing')
+    principal=system_submitter.principal()
+    binding=system_binding(parent,manifest,sha,principal)
+    value=digest(binding)
+    if proof['binding']!=binding or proof['payloadSha256']!=value or system_submitter.authorize(binding,value,proof['authorizationId'])!=proof['authorizationId']:
+        raise ValueError('linked_pitch_supplement_system_authorization_mismatch')
+    return proof
