@@ -19,6 +19,76 @@ def machine_code(value):
     return value if isinstance(value,str) and CODE.fullmatch(value) else None
 
 
+# Stable diagnostics from the shared owner Rules 7–9 and its explicit
+# capability checks. This is a display/audit vocabulary, not a second validator.
+# A future unknown rule is still a terminal generic refusal, without copying
+# arbitrary response strings or treating them as a verified rule.
+RULE_CONTRACT = 'rockingest.owner-rule-refusal.v1'
+RULE_ERROR = 'climb_rules_refused'
+RULE_RECEIPT_PENDING = 'owner_rule_refusal_receipt_pending'
+DOCUMENTARY_DISABLED='documentary_photos_disabled'
+DOCUMENTARY_HELD='owner_documentary_capability_held'
+CAPABILITY_RECHECK_SECONDS=900
+
+RULE_REASONS = frozenset(("""
+    approach_assessment_required approach_classification_evidence_required approach_distance_mismatch
+    approach_not_stated_evidence_required approach_passage_climb_scope approach_passage_evidence_required
+    approach_passage_off_walk approach_passage_origin approach_passages_disabled approach_rocks_disabled
+    approach_stated_preference_evidence_required approach_trace_comparison_required
+    climb_container_ancestry_required climb_missing_element_unverified climb_pending_assessment_evidence_required
+    climb_pending_assessment_scope_conflict climb_pending_line_conflicting_assertion climb_pending_line_evidence_required
+    climb_pending_line_scope_conflict climb_pending_location_conflicting_assertion climb_pending_map_scope_conflict
+    climb_physical_rock_required climb_preparation_rules_required climb_processing_not_allowed climb_rock_kind_mismatch
+    climb_whereabouts_required complete_sector_access_required complete_sector_requires_connected_approach
+    container_boundary_evidence_required container_map_absence_unverified container_neighbour_evidence_required
+    container_original_maps_required container_pending_map_conflicting_assertion container_preparation_required
+    documentary_photo_source_binding documentary_photos_disabled duplicate_container_same_source delivered_alias_owned_elsewhere
+    estimated_parking_evidence_required guide_approach_evidence_required guide_drawing_source_binding
+    guide_drawings_disabled guide_spread_continuity_required marked_cliff_placement_disabled
+    marked_cliff_placement_evidence_required marked_cliff_placement_invalid marked_public_review_disabled
+    marked_publication_disposition_invalid one_stated_preferred_approach original_topo_binding original_topo_cannot_receive_overlay
+    pending_source_assessments_disabled pending_source_lines_disabled rock_position_evidence_required
+    sector_access_completeness_conflict sector_access_completeness_required sector_access_references_invalid
+    shared_guide_trail_binding_required sketch_parking_evidence_required sketch_parkings_disabled
+    source_contribution_v2_required topo_clean_display_required topo_preparation_required topo_source_binding
+    topo_verification_required unverified_field_evidence_not_supported unverified_field_not_markable
+    unverified_field_not_stated unverified_path_repeated unverified_readings_disabled unverified_whereabouts
+""").split())
+
+
+def rule_detail(body):
+    if not isinstance(body,dict) or body.get('error')!=RULE_ERROR:
+        return None
+    reason=body.get('reason')
+    return {'error':RULE_ERROR,**({'reason':reason} if isinstance(reason,str) and reason in RULE_REASONS else {})}
+
+
+def rule(status, body, row):
+    """An authenticated owner 422 refusal for this immutable payload; never a receipt."""
+    detail=rule_detail(body)
+    if status!=422 or detail is None or detail.get('reason')=='unverified_readings_disabled':
+        return None
+    try:
+        payload=row['payload']
+        key,source,edition,assembly=(str(row[k]) for k in ('id','source_id','version_id','assembly_id'))
+        digest=row['payload_sha256']
+        if (not all(uuid_text(v) for v in (key,source,edition,assembly,payload.get('revisionId')))
+                or not sha(digest) or wire_digest(payload)!=digest or
+                payload.get('idempotencyKey')!=key or (payload.get('assembly') or {}).get('id')!=assembly or
+                payload.get('sourceId')!=source or payload.get('sourceDocumentId')!=edition or
+                not sha(payload.get('sourceSha256')) or payload.get('climbId')!=row['climb_id'] or
+                not record_id(row['climb_id']) or type(row['revision']) is not int or not 1<=row['revision']<=9007199254740991
+                or payload.get('revision')!=row['revision']):
+            return None
+        reason=detail.get('reason',RULE_ERROR)
+        return {'contract':RULE_CONTRACT,'httpStatus':422,'code':reason,'reason':reason,'ownerError':RULE_ERROR,
+                'sourceId':source,'editionId':edition,'sourceSha256':payload['sourceSha256'],
+                'deliveryId':key,'climbId':row['climb_id'],'recordId':row['climb_id'],'revision':row['revision'],
+                'revisionId':payload['revisionId'],'assemblyId':assembly,'payloadSha256':digest}
+    except (ValueError,KeyError,TypeError,AttributeError,OverflowError):
+        return None
+
+
 def response_body(response, *, limit=BODY_LIMIT):
     """Never project body text, unknown keys or an over-limit response."""
     try:
@@ -126,6 +196,14 @@ def witness_shape(w):
     if not isinstance(w,dict):
         return False
     fields=set(w)
+    if w.get('contract')==RULE_CONTRACT:
+        return (fields==BASE_FIELDS|{'ownerError'} and w.get('httpStatus')==422 and
+                w.get('ownerError')==RULE_ERROR and isinstance(w.get('reason'),str) and
+                w['reason'] in RULE_REASONS|{RULE_ERROR} and w['reason']!='unverified_readings_disabled' and
+                w.get('code')==w['reason'] and w.get('recordId')==w.get('climbId') and
+                all(uuid_text(w[k]) for k in ('sourceId','editionId','deliveryId','revisionId','assemblyId')) and
+                all(sha(w[k]) for k in ('sourceSha256','payloadSha256')) and record_id(w.get('climbId')) and
+                type(w.get('revision')) is int and 1<=w['revision']<=9007199254740991)
     if fields not in (BASE_FIELDS,BASE_FIELDS|CHUNK_FIELDS,BASE_FIELDS|CHUNK_FIELDS|{'traceSha256'}):
         return False
     if (w.get('contract')!=CONTRACT or w.get('httpStatus')!=409 or w.get('code')!=APPROACH or
@@ -144,6 +222,10 @@ def checked_witness(row, witness):
     """An inventory/audit copy must still reproduce exactly from its sealed row."""
     if not witness_shape(witness):
         return None
+    if witness['contract']==RULE_CONTRACT:
+        body={'error':RULE_ERROR,'reason':witness['reason']}
+        rebuilt=rule(witness['httpStatus'],body,row)
+        return rebuilt if rebuilt==witness else None
     detail={'sourceSystem':'ROCKINGEST','sourceId':witness.get('sourceId'),
             'idempotencyKey':witness.get('deliveryId'),'recordId':witness.get('recordId'),
             'reason':witness.get('reason')}
@@ -166,6 +248,82 @@ def retain(db, row, witness):
     if latest and latest['details']==witness:
         return True
     audit(db,None,ACTION,row['id'],witness)
+    return True
+
+
+def documentary_payload(row):
+    try:
+        return row['payload']['operation']=='UPSERT' and any(m.get('documentaryPhoto') for r in row['payload']['records']
+            for m in r['fields']['media'])
+    except (AttributeError,TypeError,KeyError):
+        return False
+
+
+def hold_documentary(db,row,witness):
+    if (witness.get('contract')!=RULE_CONTRACT or witness['reason']!=DOCUMENTARY_DISABLED or
+            not documentary_payload(row) or not checked_witness(row,witness)):
+        return False
+    moved=db.execute("""UPDATE climb_outbox SET state='waiting',error_code=%s
+        WHERE id=%s AND payload_sha256=%s AND state IN ('pending','waiting') AND receipt IS NULL
+        AND (state,error_code) IS DISTINCT FROM ('waiting',%s) RETURNING id""",
+        (DOCUMENTARY_HELD,row['id'],row['payload_sha256'],DOCUMENTARY_HELD)).fetchone()
+    if not moved:
+        current=db.execute("""SELECT id FROM climb_outbox WHERE id=%s AND payload_sha256=%s AND
+            state='waiting' AND error_code=%s AND receipt IS NULL FOR UPDATE""",
+            (row['id'],row['payload_sha256'],DOCUMENTARY_HELD)).fetchone()
+        if not current:return False
+    if not retain(db,row,witness):
+        raise ValueError('owner_rule_refusal_not_retained')
+    return True
+
+
+def verified_documentary_hold(db,row):
+    if row.get('error_code')!=DOCUMENTARY_HELD or not documentary_payload(row):
+        return None
+    witness=retained(db,row['id'])
+    return witness if witness and witness.get('contract')==RULE_CONTRACT and witness.get('reason')==DOCUMENTARY_DISABLED and checked_witness(row,witness) else None
+
+
+def settle_rule(db,row,witness):
+    if witness.get('reason')==DOCUMENTARY_DISABLED and documentary_payload(row):
+        return hold_documentary(db,row,witness)
+    return supersede_rule(db,row,witness)
+
+
+def retain_pending_rule(db,row,witness):
+    """Refusal seen, but receipt lookup did not conclusively settle the seal."""
+    if witness.get('contract')!=RULE_CONTRACT or not checked_witness(row,witness):
+        return False
+    moved=db.execute("""UPDATE climb_outbox SET error_code=%s
+        WHERE id=%s AND payload_sha256=%s AND state IN ('pending','waiting') AND receipt IS NULL RETURNING id""",
+        (RULE_RECEIPT_PENDING,row['id'],row['payload_sha256'])).fetchone()
+    if not moved:
+        return False
+    if not retain(db,row,witness):
+        raise ValueError('owner_rule_refusal_not_retained')
+    return True
+
+
+def supersede_rule(db,row,witness):
+    """Terminal 422 on the exact sealed envelope, with append-only details.
+
+    The caller obtains an authentic HTTP response, and foreground additionally
+    repeats the authoritative receipt lookup before reaching this transition.
+    Lock and state/payload checks protect concurrent receipt recovery.
+    """
+    if witness.get('contract')!=RULE_CONTRACT or not checked_witness(row,witness):
+        return False
+    moved=db.execute("""UPDATE climb_outbox SET state='superseded',error_code=%s
+        WHERE id=%s AND payload_sha256=%s AND state IN ('pending','waiting') AND receipt IS NULL RETURNING id""",
+        (RULE_ERROR,row['id'],row['payload_sha256'])).fetchone()
+    if not moved:
+        return False
+    if not retain(db,row,witness):
+        raise ValueError('owner_rule_refusal_not_retained')
+    import json
+    detail={'error':RULE_ERROR,**({'reason':witness['reason']} if witness['reason']!=RULE_ERROR else {})}
+    audit(db,None,'rocksuite.climb_delivery.superseded',row['id'],
+          {'reason':RULE_ERROR,'detail':json.dumps(detail,sort_keys=True)})
     return True
 
 

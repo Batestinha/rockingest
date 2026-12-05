@@ -198,8 +198,8 @@ class RefusalProvenance(unittest.TestCase):
         class ReportDB(DB):
             revision=2
             def execute(self,sql,args=()):
-                if sql.startswith('SELECT id,sha256 FROM versions'):
-                    return Result([{'id':EDITION,'sha256':'a'*64}])
+                if sql.startswith('SELECT id,sha256,media_type FROM versions'):
+                    return Result([{'id':EDITION,'sha256':'a'*64,'media_type':'application/pdf'}])
                 if 'FROM source_import_sections' in sql:
                     return Result([{'input':{'section':'Synthetic','entries':[deepcopy(entry)],'unresolved':[]},'updated_at':None}])
                 if 'SELECT DISTINCT ON (climb_id)' in sql:

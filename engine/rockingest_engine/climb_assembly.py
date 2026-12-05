@@ -69,8 +69,10 @@ UNVERIFIED_DISABLED = 'unverified_readings_disabled'
 
 def refusal_code(refusal):
     code = refusal.get('error') if isinstance(refusal, dict) else None
-    if code == 'climb_rules_refused' and refusal.get('reason') == UNVERIFIED_DISABLED:
-        return UNVERIFIED_DISABLED
+    if code == 'climb_rules_refused':
+        from .owner_delivery_refusal import rule_detail
+        detail=rule_detail(refusal)
+        return detail.get('reason',code)
     return code
 
 
@@ -1095,7 +1097,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     if reason=='approach_valhalla_verification_required' and used_legacy_trace and current_rules:
         reassemble_approach(True)
         return
-    if reason=='approach_valhalla_verification_required':
+    if refused and reason:
         from .owner_delivery_refusal import retained
         if (witness:=retained(db,refused['id'])) is not None:
             candidate['ownerDeliveryRefusals']=[witness]
@@ -1869,6 +1871,32 @@ def deliver_once(delivery_id, attempt):
             if not quiet:wake(row,subjects=subjects)
             return
         if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
+        from . import owner_delivery_refusal
+        if row.get('error_code')==owner_delivery_refusal.RULE_RECEIPT_PENDING:
+            with connect() as db:
+                witness=owner_delivery_refusal.retained(db,row['id'])
+                if not witness or not owner_delivery_refusal.settle_rule(db,row,witness):
+                    return
+                if witness['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and owner_delivery_refusal.documentary_payload(row):
+                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
+                    return
+                quiet=retraction_row(db,row)
+            if not quiet:wake(row,climb_id=row['climb_id'])
+            return
+        if row.get('error_code')==owner_delivery_refusal.DOCUMENTARY_HELD:
+            from .reader_delivery_capabilities import documentary_state
+            with connect() as db:
+                if not owner_delivery_refusal.verified_documentary_hold(db,row):
+                    return
+            with httpx.Client(timeout=3,follow_redirects=False) as cap_client:
+                state=documentary_state(cap_client,os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'],
+                    {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+            if state!='enabled':
+                with connect() as db:
+                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
+                return
         compiler('validate', row['payload'])
         with connect() as db:
             verify_before_post(db,row)
@@ -1902,6 +1930,38 @@ def deliver_once(delivery_id, attempt):
                     error=CompilerFailure('climb_rules_refused',json.dumps({'error':owner_delivery_refusal.APPROACH}))
                     error.owner_refusal=witness
                     raise error
+                from . import owner_delivery_refusal
+                detail=owner_delivery_refusal.rule_detail(refusal)
+                if detail is not None:
+                    error=CompilerFailure('climb_rules_refused',json.dumps(detail,sort_keys=True))
+                    error.owner_refusal=owner_delivery_refusal.rule(response.status_code,refusal,row)
+                    if error.owner_refusal:
+                        try:
+                            latest=client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries/'+delivery_id+'/receipt',
+                                params={'payloadSha256':row['payload_sha256']},headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+                            if latest.is_success:
+                                with connect() as db:subjects=accepted(db,row,checked_json(latest));quiet=retraction_row(db,row)
+                                if not quiet:wake(row,subjects=subjects)
+                                return
+                        except (ValueError,RuntimeError,httpx.HTTPError):
+                            latest=None
+                        if latest is None or latest.status_code!=404:
+                            from .owner_delivery_refusal import RULE_RECEIPT_PENDING
+                            with connect() as db:
+                                if owner_delivery_refusal.retain_pending_rule(db,row,error.owner_refusal):
+                                    documentary=(error.owner_refusal['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED
+                                                 and owner_delivery_refusal.documentary_payload(row))
+                                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:{attempt+1}',[delivery_id,attempt+1],
+                                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS if documentary else retry_delay(RULE_RECEIPT_PENDING,attempt))
+                            return
+                        if (error.owner_refusal['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and
+                                owner_delivery_refusal.documentary_payload(row)):
+                            with connect() as db:
+                                if owner_delivery_refusal.hold_documentary(db,row,error.owner_refusal):
+                                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
+                            return
+                    raise error
                 raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
             receipt=checked_json(response)
         with connect() as db:subjects=accepted(db,row,receipt);quiet=retraction_row(db,row)
@@ -1911,16 +1971,27 @@ def deliver_once(delivery_id, attempt):
         code = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'climb_service_unavailable'
         if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb','climb_rules_refused'):
             with connect() as db:
-                db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
-                if witness:=getattr(error,'owner_refusal',None):
-                    from .owner_delivery_refusal import retain
-                    retain(db,row,witness)
-                audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
-                      {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {}),
-                       **({'detail':error.detail} if getattr(error,'detail',None) else {})})
-                quiet=retraction_row(db,row)
+                witness=getattr(error,'owner_refusal',None)
+                from . import owner_delivery_refusal
+                if witness and witness.get('contract')==owner_delivery_refusal.RULE_CONTRACT:
+                    # A real terminal rule refusal cannot supersede a concurrent
+                    # successful receipt or another immutable sealed body.
+                    if not owner_delivery_refusal.supersede_rule(db,row,witness):
+                        return
+                    quiet=retraction_row(db,row)
+                else:
+                    db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
+                    if witness:
+                        owner_delivery_refusal.retain(db,row,witness)
+                if not witness or witness.get('contract')!=owner_delivery_refusal.RULE_CONTRACT:
+                    audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
+                          {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {}),
+                           **({'detail':error.detail} if getattr(error,'detail',None) else {})})
+                    quiet=retraction_row(db,row)
             if not quiet:wake(row,climb_id=row['climb_id'])
             return
         with connect() as db:
-            db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
+            if row.get('error_code') in ('owner_rule_refusal_receipt_pending','owner_documentary_capability_held'):
+                code=row['error_code']
+            db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s AND state IN ('pending','waiting')", (attempt+1, code[:200], delivery_id))
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climb-delivery', delay=retry_delay(code, attempt))

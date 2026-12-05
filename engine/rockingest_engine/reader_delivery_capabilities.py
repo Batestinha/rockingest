@@ -105,3 +105,33 @@ def before_send(client,origin,headers,payload):
             requires_assessment and (installed_rules()!=9 or os.environ.get(OPT_IN_ASSESSMENTS)!='1') or
             bool(declared&FLAGS) and not enabled() or declared-read(client,origin,headers)):
         raise ValueError(NOT_READY)
+
+
+DOCUMENTARY_PATH='/v1/climbing/climb-delivery-documentary-capability'
+DOCUMENTARY_CONTRACT='rocksuite.climb-delivery-documentary-capability.v1'
+
+
+def documentary_state(client,origin,headers):
+    """Explicit, fresh feature negotiation. Legacy owners/invalid replies are
+    unknown, not evidence for a retry. Never alter the older strict ABI."""
+    parts=urlsplit(origin)
+    if (parts.scheme not in ('http','https') or not parts.hostname or parts.username or parts.password or
+            parts.path not in ('','/') or parts.query or parts.fragment or not headers.get('authorization','').startswith('Bearer ')):
+        return 'unavailable'
+    try:
+        deadline=time.monotonic()+4
+        raw=bytearray()
+        with client.stream('GET',origin.rstrip('/')+DOCUMENTARY_PATH,
+                           headers={**headers,'cache-control':'no-store'},timeout=3.,follow_redirects=False) as response:
+            if response.status_code!=200 or response.headers.get('content-type','').split(';',1)[0].strip()!='application/json':
+                return 'unavailable'
+            for block in response.iter_bytes(chunk_size=512):
+                raw.extend(block)
+                if len(raw)>2048 or time.monotonic()>deadline:return 'unavailable'
+        doc=json.loads(raw,object_pairs_hook=unique_fields)
+        if (not isinstance(doc,dict) or set(doc)!={'contract','documentaryPhotos'} or
+                doc['contract']!=DOCUMENTARY_CONTRACT or type(doc['documentaryPhotos']) is not bool):
+            return 'unavailable'
+        return 'enabled' if doc['documentaryPhotos'] else 'disabled'
+    except (httpx.HTTPError,OSError,ValueError,TypeError):
+        return 'unavailable'
