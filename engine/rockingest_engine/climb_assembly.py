@@ -1059,7 +1059,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         line_pending = mixed
     if line_pending:
         reader_delivery.bind_line(candidate,line_pending)
-    apply_pending_delivery(db,version,candidate,raw_rows,cliff_owner=owner if allow_cliff else None)
+    apply_pending_delivery(db,version,candidate,raw_rows,cliff_owner=owner if allow_cliff else None,literal_owner=owner)
     reader_delivery.keep_marked_location_combination(candidate)
     reader_delivery.keep_only_authorized_combination(candidate)
     if assessments:=(candidate.get('readerDelivery') or {}).get('assessments'):

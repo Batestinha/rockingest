@@ -26,6 +26,7 @@ from .guide_observer_evidence import page_text, pdf_page
 
 router=APIRouter()
 GRANT_FILE='ENGINE_GUIDE_MARKED_GRANT_FILE'
+PUBLIC_LITERAL_OPT_IN='ROCKINGEST_GUIDE_MARKED_PUBLIC_LITERAL'
 UNIT='guide_marked_literal'
 SYSTEM_REASON='source-bound marked PDF description'
 MAX_ORIGINAL=256*1024**2
@@ -301,6 +302,84 @@ def admit(offer,key,cfg):
     return result
 
 
+def public_literal_enabled():
+    return os.environ.get(PUBLIC_LITERAL_OPT_IN)=='1'
+
+
+def public_literal_scope(offer,cfg):
+    # The public revision lane requires an explicitly configured edition,
+    # never an intake-actor-wide grant. No authority is added to the signer.
+    return (offer['sourceId'],offer['editionId'],offer['editionSha256']) in cfg[2]
+
+
+def public_literal_head(owner,source,target):
+    """Pin an existing accepted, public, otherwise unmarked head with unknown description."""
+    if owner.get('sourceId')!=source:
+        return None
+    heads=[h for h in owner['heads'] if h['climb_id']==target['climbId']]
+    states=owner_states(owner,target)
+    if len(heads)!=1 or len(states)!=1:
+        return None
+    head,state=heads[0],states[0]
+    record=state['record']
+    if (head['operation']!='UPSERT' or not wire.identifier(str(head['revision_id'])) or
+            record.get('kind')!='PROBLEM' or record.get('stage')=='ARCHIVED' or
+            record.get('visibility')!='PUBLIC' or record.get('review') is not None or
+            record.get('verification') or record.get('description')!='' or
+            not record.get('name') or state.get('pendingUpdate') or state.get('pendingCompletion') or
+            state.get('reviewHold') or state.get('pendingCorrections') or 'description' in (state.get('corrections') or {})):
+        return None
+    owned=[c for c in state.get('contributions',[]) if c['key']==f"rocksuite:{source}:{target['climbId']}" and not c['withdrawn']]
+    if len(owned)!=1 or owned[0]['fields'].get('description')!='':
+        return None
+    return {'revisionId':str(head['revision_id']),'revision':int(head['revision']),
+            'recordRevision':record['revision'],'stateSha256':fact_revisions.wire_digest(state)}
+
+
+def public_literal_prior_receipt(db,row,target,head):
+    deliveries=db.execute("""SELECT id,payload,payload_sha256,receipt FROM climb_outbox
+        WHERE source_id=%s AND version_id=%s AND climb_id=%s AND revision=%s
+          AND state='delivered' LIMIT 2""", (row['source_id'],row['id'],target['climbId'],head['revision'])).fetchall()
+    if len(deliveries)!=1:
+        return None
+    delivery=deliveries[0];payload=delivery['payload'];receipt=delivery['receipt'] or {}
+    expected={'sourceId':str(row['source_id']),'sourceDocumentId':str(row['id']),'sourceSha256':row['sha256'],
+              'revision':head['revision'],'revisionId':head['revisionId'],'climbId':target['climbId'],
+              'operation':'UPSERT','idempotencyKey':str(delivery['id'])}
+    if (any(payload.get(key)!=value for key,value in expected.items()) or
+            any(receipt.get(key)!=payload[key] for key in ('revision','revisionId','climbId','operation','idempotencyKey')) or
+            not wire.identifier(receipt.get('id')) or receipt.get('contract')!='rocksuite.climb-receipt.v1' or
+            receipt.get('payloadSha256')!=delivery['payload_sha256'] or fact_revisions.wire_digest(payload)!=delivery['payload_sha256']):
+        return None
+    return {'receiptId':receipt['id'],'payloadSha256':delivery['payload_sha256']}
+
+
+def public_literal_intent(db,row,offer,target,cfg,owner=None):
+    from .reader_delivery_capabilities import available
+    from .reader_delivery import automatic_source
+    if (not public_literal_enabled() or not public_literal_scope(offer,cfg) or
+            not automatic_source(db,row) or 'markedPublicReview' not in available()):
+        refuse('guide_marked_public_literal_not_ready')
+    allow_route(offer,cfg)
+    try:
+        owner=owner if owner is not None else climb_assembly.snapshot(str(row['source_id']))
+    except (climb_assembly.OwnerUnavailable,RuntimeError,OSError):
+        refuse('guide_marked_public_literal_owner_unavailable',503)
+    head=public_literal_head(owner,str(row['source_id']),target)
+    if not head:
+        refuse('guide_marked_public_literal_prior_head_ineligible')
+    if not (receipt:=public_literal_prior_receipt(db,row,target,head)):
+        refuse('guide_marked_public_literal_prior_receipt_unconfirmed')
+    return {**head,**receipt}
+
+
+def public_literal_recheck(db,row,data,owner=None):
+    if data.get('publicLiteral') is None:
+        return
+    if public_literal_intent(db,row,data['offer'],data['target'],grant(),owner)!=data['publicLiteral']:
+        refuse('guide_marked_public_literal_prior_head_changed')
+
+
 def admit_once(db,offer,key,cfg):
     allow_scope(db,offer,cfg)
     if prior:=existing(db,offer['editionId'],key):
@@ -315,13 +394,16 @@ def admit_once(db,offer,key,cfg):
     if prior:=existing(db,current['id'],key):
         return replay(db,prior),prior['input']
     job=None
+    public=None
+    if state=='ready' and public_literal_enabled():
+        public=public_literal_intent(db,current,offer,subject,cfg)
     if state=='ready':
         step=wire.STEP+key
         job=source_imports.submit(db,current['id'],step,section=wire.SECTION,offerKey=key)
         state='queued'
     result={'offerKey':key,'state':state,'reason':reason,'jobId':job}
     unit=foreground_unit(db,current['id'],UNIT,key,{'offer':offer,'target':subject,'pageId':page,'value':value,
-                         'response':result})
+                         'response':result,**({'publicLiteral':public} if public is not None else {})})
     audit(db,None,'guide_marked.offer_recorded',unit,{'offerKey':key,'state':state,'reason':reason,
           'subjectId':subject['subjectId'],'jobKey':offer['jobKey'],'attemptId':offer['native']['attemptId']})
     return result,None
@@ -591,6 +673,7 @@ def process(job):
             row=edition(db,offer)
             if done:=recorded(db,row,target,fact_id,unit):
                 return done
+            public_literal_recheck(db,row,data,owner)
             if owner_result:=owner_description(owner,target,data['value']):
                 state,reason=owner_result
                 return ('completed' if state=='unchanged' else 'blocked'),{'reason':reason}
@@ -663,5 +746,8 @@ def check_approval(db,version,fact):
         refuse(reason)
     owner=climb_assembly.snapshot(str(row['source_id']))
     owner_result=owner_description(owner,target,data['value'])
-    if owner_result and not accepted(db,row,target,stable_id(version['id'],wire.RECIPE,loc['offerKey']),owner=owner):
-        refuse(owner_result[1])
+    if data.get('publicLiteral') is not None or owner_result:
+        if not accepted(db,row,target,stable_id(version['id'],wire.RECIPE,loc['offerKey']),owner=owner):
+            public_literal_recheck(db,row,data,owner)
+            if owner_result:
+                refuse(owner_result[1])

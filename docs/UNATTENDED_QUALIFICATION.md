@@ -1551,3 +1551,8 @@ their source commit and hash, execute the committed source inside the existing
 engine image, and keep the application revision and original observation clock.
 This avoids restarting ingestion to change a measurement tool. Retain that
 source and its receipt with the observation until the outcome is reviewed.
+
+Scoped AI-assisted public PDF literal revisions use the separately opt-in
+[ordinary marked description lane](GUIDE_MARKED_PUBLIC_LITERAL.md). Reader
+qualification comes first; an acknowledged hidden legacy receipt is not a
+public marked revision, and already verified values remain protected.
