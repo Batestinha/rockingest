@@ -28,7 +28,15 @@ def verify_broker_image(a):
   layers=base['RootFS']['Layers']
   r.need(image['RootFS']['Layers'][:len(layers)]==layers and len(image['RootFS']['Layers'])==len(layers)+1 and image['Config']==base['Config'],'broker_git_image_not_thin_identical_runtime')
  r.need(re.fullmatch('[a-f0-9]{64}',a.broker_git_sha),'broker_git_toolchain_pin_missing')
- return {'baseImage':IMAGE,'brokerImage':a.broker_image,'toolchainSha256':a.broker_git_sha}
+ supplied=None
+ if a.broker_git_file is not None:
+  path=Path('/srv/topomare-hot/staging/rk-benchmark-broker-git-20261205/git')
+  r.need(a.broker_image==IMAGE and a.broker_git_file==path and path.resolve(strict=True)==path,'broker_git_bind_not_reviewed')
+  st=path.lstat()
+  r.need(stat.S_ISREG(st.st_mode) and st.st_uid==st.st_gid==0 and st.st_nlink==1 and not st.st_mode&0o222 and st.st_mode&0o111 and st.st_size==4082768 and
+         r.sha(r.safe_file(path))=='356db14e102d68a1a37d8a1ac577dfd678d45d46e92f468bef8b7154e7bfdc60','broker_git_bind_changed')
+  sup=r.sha(r.safe_file(path));supplied={'path':str(path),'sha256':sup}
+ return {'baseImage':IMAGE,'brokerImage':a.broker_image,'toolchainSha256':a.broker_git_sha,'readOnlyGitSupply':supplied}
 def verify(a):
  r.need(a.stage.parent==HOST and a.stage.resolve(strict=True)==a.stage and re.fullmatch('rk-historical-bench-[a-z0-9-]{6,60}',a.stage.name),'private_benchmark_stage_required')
  runtime=pin(a.stage/'runtime.json',a.runtime_sha);prepared=pin(a.stage/'prepared.json',a.prepared_sha)
@@ -113,6 +121,7 @@ def operate(a):
   socket_ready(stage/'feed-socket/feed.sock');phase='broker'
   options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*bind(stage/'journal','/journal',True)]
   if a.profile:options+=bind(stage/'baseline-read.git','/baseline-read.git')
+  if a.broker_git_file is not None:options+=bind(a.broker_git_file,'/usr/bin/git')
   for p in sorted(accounts):options+=bind(p,p,True)
   broker=launch(stage,'broker',a.broker_image,options,created);socket_ready(stage/'broker-socket/broker.sock')
   phase='client'
@@ -163,7 +172,7 @@ def main():
  p=argparse.ArgumentParser(description=__doc__)
  for k in ('stage','policy'):p.add_argument('--'+k,type=Path,required=True)
  for k in ('runtime-sha','prepared-sha','runtime-commit','policy-file-sha','policy-sha'):p.add_argument('--'+k,required=True)
- p.add_argument('--broker-image',required=True);p.add_argument('--broker-git-sha',required=True);p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
+ p.add_argument('--broker-image',required=True);p.add_argument('--broker-git-sha',required=True);p.add_argument('--broker-git-file',type=Path);p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
  for k,d in [('max-attempts',2),('diagnostic-turns',0),('call-seconds',180),('output-tokens',4096),('timeout',760)]:p.add_argument('--'+k,type=int,default=d)
  a=p.parse_args();r.need(os.geteuid()==0,'protected_root_operator_required')
  with open('/run/topomare/heavy-work.lock','a') as lock:
