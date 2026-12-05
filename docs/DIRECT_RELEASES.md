@@ -332,3 +332,17 @@ layer builds offline, preserves all runtime dependencies, and updates the
 Python wheel's code and RECORD without adding a package installer. A changed
 dependency input requires the full build. Run the entire command through the
 host storage guard with enough growth for the OCI export and builder layers.
+
+### Native client updates
+
+The engine and automation images take their official package versions and hashes
+from `ops/native-clients/pins.json`. On 2026-12-05 the source pins moved to
+Codex CLI 0.174.0, Claude Code 2.1.337, Gemini CLI 0.72.0 and, in the engine,
+Grok 1.0.104. The build checks the official tarballs, installed Linux binaries
+and declared commands. The final image runs the version checks as its
+unprivileged user with networking disabled.
+
+A release also needs an isolation check in each carrying role and a successful
+image-reading and structured-output test for every assigned model. Keep the
+previous immutable image and the release record available for rollback. The
+October results above describe the client version used at that time.

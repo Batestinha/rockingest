@@ -1,5 +1,7 @@
 FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef AS clients
-RUN npm install -g @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.323 @google/gemini-cli@0.62.0 @xai-official/grok@1.0.49
+COPY ops/native-clients/pins.json /tmp/native-client-pins.json
+COPY ops/native-clients/install.mjs /tmp/native-client-install.mjs
+RUN node /tmp/native-client-install.mjs engine /usr/local /tmp/native-client-pins.json
 FROM clients AS climb-assembly
 WORKDIR /assembly-input/packages/climb-assembly
 COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
@@ -15,13 +17,12 @@ COPY --from=clients /usr/local/lib/node_modules/@openai /usr/local/lib/node_modu
 COPY --from=clients /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai
 COPY --from=clients /usr/local/lib/node_modules/@google /usr/local/lib/node_modules/@google
 COPY --from=clients /usr/local/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official
-# Link each package's declared bin; fail the build if any client is unusable.
+COPY --from=clients /usr/local/share/rockingest/native-client-build.json /usr/local/share/rockingest/native-client-build.json
+COPY ops/native-clients/pins.json /app/native-client-pins.json
+COPY ops/native-clients/install.mjs /app/native-client-install.mjs
+# Link each package's declared executable, then reopen exact installed receipt.
 RUN ln -s /usr/local/lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex && ln -s /usr/local/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe /usr/local/bin/claude && ln -s /usr/local/lib/node_modules/@google/gemini-cli/bundle/gemini.js /usr/local/bin/gemini \
-  && ln -s /usr/local/lib/node_modules/@xai-official/grok/bin/grok-native /usr/local/bin/grok \
-  && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
-  && test "$(HOME=/tmp claude --version | awk '{print $1}')" = "2.1.323" \
-  && test "$(HOME=/tmp gemini --version)" = "0.62.0" \
-  && test "$(HOME=/tmp GROK_HOME=/tmp/.grok grok --version | awk '{print $2}')" = "1.0.49" && rm -rf /tmp/.grok
+  && ln -s /usr/local/lib/node_modules/@xai-official/grok/bin/grok /usr/local/bin/grok
 COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine
@@ -34,4 +35,5 @@ ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 RUN groupadd --gid 62005 rockingest && useradd --uid 62005 --gid 62005 --no-create-home rockingest && groupadd --gid 62010 extractor && useradd --uid 62010 --gid 62010 --no-create-home extractor
 USER 62005:62005
+RUN --network=none node /app/native-client-install.mjs verify engine /usr/local /app/native-client-pins.json
 CMD ["python", "-m", "rockingest_engine.main"]

@@ -91,10 +91,9 @@ COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
 RUN npm ci
-RUN npm install -g --allow-scripts=@anthropic-ai/claude-code @openai/codex@0.159.3 @anthropic-ai/claude-code@2.1.286 @google/gemini-cli@0.62.0 \
-  && test "$(codex --version | awk '{print $2}')" = "0.159.3" \
-  && test "$(claude --version | awk '{print $1}')" = "2.1.286" \
-  && test "$(gemini --version)" = "0.62.0"
+COPY ops/native-clients/pins.json /app/native-client-pins.json
+COPY ops/native-clients/install.mjs /app/native-client-install.mjs
+RUN node /app/native-client-install.mjs auto_patch /usr/local /app/native-client-pins.json
 
 # Dependency installation is cached independently from candidate source.
 RUN python3 -m venv .venv \
@@ -157,5 +156,7 @@ RUN groupadd --gid 62005 rockingest \
 # Candidate parser verification runs as the unprivileged Codex child. Root-only
 # validation would miss the same model permission failure as ingestion.
 RUN /app/.venv/bin/python -c "import os; os.setgid(62010); os.setuid(62010); from climbing_ingest_worker.model_provenance import qualified_model_manifest; assert len(qualified_model_manifest()['models']) == 2"
+
+RUN --network=none /app/.venv/bin/python -c "import os; os.setgid(62010); os.setuid(62010); os.execv('/usr/local/bin/node',['node','/app/native-client-install.mjs','verify','auto_patch','/usr/local','/app/native-client-pins.json'])"
 
 CMD ["npm", "run", "auto-patch:worker"]

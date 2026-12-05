@@ -1,0 +1,149 @@
+{
+  "contract": "rockingest.native-client-pins.v1",
+  "officialLatestObservedAt": "2026-12-05T15:55:04.510248+00:00",
+  "officialLatestReceiptSha256": "191c3e5464c19f637d4886e7118e18632dafdf8df335aa0312af5749089981fb",
+  "officialLinuxReceiptSha256": "35cf0c6eab56a3d7e9aa8d563de01da5e70402392f59fbf2252052fe64889aa6",
+  "platform": "linux-x64-glibc",
+  "providers": [
+    {
+      "bin": "bin/codex.js",
+      "command": "codex",
+      "integrity": "sha512-lPOTUPn9688OtXstkfYbllzTrvOjdQQO5n6Z9k6+H6R4G8Yn6ZIJULBlDoDCEmZkQkRhJB0eohT2i7PjjYjxTQ==",
+      "linuxX64": [
+        {
+          "alias": "@openai/codex-linux-x64",
+          "integrity": "sha512-QLkH+KleMFfkEZpVojdhbJkjSKpVi01CHu43KM8aeQ/prbp+6q1184cs061kFRdpSVI94xnKG85+iVfXAj0L8Q==",
+          "libc": null,
+          "metadataSha256": "781fc6c1021973703d860feb8aaec70e67df81775a05d0a7bb44bf25cbb52f02",
+          "metadataUrl": "https://registry.npmjs.org/@openai%2Fcodex/0.174.0-linux-x64",
+          "package": "@openai/codex",
+          "shasum": "ee8aece72f43645eb20602ae03f12a5a8203f4ee",
+          "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0-linux-x64.tgz",
+          "unpackedBytes": 409548050,
+          "version": "0.174.0-linux-x64"
+        }
+      ],
+      "metadataSha256": "e985cdf44ddc7758ac7d7788aa90246cac4cae37b9b60cef1d370d7b3af19885",
+      "metadataUrl": "https://registry.npmjs.org/@openai%2Fcodex/latest",
+      "package": "@openai/codex",
+      "provider": "openai",
+      "roles": [
+        "engine",
+        "auto_patch"
+      ],
+      "shasum": "3062d3048a5e9e2077782fca8cf9ca7721e17317",
+      "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0.tgz",
+      "unpackedBytes": 13559,
+      "version": "0.174.0"
+    },
+    {
+      "bin": "bin/claude.exe",
+      "command": "claude",
+      "integrity": "sha512-JuH7xI6IzMtpOGblBFQMN9kAWw9WHT5HV8qkg2ITNAjV/57NdLyGASQAfm01lNDl5tnRcP1DHnB+m+sVmQ4GCw==",
+      "linuxX64": [
+        {
+          "alias": "@anthropic-ai/claude-code-linux-x64",
+          "integrity": "sha512-Wce/AADPVSsX4txVsbtajQ8dHgqUZo5JP6DskT91BUHEMsnzlO4oodZMXpc8skllMfIdj6s3sd6ClGQ6ebnOAg==",
+          "libc": [
+            "glibc"
+          ],
+          "metadataSha256": "973d2e152142b03ce86268f6931c15c712679ad559dd750ac1da59aca6c69e71",
+          "metadataUrl": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-linux-x64/2.1.337",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "shasum": "1be226f97deb195d834d7a361cd28ea090cacd31",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.337.tgz",
+          "unpackedBytes": 428307506,
+          "version": "2.1.337"
+        },
+        {
+          "alias": "@anthropic-ai/claude-code-linux-x64-musl",
+          "integrity": "sha512-5eD3uvDWaLQHKFiFAYdG1Zj1rw2L9ozjPrxDxxLESIXXSslxO8RqDd+teDtIPwkqiIhG8zGqhqxkSOvHjEp6fA==",
+          "libc": [
+            "musl"
+          ],
+          "metadataSha256": "a6029612f134aef53e81911ab2022d8904e658446d52938b544ce743b72b32e6",
+          "metadataUrl": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-linux-x64-musl/2.1.337",
+          "package": "@anthropic-ai/claude-code-linux-x64-musl",
+          "shasum": "f3a4916664c8615d7ecf50ce1d8db4e74b24d029",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64-musl/-/claude-code-linux-x64-musl-2.1.337.tgz",
+          "unpackedBytes": 412561968,
+          "version": "2.1.337"
+        }
+      ],
+      "metadataSha256": "c4f38e6799a6adb3bcfa712b457eaa8cc7ea64a80a94211486000ed4fa806683",
+      "metadataUrl": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/latest",
+      "package": "@anthropic-ai/claude-code",
+      "provider": "anthropic",
+      "roles": [
+        "engine",
+        "auto_patch"
+      ],
+      "shasum": "477a8d131198a23b3a48afb2dd0a2d976dd9e044",
+      "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.337.tgz",
+      "unpackedBytes": 210948,
+      "version": "2.1.337"
+    },
+    {
+      "bin": "bundle/gemini.js",
+      "command": "gemini",
+      "integrity": "sha512-xPmxRGr5Aur4/Kru8qdLNYxpXgc68UcHeQiu4Kt96HqH+5SMU32ND66tZCtgTkYeCC2uKrGP6MzIepOk/yl5ww==",
+      "linuxX64": [
+        {
+          "alias": "@lydell/node-pty-linux-x64",
+          "integrity": "sha512-NcNqRTD14QT+vXcEuqSSvmWY+0+WUBn2uRE8EN0zKtDpIEr9d+YiFj16Uqds6QfcLCHfZmC+Ls7YzwTaqDnanA==",
+          "libc": null,
+          "metadataSha256": "c8df605e2d120195671bf7996f32e89ad9877db4ff2ef617694103132cf3dff4",
+          "metadataUrl": "https://registry.npmjs.org/@lydell%2Fnode-pty-linux-x64/1.1.0",
+          "package": "@lydell/node-pty-linux-x64",
+          "shasum": "e2b868aea0f33db9fa2b97a1f7c7e311856a032c",
+          "tarball": "https://registry.npmjs.org/@lydell/node-pty-linux-x64/-/node-pty-linux-x64-1.1.0.tgz",
+          "unpackedBytes": 73026,
+          "version": "1.1.0"
+        }
+      ],
+      "metadataSha256": "58a649ed496e84b12fc8211dea0ee2b99e18362e36d7acdbd6523140f8d13574",
+      "metadataUrl": "https://registry.npmjs.org/@google%2Fgemini-cli/latest",
+      "package": "@google/gemini-cli",
+      "provider": "google",
+      "roles": [
+        "engine",
+        "auto_patch"
+      ],
+      "shasum": "d5ddcd602b87e9f1a664dcdf5729b75e89b7ac00",
+      "tarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.72.0.tgz",
+      "unpackedBytes": 98887897,
+      "version": "0.72.0"
+    },
+    {
+      "bin": "bin/grok",
+      "command": "grok",
+      "integrity": "sha512-9/Vy1YI4TdINiLerb1CXiugbrqLCWfAcnylEsaAcrAmfnljTAOmedDpBdpA4iAmMl22u0FtFLPxqMXNt5eY7FA==",
+      "linuxX64": [
+        {
+          "alias": "@xai-official/grok-linux-x64",
+          "integrity": "sha512-2V4VeRBEdglae/lpb9/9pKMVsZO05vYG9IbegFsaZgOK9VzHfK7Ukg8aa2UrHyqaGIbHgTcvI41w9YsqhKirXA==",
+          "libc": null,
+          "metadataSha256": "c8304792a24cc180aeccc20f89c6dc198b3f2939d7b342f12520f185545cb8b9",
+          "metadataUrl": "https://registry.npmjs.org/@xai-official%2Fgrok-linux-x64/1.0.104",
+          "package": "@xai-official/grok-linux-x64",
+          "shasum": "fb3bcaeee08406912b9ccc27b858297ea0803d98",
+          "tarball": "https://registry.npmjs.org/@xai-official/grok-linux-x64/-/grok-linux-x64-1.0.104.tgz",
+          "unpackedBytes": 58401182,
+          "version": "1.0.104"
+        }
+      ],
+      "metadataSha256": "86e6a8c08c435a0c18fa9cc8195ce9ba7109ed34b8422962466fc41f5c5734a0",
+      "metadataUrl": "https://registry.npmjs.org/@xai-official%2Fgrok/latest",
+      "package": "@xai-official/grok",
+      "provider": "xai",
+      "roles": [
+        "engine"
+      ],
+      "shasum": "42f55eac2572487c5c4550e9d2a040fac9a0e366",
+      "tarball": "https://registry.npmjs.org/@xai-official/grok/-/grok-1.0.104.tgz",
+      "unpackedBytes": 18069,
+      "version": "1.0.104"
+    }
+  ],
+  "registry": "https://registry.npmjs.org"
+}

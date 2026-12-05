@@ -65,8 +65,8 @@ evidence read-only. No GitHub credential is mounted into auto-patch.
 ## Provider boundary
 
 Native APIs and official subscription clients share a strict read-only context
-and structured-output contract. Codex `0.159.3`, Claude Code `2.1.286` and Gemini
-CLI `0.62.0` are pinned. Subscription children use UID/GID 62010 and private
+and structured-output contract. The manifest in `ops/native-clients/pins.json` records the official packages, versions and Linux artifact hashes for each image.
+Subscription children use UID/GID 62010 and private
 tmpfs homes; they never receive the canonical host cache. A refreshed cache is
 synchronized back only after schema and same-account identity validation.
 Configure-authorized account replacement uses a separate fresh device-login

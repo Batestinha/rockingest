@@ -155,7 +155,7 @@ assignments require a native canary; each attempt pins its connection, model,
 input/output hashes and usage receipt. Compatibility defaults preserve existing
 assignments until a qualified replacement is selected.
 
-The automation image pins Codex CLI `0.159.3`. Model catalogs describe available
+The engine and automation images share the Codex CLI pin in `ops/native-clients/pins.json`. Model catalogs describe available
 choices; actual account execution remains a separate qualification. On
 2026-10-01 the commissioned account passed a GPT-6 Luna vision/schema canary and
 rejected GPT-6.1 Sol as unsupported. This is account evidence, not a universal
