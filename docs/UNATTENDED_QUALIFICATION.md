@@ -1556,3 +1556,37 @@ exists. Its old history is not deleted or changed.
 
 The W backport declines cross-view wall grade proofs because the newer independent helper
 is not part of this earlier reader. No grade-reading semantics are changed.
+
+### Complete optical gallery generations
+
+A website fact/approval-only change previously invalidated the aggregate
+gallery receipt through the entire website reader revision. An additive
+panorama-membership observation also invalidated each unrelated photo
+because the cache included the foreground photo-source module as a whole.
+The optical call now owns a separate source generation: the complete gallery
+input still names the edition/archive, manifest and companion, publisher
+URL, full gallery placements and catalogue entry digest. Its exact optical
+module tuple and installed runtime/tool versions cover native extraction,
+labels, grade regions, holds and cross-photo pitch registration. Downstream
+fact assembly, membership selection and output policy do not evict it.
+
+A finite reviewed predecessor compatibility bridge reconstructs the
+previous full generation with its complete module tuple, compiler and
+runtime metadata. Historical code hashes are compatibility inputs, not
+source identities or trusted answers. Installed extraction bytes and
+previously untracked optical dependencies must match before looking up that
+exact old generation. Only a complete same-edition, same-input gallery
+receipt, reopened by its content hash and checked against every current
+publisher placement and original frame, can migrate. An old per-photo
+receipt alone is not an admissible compatibility substitute. Missing or
+partial predecessors follow the normal cold reader; the new per-photo
+generation retains completed independent photos after interruption. Neither
+old receipts nor old optical output are rewritten.
+
+The additive repeated-ink observation is computed from the current original
+and final local numbered marks after the existing expensive native geometry
+steps. It is not part of the optical aggregate or the downstream refinement
+input digest, never certifies a completed trace, and remains subject to the
+ordinary source and delivery gates. Optional bounded
+`ROCKINGEST_GALLERY_PROFILE=1` logs stage counts and monotonic elapsed
+times without publisher data, credentials or row-level diagnostics.

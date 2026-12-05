@@ -721,6 +721,14 @@ def run(args):
     map_rosters = []
     multipitch, pitch_views = {}, {}
     checked_drawings = {}
+    import time, os, sys
+    optical_started=time.monotonic()
+    def optical_phase(stage, **details):
+        if os.environ.get('ROCKINGEST_GALLERY_PROFILE')=='1':
+            print(json.dumps({'stage':'website_foreground_reader','phase':stage,
+                              'elapsedSeconds':round(time.monotonic()-optical_started,3),**details},
+                             sort_keys=True),file=sys.stderr,flush=True)
+    optical_phase('gallery_started')
     # Image/OCR work can take minutes. Finish it before opening the native
     # proposal transaction, including on a replay with retained readings.
     with ZipFile(blobs.path(args.sha256)) as archive, (
@@ -740,10 +748,12 @@ def run(args):
             source=supplement if plate["supplementReceipt"] else archive
             with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                 return np.asarray(image.convert("RGB"))
+        optical_phase("gallery_core_returned",slots=len(gallery_plates))
         refine_plates(plates,original_rgb,version=args.version_id)
         refine_featured(checked,plates,original_rgb)
         recover_itineraries(checked,plates,original_rgb)
         recover_branches(checked,plates,original_rgb,version=args.version_id)
+        optical_phase("station_refinements_returned")
         recover_graded_joins(checked,plates,original_rgb)
         refine_named_exits(checked,plates,original_rgb)
         recover_decimal_branches(checked,plates,original_rgb)
@@ -763,6 +773,7 @@ def run(args):
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
         recover_cross_view_walls(checked,plates,[d for _,d in docs],original_rgb)
+        optical_phase("wall_registration_returned")
         inventory_cross_view_walls(inventory,plates,args.sector_url)
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
         inventory_swatch_numerals(inventory,checked,plates)
@@ -812,6 +823,23 @@ def run(args):
         recovered_slots.update(recover_project_exits(checked,plates,original_rgb))
         from website_linked_pitch_traces import recover_linked_pitch_sections
         recovered_slots.update(recover_linked_pitch_sections(checked,plates,original_rgb))
+        # The repeated-ink observation is *post*-optical. No older expensive
+        # refinement, registration or native grade cache sees this new field.
+        from website_gallery_cache import pending_panorama_observations
+        optical_phase('geometry_settled')
+        pending_panorama_count=0
+        for slot,plate in plates.items():
+            reading=plate['reading']
+            if not reading.get('panorama') or not any(
+                    issue.get('code')=='disconnected_numbered_markers' for issue in reading.get('held',())):
+                continue
+            raw=body(photo_archive(plate),plate['original']['original'])
+            reading['pendingRepeatedInk']=pending_panorama_observations(reading,raw,blobs.put)
+            pending_panorama_count+=1
+            if args.photo_audit_dir:
+                recovered_slots.add(slot)
+        optical_phase('pending_observations_returned',panoramas=pending_panorama_count)
+
         if args.photo_audit_dir:
             for slot in sorted(recovered_slots):
                 reading=plates[slot]["reading"]
@@ -1105,6 +1133,7 @@ def run(args):
             for entity, field, origin, value, cite in facts:
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
+    optical_phase("source_facts_staged")
     approval = approve(version, counts)
     if not approval.get('hold'):
         from website_effective_grades import stage as stage_effective_grades

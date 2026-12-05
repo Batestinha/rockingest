@@ -41,7 +41,7 @@ PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources','website_composite_panels','website_composite_strokes',
     'website_pitch_topo','website_repeated_pitches','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
     'website_printed_grades','website_clean_photo','website_historical_photo','website_rock_faces','foreground_website_rows','read_sector_website',
-    'website_entry_inventory','website_pending_appearance','website_effective_grades','rockingest_engine.roped_grades','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
+    'website_entry_inventory','website_pending_appearance','website_gallery_cache','website_gallery_generation','website_effective_grades','rockingest_engine.roped_grades','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
     'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_station_spans','website_grade_intervals','website_aid_stations','website_graded_joins','website_boulder_exits','website_description_sheets','website_documentary_photos','rockingest_engine.climb_assets','rockingest_engine.climb_topos','rockingest_engine.documentary_publication',
     'website_repeated_boulders','website_project_exits','rockingest_engine.project_grades',
     'website_embedded_legend','website_overlaid_key','website_side_legend','website_scan_traces','website_pitch_variants','website_named_exit','website_disc_occlusion','website_arrow_stations',
@@ -66,7 +66,7 @@ def reader_revision(media_type):
 
 
 @lru_cache(maxsize=8)
-def module_revision(modules):
+def module_revision(modules, reviewed_hashes=()):
     from hashlib import sha256
     from importlib.metadata import PackageNotFoundError, version
     from shutil import which
@@ -90,8 +90,17 @@ def module_revision(modules):
         if which(executable):
             output=subprocess.run([executable,flag],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=5,check=True)
             libraries[executable]=sha256(output.stdout).hexdigest()
-    return digest([READER,sys.version,libraries,[(module,sha256(Path(find_spec(module).origin).read_bytes()).hexdigest())
-                                                for module in modules]])
+    # A narrowly reviewed reader generation migration can reconstruct the
+    # previous full code tuple without importing historical code. This is not
+    # supplied by source data or requests. Every default call is unchanged.
+    overrides = dict(reviewed_hashes)
+    if len(overrides) != len(reviewed_hashes) or not set(overrides) <= set(modules):
+        raise ValueError('invalid_reviewed_reader_module_manifest')
+    if any(not isinstance(value,str) or len(value)!=64 or
+           any(c not in '0123456789abcdef' for c in value) for value in overrides.values()):
+        raise ValueError('invalid_reviewed_reader_module_digest')
+    return digest([READER,sys.version,libraries,[(module,overrides.get(module) or
+                sha256(Path(find_spec(module).origin).read_bytes()).hexdigest()) for module in modules]])
 
 
 def enabled():

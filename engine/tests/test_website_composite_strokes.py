@@ -189,7 +189,9 @@ class CompositeStrokeRulesTests(unittest.TestCase):
             self.assertEqual(issue["maxTraceFrameEdgePixels"],MAX_FRAME)
 
     def test_stroke_only_revision_replaces_a_warm_photo_reading(self):
-        original=b"sealed optical test input"
+        raw=BytesIO()
+        Image.new("RGB",(720,540),"gray").save(raw,"PNG")
+        original=raw.getvalue()
         sha=sha256(original).hexdigest()
         doc=panels.publisher_page(panels.PRIMARY,"pt")
         doc["blocks"]=doc["blocks"][:1]
@@ -218,10 +220,10 @@ class CompositeStrokeRulesTests(unittest.TestCase):
                                SimpleNamespace(origin=stroke_code) if name==module else lookup(name)),
                   patch.object(source_imports,"reader_revision",
                                side_effect=lambda media_type: source_imports.module_revision((module,))),
-                  patch("website_photo_sources.stored_reading",
+                  patch("website_gallery_cache.stored_reading",
                         side_effect=lambda version,kind,basis: deepcopy(receipts.get((version,kind,digest(basis))))),
-                  patch("website_photo_sources.retain_reading",side_effect=retain),
-                  patch("website_photo_sources.inspect_original",side_effect=inspect) as optical):
+                  patch("website_gallery_cache.retain_reading",side_effect=retain),
+                  patch("website_gallery_cache.inspect_original",side_effect=inspect) as optical):
                 def scan():
                     return checked_plates(None,manifest,doc,archive=archive,version="edition")[1]["reading"]
 

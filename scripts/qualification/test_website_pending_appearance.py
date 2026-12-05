@@ -11,6 +11,7 @@ from PIL import Image,ImageDraw
 from website_pending_appearance import attached_ink,observations
 from website_entry_inventory import record_traces
 from read_website_photos import photo_holds
+from website_gallery_cache import pending_panorama_observations
 from rockingest_engine.reader_delivery import pending_gallery_views,reopen_presence
 from rockingest_engine.guide_observer import section_issues,entry_item
 
@@ -68,6 +69,7 @@ class PendingAppearance(unittest.TestCase):
             self.assertEqual({v['originalSha256'] for e in rows for v in e['appearances'] if v['slot']==slot},
                              {reading['originalSha256']})
             reading['sourceHolds']=photo_holds(reading,image_path.read_bytes(),lambda b:sha256(b).hexdigest())
+            reading['pendingRepeatedInk']=pending_panorama_observations(reading,image_path.read_bytes(),lambda b:sha256(b).hexdigest())
             plates[slot]={'reading':reading}
         # Replay the ordinary source inventory function against source pixels
         # and real old held row shapes. Only requirement persistence is captured.
