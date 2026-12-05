@@ -874,9 +874,37 @@ def remember_unchanged(db, identifier, candidate, head, records):
 
 
 def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None,
-                      reader_section=None, reader_capabilities=frozenset()):
+                      reader_section=None, reader_capabilities=frozenset(), _current_approach=None):
     from .climb_preparation import assessment_ids
     from . import reader_delivery
+    from .climb_approach_routing import has_source_traces
+    head = payload_basis(owner, candidate['id'])
+    source_trace = has_source_traces(candidate)
+    raw_basis = wire_digest([candidate['dependencySha256'], sorted(reader_capabilities)]) if source_trace else None
+    raw_candidate = deepcopy(candidate) if source_trace and (reader_capabilities or candidate.get('readerDelivery')) else None
+    if raw_candidate is not None and _current_approach is None:
+        # Once an actual send required current calculations, keep that exact input
+        # on the new recipe across pending work and subsequent assembly passes.
+        saved = db.execute("""SELECT candidate->>'currentApproachBasis' basis FROM climb_assemblies
+            WHERE version_id=%s AND climb_id=%s ORDER BY created_at DESC,id DESC LIMIT 1""",
+            (version['id'], candidate['id'])).fetchone()
+        _current_approach = bool(saved and saved['basis'] == raw_basis)
+    if source_trace and _current_approach:
+        candidate['_approachCurrent'] = True
+        candidate['currentApproachBasis'] = raw_basis
+
+    def reassemble_approach(current):
+        # The legacy comparison is also the exact normal Rules 6 delivery
+        # recipe. Only a newly required newer-rules envelope needs current work.
+        if raw_candidate is None:
+            raise EvidenceChanged('approach_comparison_recipe')
+        persist_candidate(db, version, raw_candidate, raw_rows, owner,
+            schedule_delivery=schedule_delivery, numbered_pdf_reader=numbered_pdf_reader,
+            reader_section=reader_section, reader_capabilities=reader_capabilities,
+            _current_approach=current)
+        candidate.clear()
+        candidate.update(raw_candidate)
+
     reference_book_region(db, version, candidate, owner)
     from .climb_processing import expose_processing, is_work, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
@@ -994,6 +1022,11 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         dependency.append(candidate['numberedPdfBasis'])
     candidate['dependencySha256']=wire_digest(dependency)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
+    candidate.pop('_approachCurrent', None)
+    used_legacy_trace = candidate.pop('_usedLegacyTrace', False)
+    used_current_trace = candidate.pop('_usedCurrentTrace', False)
+    current_rules = reader_delivery.assembly_fields(candidate)['rulesVersion'] >= 7
+    comparison_mismatch = (used_legacy_trace and current_rules) or (used_current_trace and not current_rules)
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
@@ -1003,6 +1036,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     refused = db.execute('''SELECT id FROM climb_outbox WHERE assembly_id=%s
             AND state='superseded' AND error_code='climb_rules_refused' ORDER BY revision DESC LIMIT 1''', (identifier,)).fetchone()
     reason = owner_refusal(db, refused['id']) if refused and not candidate['errors'] else None
+    if reason=='approach_valhalla_verification_required' and used_legacy_trace and current_rules:
+        reassemble_approach(True)
+        return
     if reason=='approach_valhalla_verification_required':
         from .owner_delivery_refusal import retained
         if (witness:=retained(db,refused['id'])) is not None:
@@ -1034,7 +1070,6 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     if len(source_rows) != len(sources) or any(not r['sha256'] for r in source_rows):
         raise ValueError('climb_source_version_unavailable')
     records, checked = [], []
-    head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     if head:
         # The places a delivered climb sits in keep their records: checked before any revision is written.
         delivered = db.execute('''SELECT payload->'records' records FROM climb_outbox WHERE source_id=%s AND climb_id=%s
@@ -1068,7 +1103,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         revision = record_revision(prior, next((s for s in owner['records'] if s['record']['id'] == record['id']), None),
                                    'rocksuite:'+str(version['source_id'])+':'+record['id'], hashed)
         checked.append((prior, revision, hashed, False))
-        if not prior or prior['revision'] != revision or prior['content_sha256'] != hashed:
+        if not comparison_mismatch and (not prior or prior['revision'] != revision or prior['content_sha256'] != hashed):
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
@@ -1092,6 +1127,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
         remember_unchanged(db,identifier,candidate,head,records)
+        return
+    if used_legacy_trace and current_rules:
+        reassemble_approach(True)
+        return
+    if used_current_trace and not current_rules:
+        reassemble_approach(False)
         return
     revision = int(head['revision']) + 1 if head else 1
     delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
@@ -1131,6 +1172,9 @@ def queue(db, version, payload, owner=None, *, schedule_delivery=True):
     if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):
         # A retraction (climb_retraction) sends only what the owner holds minus held values: no new evidence to gate.
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
+        from .climb_approach_routing import assert_current_delivery
+        if payload['assembly'].get('rulesVersion', 0) >= 7:
+            assert_current_delivery(db,version['id'],candidate)
         from .reader_delivery import assembly_fields
         from .reader_delivery_capabilities import RULES, flags_of
         if payload['assembly'].get('humanReview')!=candidate.get('humanReview'):
@@ -1386,6 +1430,12 @@ def proof(db, body, *, recent=True):
            for record in row['payload'].get('records', [])
            for media in record.get('fields', {}).get('media', [])):
         raise EvidenceChanged('topo_preparation_policy')
+    if row['payload']['operation']=='UPSERT' and row['payload']['assembly'].get('rulesVersion', 0)>=7:
+        from .climb_approach_routing import assert_current_delivery
+        comparison = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s',
+                                (row['assembly_id'],)).fetchone()
+        if comparison and not comparison['candidate'].get('retraction'):
+            assert_current_delivery(db,row['version_id'],comparison['candidate'])
     # A withdrawal is verified the same way just before posting (snapshot, graph, authorization); repeating it
     # here exceeded the owner's 10 s seal budget for a 2,000-record source (2026-11-19).
     if recent and row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):

@@ -25,10 +25,12 @@ MAX_PROOF_BYTES = 48 * 1024 * 1024
 PARKING_RECIPE = 'rocksuite-guide-trace-v1'
 # v4 (rockexplorer 2.4.1, user 2026-11-19: "entirely replaced by valhala's path"): a guide stretch is Valhalla's
 # path unless the discrepancy is massive. v3 (2.3.0) followed only the vertices Valhalla matched within 25 m.
-TRACE_RECIPE = 'rocksuite-guide-trace-v4'
+LEGACY_TRACE_RECIPE = 'rocksuite-guide-trace-v4'
+# v5 reproduces the current owner Rules >= 7 (network bridges and explicit gaps).
+TRACE_RECIPE = 'rocksuite-guide-trace-v5'
 # A chunk compared under an earlier recipe keeps the owner proof it retained: the new recipe re-reads that same
 # evidence, which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no wait).
-EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
+EARLIER_TRACE_RECIPES = (LEGACY_TRACE_RECIPE, 'rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
 ROUTE_RECIPE = 'rocksuite-gap-route-v1'
 ROUTE_STUB_RECIPE = 'rocksuite-gap-route-v2'
 
@@ -51,7 +53,13 @@ WITHHELD = ('OUTSIDE_COVERAGE', 'UNREPRESENTABLE')
 def evidence_recipe(operation, data):
     # The opt-in travels with the immutable work item. Retried v1 units still
     # ask the owner the v1 question even after the producer enables stubs.
+    if operation == 'trace':
+        return TRACE_RECIPE if data.get('comparisonRecipe') == TRACE_RECIPE else LEGACY_TRACE_RECIPE
     return ROUTE_STUB_RECIPE if operation == 'route' and data.get('stubs') is True else RECIPES[operation]
+
+
+def trace_input(data):
+    return {k: v for k, v in data.items() if k not in ('retainedProof', 'comparisonRecipe')}
 
 
 def pin_physical_revisions(candidate, owner):
@@ -103,29 +111,36 @@ def pin_physical_revisions(candidate, owner):
 def _proof_unit(db, version, candidate, resource, operation, data):
     """The shared unit for one owner proof, its requirement, and its verified receipt once retained."""
     from .climb_requirements import unit as requirement
-    recipe = evidence_recipe(operation, data)
+    if operation == 'trace' and candidate.get('_approachCurrent'):
+        stored = {**data, 'comparisonRecipe': TRACE_RECIPE}
+    else:
+        stored = data
+    recipe = evidence_recipe(operation, stored)
     key = wire_digest([recipe, data])
-    stored = data
     if operation == 'trace' and not db.execute('SELECT 1 FROM units WHERE id=%s',
                                                 (stable_id(version['id'], 'climb_approach_route', key),)).fetchone():
-        for recipe in EARLIER_TRACE_RECIPES:
+        previous = EARLIER_TRACE_RECIPES if recipe == TRACE_RECIPE else EARLIER_TRACE_RECIPES[1:]
+        for earlier_recipe in previous:
             earlier = db.execute('''SELECT id,receipt->>'proofBlob' blob,input->'retainedProof' retained FROM units
                 WHERE id=%s AND receipt ? 'proofBlob' ''',
-                (stable_id(version['id'], 'climb_approach_route', wire_digest([recipe, data])),)).fetchone()
-            if earlier:
-                # A proof is bound to the request it was issued for. An earlier unit that itself re-read a retained
-                # proof names that original request; keep naming it, or the proof can never verify again.
+                (stable_id(version['id'], 'climb_approach_route', wire_digest([earlier_recipe, data])),)).fetchone()
+            if earlier and earlier['blob']:
+                # A proof is bound to the request it was issued for. Keep the original request ID over upgrades.
                 kept = earlier['retained'] if earlier['retained'] and earlier['retained'].get('proofBlob') == earlier['blob'] else None
-                stored = {**data, 'retainedProof': kept or {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
+                stored = {**stored, 'retainedProof': kept or {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
                 break
     create = foreground_unit if candidate.get('_foreground') else add_unit
     unit_id = create(db,version['id'],'climb_approach_route',key,stored)
     row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
     receipt = row['receipt'] if row else None
-    requirement(db, version['id'], candidate, resource, 'approach-routing', data, [unit_id], receipt)
+    # A new recipe is a new immutable requirement; do not append its work to the old verified requirement.
+    requirement_input = {**data, 'comparisonRecipe': recipe} if operation == 'trace' and recipe == TRACE_RECIPE else data
+    requirement(db, version['id'], candidate, resource, 'approach-routing', requirement_input, [unit_id], receipt)
     if receipt is not None and (receipt.get('recipe') != recipe or receipt['dependencySha256'] != key
                                 or receipt['resultSha256'] != wire_digest(receipt['result'])):
         raise ValueError('approach_routing_receipt_mismatch')
+    if operation == 'trace' and receipt is not None:
+        candidate['_usedCurrentTrace' if recipe == TRACE_RECIPE else '_usedLegacyTrace'] = True
     return {'assessmentId': str(unit_id), 'dependencySha256': key,
             'resultSha256': receipt['resultSha256']} if receipt else None, receipt
 
@@ -510,6 +525,8 @@ def perform(unit):
         # Work from a retired recipe (the former FOLLOW terminal extension, v1 trace evidence) is no longer
         # requested by any assembly; it fails plainly instead of calling the owner.
         raise ValueError('approach_routing_recipe_retired')
+    if operation == 'trace' and unit['input_key'] != wire_digest([evidence_recipe(operation, data), trace_input(data)]):
+        raise ValueError('approach_routing_recipe_retired')
     source = data['sourceId']
     try:
         if operation == 'parking':
@@ -524,6 +541,7 @@ def perform(unit):
             trace = data['section']['coordinates']
             request = {'requestId': str(unit['id']), 'point': trace[-1], 'trace': trace}
             value = {k: data[k] for k in ('sourceId', 'chunkId', 'section', 'first', 'last')} | {'request': request}
+            value['comparisonRules'] = 7 if evidence_recipe(operation, data) == TRACE_RECIPE else 6
             name = 'alignGuideSection'
         else:
             start, end = data['section']['coordinates']
@@ -573,6 +591,16 @@ def commit(db, unit, result, *, dispatch=True):
             or result['dependencySha256'] != unit['input_key']
             or result['resultSha256'] != wire_digest(result['result'])):
         raise ValueError('approach_routing_receipt_mismatch')
+    if operation == 'trace' and unit['input_key'] != wire_digest([evidence_recipe(operation, data), trace_input(data)]):
+        raise ValueError('approach_routing_recipe_retired')
+    if operation == 'trace' and result['recipe'] == TRACE_RECIPE:
+        existing = db.execute('SELECT receipt FROM units WHERE id=%s FOR UPDATE', (unit['id'],)).fetchone()
+        if not existing:
+            raise ValueError('approach_routing_receipt_mismatch')
+        if existing['receipt'] is not None:
+            if existing['receipt'] != result:
+                raise ValueError('approach_routing_receipt_immutable')
+            return
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
     from .progress import mark
@@ -591,3 +619,34 @@ def verify_receipts(db, version_id, candidate):
                 or receipt['resultSha256'] != expected['resultSha256']
                 or wire_digest(receipt['result']) != expected['resultSha256']):
             raise ValueError('climb_approach_calculation_changed')
+
+
+def has_source_traces(candidate):
+    return any((section := _single_free(r)) and section['path']['classification'] == 'UNVERIFIED'
+               and any(s['kind'] == 'GUIDEBOOK' for s in section['path'].get('sources', []))
+               for r in candidate.get('records', []) if 'fields' in r)
+
+
+def assert_current_delivery(db, version_id, candidate):
+    """No new current-rules seal may use a legacy TRACE calculation, including omitted paths."""
+    from .climb_assembly import EvidenceChanged
+    verified = set()
+    for expected in candidate.get('traceReceipts', []):
+        row = db.execute("SELECT input,receipt FROM units WHERE id=%s AND version_id=%s AND kind='climb_approach_route'",
+                         (expected['assessmentId'], version_id)).fetchone()
+        receipt = row['receipt'] if row else None
+        if not receipt:
+            raise EvidenceChanged('approach_comparison_recipe')
+        if row['input'].get('operation') == 'trace':
+            if (receipt.get('recipe') != TRACE_RECIPE or evidence_recipe('trace', row['input']) != TRACE_RECIPE
+                    or expected['dependencySha256'] != wire_digest([TRACE_RECIPE, trace_input(row['input'])])
+                    or expected['resultSha256'] != receipt.get('resultSha256')
+                    or wire_digest(receipt['result']) != expected['resultSha256']):
+                raise EvidenceChanged('approach_comparison_recipe')
+            if comparison := receipt['result'].get('comparison'):
+                verified.add(wire_digest(comparison))
+    for record in candidate.get('records', []):
+        if 'referenceRevision' not in record and record['fields']['kind'] == 'PATH_SEGMENT':
+            for comparison in record['fields'].get('traceComparisons', []):
+                if comparison['mode'] == 'TRACE' and wire_digest(comparison) not in verified:
+                    raise EvidenceChanged('approach_comparison_recipe')
