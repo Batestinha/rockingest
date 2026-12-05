@@ -81,12 +81,15 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
         return result
     origin=os.environ["ROCKDB_APPROVED_DELIVERY_ORIGIN"]
     headers={"authorization":"Bearer "+token("ROCKDB_APPROVED_DELIVERY_TOKEN_FILE")}
-    with (nullcontext() if receipt_heads is not None else producer_seals()), httpx.Client(timeout=25,follow_redirects=False) as client:
+    timeout = 8 if receipt_heads is not None else 25
+    with (nullcontext() if receipt_heads is not None else producer_seals()), httpx.Client(timeout=timeout,follow_redirects=False) as client:
         for row in rows:
             key=str(row["id"])
             path=origin+"/v1/climbing/climb-deliveries/"+key+"/receipt"
             query={"payloadSha256":row["payload_sha256"]}
             try:
+                if climb_assembly.wire_digest(row["payload"])!=row["payload_sha256"]:
+                    raise ValueError("climb_payload_digest_mismatch")
                 lookup=client.get(path,params=query,headers=headers)
                 if lookup.status_code==404:
                     if receipt_heads is not None:
@@ -151,6 +154,32 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                             result["reassemble"].append(moved["climb_id"])
                 result["refusals"].append(refusal)
     return result
+
+
+def recover_website_receipts(version, section):
+    """Look up sealed sends for the current section before spending time rereading it."""
+    with connect() as db:
+        rows = db.execute("""SELECT o.climb_id,
+                CASE WHEN count(*)=1 THEN min(o.payload->>'revisionId') END revision_id
+            FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
+            JOIN climb_outbox o ON o.version_id=s.version_id AND o.state IN ('pending','waiting')
+            JOIN climb_assemblies a ON a.id=o.assembly_id AND a.version_id=o.version_id AND a.climb_id=o.climb_id
+            WHERE s.version_id=%s AND s.section=%s AND u.kind='source_entry_inventory'
+              AND u.input->>'section'=s.section AND o.source_id=%s AND o.payload->>'sourceSha256'=%s
+              AND EXISTS(SELECT 1 FROM jsonb_array_elements(u.input->'entries') entry
+                  WHERE entry->>'subjectId'=a.subject_id::text)
+            GROUP BY o.climb_id ORDER BY o.climb_id LIMIT 8""",
+            (version['id'],section,version['source_id'],version['sha256'])).fetchall()
+    heads = {row['climb_id']:row['revision_id'] for row in rows if row['revision_id']}
+    refused = [{'climbId':row['climb_id'],'code':'climb_receipt_identity_ambiguous'} for row in rows if not row['revision_id']]
+    if not heads:
+        return {'receipts':[],'refusals':refused}
+    outcome = deliver(version['id'],climb_ids=heads,receipt_heads=heads)
+    # A missing receipt is an unacknowledged envelope; currently sealed work
+    # can still be sent by the normal pass, after it rechecks the owner.
+    refused.extend(item for item in outcome['refusals'] if item['code']!='climb_receipt_lookup_pending')
+    return {'receipts':outcome['receipts'],'refusals':refused}
+
 
 
 def reconcile_deliveries(source, version, result, rebuild):

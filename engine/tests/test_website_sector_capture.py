@@ -215,6 +215,7 @@ class FrozenSectorCaptureTests(TestCase):
                 with (patch('foreground_website_rows.version_record',return_value=version),
                       patch('rockingest_engine.source_imports.reader_revision',return_value='offline-reader'),
                       patch('foreground_website_rows.connect'), patch('foreground_website_rows.register_page') as stage_page,
+                      patch('foreground_website_rows.recover_website_receipts',return_value={'receipts':[],'refusals':[]}),
                       patch('foreground_website_rows.source_appearances.inventory') as stage_inventory,
                       patch('foreground_website_rows.checked_plates',side_effect=AssertionError('photo/geometry pipeline')),
                       patch('foreground_website_rows.deliver',side_effect=AssertionError('owner delivery'))):

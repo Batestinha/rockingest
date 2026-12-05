@@ -22,7 +22,7 @@ from rockingest_engine.climb_readiness import settled_subjects
 from rockingest_engine.db import connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused
 from rockingest_engine.web_sector_reading import described_rocks, normalized, place_name, published_restrictions, read_sector
-from foreground_delivery import deliver, reconcile_deliveries
+from foreground_delivery import deliver, reconcile_deliveries, recover_website_receipts
 from foreground_verified_text import approve, persist, register_entities
 from read_sector_website import captured, with_trusted_catalogue
 from read_website_photos import body
@@ -451,7 +451,7 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
 def record_retained_photo_preparations(entry, candidate, revision, owner=None):
     """Keep the inventory aligned with the actual current owner proof after a no-op."""
     retained = candidate.get("retainedPhotoPreparations")
-    previous = (candidate.get("deliveryUnchanged") or {}).get("revisionId")
+    previous = (candidate.get("deliveryUnchanged") or candidate.get("deliveryUnchangedPending") or {}).get("revisionId")
     if not (retained and previous and previous==revision and entry["subjectId"]==candidate["subjectId"]):
         return
     from rockingest_engine.website_photo_stability import owner_reference_is_current
@@ -548,7 +548,7 @@ def read_pages(archive, records, *, frozen_only):
     return pages, holds
 
 
-def save_partial_catalogue(args, version, docs, readings, scope):
+def save_partial_catalogue(args, version, docs, readings, scope, recovery=None):
     from rockingest_engine.source_imports import reader_revision
 
     reason = 'sector_capture_page_evidence_incomplete'
@@ -564,7 +564,8 @@ def save_partial_catalogue(args, version, docs, readings, scope):
         source_appearances.inventory(db,args.version_id,args.sector_url,rows,
                                     [*scope['holds'],*readings['unresolvedLegends']],basis=basis,stage=0,capture_scope=scope)
     result = {'sourceId':args.source_id,'versionId':args.version_id,'sectorCapture':scope,
-              'observedCatalogueRows':len(readings['tableClimbs']),'nativeAssemblies':[],'outbox':{'refusals':[]}}
+              'observedCatalogueRows':len(readings['tableClimbs']),'nativeAssemblies':[],
+              'outbox':recovery or {'refusals':[]}}
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
     return result
 
@@ -577,6 +578,9 @@ def run(args):
     receipt = json.loads(args.copy_receipt.read_bytes())
     settings = json.loads(args.source_settings.read_bytes()) if args.source_settings else None
     version = version_record(args.source_id, args.version_id, args.sha256, base, receipt, settings)
+    recovery = ({'receipts':[],'refusals':[]} if getattr(args,'marked_cliff_placement',None) else
+                recover_website_receipts(version,args.sector_url))
+    receipt_holds = {row['climbId'] for row in recovery['refusals']}
     map_hold = getattr(args,"linked_map_hold",None)
     map_capture = getattr(args,"linked_map_capture",None)
     pinned_pages = {page["url"] for page in (map_capture or map_hold or {}).get("pages", [])}
@@ -608,7 +612,7 @@ def run(args):
                            [with_trusted_catalogue(d) for _,d in overviews])
     readings['unresolvedLegends'].extend(overview_holds)
     if partial_scope is not None:
-        return save_partial_catalogue(args,version,docs,readings,partial_scope)
+        return save_partial_catalogue(args,version,docs,readings,partial_scope,recovery)
     if load_overview := getattr(args,'load_sector_overview',None):
         args.sector_overview_images,args.sector_overview_holds = load_overview()
     from website_linked_pitches import read_linked_pitches
@@ -1099,7 +1103,10 @@ def run(args):
         new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
         if not new_routes and not new_names and not new_locations:
             break
-    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
+    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates if item["id"] not in receipt_holds],
+                       current=current)
+    for field in ("receipts","refusals"):
+        delivery[field][:0] = recovery[field]
     by_id = {item["id"]: item for item in candidates}
     def rebuild(fresh, ids):
         rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
@@ -1125,7 +1132,7 @@ def run(args):
                 if not check_names(args.version_id,batch,unnamed_by_subject,name_checks):
                     break
             by_id.update((c["id"],c) for c in batch)
-            sent=deliver(args.version_id,climb_ids=list(seals),current=seals)
+            sent=deliver(args.version_id,climb_ids=set(seals)-receipt_holds,current=seals)
             sent=reconcile_deliveries(args.source_id,args.version_id,sent,rebuild)
             for key in ("pending","posts"):
                 delivery[key]+=sent[key]

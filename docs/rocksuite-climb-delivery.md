@@ -974,6 +974,19 @@ new approval or mark pending work complete.
   evidence is still fresh. A lost acknowledgement therefore recovers the
   accepted revision. A changed owner graph supersedes pending work and triggers
   producer assembly before another delivery attempt.
+- Website intake also reopens already sealed pending bodies in the current
+  edition and sector before repeating photo preparation. A matching owner receipt
+  records the original acknowledgement. A conflicting response leaves the
+  delivery held. After a definitive 404, the ordinary send path checks the
+  original body against current evidence. The progress ledger can project an
+  unambiguous assembly identity while the sector inventory still shows an
+  interrupted preparation stage.
+- An acknowledged website climb keeps its current revision when independently
+  verified shared-photo preparation changes only a sibling's lines. Reuse
+  requires the exact source, current owner head and supporting records,
+  unchanged photo bytes and crop, and both native cleanup and verification
+  units. The climb's own recorded lines must match, and a drawn view must
+  still provide them. A previously incomplete receipt remains incomplete.
 - The owner's `rocksuite.import-summary.v1` counts distinct active canonical
   climb identities. Retries, enrichment, parents and photographs add no imports.
   Merges preserve old receipts while reconciling current identities. Rockingest

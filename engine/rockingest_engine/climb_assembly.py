@@ -865,9 +865,11 @@ def state_parent_omissions(candidate, assessed):
             record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
 
 
-def remember_unchanged(db, identifier, candidate, head, records):
-    candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
-    db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
+def remember_unchanged(db, identifier, candidate, head, records, *, complete=True):
+    key = 'deliveryUnchanged' if complete else 'deliveryUnchangedPending'
+    candidate[key] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
+    db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s AND candidate IS DISTINCT FROM %s',
+               (Jsonb(candidate), identifier, Jsonb(candidate)))
     if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
         audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
                                                 'records': len(records)})
@@ -996,9 +998,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     candidate['dependencySha256']=wire_digest(dependency)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
-    db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+    previous_candidate = "climb_assemblies.candidate"
+    if website_photo_stability:
+        previous_candidate += " - 'retainedPhotoPreparations' - 'deliveryUnchanged' - 'deliveryUnchangedPending'"
+    db.execute(f'''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
-        WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
+        WHERE {previous_candidate} IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
         (identifier, version['id'], candidate['id'], candidate['subjectId'], candidate['dependencySha256'], Jsonb(candidate), state))
     retire_superseded(db, version['id'], candidate['id'], identifier)
     refused = db.execute('''SELECT id FROM climb_outbox WHERE assembly_id=%s
@@ -1051,21 +1056,19 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     assessments = sorted(set(assessment_ids(candidate['records'])) | other_assessments)
     if website_photo_stability and head and delivered:
         from .website_photo_stability import retained_records
-        if witness:=retained_records(db,version,candidate,owner,head,delivered,approvals,sources,other_assessments,
-                                     refresh_owner=website_reference_snapshot):
-            checked,retained = witness
-            last = {'revision_id':delivered['payload']['revisionId'],'receipt':delivered['receipt']}
-            if (owner_holds(checked,head,last,[],candidate['retireLegacyContext']) and
-                    not db.execute('''SELECT 1 FROM climb_outbox WHERE source_id=%s AND climb_id=%s
-                        AND state='delivered' AND revision>=%s AND id<>%s LIMIT 1''',
-                        (version['source_id'],candidate['id'],delivered['payload']['revision'],
-                         delivered['payload']['idempotencyKey'])).fetchone() and
-                    inventory_current(db,version['id'],candidate) and
-                    sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
-                           if r['payload']['sourceSubjectId'] in candidate['dependencies'])==candidate['evidenceRevisionIds']):
-                candidate['retainedPhotoPreparations'] = retained
-                remember_unchanged(db,identifier,candidate,head,delivered['records'])
-                return
+        retained = retained_records(db,version,candidate,owner,head,delivered,approvals,sources,other_assessments,
+                                    refresh_owner=website_reference_snapshot)
+        if (retained and not db.execute("""SELECT 1 FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+                AND state='delivered' AND revision>=%s AND id<>%s LIMIT 1""",
+                (version['source_id'],candidate['id'],delivered['payload']['revision'],
+                 delivered['payload']['idempotencyKey'])).fetchone() and inventory_current(db,version['id'],candidate) and
+                sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
+                       if r['payload']['sourceSubjectId'] in candidate['dependencies'])==candidate['evidenceRevisionIds']):
+            candidate['retainedPhotoPreparations'] = retained
+            remember_unchanged(db,identifier,candidate,head,delivered['records'],complete=delivered['receipt']['complete'])
+            return
+        db.execute("""UPDATE climb_assemblies SET candidate=%s WHERE id=%s
+            AND candidate ? 'retainedPhotoPreparations'""",(Jsonb(candidate),identifier))
     if numbered_pdf_reader and head:
         from .climb_pdf_resume import already_committed
         retained = db.execute("""SELECT o.id,o.payload,o.payload_sha256,o.receipt,

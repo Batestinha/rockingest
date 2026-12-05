@@ -240,6 +240,7 @@ class FrozenWebsiteMapTests(unittest.TestCase):
         version = {'id':VERSION,'sha256':source_sha,'capture_closed':True}
         with (patch.object(foreground_website_rows,'version_record',return_value=version),
               patch.object(foreground_website_rows,'connect'),
+              patch.object(foreground_website_rows,'recover_website_receipts',return_value={'receipts':[],'refusals':[]}),
               patch.object(source_imports,'reader_revision',return_value='revision'),
               patch.object(foreground_website_rows.source_appearances,'inventory') as save,
               patch.object(foreground_website_rows,'checked_plates',side_effect=RuntimeError('inventory checkpoint')),

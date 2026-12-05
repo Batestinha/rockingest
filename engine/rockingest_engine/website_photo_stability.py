@@ -57,7 +57,7 @@ def photo_proof(db, version, photo):
     return data,receipt
 
 
-def equivalent_media(db, version, subject, accepted, current):
+def equivalent_media(db, version, subject, accepted, current, *, drawn):
     if except_fields(accepted,{'preparation'})!=except_fields(current,{'preparation'}):
         return False
     a,b = accepted.get('preparation'),current.get('preparation')
@@ -79,7 +79,7 @@ def equivalent_media(db, version, subject, accepted, current):
     for before,after in ((old_data['lines'],new_data['lines']),(old_receipt['lines'],new_receipt['lines'])):
         old_lines = [line for line in before if line.get('subjectId')==subject]
         new_lines = [line for line in after if line.get('subjectId')==subject]
-        if not old_lines or old_lines!=new_lines:
+        if old_lines!=new_lines or (drawn and not old_lines):
             return False
     return True
 
@@ -107,16 +107,19 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
                      refresh_owner=None):
     """Return an exact owner no-op witness. Never substitute anything into a payload."""
     from .climb_preparation import assessment_ids
+    from .reader_delivery import assembly_fields
 
     prior = delivered.get('payload') if delivered else None
     receipt = delivered.get('receipt') if delivered else None
     if not (prior and receipt and str(delivered['version_id'])==str(version['id']) and
             prior.get('approvals')==approvals and prior.get('sources')==sources and
             prior['assembly'].get('humanReview')==candidate.get('humanReview') and
+            {key:prior['assembly'][key] for key in ('rulesVersion','publication') if key in prior['assembly']}==
+            assembly_fields(candidate) and not candidate['retireLegacyContext'] and
             prior.get('sourceDocumentId')==str(version['id']) and prior.get('sourceId')==str(version['source_id']) and
             prior.get('sourceSha256')==version['sha256'] and prior.get('climbId')==candidate['id'] and
             receipt.get('climbId')==candidate['id'] and
-            prior.get('operation')==head.get('operation')==receipt.get('operation')=='UPSERT' and receipt.get('complete') is True and
+            prior.get('operation')==head.get('operation')==receipt.get('operation')=='UPSERT' and type(receipt.get('complete')) is bool and
             prior.get('idempotencyKey')==receipt.get('idempotencyKey') and
             prior.get('revisionId')==receipt.get('revisionId')==str(head['revision_id']) and
             prior.get('revision')==receipt.get('revision')==int(head['revision'])):
@@ -144,7 +147,10 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
             for old,new in zip(accepted['fields'].get('media',()),current['fields'].get('media',()),strict=True):
                 if old==new:
                     continue
-                if not equivalent_media(db,version,candidate['subjectId'],old,new):
+                drawings = accepted['fields'].get('climb',{}).get('drawings',())
+                drawn = any((drawing['photoId'],drawing['photoSha256'])==(old['assetId'],old['sha256'])
+                            for drawing in drawings)
+                if not equivalent_media(db,version,candidate['subjectId'],old,new,drawn=drawn):
                     return None
                 retained.append({'assetId':old['assetId'],'from':new['preparation']['verificationId'],
                                  'verificationId':old['preparation']['verificationId']})
@@ -167,7 +173,6 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
     written = {identifier:record for identifier,record in records.items() if 'referenceRevision' not in record}
     ledgers = {row['record_id']:row for row in db.execute('''SELECT record_id,revision,accepted_revision,content_sha256
         FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)''',(version['source_id'],list(written))).fetchall()}
-    checked = []
     for identifier,accepted in written.items():
         mine = [item for item in owner_records.get(identifier,{}).get('contributions',[]) if
                 item['key']==contribution+identifier and not item['withdrawn']]
@@ -175,7 +180,8 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
         if len(mine)!=1 or mine[0]['revision']!=revision or mine[0]['fields']!=accepted['fields']:
             return None
         ledger = ledgers.get(identifier)
-        if not ledger or ledger['revision']!=revision:
+        hashed = wire_digest(except_fields(accepted,{'revision'}))
+        if not (ledger and ledger['revision']==ledger.get('accepted_revision')==revision and
+                ledger['content_sha256']==hashed):
             return None
-        checked.append((ledger,revision,wire_digest(except_fields(accepted,{'revision'})),False))
-    return checked,retained
+    return retained
