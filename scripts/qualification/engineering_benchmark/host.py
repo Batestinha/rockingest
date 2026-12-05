@@ -17,6 +17,18 @@ def guard():
  r.need(all(0<=now-datetime.datetime.fromisoformat(x['observedAt'].replace('Z','+00:00')).timestamp()<110 for x in (p,b)) and p['ioFullAvg10']<5 and not p['consecutiveIoSamples'] and not p['emergencyMode'] and not p['containerEngine']['stalled'] and not b['starving'] and not b['throttled'],'native_guard_closed')
  space=os.statvfs(HOST);r.need(space.f_bavail>space.f_blocks*.25,'native_storage_guard_closed')
 def bind(src,dst,rw=False):return ['--mount',f'type=bind,src={src},dst={dst}'+('' if rw else ',readonly')]
+def verify_broker_image(a):
+ # The base's exact native account/environment provenance is still pinned.
+ # A reviewed thin Git-enabled descendant must retain every layer and all
+ # runtime settings (only image ID/rootfs layers may differ).
+ base,=json.loads(run('docker','image','inspect',IMAGE))
+ image,=json.loads(run('docker','image','inspect',a.broker_image))
+ r.need(image['Id']==a.broker_image and base['Id']==IMAGE and image['Architecture']==base['Architecture']=='amd64','broker_image_pin_changed')
+ if a.broker_image!=IMAGE:
+  layers=base['RootFS']['Layers']
+  r.need(image['RootFS']['Layers'][:len(layers)]==layers and len(image['RootFS']['Layers'])==len(layers)+1 and image['Config']==base['Config'],'broker_git_image_not_thin_identical_runtime')
+ r.need(re.fullmatch('[a-f0-9]{64}',a.broker_git_sha),'broker_git_toolchain_pin_missing')
+ return {'baseImage':IMAGE,'brokerImage':a.broker_image,'toolchainSha256':a.broker_git_sha}
 def verify(a):
  r.need(a.stage.parent==HOST and a.stage.resolve(strict=True)==a.stage and re.fullmatch('rk-historical-bench-[a-z0-9-]{6,60}',a.stage.name),'private_benchmark_stage_required')
  runtime=pin(a.stage/'runtime.json',a.runtime_sha);prepared=pin(a.stage/'prepared.json',a.prepared_sha)
@@ -81,9 +93,9 @@ def client_exec(cid,mode,a,gate):
    try:child.wait(5)
    except sp.TimeoutExpired:child.kill();child.wait(5)
 def operate(a):
- guard();runtime,prepared,row,policy,accounts=verify(a);stage=a.stage
+ guard();runtime,prepared,row,policy,accounts=verify(a);toolchain=verify_broker_image(a);stage=a.stage
  r.need(not (stage/'started.json').exists() and not (stage/'scope').exists(),'historical_case_already_attempted')
- r.save(stage/'started.json',{'runtimeSha256':a.runtime_sha,'preparedSha256':a.prepared_sha,'at':time.time(),'providerCalls':0})
+ r.save(stage/'started.json',{'runtimeSha256':a.runtime_sha,'preparedSha256':a.prepared_sha,'at':time.time(),'providerCalls':0,**toolchain})
  for n in ('scope','client-scope','feed-socket','broker-socket','journal'):
   (stage/n).mkdir(mode=0o700)
  token=secrets.token_urlsafe(48);r.save(stage/'scope/broker-token',token.encode());r.save(stage/'client-scope/broker-token',token.encode());r.save(stage/'scope/feed-token',r.safe_file(stage/'feed-token',256))
@@ -102,7 +114,7 @@ def operate(a):
   options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*bind(stage/'journal','/journal',True)]
   if a.profile:options+=bind(stage/'baseline-read.git','/baseline-read.git')
   for p in sorted(accounts):options+=bind(p,p,True)
-  broker=launch(stage,'broker',IMAGE,options,created);socket_ready(stage/'broker-socket/broker.sock')
+  broker=launch(stage,'broker',a.broker_image,options,created);socket_ready(stage/'broker-socket/broker.sock')
   phase='client'
   client=launch(stage,'client',CLIENT,['--network','none','--user','0:0','--cpus','.30','--memory','260m','--memory-swap','260m','--tmpfs','/tmp:rw,nosuid,nodev,size=40m',*bind(stage/'client-scope','/scope'),*bind(stage/'broker-socket','/broker'),*bind(stage/'client','/client',True)],created)
   # Exact current historical feed read through stock broker's local source
@@ -115,7 +127,17 @@ for x in v['refs']:
 """
   sp.run(['docker','exec','-i',broker,'python3','-B','-c',probe],input=raw,check=True,timeout=40)
   phase='no_spend_plan';client_exec(client,'plan',a,runtime['gateSha256'])
-  report=r.json_read(stage/'client/plan.json');print(json.dumps({'status':'historical_plan_ready','requestKey':report['requestKey'],'planSha256':r.sha(r.safe_file(stage/'client/plan.json')),'nativeCalls':0,'stage':str(stage)},sort_keys=True),flush=True)
+  report=r.json_read(stage/'client/plan.json')
+  phase='actual_broker_pre_dispatch_git'
+  raw=r.safe_file(stage/'client/request.json')
+  result=sp.run(['docker','exec','-i',broker,'python','-Bu','/payload/operator/broker_git_probe.py','--toolchain-sha',a.broker_git_sha],input=raw,capture_output=True,timeout=70)
+  if result.returncode:
+   r.save(stage/'broker-pre-dispatch-refusal.json',{'status':'refused_before_authorization','returncode':result.returncode,
+        'stdoutSha256':r.sha(result.stdout),'stderrSha256':r.sha(result.stderr),'providerCalls':0})
+   raise ValueError('actual_broker_git_or_source_pre_dispatch_unavailable')
+  witness=json.loads(result.stdout);r.need(witness['requestKey']==report['requestKey'] and witness['providerCalls']==0 and witness['toolchainSha256']==a.broker_git_sha and witness['responseContract']==report['responseContract'],'actual_broker_pre_dispatch_binding')
+  r.save(stage/'broker-pre-dispatch.json',witness)
+  print(json.dumps({'status':'historical_plan_ready','requestKey':report['requestKey'],'planSha256':r.sha(r.safe_file(stage/'client/plan.json')),'nativeCalls':0,'stage':str(stage)},sort_keys=True),flush=True)
   if a.await_native:
    phase='parent_native_approval';until=time.monotonic()+240;permit=stage/'client-scope/approved-request.json'
    while not permit.is_file() and time.monotonic()<until:guard();time.sleep(2)
@@ -141,7 +163,7 @@ def main():
  p=argparse.ArgumentParser(description=__doc__)
  for k in ('stage','policy'):p.add_argument('--'+k,type=Path,required=True)
  for k in ('runtime-sha','prepared-sha','runtime-commit','policy-file-sha','policy-sha'):p.add_argument('--'+k,required=True)
- p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
+ p.add_argument('--broker-image',required=True);p.add_argument('--broker-git-sha',required=True);p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
  for k,d in [('max-attempts',2),('diagnostic-turns',0),('call-seconds',180),('output-tokens',4096),('timeout',760)]:p.add_argument('--'+k,type=int,default=d)
  a=p.parse_args();r.need(os.geteuid()==0,'protected_root_operator_required')
  with open('/run/topomare/heavy-work.lock','a') as lock:
