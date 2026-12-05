@@ -296,3 +296,25 @@ test('native family lists page whole families and preserve the producer category
   assert.equal(reply.total,31);assert.equal(reply.paused,true);assert.equal(reply.items[0]?.parentId,actor);assert.deepEqual(reply.items[0]?.categoryIds,[other]);
   assert.deepEqual(reply.items[0]?.climbs,{listed:4,imported:0,awaitingReview:0,failed:1,open:3,delivering:1});
 });
+
+test('native client updater status is on the existing authorized RockDev provider settings read',async()=>{
+  const {RockdevIngestionAuthority,rockdevModulePrefix:prefix}=await import('./rockdevIngestion.js');
+  let configure=false,reads=0;
+  const native=new RockdevIngestionAuthority(async()=>Response.json({schemaVersion:1,actorId:actor,
+    permissions:{view:true,operate:false,review:false,configure}}));
+  const status={state:'blocked',checkedAt:'2026-12-05T16:00:00+00:00',reason:'native_client_update_unconfirmed_predecessor',
+    signals:[{provider:'openai',role:'pipeline',code:'host_model_catalogue_discrepancy',model:'gpt-6.2-astra'}],catalogStatus:null};
+  const app=Fastify();
+  await registerEngineFacade(app,platform(),{request:async()=>Response.json({revision:4,accounts:[],options:[],tasks:[],
+    nativeClientStatus:{credential:'not-authority'}})},'http://archive.invalid',native,async()=>{reads++;return status;});
+  const headers={host:'rockdev.topomare.de',cookie:'__Host-topomare-session=test'};
+  try{
+    assert.equal((await app.inject({url:prefix+'/settings/providers',headers})).statusCode,403);
+    assert.equal(reads,0);configure=true;
+    const response=await app.inject({url:prefix+'/settings/providers',headers});
+    assert.equal(response.statusCode,200);assert.equal(reads,1);
+    assert.deepEqual(response.json().nativeClientStatus,status);
+    assert.ok(!response.body.includes('not-authority'));
+    assert.match(response.headers['cache-control'] as string,/no-store/);
+  }finally{await app.close();}
+});

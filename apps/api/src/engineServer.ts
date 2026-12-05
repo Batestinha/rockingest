@@ -83,7 +83,7 @@ if(config.CATALOG_PROVIDER_TLS_CERT_FILE&&config.CATALOG_PROVIDER_TLS_KEY_FILE&&
   await provider.listen({host:config.API_HOST,port:CATALOG_PROVIDER_TLS_PORT});
 }
 app.get('/api/workspace/v1/native-clients',async(request,reply)=>{
-  try{await authorizeWorkspaceRequest(platform,request.headers,{permission:'read',mutation:false});}
+  try{await authorizeWorkspaceRequest(platform,request.headers,{permission:'configure',mutation:false});}
   catch(error){
     if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code});
     throw error;

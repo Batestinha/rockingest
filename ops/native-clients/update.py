@@ -101,7 +101,10 @@ def publish(state,reason,*,decision=None,window=None,attempt=None):
             if not isinstance(row,dict) or row.get('state') not in ('open','held'):continue
             provider=row.get('provider');role=row.get('role')
             if provider in ('openai','anthropic','google','xai') and role in ('host','engine','auto_patch','source','pipeline'):
-                signals.append({'provider':provider,'role':role,'code':str(row.get('kind','unavailable'))[:80]})
+                signal={'provider':provider,'role':role,'code':str(row.get('kind','unavailable'))[:80]}
+                model=row.get('detail',{}).get('model')
+                if isinstance(model,str) and re.fullmatch(r'[A-Za-z0-9._:/-]{1,160}',model):signal['model']=model
+                signals.append(signal)
     catalog_status=None
     if (ROOT/'catalog-status.json').is_file():
         try:catalog_status,_=read(ROOT/'catalog-status.json')

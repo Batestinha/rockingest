@@ -12,6 +12,7 @@ import {TopomareBrowserError, type TopomareBrowserUpstream} from './topomareBrow
 import {DeliveryAuthorizationSchema} from './approvedDelivery.js';
 import {evidenceHash} from './evidenceReviewStore.js';
 import {createHash} from 'node:crypto';
+import {nativeClientStatus} from './nativeClientStatus.js';
 
 const UUID='[0-9a-fA-F-]{36}';
 const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
@@ -75,7 +76,7 @@ async function json(response:Response) {
 }
 
 export async function registerEngineFacade(app:FastifyInstance,platform:TopomareBrowserUpstream,engine:EngineTransport,
-  archiveOrigin:string, native = new RockdevIngestionAuthority()) {
+  archiveOrigin:string, native = new RockdevIngestionAuthority(), readNativeClientStatus=nativeClientStatus) {
   app.addContentTypeParser('application/octet-stream',{parseAs:'buffer',bodyLimit:8*1024*1024},(_,body,done)=>done(null,body));
   async function workspace(request:FastifyRequest,reply:FastifyReply,rockdev:boolean) {
     const raw=request.raw.url!.slice((rockdev ? rockdevModulePrefix : '/api/workspace/v1').length);
@@ -98,6 +99,10 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
           const schema=mutation?z.object({revision:z.number().int().positive()}):path==='/settings'?nativeDefaults:nativeProviders;
           const parsed=schema.safeParse(result);
           if(!parsed.success)throw new TopomareBrowserError('central_response_invalid','Invalid import settings response.',502);
+          // Already-authorized ordinary RockDev import configuration
+          // surface. The status is host-owned, never an arbitrary engine or
+          // source result field; older consumers safely ignore the addition.
+          if(!mutation&&path==='/settings/providers')return {...parsed.data,nativeClientStatus:await readNativeClientStatus()};
           return parsed.data;
         }
         if (path === '/sources') return await moduleSourceList(raw,p=>engine.request(p,'GET',access.actorId));

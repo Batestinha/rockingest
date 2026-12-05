@@ -321,7 +321,7 @@ class IntegratedObservationTests(unittest.TestCase):
             with patch.object(update,'ROOT',Path(tmp)),patch.object(update,'STATUS',Path(tmp)/'visible.json'):
                 update.publish('no_change','test_only',decision=decision)
                 visible=__import__('json').loads((Path(tmp)/'visible.json').read_text())
-                self.assertIn({'provider':'openai','role':'pipeline','code':'host_model_catalogue_discrepancy'},visible['signals'])
+                self.assertIn({'provider':'openai','role':'pipeline','code':'host_model_catalogue_discrepancy','model':'gpt-6.2-astra'},visible['signals'])
     def test_api_catalog_real_pagination_shape_no_hidden_truncation(self):
         import json
         def fetch(cursor):
