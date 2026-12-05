@@ -13,6 +13,7 @@ from datetime import datetime,timezone
 from update import need,read,dump,command,now
 import native_client_drift as drift
 import freeze
+import work_lane
 
 def env_current():
     values={}
@@ -125,7 +126,8 @@ def collect(root,current):
             'modelsAccessType':'subscription' if observed else None}
     observations={'contract':drift.OBS,'observedAt':now(),'host':{'providers':host},'images':{}}
     for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
-        observations['images'][role]=role_versions(current,pins,role,env[key],commit)
+        with work_lane.heavy_slot():
+            observations['images'][role]=role_versions(current,pins,role,env[key],commit)
     # Fresh authenticated model visibility reads for each enabled account.
     # Credential material stays with the existing host controller / isolated
     # exact role; only opaque account references and model metadata survive.
@@ -134,7 +136,8 @@ def collect(root,current):
     scope=root/'metadata-private.json';routes.save(scope,private)
     all_results={};unavailable={}
     for role,role_key in [('engine','engine'),('automation','auto_patch')]:
-        result=routes.run_role(root,role+'-metadata',observations['images'][role_key]['imageId'],scope,private,metadata_only=True)
+        with work_lane.heavy_slot():
+            result=routes.run_role(root,role+'-metadata',observations['images'][role_key]['imageId'],scope,private,metadata_only=True)
         all_results[role_key]=result['catalogs'];unavailable[role_key]=result.get('catalogsUnavailable',[])
     # Workstation metadata is not automatically the selected pipeline
     # subscription. The genuine role catalogs remain callable and separate.
@@ -156,5 +159,7 @@ def collect(root,current):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--current',type=Path,required=True);a=p.parse_args()
     need(os.geteuid()==0,'native_client_observation_root_required')
-    print(json.dumps(collect(a.root,a.current)))
+    try:print(json.dumps(collect(a.root,a.current)))
+    except work_lane.LaneDeferred as error:
+        print(json.dumps(error.receipt));raise SystemExit(75)
 if __name__=='__main__':main()

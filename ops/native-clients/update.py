@@ -15,6 +15,7 @@ import sys
 import time
 
 import freeze
+import work_lane
 ROOT=Path('/var/lib/topomare/rockingest/native-clients')
 STAGING=Path('/srv/topomare-hot/staging')
 SIGNATURE=Path('/etc/topomare/enabled-release-set.json')
@@ -64,11 +65,25 @@ class PendingBuild(ValueError):
     def __init__(self):super().__init__('native_client_guarded_build_unconfirmed')
 
 
+_HEAVY_FD=None
+
 def command(args,timeout=60,*,cwd=None):
-    result=subprocess.run([str(a) for a in args],capture_output=True,timeout=timeout,cwd=cwd)
+    argv=[str(a) for a in args]
+    kwargs={}
+    if _HEAVY_FD is not None and len(argv)>2 and Path(argv[1]).name=='release.py' and argv[2]=='build':
+        kwargs={'pass_fds':(_HEAVY_FD,), 'env':{**os.environ,'ROCKINGEST_HEAVY_WORK_FD':str(_HEAVY_FD)}}
+    result=subprocess.run(argv,capture_output=True,timeout=timeout,cwd=cwd,**kwargs)
     if result.returncode==75 and len(result.stdout)<=4096:
         try:value=json.loads(result.stdout)
         except (ValueError,UnicodeError):value=None
+        if (isinstance(value,dict) and value.get('contract')=='rockingest.native-client-board-lease.v1' and
+                len(argv)>3 and Path(argv[1]).name=='board-relay.py' and argv[2]=='acquire' and
+                value.get('state')=='blocked' and value.get('operation')=='acquire' and
+                '--attempt' in argv and value.get('attemptId')==argv[argv.index('--attempt')+1] and
+                value.get('boardLineSha256') is None and value.get('reason') in ('shared_board_conflict','board_lock_busy')):
+            raise work_lane.LaneDeferred('shared_board_busy')
+        if isinstance(value,dict) and value.get('contract')==work_lane.CONTRACT and value.get('started') is False:
+            raise work_lane.LaneDeferred(receipt=value)
         if isinstance(value,dict) and value.get('contract')=='rockingest.native-client-release-deferred.v1' and           value.get('activated') is False and value.get('nextTrigger')=='fresh_nonstarving_pressure_witness':
             raise Deferred(value)
     if result.returncode and result.stderr.strip()==b'native release refused: guarded_build_cancel_is_pending_leave_lease':
@@ -118,12 +133,14 @@ def publish(state,reason,*,decision=None,window=None,attempt=None):
     dump(STATUS,value,0o644)
 
 @contextmanager
-def board(attempt):
+def board(attempt,seconds=5400):
     # The actual shared board lives on Fedora. The relay retains both
     # durable host request and real acknowledged flock edit; no local text
     # surrogate is an acquisition.
-    end=(datetime.now(timezone.utc)+timedelta(hours=47)).isoformat()
+    end=(datetime.now(timezone.utc)+timedelta(seconds=min(47*3600,seconds+660))).isoformat()
     acquired=run('board-relay.py','acquire','--attempt',attempt,'--expected-end',end,timeout=660)
+    if acquired.get('contract')=='rockingest.native-client-board-lease.v1' and acquired.get('attemptId')==attempt and acquired.get('state')=='blocked' and acquired.get('reason') in ('shared_board_conflict','board_lock_busy') and not acquired.get('boardLineSha256'):
+        raise work_lane.LaneDeferred('shared_board_busy')
     need(acquired['contract']=='rockingest.native-client-board-lease.v1' and acquired['attemptId']==attempt and
          acquired['state']=='acquired' and freeze.SHA.fullmatch(acquired['boardLineSha256']),
          'native_client_board_lease_unavailable')
@@ -272,44 +289,53 @@ def model_only(config,active,commit,tree,pins,decision,path):
     custody=ROOT/'active-attempt.json'
     need(not custody.exists(),'native_client_update_unconfirmed_predecessor')
     attempt.mkdir(mode=0o700)
-    dump(custody,{'attemptId':identity,'root':str(attempt),'openedAt':now()},immutable=True)
     selected=attempt/'discovery.json';dump(selected,discovery,immutable=True)
-    with board(identity):
-        freeze.freeze(live_manifest(decision,pins,commit,tree,identity))
-        publish('qualifying','current_client_stronger_model_comparison',decision=decision,window=identity,attempt=identity)
-        plan_sha=dump(attempt/'model-plan.json',{'contract':'rockingest.native-client-model-study.v1',
-            'commit':commit,'tree':tree,'discoverySha256':sha256(selected.read_bytes()).hexdigest(),
-            'signedReleaseSha256':sha256(SIGNATURE.read_bytes()).hexdigest()},immutable=True)
-        obs,_=read(path/'observations.json')
-        role_values={k:{'imageId':obs['images'][v]['imageId'],'reference':obs['images'][v]['reference']}
-                     for k,v in [('engine','engine'),('automation','auto_patch')]}
-        # This is an actual current-role witness, NOT a package build or
-        # qualification receipt. No image promotion adapter consumes it.
-        pack=attempt/'current-role-witness.json'
-        pack_sha=dump(pack,{'contract':'rockingest.native-client-current-image-study.v1',
-             'planSha256':plan_sha,'roles':role_values,'observationsSha256':sha256((path/'observations.json').read_bytes()).hexdigest()},immutable=True)
-        board_heartbeat(identity)
-        stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
-            '--qualification',pack,'--qualification-sha',pack_sha,'--source',active,timeout=600))
-        board_heartbeat(identity)
-        stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
-            '--qualification',pack,'--qualification-sha',pack_sha,timeout=30000))
-        routes=attempt/'route-qualification.json';_,route_sha=read(routes)
-        board_heartbeat(identity)
-        stage(attempt,'benchmark',lambda:run('benchmark-qualify.py','--root',attempt,'--plan-sha',plan_sha,
-            '--qualification-sha',pack_sha,'--route-evidence',routes,'--route-sha',route_sha,
-            '--manifest',config['benchmarkManifest'],'--expected-selection',selected,timeout=22*3600))
-        benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
-        control_clear(control);freeze.close(identity,bm_sha,'qualified' if bm.get('assignmentDecision')=='candidate_eligible' else 'refused')
-        board_heartbeat(identity)
-        stage(attempt,'settings',lambda:apply_settings(commit,bm_sha,routes,benchmark))
-        remember_model_attempt(attempt,read(routes)[0],bm)
-        terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha,'benchmarkStatus':bm['benchmarkStatus']}
-        dump(attempt/'terminal.json',terminal,immutable=True)
-        custody.unlink()
-        publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',
-                'stronger_model_assignment_verified' if bm['assignmentDecision']=='candidate_eligible' else 'stronger_model_comparison_not_accepted',
-                decision=decision,attempt=identity)
+    plan_sha=dump(attempt/'model-plan.json',{'contract':'rockingest.native-client-model-study.v1',
+        'commit':commit,'tree':tree,'discoverySha256':sha256(selected.read_bytes()).hexdigest(),
+        'signedReleaseSha256':sha256(SIGNATURE.read_bytes()).hexdigest()},immutable=True)
+    obs,_=read(path/'observations.json')
+    role_values={k:{'imageId':obs['images'][v]['imageId'],'reference':obs['images'][v]['reference']}
+                 for k,v in [('engine','engine'),('automation','auto_patch')]}
+    # This is an actual current-role witness, NOT a package build or
+    # qualification receipt. No image promotion adapter consumes it.
+    pack=attempt/'current-role-witness.json'
+    pack_sha=dump(pack,{'contract':'rockingest.native-client-current-image-study.v1',
+         'planSha256':plan_sha,'roles':role_values,'observationsSha256':sha256((path/'observations.json').read_bytes()).hexdigest()},immutable=True)
+
+    context={'kind':'model','attemptId':identity,'commit':commit,'tree':tree,'priorCommit':commit,'priorTree':tree,
+             'signedReleaseSha256':sha256(SIGNATURE.read_bytes()).hexdigest(),'activePath':str(active),'decision':decision,
+             'planSha256':plan_sha,'packSha256':pack_sha,'config':config}
+    ctx_sha=dump(attempt/'resume-context.json',context,immutable=True)
+    dump(custody,{'attemptId':identity,'root':str(attempt),'openedAt':now(),'contextSha256':ctx_sha},immutable=True)
+    freeze.freeze(live_manifest(decision,pins,commit,tree,identity))
+    publish('qualifying','current_client_stronger_model_comparison',decision=decision,window=identity,attempt=identity)
+    continue_model(config,attempt,context)
+
+
+def continue_model(config,attempt,context):
+    identity=context['attemptId'];decision=context['decision'];commit=context['commit'];active=Path(context['activePath'])
+    control=Path(config['controlDir']);custody=ROOT/'active-attempt.json'
+    selected=attempt/'discovery.json';pack=attempt/'current-role-witness.json'
+    _,plan_sha=read(attempt/'model-plan.json');_,pack_sha=read(pack)
+    need((plan_sha,pack_sha)==(context['planSha256'],context['packSha256']),'native_client_update_resume_model_witness_changed')
+    stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
+        '--qualification',pack,'--qualification-sha',pack_sha,'--source',active,timeout=600),identity=identity,lane='heavy',seconds=600)
+    stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
+        '--qualification',pack,'--qualification-sha',pack_sha,timeout=30000),identity=identity,lane='light')
+    routes=attempt/'route-qualification.json';_,route_sha=read(routes)
+    stage(attempt,'benchmark',lambda:run('benchmark-qualify.py','--root',attempt,'--plan-sha',plan_sha,
+        '--qualification-sha',pack_sha,'--route-evidence',routes,'--route-sha',route_sha,
+        '--manifest',config['benchmarkManifest'],'--expected-selection',selected,timeout=22*3600),identity=identity,lane='light')
+    benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
+    control_clear(control);freeze.close(identity,bm_sha,'qualified' if bm.get('assignmentDecision')=='candidate_eligible' else 'refused')
+    stage(attempt,'settings',lambda:apply_settings(commit,bm_sha,routes,benchmark))
+    remember_model_attempt(attempt,read(routes)[0],bm)
+    terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha,'benchmarkStatus':bm['benchmarkStatus']}
+    dump(attempt/'terminal.json',terminal,immutable=True)
+    custody.unlink()
+    publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',
+            'stronger_model_assignment_verified' if bm['assignmentDecision']=='candidate_eligible' else 'stronger_model_comparison_not_accepted',
+            decision=decision,attempt=identity)
 
 
 def load_config(path):
@@ -335,20 +361,73 @@ def live_manifest(decision,pins,prior_commit,prior_tree,window):
          'releaseCommit':prior_commit,'releaseTree':prior_tree,'pinsSha256':decision['pinSha256'],
          'roleImages':images,'clients':clients,'durationSeconds':172800,'purpose':'daily_native_client_qualification'})
 
-def stage(attempt,key,fn):
+@contextmanager
+def stage_lane(identity,key,lane,seconds):
+    global _HEAVY_FD
+    if lane is None:
+        yield
+    elif lane=='heavy':
+        lease=freeze.digest([identity,key])
+        with board(lease,seconds),work_lane.heavy_slot() as fd:
+            need(_HEAVY_FD is None,'native_client_update_nested_heavy_slot')
+            _HEAVY_FD=fd
+            try:yield
+            finally:_HEAVY_FD=None
+    elif lane=='activation':
+        # Stock release.py acquires this same lock inside activate(). Do
+        # not hold it across that invocation; reject known busy admission
+        # before the updater writes its intent.
+        lease=freeze.digest([identity,key])
+        with board(lease,seconds):
+            work_lane.preflight()
+            yield
+    elif lane=='light':
+        # Active paid provider turns and the registered broker/physical
+        # checker own their precise inner lifecycle. Never retain global
+        # heavy or board capacity throughout paid inference or its wait.
+        work_lane.preflight()
+        yield
+    else:raise ValueError('native_client_update_unknown_stage_lane')
+
+def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
     intent=attempt/(key+'.intent.json');result=attempt/(key+'.result.json')
     if result.exists():
         value,_=read(result)
         need(intent.exists(),'native_client_update_stage_unbound')
         return value
-    # All external actions, particularly native calls and release activation,
-    # are single-attempt. An unmatched marker requires actual reconciliation,
-    # not an automatic second charge or second rollout.
     need(not intent.exists(),'native_client_update_unconfirmed_stage_'+key)
-    dump(intent,{'stage':key,'startedAt':now()},immutable=True)
-    value=fn()
-    dump(result,value,immutable=True)
-    return value
+    entered=False
+    try:
+        with stage_lane(identity,key,lane,seconds):
+            dump(intent,{'stage':key,'startedAt':now()},immutable=True)
+            entered=True
+            value=fn()
+            dump(result,value,immutable=True)
+            return value
+    except (work_lane.LaneDeferred,Deferred) as error:
+        # A genuine collision before intent is safe to resume later. An
+        # inner broker/activation failure AFTER intent is not automatically
+        # relabelled as never dispatched.
+        if entered:
+            # Only stock explicit pressure deferral before any effect marker
+            # is known not to have dispatched. Never infer this for a native
+            # or arbitrary subprocess failure.
+            markers={'promotion':('active-intent.json','active-stock.log'),
+                     'rollback':('rollback-intent.json','rollback-stock.log'),
+                     'plan':('plan.json',),'packaging':('qualification.json',),
+                     'build-engine':('engine-build.log','engine-buildkit.json','engine-build-exit.json','engine-qualified.json'),
+                     'build-automation':('automation-build.log','automation-registry-publish.json','automation-build-exit.json','automation-qualified.json')}
+            if not isinstance(error,Deferred) or key not in markers or any((attempt/n).exists() for n in markers[key]):
+                raise ValueError('native_client_update_unconfirmed_stage_'+key) from None
+            directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
+            os.replace(intent,directory/(key+'-'+str(time.time_ns())+'-intent.json'))
+        record={'contract':'rockingest.native-client-stage-deferral.v1','stage':key,'at':now(),'receipt':error.receipt,'started':False}
+        directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
+        dpath=directory/(key+'-'+str(time.time_ns())+'.json')
+        digest=dump(dpath,record,immutable=True)
+        dump(attempt/'lane-deferral.json',{'stage':key,'receipt':str(dpath),'sha256':digest})
+        raise work_lane.LaneDeferred(receipt=error.receipt) from None
+
 
 def formal_window_frozen():
     """Authoritative read before any updater observation or recovery.
@@ -364,6 +443,49 @@ def formal_window_frozen():
     return False
 
 
+def resume_lane_deferral(config,pending,attempt):
+    identity=pending['attemptId']
+    ctx,pin=read(attempt/'resume-context.json')
+    need(pin==pending.get('contextSha256') and ctx['config']==config and ctx['attemptId']==identity and
+         ctx['kind'] in ('model','release') and attempt.name=='rockingest-native-'+ctx['kind']+'-'+identity,
+         'native_client_update_resume_context_changed')
+    pointer,_=read(attempt/'lane-deferral.json')
+    path=Path(pointer['receipt'])
+    need(path.parent==attempt/'deferrals','native_client_update_resume_deferral_path_changed')
+    evidence,sha=read(path)
+    need(sha==pointer['sha256'] and evidence['contract']=='rockingest.native-client-stage-deferral.v1' and
+         evidence['stage']==pointer['stage'] and evidence['started'] is False,
+         'native_client_update_resume_deferral_changed')
+    # A durable earlier no-start pointer never licenses replay of a later
+    # interrupted native/owner/source operation.
+    need(not any(not p.with_name(p.name.replace('.intent.json','.result.json')).exists()
+                 for p in attempt.glob('*.intent.json')),
+         'native_client_update_unconfirmed_predecessor')
+    need(active_identity(CURRENT.resolve(strict=True))==(ctx['priorCommit'],ctx['priorTree']) and
+         sha256(SIGNATURE.read_bytes()).hexdigest()==ctx['signedReleaseSha256'],
+         'native_client_update_resume_live_changed')
+    fence=freeze.status()
+    f=fence.get('fence')
+    need(f and f['manifest']['purpose']=='daily_native_client_qualification' and f['manifest']['windowId']==identity,
+         'native_client_update_resume_window_changed')
+    if fence['state']!='frozen':
+        # The only ordinary early closure before activation is a verified
+        # approval after source publication. No new calls after expiry.
+        need(ctx['kind']=='release' and f.get('closure') and f['closure']['outcome']=='qualified' and
+             (attempt/'publish-source.result.json').is_file() and
+             f['closure']['qualificationReceiptSha256']==read(attempt/'approval.json')[1],
+             'native_client_update_resume_window_expired')
+    control_clear(Path(config['controlDir']))
+    if ctx['kind']=='release':
+        need(checkout(Path(ctx['candidate']))==(ctx['commit'],ctx['tree']),
+             'native_client_update_resume_candidate_changed')
+        continue_release(config,attempt,ctx)
+    else:
+        need(Path(ctx['activePath'])==CURRENT.resolve(strict=True),'native_client_update_resume_active_path_changed')
+        continue_model(config,attempt,ctx)
+    return True
+
+
 def recover_transition(config):
     """Reconcile an exact previously approved activation, never redo native calls."""
     # A formal interval can have opened since update's first admission.
@@ -373,10 +495,16 @@ def recover_transition(config):
     custody=ROOT/'active-attempt.json'
     if not custody.is_file():return False
     pending,_=read(custody);identity=pending['attemptId'];attempt=Path(pending['root'])
-    need(attempt.parent==STAGING and attempt.name=='rockingest-native-release-'+identity,
+    need(attempt.parent==STAGING and attempt.name in ('rockingest-native-release-'+identity,'rockingest-native-model-'+identity),
          'native_client_update_unconfirmed_predecessor')
+    if (attempt/'lane-deferral.json').is_file() and not (attempt/'promotion.intent.json').is_file():
+        return resume_lane_deferral(config,pending,attempt)
     if not (attempt/'promotion.intent.json').is_file():
         raise ValueError('native_client_update_unconfirmed_predecessor')
+    # Do not transform a previous verification failure into acceptance
+    # when the protective rollback lane could not be acquired.
+    if (attempt/'lane-deferral.json').is_file() and read(attempt/'lane-deferral.json')[0]['stage']=='rollback':
+        raise ValueError('native_client_update_rollback_deferred_requires_reconciliation')
     plan=attempt/'plan.json';q=attempt/'qualification.json';approval=attempt/'approval.json'
     plan_doc,plan_sha=read(plan);_,q_sha=read(q);a,a_sha=read(approval)
     need(a['planSha256']==plan_sha and a['qualificationSha256']==q_sha and a['accepted'] is True,
@@ -538,122 +666,115 @@ def update(config):
     # 48-hour database window expires. A lost native dispatch is not reset by
     # midnight or a changed upstream package version.
     custody=ROOT/'active-attempt.json'
-    if custody.exists():
-        previous,_=read(custody)
-        need(previous['attemptId']==identity,'native_client_update_unconfirmed_predecessor')
-    else:dump(custody,{'attemptId':identity,'root':str(attempt),'openedAt':now()},immutable=True)
-    manifest=live_manifest(decision,pins,prior_commit,prior_tree,identity)
-    freeze.freeze(manifest)
-    publish('qualifying','candidate_admitted',decision=decision,window=identity,attempt=identity)
+    need(not custody.exists(),'native_client_update_unconfirmed_predecessor')
     release_decision={'contract':'rockingest.native-client-release-decision.v1','source':str(candidate),'priorSource':str(source),
                       'root':str(attempt),'releaseCommit':commit,'releaseTree':tree,
                       'currentSignedReleaseSha256':signed_sha,'pinsSha256':candidate_sha,
                       'officialLatestSha256':latest_sha}
     request=attempt/'release-decision.json'
     request_sha=dump(request,release_decision,immutable=True)
-    with board(identity):
-        def adapter(action,document,document_sha,*rest,timeout=90):
-            # Only an explicit stock typed pressure-deferred preflight
-            # (no activation) may be retried; preserve each witness and
-            # never restart a potentially still-running/canceled build.
-            deadline=time.monotonic()+1800
-            while True:
-                board_heartbeat(identity)
-                try:return run('release.py',action,'--plan',document,'--sha256',document_sha,*rest,timeout=timeout)
-                except Deferred as error:
-                    directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
-                    dump(directory/f'{action}-{time.time_ns()}.json',error.receipt,immutable=True)
-                    publish('blocked','waiting_fresh_nonstarving_pressure_witness',decision=decision,window=identity,attempt=identity)
-                    if time.monotonic()+120>deadline:raise
-                    time.sleep(120)
-        stage(attempt,'plan',lambda:adapter('plan',request,request_sha))
-        plan=attempt/'plan.json';_,plan_sha=read(plan)
-        for role in ('engine','automation'):
-            stage(attempt,'build-'+role,lambda role=role:adapter('build',plan,plan_sha,'--role',role,timeout=14400))
-        stage(attempt,'packaging',lambda:adapter('qualify',plan,plan_sha,timeout=900))
-        packaging=attempt/'qualification.json';_,pack_sha=read(packaging)
-        board_heartbeat(identity)
-        stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
-            '--qualification',packaging,'--qualification-sha',pack_sha,'--source',candidate,timeout=600))
-        board_heartbeat(identity)
-        stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
-                                         '--qualification',packaging,'--qualification-sha',pack_sha,timeout=30000))
-        routes=attempt/'route-qualification.json';_,route_sha=read(routes)
-        board_heartbeat(identity)
-        stage(attempt,'benchmark',lambda:run('benchmark-qualify.py','--root',attempt,'--plan-sha',plan_sha,
-                  '--qualification-sha',pack_sha,'--route-evidence',routes,'--route-sha',route_sha,
-                  '--manifest',config['benchmarkManifest'],timeout=42*3600))
-        benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
-        need(bm['passed'] is True,'native_client_benchmark_refused')
-        remember_model_attempt(attempt,read(routes)[0],bm)
-        approval=attempt/'approval.json';approval_sha=dump(approval,{
-            'contract':'rockingest.native-client-release-approval.v1','planSha256':plan_sha,'qualificationSha256':pack_sha,
-            'accepted':True,'routeEvidence':{'path':str(routes),'sha256':route_sha},
-            'benchmarkEvidence':{'path':str(benchmark),'sha256':bm_sha}},immutable=True)
-        # Only after actual capability qualification. Compare-and-swap the
-        # normal authenticated origin main, and ensure this is a fast-forward
-        # exact one-file change. The force-with-lease syntax provides the CAS;
-        # the independently checked parent identity forbids a forced rewrite.
-        def publish_source():
-            if commit==prior_commit:return {'priorCommit':prior_commit,'commit':commit}
-            need(git(candidate,'rev-parse','HEAD^')==prior_commit and
-                 git(candidate,'diff','--name-status',prior_commit,commit)=='M\tops/native-clients/pins.json',
-                 'native_client_update_non_pin_change')
-            remote=git(candidate,'ls-remote','--exit-code','origin','refs/heads/main')
-            need(remote==prior_commit+'\trefs/heads/main','native_client_update_main_advanced')
-            for name in ('id_ed25519','known_hosts'):
-                credential=PUBLISHER/name;st=credential.lstat()
-                need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_mode&0o022==0 and
-                     credential.resolve()==credential and (name!='id_ed25519' or st.st_mode&0o077==0),
-                     'native_client_publisher_identity_unavailable')
-            ssh='ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='+str(PUBLISHER/'known_hosts')+' -i '+str(PUBLISHER/'id_ed25519')
-            git(candidate,'-c','core.sshCommand='+ssh,'push','--force-with-lease=refs/heads/main:'+prior_commit,
-                PUSH_ORIGIN,commit+':refs/heads/main')
-            git(candidate,'fetch','--no-tags','origin','+refs/heads/main:refs/remotes/origin/main')
-            need(git(candidate,'rev-parse','refs/remotes/origin/main')==commit,'native_client_update_main_publication_unconfirmed')
-            return {'priorCommit':prior_commit,'commit':commit}
-        control_clear(control)
-        board_heartbeat(identity)
-        stage(attempt,'publish-source',publish_source)
-        freeze.close(identity,approval_sha,'qualified')
-        publish('activating','independent_candidate_qualification_passed',decision=decision,attempt=identity)
-        tail=['--qualification',packaging,'--qualification-sha',pack_sha,'--approval',approval,'--approval-sha',approval_sha]
-        def promotion():
-            try:return adapter('promote',plan,plan_sha,*tail,timeout=1800)
-            except (Deferred,PendingBuild):raise
-            except Exception:
-                # Reconcile only an independently proven actual candidate
-                # activation. Prior_active with an unknown intent is not a
-                # license to execute a second deploy.
-                observed=adapter('verify',plan,plan_sha,*tail,timeout=300)
-                dump(attempt/'promotion-readback-after-error.json',observed,immutable=True)
-                if observed.get('activationState')!='candidate_active' or not freeze.SHA.fullmatch(observed.get('stockActiveReceiptSha256','')):
-                    raise ValueError('native_client_update_promotion_unconfirmed') from None
-                freeze.reconcile_activation(observed['stockActiveReceiptSha256'])
-                return adapter('promote',plan,plan_sha,*tail,timeout=300)
-        promoted=stage(attempt,'promotion',promotion)
-        def verify_candidate():
-            value=adapter('verify',plan,plan_sha,*tail,timeout=300)
-            need(value.get('activationState')=='candidate_active' and
-                 freeze.SHA.fullmatch(value.get('stockActiveReceiptSha256','')) and
-                 value['stockActiveReceiptSha256']==promoted['stockActiveReceiptSha256'],
-                 'native_client_update_verified_candidate_identity_changed')
-            return value
-        try:stage(attempt,'verify',verify_candidate)
+
+    context={'kind':'release','attemptId':identity,'commit':commit,'tree':tree,'priorCommit':prior_commit,'priorTree':prior_tree,
+             'signedReleaseSha256':signed_sha,'candidate':str(candidate),'decision':decision,'requestSha256':request_sha,'config':config}
+    ctx_sha=dump(attempt/'resume-context.json',context,immutable=True)
+    dump(custody,{'attemptId':identity,'root':str(attempt),'openedAt':now(),'contextSha256':ctx_sha},immutable=True)
+    freeze.freeze(live_manifest(decision,pins,prior_commit,prior_tree,identity))
+    publish('qualifying','candidate_admitted',decision=decision,window=identity,attempt=identity)
+    continue_release(config,attempt,context)
+
+
+def continue_release(config,attempt,context):
+    identity=context['attemptId'];decision=context['decision'];commit=context['commit'];prior_commit=context['priorCommit']
+    control=Path(config['controlDir']);custody=ROOT/'active-attempt.json';candidate=Path(context['candidate'])
+    request=attempt/'release-decision.json';_,request_sha=read(request)
+    need(request_sha==context['requestSha256'],'native_client_update_resume_release_request_changed')
+    def adapter(action,document,document_sha,*rest,timeout=90):
+        return run('release.py',action,'--plan',document,'--sha256',document_sha,*rest,timeout=timeout)
+    stage(attempt,'plan',lambda:adapter('plan',request,request_sha),identity=identity,lane='heavy',seconds=180)
+    plan=attempt/'plan.json';_,plan_sha=read(plan)
+    for role in ('engine','automation'):
+        stage(attempt,'build-'+role,lambda role=role:adapter('build',plan,plan_sha,'--role',role,timeout=14400),identity=identity,lane='heavy',seconds=14400)
+    stage(attempt,'packaging',lambda:adapter('qualify',plan,plan_sha,timeout=900),identity=identity,lane='heavy',seconds=900)
+    packaging=attempt/'qualification.json';_,pack_sha=read(packaging)
+    stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
+        '--qualification',packaging,'--qualification-sha',pack_sha,'--source',candidate,timeout=600),identity=identity,lane='heavy',seconds=600)
+    stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
+                                     '--qualification',packaging,'--qualification-sha',pack_sha,timeout=30000),identity=identity,lane='light')
+    routes=attempt/'route-qualification.json';_,route_sha=read(routes)
+    stage(attempt,'benchmark',lambda:run('benchmark-qualify.py','--root',attempt,'--plan-sha',plan_sha,
+              '--qualification-sha',pack_sha,'--route-evidence',routes,'--route-sha',route_sha,
+              '--manifest',config['benchmarkManifest'],timeout=42*3600),identity=identity,lane='light')
+    benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
+    need(bm['passed'] is True,'native_client_benchmark_refused')
+    remember_model_attempt(attempt,read(routes)[0],bm)
+    approval=attempt/'approval.json';approval_sha=dump(approval,{
+        'contract':'rockingest.native-client-release-approval.v1','planSha256':plan_sha,'qualificationSha256':pack_sha,
+        'accepted':True,'routeEvidence':{'path':str(routes),'sha256':route_sha},
+        'benchmarkEvidence':{'path':str(benchmark),'sha256':bm_sha}},immutable=True)
+    # Only after actual capability qualification. Compare-and-swap the
+    # normal authenticated origin main, and ensure this is a fast-forward
+    # exact one-file change. The force-with-lease syntax provides the CAS;
+    # the independently checked parent identity forbids a forced rewrite.
+    def publish_source():
+        if commit==prior_commit:return {'priorCommit':prior_commit,'commit':commit}
+        need(git(candidate,'rev-parse','HEAD^')==prior_commit and
+             git(candidate,'diff','--name-status',prior_commit,commit)=='M\tops/native-clients/pins.json',
+             'native_client_update_non_pin_change')
+        remote=git(candidate,'ls-remote','--exit-code','origin','refs/heads/main')
+        need(remote==prior_commit+'\trefs/heads/main','native_client_update_main_advanced')
+        for name in ('id_ed25519','known_hosts'):
+            credential=PUBLISHER/name;st=credential.lstat()
+            need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_mode&0o022==0 and
+                 credential.resolve()==credential and (name!='id_ed25519' or st.st_mode&0o077==0),
+                 'native_client_publisher_identity_unavailable')
+        ssh='ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile='+str(PUBLISHER/'known_hosts')+' -i '+str(PUBLISHER/'id_ed25519')
+        git(candidate,'-c','core.sshCommand='+ssh,'push','--force-with-lease=refs/heads/main:'+prior_commit,
+            PUSH_ORIGIN,commit+':refs/heads/main')
+        git(candidate,'fetch','--no-tags','origin','+refs/heads/main:refs/remotes/origin/main')
+        need(git(candidate,'rev-parse','refs/remotes/origin/main')==commit,'native_client_update_main_publication_unconfirmed')
+        return {'priorCommit':prior_commit,'commit':commit}
+    control_clear(control)
+    stage(attempt,'publish-source',publish_source,identity=identity,lane='activation',seconds=300)
+    freeze.close(identity,approval_sha,'qualified')
+    publish('activating','independent_candidate_qualification_passed',decision=decision,attempt=identity)
+    tail=['--qualification',packaging,'--qualification-sha',pack_sha,'--approval',approval,'--approval-sha',approval_sha]
+    def promotion():
+        try:return adapter('promote',plan,plan_sha,*tail,timeout=1800)
+        except (Deferred,PendingBuild,work_lane.LaneDeferred):raise
         except Exception:
-            # Promotion has a settled ordinary result; the stock rollback
-            # verifies exact prior role descriptors and retirement state.
-            # An unmatched promotion intent is never interpreted this way.
-            stage(attempt,'rollback',lambda:adapter('rollback',plan,plan_sha,*tail,timeout=1800))
-            dump(attempt/'terminal.json',{'state':'rolled_back','approvalSha256':approval_sha},immutable=True)
-            custody.unlink()
-            raise ValueError('native_client_update_verification_failed_rolled_back') from None
-        control_clear(control)
-        stage(attempt,'settings',lambda:apply_settings(commit,approval_sha,routes,benchmark))
-        if bm.get('benchmarkStatus') not in ('qualified','no_stronger_candidate'):
-            publish('blocked','client_release_verified_stronger_assignment_pending',decision=decision,attempt=identity)
-        else:publish('current','candidate_release_verified',decision=decision,attempt=identity)
+            # Reconcile only an independently proven actual candidate
+            # activation. Prior_active with an unknown intent is not a
+            # license to execute a second deploy.
+            observed=adapter('verify',plan,plan_sha,*tail,timeout=300)
+            dump(attempt/'promotion-readback-after-error.json',observed,immutable=True)
+            if observed.get('activationState')!='candidate_active' or not freeze.SHA.fullmatch(observed.get('stockActiveReceiptSha256','')):
+                raise ValueError('native_client_update_promotion_unconfirmed') from None
+            freeze.reconcile_activation(observed['stockActiveReceiptSha256'])
+            return adapter('promote',plan,plan_sha,*tail,timeout=300)
+    promoted=stage(attempt,'promotion',promotion,identity=identity,lane='activation',seconds=1800)
+    def verify_candidate():
+        value=adapter('verify',plan,plan_sha,*tail,timeout=300)
+        need(value.get('activationState')=='candidate_active' and
+             freeze.SHA.fullmatch(value.get('stockActiveReceiptSha256','')) and
+             value['stockActiveReceiptSha256']==promoted['stockActiveReceiptSha256'],
+             'native_client_update_verified_candidate_identity_changed')
+        return value
+    try:stage(attempt,'verify',verify_candidate)
+    except work_lane.LaneDeferred:raise
+    except Exception:
+        # Promotion has a settled ordinary result; the stock rollback
+        # verifies exact prior role descriptors and retirement state.
+        # An unmatched promotion intent is never interpreted this way.
+        stage(attempt,'rollback',lambda:adapter('rollback',plan,plan_sha,*tail,timeout=1800),identity=identity,lane='activation',seconds=1800)
+        dump(attempt/'terminal.json',{'state':'rolled_back','approvalSha256':approval_sha},immutable=True)
         custody.unlink()
+        raise ValueError('native_client_update_verification_failed_rolled_back') from None
+    control_clear(control)
+    stage(attempt,'settings',lambda:apply_settings(commit,approval_sha,routes,benchmark))
+    if bm.get('benchmarkStatus') not in ('qualified','no_stronger_candidate'):
+        publish('blocked','client_release_verified_stronger_assignment_pending',decision=decision,attempt=identity)
+    else:publish('current','candidate_release_verified',decision=decision,attempt=identity)
+    custody.unlink()
 
 def settle_safe_failure(code):
     custody=ROOT/'active-attempt.json'
@@ -707,6 +828,9 @@ def main():
         try:fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return
         try:update(load_config(args.config))
+        except work_lane.LaneDeferred:
+            publish('blocked','native_client_update_lane_deferred')
+            return
         except Exception as error:
             # Never expose subprocess output, source evidence, account IDs or
             # credential paths. A nonterminal intent remains durably blocked.

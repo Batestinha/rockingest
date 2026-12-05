@@ -428,3 +428,97 @@ class FormalWindowEarlyAdmissionTests(unittest.TestCase):
                 update.update({'sourceCheckout':str(root),'controlDir':str(root)})
                 run.assert_not_called();publish.assert_called_once_with('frozen','formal_48h_qualification_active',window=S)
                 self.assertFalse((root/'observations').exists())
+
+class ActualHeavyLaneTests(unittest.TestCase):
+    def test_real_flock_deferral_no_intent_then_exact_single_resume(self):
+        import json
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);lock=root/'heavy.lock'
+            with patch.object(update.work_lane,'HEAVY_LOCK',lock),patch.object(update,'board',side_effect=lambda *a:nullcontext()):
+                with update.work_lane.heavy_slot():
+                    with self.assertRaises(update.work_lane.LaneDeferred):
+                        update.stage(root,'build',lambda:self.fail('blocked build'),identity=S,lane='heavy')
+                self.assertFalse((root/'build.intent.json').exists())
+                d=json.loads((root/'lane-deferral.json').read_text())
+                self.assertEqual(d['stage'],'build')
+                calls=[]
+                def build():
+                    calls.append('build')
+                    with self.assertRaises(update.work_lane.LaneDeferred):
+                        with update.work_lane.heavy_slot():self.fail('not serialized')
+                    self.assertIsNotNone(update._HEAVY_FD)
+                    return {'passed':True}
+                with patch.object(update,'read',lambda p:(json.loads(p.read_text()),S)):
+                    self.assertEqual(update.stage(root,'build',build,identity=S,lane='heavy'),{'passed':True})
+                    self.assertEqual(update.stage(root,'build',build,identity=S,lane='heavy'),{'passed':True})
+                self.assertEqual(calls,['build']);self.assertIsNone(update._HEAVY_FD)
+    def test_activation_and_light_leave_stock_inner_lock_available(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);lock=root/'heavy.lock'
+            with patch.object(update.work_lane,'HEAVY_LOCK',lock),patch.object(update,'board',side_effect=lambda *a:nullcontext()) as board:
+                calls=[]
+                def active():
+                    with update.work_lane.heavy_slot():calls.append('inner')
+                    return {'passed':True}
+                for lane in ('activation','light'):
+                    update.stage(root,lane,active,identity=S,lane=lane)
+                self.assertEqual(calls,['inner','inner']);self.assertEqual(board.call_count,1)
+    def test_typed_stock_prestart_defers_but_actual_build_marker_refuses_retry(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);lock=root/'heavy.lock'
+            def adapter():raise update.Deferred({'contract':'rockingest.native-client-release-deferred.v1','activated':False,'reason':'wabp_refused'})
+            with patch.object(update.work_lane,'HEAVY_LOCK',lock),patch.object(update,'board',side_effect=lambda *a:nullcontext()):
+                with self.assertRaises(update.work_lane.LaneDeferred):
+                    update.stage(root,'build-engine',adapter,identity=S,lane='heavy')
+                self.assertFalse((root/'build-engine.intent.json').exists())
+                self.assertEqual(len(list((root/'deferrals').glob('*-intent.json'))),1)
+                (root/'engine-build.log').touch()
+                with self.assertRaisesRegex(ValueError,'unconfirmed_stage_build-engine'):
+                    update.stage(root,'build-engine',adapter,identity=S,lane='heavy')
+                self.assertTrue((root/'build-engine.intent.json').exists())
+    def test_build_command_passes_only_real_lease_to_stock_child(self):
+        import subprocess
+        with TemporaryDirectory() as tmp,patch.object(update.work_lane,'HEAVY_LOCK',Path(tmp)/'lock'),patch.object(update,'board',side_effect=lambda *a:nullcontext()),patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],0,b'{}',b'')) as command:
+            with update.stage_lane(S,'build-engine','heavy',60):
+                update.command(['python3','release.py','build'])
+                kw=command.call_args.kwargs;fd=kw['pass_fds'][0]
+                self.assertEqual(kw['env']['ROCKINGEST_HEAVY_WORK_FD'],str(fd))
+                update.command(['fixture'])
+                self.assertNotIn('pass_fds',command.call_args.kwargs)
+
+    def test_actual_relay_exit75_only_definite_collision_defers(self):
+        import json,subprocess
+        receipt={'contract':'rockingest.native-client-board-lease.v1','operation':'acquire','attemptId':S,
+                 'state':'blocked','boardLineSha256':None,'reason':'shared_board_conflict'}
+        args=['python','board-relay.py','acquire','--attempt',S]
+        with patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],75,json.dumps(receipt).encode(),b'')):
+            with self.assertRaises(update.work_lane.LaneDeferred):update.command(args)
+        receipt['reason']='fedora_board_ack_unavailable'
+        with patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],75,json.dumps(receipt).encode(),b'')):
+            with self.assertRaisesRegex(ValueError,'native_client_update_step_failed'):update.command(args)
+
+    def test_exact_resume_context_refuses_new_intent_or_expired_window(self):
+        import json
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp);attempt=base/('rockingest-native-model-'+S);attempt.mkdir()
+            current=base/'current';current.mkdir()
+            signed=base/'signed';signed.write_bytes(b'signed')
+            config={'controlDir':str(base)}
+            ctx={'kind':'model','attemptId':S,'priorCommit':O,'priorTree':O,'config':config,
+                 'activePath':str(current),'signedReleaseSha256':sha256(b'signed').hexdigest()}
+            pin=update.dump(attempt/'resume-context.json',ctx,immutable=True)
+            pending={'attemptId':S,'root':str(attempt),'contextSha256':pin}
+            d=attempt/'deferrals';d.mkdir()
+            receipt=d/'isolation-123.json';digest=update.dump(receipt,{'contract':'rockingest.native-client-stage-deferral.v1','stage':'isolation','started':False})
+            update.dump(attempt/'lane-deferral.json',{'stage':'isolation','receipt':str(receipt),'sha256':digest})
+            f={'state':'frozen','fence':{'manifest':{'purpose':'daily_native_client_qualification','windowId':S},'closure':None}}
+            def read_user(p):return json.loads(p.read_bytes()),sha256(p.read_bytes()).hexdigest()
+            with patch.object(update,'CURRENT',current),patch.object(update,'SIGNATURE',signed),patch.object(update,'read',side_effect=read_user),patch.object(update,'active_identity',return_value=(O,O)),patch.object(update.freeze,'status',return_value=f),patch.object(update,'continue_model') as cont:
+                self.assertTrue(update.resume_lane_deferral(config,pending,attempt))
+                cont.assert_called_once_with(config,attempt,ctx)
+                (attempt/'routes.intent.json').touch()
+                with self.assertRaisesRegex(ValueError,'unconfirmed_predecessor'):update.resume_lane_deferral(config,pending,attempt)
+                (attempt/'routes.intent.json').unlink();f['state']='clear'
+                with self.assertRaisesRegex(ValueError,'resume_window_expired'):update.resume_lane_deferral(config,pending,attempt)
+                self.assertEqual(cont.call_count,1)

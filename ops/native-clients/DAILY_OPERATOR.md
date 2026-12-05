@@ -289,3 +289,48 @@ from the heavy-work and agent-board lanes. The updater's own daily
 qualification window remains distinct; exact interrupted activation
 readback/recovery uses the existing custody and stock verification rules.
 The DB deadline/authoritative closure automatically resumes normal ticks.
+
+### Actual heavy-work admission and no-start continuation
+
+The updater cannot infer a free host from a Fedora board acknowledgement or
+from the guarded builder's Docker storage lease. Host observations of each
+actual image/catalogue peer, offline isolation/packaging and both role builds
+take the same real nonblocking `/run/topomare/heavy-work.lock` used by other
+heavy operators. Each updater build/isolation board claim is stage-specific;
+a busy board or real lock defers **before** the immutable stage intent.
+Activation retains the stock inner heavy lock (the updater does not nest it).
+The build subprocess receives only the open inherited heavy-work descriptor;
+the matching release adapter must validate and propagate this descriptor to
+the actual guarded child so an unfinished cancellation does not release the
+host lane prematurely. Closing the last descriptor releases the lock; no
+explicit unlock. Do not deploy the updater half without that release adapter.
+
+A paid subscription/native stage checks the real host lane at admission but
+does not hold the heavy lock or a board slot through its light provider wait.
+Its benchmark runner/independent physical checker owns its own precise
+heavy-phase admission and custody. Native ambiguity is never converted into
+a no-start deferral. A stock release's explicit pre-dispatch pressure
+deferral can retire an updater stage intent only if none of the corresponding
+stock effect markers exists. The exact old intent, if any, and typed deferral
+remain under `deferrals/`; no prior receipt is deleted.
+
+The next ordinary timer tick reopens the exact root-owned frozen
+`resume-context.json` and current no-start `lane-deferral.json` against
+`active-attempt.json`, checks the live prior source, signed-reader identity,
+daily window, config and all preceding stage results. It can resume only
+settled stages and the genuinely unstarted stage in that same daily lease;
+an expired unapproved window, any unmatched intent, changed input or
+unconfirmed/failed rollback remains a visible blocked condition. An already
+approved source publication may proceed under its original exact closure
+only; it does not commission new native work. Formal unattended/manual
+qualification takes precedence over either observation or recovery.
+
+Portable regression: actual competing file descriptions reject a second
+flock, stage no-start creates no started marker, exact retry executes once,
+nested stock activation and paid light work remain lock-free, inherited
+build FD is restricted to the matching role command, exact pre-start stock
+deferral differs from an actual build marker, unavailable Fedora acknowledgement
+is not a proven no-start collision, and modified intent/expired window cannot
+be resumed. Run `python3 -m unittest discover -s ops/native-clients -p
+test_update.py -v` with the normal engine PYTHONPATH. No host action is
+claimed by this local test.
