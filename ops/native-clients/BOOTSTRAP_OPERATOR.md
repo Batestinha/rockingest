@@ -138,3 +138,80 @@ the same names and same state root, once actual runtime, registered
 benchmark, publisher, monitor and relay have been independently verified.
 Keep the stable relay controller directory or deliberately rebind both sides
 of the single relay at a verified boundary; no competing daemon.
+
+## Automatic admitted predecessor -> successor (optional, additive grant)
+
+A fresh official release while the first native package is still unqualified
+must **not stop catalogue/usage observations**. If newer official pins exist,
+the first admitted BBA package remains a staged predecessor, not the latest
+qualified generation. It can activate only with its actual two-role package,
+isolation, current native canaries, reserve, and unchanged public main; the
+separately approved successor grant below is required before promoting an
+already superseded first package. Without the grant the original manifest
+works, reports the new official versions and current authentic quota, and holds
+when the reserve clears instead of activating an obsolete unchained release.
+
+The optional protected manifest field is:
+
+```json
+"followOn": {
+  "targetCommit": "EXACT_REVIEWED_FINAL_CONTROLLER_COMMIT",
+  "targetTree": "EXACT_REVIEWED_FINAL_CONTROLLER_TREE",
+  "source": "/ABSOLUTE/DEDICATED/NORMAL/RELEASE/CHECKOUT",
+  "operatorDir": "/ABSOLUTE/ROOT-OWNED/R5-OPERATOR-DIRECTORY",
+  "capsule": "/ABSOLUTE/ROOT-OWNED/R5-OPERATOR-DIRECTORY/release-TARGET12",
+  "manifestSha256": "ACTUAL_MATERIALIZED_R5_TARGET_MANIFEST_SHA256",
+  "benchmarkManifestSha256": "ACTUAL_REGISTERED_V4.4_HOST_MANIFEST_SHA256"
+}
+```
+
+This grant is installed **after** the actual reviewed final controller source
+is fixed; it is not embedded in that commit. Target commit/tree must equal the
+controller commit/tree, source must be the dedicated normal updater
+sourceCheckout at a clean local main alias of that exact target, be a
+descendant of BBA and have the official origin. No push is needed to stage it.
+Use the existing R5 local materializer with the exact independently reviewed
+compiled inputs and immutable original R4 base capsule. This docs addition is
+not proof of an actual package or registered corpus; supply their actual pins.
+Use the existing real normal registered V4.4 manifest from the protected v4
+root; retained historical per-case receipts and independent refs are unchanged.
+The granted operator's four source files (R5, R4, prior dynamic driver and live
+invariants) are independently hard-pinned by `bootstrap-successor.py`.
+
+The existing bootstrap service can be commissioned before this grant. Replace
+its exact root-owned controller checkout at a quiescent boundary, verify new
+clean commit/tree; replace the protected manifest and record both old/new
+digests. The normal installer recognizes only the exact previous bootstrap
+unit generated for the same manifest path. Use `install --previous-manifest-sha
+OLD_ACTUAL_PIN --manifest ... --manifest-sha NEW_ACTUAL_PIN --enable` after
+verifying the service is inactive; no new timer is introduced. The stable
+Fedora relay endpoint and inbox remain the same.
+
+After a real BBA activation the same oneshot releases the old freeze lease,
+runs the actual R5 plan binding the V10 active/qualification receipts, verifies
+and retains the exact prior API, builds and checks both new runtime roles via
+the stock guard, qualifies immutable role references and rollback, rechecks
+actual BBA current status, and only then publishes approved source by the
+ordinary repo-specific authenticated fast-forward CAS (current remote main
+must be BBA, or the exact previously-attributed published target). A changed
+unrelated main holds. Existing completed stock phase receipts are reused, no
+uncertain stage is repeated. A genuine no-effect pressure refusal can resume;
+a canceled/unknown build with mutation markers remains held rather than
+assuming a clean retry.
+
+The R5 compatibility shim does not report a fictitious inactive timer:
+it proves the actual canonical activating oneshot's parent PID, exact
+root-owned unit bytes, exact manifest identity and process cgroup; during
+activation and any verified rollback this same service owns the transition.
+Only the existing unit idle gate receives this exact alternative. It continues
+to use stock R5 role/guard/registry/rollback checks and inherited kernel
+heavy-work lock on guarded build descendants. Original R5 artifacts remain
+unchanged. After actual successor activation, stock status/metrics, qualified
+role index and actual timer install must succeed. The stock installer replaces
+the very same unit's ExecStart; the current process then hands off to the
+ordinary active updater with the same single-flight lock, no competing
+poller and no new inference authorization. An already superseding official
+provider generation is handled by this normal installed updater rather than
+pinning the initial version forever. A known failed post-activation readback
+uses stock verified rollback; ambiguous activation, missing receipt or
+unrelated main remains a visible hold. No automatic guide imports resume.

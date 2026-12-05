@@ -64,24 +64,30 @@ class TestBootstrap(unittest.TestCase):
                 b.tick(root,{'engineRoleSha256':'f'*64},cfg)
                 advance.assert_called_once()
                 self.assertEqual(report.call_args.args[1],'bootstrap_automation_packaging_pending')
-    def test_changed_main_and_new_official_versions_defer_before_native(self):
+    def test_changed_main_holds_and_new_official_still_observed(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);source=root/'candidate';source.mkdir()
-            live={'commit':b.OLD,'tree':b.OLD_TREE};report=Mock();probe=Mock()
+            live={'commit':b.OLD,'tree':b.OLD_TREE,'engineImageId':b.BASE_ID};report=Mock()
+            probe=Mock(return_value={'reserveAvailable':True,'pressure':True,'candidateCatalogSha256':'a'*64,
+                'candidateNativeCliVersion':'0.174','candidateModelIds':['gpt-6.2-astra']})
+            advance=Mock()
             with patch.multiple(b,live_identity=Mock(return_value=(root,live)),
                   file_pin=Mock(return_value=json.dumps({'sourcePath':str(source)}).encode()),
                   directory=Mock(side_effect=lambda p:p.mkdir()),fresh_official=Mock(return_value=[]),
-                  observe_quota=probe,state=report), \
+                  observe_quota=probe,state=report,advance=advance,read_prior_catalogue=Mock(return_value={'activeCatalogStatus':'fresh_authenticated_catalogue_unavailable','missingCandidateModels':[]})), \
                   patch.multiple(b.u,checkout=Mock(return_value=(b.BBA,b.TREE)),
-                    git=Mock(side_effect=lambda _,*args:b.u.PUBLIC_ORIGIN if args[0]=='remote' else 'f'*40+'\trefs/heads/main'),dump=Mock()), \
-                  patch.object(b.freeze,'status',return_value={'state':'clear'}):
+                    git=Mock(side_effect=lambda _,*args:b.u.PUBLIC_ORIGIN if args[0]=='remote' else 'f'*40+'\trefs/heads/main'),
+                    dump=Mock(),control_clear=Mock(),board=Mock(side_effect=lambda *a:nullcontext()),
+                    run=Mock(return_value={'state':'observed','observation':{'host':'fedora','accountIdentityBinding':'not_proven'}})), \
+                  patch.multiple(b.freeze,status=Mock(return_value={'state':'clear'}),host_lock=Mock(side_effect=nullcontext),database_lease=Mock(side_effect=nullcontext)):
                 b.tick(root,{}, {})
                 self.assertEqual(report.call_args.args[1],'bootstrap_authenticated_main_changed')
+                probe.assert_not_called()
                 b.u.git.side_effect=lambda _,*args:b.u.PUBLIC_ORIGIN if args[0]=='remote' else b.BBA+'\trefs/heads/main'
                 b.fresh_official.return_value=['openai']
-                b.tick(root,{}, {})
-                self.assertEqual(report.call_args.args[1],'bootstrap_official_pin_drift_requires_new_candidate')
-                probe.assert_not_called()
+                b.tick(root,{'engineRoleSha256':'a'*64},{'controlDir':str(root)})
+                self.assertEqual(report.call_args.args[1],'bootstrap_official_pin_drift_requires_successor')
+                probe.assert_called_once();advance.assert_not_called()
     def test_quota_refusal_exact_scope_no_intent(self):
         a={'id':'12345678-1234-4234-8234-123456789012','enabled':True,'access_type':'subscription','provider':'openai',
            'capabilities':{'credentialGeneration':'v1'}}

@@ -19,6 +19,7 @@ import freeze
 import native_client_drift as drift
 import native_comparison as comparison
 import observe
+import bootstrap_followon
 
 OLD='88e7c2626162325cb54651e9f67ca7193c29cdd4'
 OLD_TREE='87e96adaa5692e143d3d4efd5e887f052698f971'
@@ -48,8 +49,9 @@ def file_pin(p,expected,cap=4*1024*1024):
 
 def manifest(path,pin):
     value=json.loads(file_pin(path,pin))
-    NEED(set(value)=={'contract','controllerCommit','controllerTree','stockConfigSha256','engineRoleSha256',
-                     'engineIsolationSha256','probe','releaseOperator'} and
+    allowed={'contract','controllerCommit','controllerTree','stockConfigSha256','engineRoleSha256',
+             'engineIsolationSha256','probe','releaseOperator'}
+    NEED(set(value) in (allowed,allowed|{'followOn'}) and
          value['contract']=='rockingest.native-client-bootstrap.v1','native_client_bootstrap_manifest_invalid')
     NEED(u.CODE.parents[1]==CONTROLLER and u.checkout(CONTROLLER)==(value['controllerCommit'],value['controllerTree']),'native_client_bootstrap_controller_changed')
     for k in ('stockConfigSha256','engineRoleSha256','engineIsolationSha256'):
@@ -61,6 +63,7 @@ def manifest(path,pin):
     NEED(value['releaseOperator']=={'path':str(RELEASE_OPERATOR),'sha256':RELEASE_OPERATOR_SHA},'native_client_bootstrap_registry_operator_changed')
     file_pin(RELEASE_OPERATOR.with_name('registry-lookup.py'),RELEASE_LOOKUP_SHA)
     file_pin(u.CONFIG,value['stockConfigSha256'])
+    if 'followOn' in value:bootstrap_followon.validate_grant(value['followOn'],value,u.load_config(u.CONFIG))
     return value
 
 def sub(script,*args,timeout=300):
@@ -329,15 +332,23 @@ def tick(root,m,config):
     u.dump(scan/'source-disposition.json',{'active':live,'publishedMain':main.split()[0],
         'candidateCommit':BBA,'changedOfficialProviders':changed},immutable=True)
     def report(reason,quota=None,held=False):state(root,reason,live=live,scan=scan,quota=quota,held=held)
-    if live['commit']==BBA:
+    follow=m.get('followOn')
+    if live['commit']==BBA or follow and live['commit']==follow['targetCommit']:
+        if follow and live['commit']==follow['targetCommit']:
+            if bootstrap_followon.run(root,m,config,live):
+                report('bootstrap_successor_active_latest_pin_refresh_pending')
+                return True
         # A normal stock verification, never proof-by-configured-tag.
         q,qs=u.read(STAGE/'qualification.json')
         value=sub(Path(m['releaseOperator']['path']),'verify','--root',STAGE,'--plan-sha',PLAN,'--qualify-sha',qs)
         NEED(value['activationState']=='candidate_active','native_client_bootstrap_candidate_activation_unconfirmed')
+        if follow:
+            if bootstrap_followon.run(root,m,config,live):
+                report('bootstrap_successor_active_latest_pin_refresh_pending')
+                return True
         return report('bootstrap_clients_active_followon_controller_pending')
     if live['commit']!=OLD:return report('bootstrap_active_source_changed_waiting_normal_controller')
     if main!=BBA+'\trefs/heads/main':return report('bootstrap_authenticated_main_changed')
-    if changed:return report('bootstrap_official_pin_drift_requires_new_candidate')
     u.control_clear(Path(config['controlDir']))
     if freeze.status()['state']!='clear':return report('bootstrap_formal_qualification_active')
     # Stock host freeze fence guards the legacy deploy (old deploy.py predates
@@ -363,11 +374,22 @@ def tick(root,m,config):
             'workstationAccountIdentityBinding':'not_proven','workstationHost':'fedora'}
         u.dump(scan/'visibility.json',visibility,immutable=True)
         quota['visibility']=visibility
+        if changed:
+            quota['newerOfficialProviders']=changed
+            quota['firstCandidateDisposition']='approved_staged_predecessor' if follow else 'latest_successor_not_approved'
         if not quota['reserveAvailable']:return report('bootstrap_candidate_quota_reserve_held',quota,True)
+        if changed and not follow:return report('bootstrap_official_pin_drift_requires_successor',quota)
         if quota['pressure'] is not True:return report('bootstrap_candidate_pressure_deferred',quota)
         result=advance(root,m,source,scan,config,identity)
         if result=='bootstrap_clients_active_followon_controller_pending':live=live_identity()[1]
-        return report(result,quota,result=='bootstrap_route_quota_deferred_zero_dispatch')
+        report(result,quota,result=='bootstrap_route_quota_deferred_zero_dispatch')
+    # BBA is now actual, and the old adapter/freeze lease is CLOSED. R5
+    # activation acquires its own normal activation fence, never recursively.
+    if result=='bootstrap_clients_active_followon_controller_pending' and follow:
+        if bootstrap_followon.run(root,m,config,live):
+            live=live_identity()[1]
+            report('bootstrap_successor_active_latest_pin_refresh_pending',quota)
+            return True
 
 def normal_handoff():
     active,live=live_identity()
@@ -391,27 +413,39 @@ def run(m):
     u.ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
     root=u.ROOT/'bootstrap';directory(root)
     config=u.load_config(u.CONFIG)
-    try:script=normal_handoff()
+    try:
+        handoff_ready='followOn' not in m or (bootstrap_followon.stage_path(m['followOn'])/'daily-installed.json').is_file()
+        script=normal_handoff() if handoff_ready else None
     except (ValueError,OSError,KeyError):script=None
     if script:
         os.execv(sys.executable,[sys.executable,'-B',str(script),'--config',str(u.CONFIG)])
     with u.LOCK.open('ab') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return
-        try:tick(root,m,config)
+        try:handoff=tick(root,m,config)
         except Exception as e:
             code=str(e) if isinstance(e,ValueError) and re.fullmatch(r'native_client_[a-z0-9_-]{1,100}',str(e)) else 'native_client_bootstrap_unconfirmed_failure'
             state(root,code)
             raise SystemExit(1) from None
+    if handoff:
+        script=normal_handoff()
+        NEED(script is not None,'native_client_followon_handoff_source_unconfirmed')
+        os.execv(sys.executable,[sys.executable,'-B',str(script),'--config',str(u.CONFIG)])
 
-def install(path,pin,enable):
+def install(path,pin,enable,previous_pin=None):
     destdir=Path('/etc/systemd/system')
     normal=(u.CODE/SERVICE).read_text()
     args=[str(Path(__file__).resolve()),'run','--manifest',str(path),'--manifest-sha',pin]
     NEED(all(re.fullmatch(r'[A-Za-z0-9_./-]+',x) for x in args),'native_client_bootstrap_unsafe_unit_arg')
     service=normal.replace('ExecStart=', '# Original ExecStart=',1)
     service=service.replace('[Service]\n','[Service]\nExecStart=/usr/bin/python3 -B '+' '.join(args)+'\n',1)
-    units=((SERVICE,service.encode(),{normal.encode(),service.encode()}),
+    allowed={normal.encode(),service.encode()}
+    if previous_pin:
+        NEED(freeze.SHA.fullmatch(previous_pin),'native_client_bootstrap_previous_manifest_pin_invalid')
+        active=u.command(['systemctl','show',SERVICE,'--property=ActiveState','--value']).decode().strip()
+        NEED(active in ('inactive','failed'),'native_client_bootstrap_previous_service_in_flight')
+        allowed.add(service.replace('--manifest-sha '+pin,'--manifest-sha '+previous_pin).encode())
+    units=((SERVICE,service.encode(),allowed),
            (TIMER,(u.CODE/TIMER).read_bytes(),{(u.CODE/TIMER).read_bytes()}))
     for name,body,allowed in units:
         target=destdir/name
@@ -432,10 +466,10 @@ def install(path,pin,enable):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=('install','run','board-check'))
-    p.add_argument('--manifest',type=Path,required=True);p.add_argument('--manifest-sha',required=True);p.add_argument('--enable',action='store_true')
+    p.add_argument('--manifest',type=Path,required=True);p.add_argument('--manifest-sha',required=True);p.add_argument('--enable',action='store_true');p.add_argument('--previous-manifest-sha')
     a=p.parse_args();NEED(os.geteuid()==0,'native_client_bootstrap_root_required');os.umask(0o077)
     m=manifest(a.manifest,a.manifest_sha)
-    if a.action=='install':install(a.manifest,a.manifest_sha,a.enable)
+    if a.action=='install':install(a.manifest,a.manifest_sha,a.enable,a.previous_manifest_sha)
     elif a.action=='board-check':
         root=u.ROOT/'bootstrap';directory(root)
         ident=freeze.digest(['bootstrap-board-check',u.now()])
