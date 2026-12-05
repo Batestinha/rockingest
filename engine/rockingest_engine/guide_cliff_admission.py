@@ -257,7 +257,6 @@ def stage(db,version,selection,context,sector_id,inventory,plates,entities,archi
     plate = plates.get(view['slot'])
     if not plate or plate['original']['original']!=photo['sourceSha256'] or plate['original']['url']!=photo['sourceUrl']:
         fail('guide_marked_cliff_stage_original_changed')
-    page,photo_unit = register_photo(db,version,archive_for(plate),plate)
     title = scoped['cliff']['name']
     sector = context['sector']
     name_key = normalized(title)
@@ -269,6 +268,7 @@ def stage(db,version,selection,context,sector_id,inventory,plates,entities,archi
         fail('guide_marked_cliff_already_has_another_parent')
     if rows[0].get('rock'):
         fail('guide_marked_cliff_already_verified')
+    page,photo_unit = register_photo(db,version,archive_for(plate),plate)
     x,y,x1,y1 = photo['heading']['box']
     w,h = photo['pixels']
     cite = semantics.citation(page,title,{'x':x/w,'y':y/h,'width':(x1-x)/w,'height':(y1-y)/h})

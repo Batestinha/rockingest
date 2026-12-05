@@ -628,6 +628,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertIsNone(packet()[0])
 
     def test_signed_cliff_offer_queues_from_current_originals_and_recovers_scoped_receipt(self):
+        import httpx
         from rockingest_engine import guide_cliff_admission as admission, guide_literal_offer as wire
         from rockingest_engine import guide_marked_delivery, guide_physical_rock, reader_cliff_offer, source_readers
         from rockingest_engine.db import digest
@@ -688,6 +689,9 @@ class GuideObserverAPI(unittest.TestCase):
             if when.startswith('SELECT * FROM units'):
                 retained = recorded.get(params[-1])
                 rows = [retained] if retained else []
+            elif when.startswith('SELECT id,input FROM units WHERE id='):
+                self.assertEqual(params,(unit_id,EDITION,reader_cliff_offer.UNIT))
+                rows = list(recorded.values())
             elif when.startswith('SELECT 1 FROM versions v JOIN source_import_sections'):
                 if params==(EDITION,SOURCE,self.website_sha,self.website_section,db_context['inventory']):
                     rows = [{'current':True}]
@@ -755,22 +759,53 @@ class GuideObserverAPI(unittest.TestCase):
         proof = recorded[key]['input']['proof']
         self.assertEqual((proof['cliff']['name'],proof['sourceSubjectId'],proof['sourceEvidence']['photograph']['sourceSha256']),
                          ('Split face',uid(17),original))
+        from fastapi import HTTPException
+        photo = proof['sourceEvidence']['photograph']
+        publisher_sector = proof['sourceEvidence']['publisherRows'][0]['publisherRecord']['sourceSectorId']
+        established = {'name':'Split face','kind':'cliff','sourceSubjectId':uid(89),'parent_key':uid(88)}
+        settled = [{**self.physical_entries[0],'rock':{'sourceSubjectId':established['sourceSubjectId']}}]
+        context = {'sector':{'key':uid(88)},'mainCliff':established,'rocks':{},'captionedBoulders':{}}
+        plates = {1:{'original':{'original':original,'url':photo['sourceUrl']}}}
+        with patch('website_photo_sources.register_photo') as register:
+            with self.assertRaises(HTTPException) as refusing:
+                admission.stage(local,self.db.edition((SOURCE,EDITION)),{'proof':proof,'unitId':unit_id},context,
+                                publisher_sector,settled,plates,{uid(17):{'kind':'route'}},lambda _:None,{})
+            self.assertEqual(refusing.exception.detail,'guide_marked_cliff_already_verified')
+            register.assert_not_called()
         root = {'id':uid(86),'parentId':rock_id,'fields':{'climb':{'rockId':rock_id}}}
         payload = {'revisionId':revision_id,'records':[root]}
+        acknowledged = {'id':uid(87),'idempotencyKey':outbox_id,'payloadSha256':digest(payload),'revisionId':revision_id}
 
         def owner_ack(ordinary):
             self.assertEqual(ordinary['input'],{**scene['input'],'markedCliffPlacement':{'proof':proof,'unitId':unit_id}})
             db_context['owner'] = {'id':outbox_id,'climb_id':root['id'],'payload_sha256':digest(payload),'payload':payload,
-                                  'delivery_revision_id':fact_id,'receipt':{'id':uid(87),'idempotencyKey':outbox_id,
-                                  'payloadSha256':digest(payload),'revisionId':revision_id}}
+                                  'delivery_revision_id':fact_id,'receipt':None}
             return 'completed',{'reason':'ordinary_source_completed'}
 
-        with patch.object(source_readers,'run',side_effect=owner_ack) as ordinary:
+        requests = []
+
+        def exact_lookup(request):
+            requests.append(request)
+            self.assertEqual((request.method,request.url.path,request.url.params['payloadSha256']),
+                             ('GET',f'/v1/climbing/climb-deliveries/{outbox_id}/receipt',digest(payload)))
+            self.assertEqual(request.headers['authorization'],'Bearer private-owner-reader-fixture')
+            return httpx.Response(200,json=acknowledged,request=request)
+
+        owner_token = Path(self.temp)/'owner-token'
+        owner_token.write_text('private-owner-reader-fixture')
+        client = httpx.Client(transport=httpx.MockTransport(exact_lookup),follow_redirects=False)
+        with (patch.object(source_readers,'run',side_effect=owner_ack) as ordinary,
+              patch.object(admission.climb_assembly,'accepted') as store_receipt,
+              patch.object(admission.httpx,'Client',return_value=client),
+              patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://owner.example',
+                                     'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE':str(owner_token)})):
             self.assertEqual(admission.process(job),('completed',{'reason':'guide_marked_cliff_owner_acknowledged',
                              'deliveryId':outbox_id,'payloadSha256':digest(payload),'revisionId':revision_id,
                              'factRevisionId':fact_id,'receiptId':uid(87)}))
             self.assertEqual(admission.process(job)[1]['deliveryId'],outbox_id)
             self.assertEqual(ordinary.call_count,1)
+            self.assertEqual(len(requests),1)
+            store_receipt.assert_called_once_with(local,db_context['owner'],acknowledged)
         queued[job['id']]['state'] = 'completed'
         db_context['inventory'] = uid(79)
         heads = {'heads':[{'climb_id':root['id'],'revision_id':revision_id,'operation':'UPSERT'}],

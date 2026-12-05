@@ -28,14 +28,16 @@ def claim_from_receipt(retained):
     proof = checks.get('sourceProof') or {}
     panel = proof.get('panel') or {}
     heading = (panel.get('heading') or {}).get('text')
-    trace = (panel.get('trace') or {}).get('requirementId')
-    if (not isinstance(heading,str) or not heading.strip() or len(heading)>100 or
-            not identifier(proof.get('sourceSubjectId')) or not identifier(trace) or
+    trace = panel.get('trace') or {}
+    if (retained.get('status')!='website_assessment_observed' or retained.get('physicalStrategy')!=STRATEGY or
+            checks.get('photographedSurfaceReading')!='rock_surface_along_trace' or trace.get('state')!='confined_to_panel' or
+            not isinstance(heading,str) or not heading.strip() or len(heading)>100 or
+            not identifier(proof.get('sourceSubjectId')) or not identifier(trace.get('requirementId')) or
             not sha(panel.get('originalSha256')) or not sha(checks.get('questionKey'))):
         return None
     return {'field':'climb','key':'rockId','reason':'DOUBTFUL','cliffName':heading,
             'sourceSubjectId':proof.get('sourceSubjectId'),'originalPhotoSha256':panel.get('originalSha256'),
-            'traceRequirementId':trace,'questionKey':checks.get('questionKey')}
+            'traceRequirementId':trace['requirementId'],'questionKey':checks.get('questionKey')}
 
 
 def checked_envelope(body, signing):
@@ -64,14 +66,8 @@ def broker_attestation(db,case,receipt):
     if not enabled() or not path or case.get('field')!=guide_physical_rock.FIELD or case.get('kind')!='held':
         return None
     provider = receipt.get('provider') or {}
-    checks = receipt.get('checks') or {}
-    if (receipt.get('status')!='website_assessment_observed' or receipt.get('physicalStrategy')!=STRATEGY or
-            checks.get('photographedSurfaceReading')!='rock_surface_along_trace' or
-            (checks.get('sourceProof',{}).get('panel') or {}).get('trace',{}).get('state')!='confined_to_panel' or
-            not NATIVE<=provider.keys() or not fresh(provider.get('startedAt'),int(time()))):
-        return None
     claim = claim_from_receipt(receipt)
-    if claim is None:
+    if claim is None or not NATIVE<=provider.keys() or not fresh(provider.get('startedAt'),int(time())):
         return None
     job = db.execute('SELECT input_sha,receipt,status FROM jobs WHERE key=?',(receipt['key'],)).fetchone()
     native = db.execute('SELECT receipt FROM calls WHERE job=? AND id=? AND route=? AND kind=\'proposal\'',
