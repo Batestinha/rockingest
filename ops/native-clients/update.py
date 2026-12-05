@@ -394,6 +394,21 @@ def stage_lane(identity,key,lane,seconds):
         yield
     else:raise ValueError('native_client_update_unknown_stage_lane')
 
+def checked_engine_deferral(attempt,receipt):
+    marker=receipt.get('engineCheckpoint')
+    if marker is None:return False
+    need(isinstance(marker,dict) and set(marker)=={'path','sha256'},'native_client_engine_checkpoint_unbound')
+    p=Path(marker['path'])
+    need(p.parent==attempt and p.name in ('engine-cache-seed.json','native-layer-checkpoint.json','engine-stream-publication.json') and
+         freeze.SHA.fullmatch(marker['sha256']),'native_client_engine_checkpoint_scope')
+    value,sha=read(p)
+    contracts={'engine-cache-seed.json':'rockingest.native-client-daily-cache-seed.v1',
+               'native-layer-checkpoint.json':'rockingest.streamed-native-layer-checkpoint.v1',
+               'engine-stream-publication.json':'rockingest.native-client-streamed-oci-publication.v1'}
+    need(sha==marker['sha256'] and value.get('contract')==contracts[p.name] and not (attempt/'engine-buildkit.json').exists(),'native_client_engine_checkpoint_changed')
+    return True
+
+
 def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
     intent=attempt/(key+'.intent.json');result=attempt/(key+'.result.json')
     if result.exists():
@@ -413,6 +428,7 @@ def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
         # A genuine collision before intent is safe to resume later. An
         # inner broker/activation failure AFTER intent is not automatically
         # relabelled as never dispatched.
+        checkpointed=False
         if entered:
             # Only stock explicit pressure deferral before any effect marker
             # is known not to have dispatched. Never infer this for a native
@@ -422,11 +438,15 @@ def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
                      'plan':('plan.json',),'packaging':('qualification.json',),
                      'build-engine':('engine-build.log','engine-buildkit.json','engine-build-exit.json','engine-qualified.json'),
                      'build-automation':('automation-build.log','automation-registry-publish.json','automation-build-exit.json','automation-qualified.json')}
-            if not isinstance(error,Deferred) or key not in markers or any((attempt/n).exists() for n in markers[key]):
+            if isinstance(error,Deferred) and key=='build-engine':
+                checkpointed=checked_engine_deferral(attempt,error.receipt)
+            if not checkpointed and (not isinstance(error,Deferred) or key not in markers or any((attempt/n).exists() for n in markers[key])):
                 raise ValueError('native_client_update_unconfirmed_stage_'+key) from None
             directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
             os.replace(intent,directory/(key+'-'+str(time.time_ns())+'-intent.json'))
-        record={'contract':'rockingest.native-client-stage-deferral.v1','stage':key,'at':now(),'receipt':error.receipt,'started':False}
+        record={'contract':'rockingest.native-client-stage-deferral.v2' if checkpointed else 'rockingest.native-client-stage-deferral.v1',
+                'stage':key,'at':now(),'receipt':error.receipt,'started':checkpointed}
+        if checkpointed:record['checkpointed']=True
         directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
         dpath=directory/(key+'-'+str(time.time_ns())+'.json')
         digest=dump(dpath,record,immutable=True)
@@ -458,9 +478,13 @@ def resume_lane_deferral(config,pending,attempt):
     path=Path(pointer['receipt'])
     need(path.parent==attempt/'deferrals','native_client_update_resume_deferral_path_changed')
     evidence,sha=read(path)
-    need(sha==pointer['sha256'] and evidence['contract']=='rockingest.native-client-stage-deferral.v1' and
-         evidence['stage']==pointer['stage'] and evidence['started'] is False,
-         'native_client_update_resume_deferral_changed')
+    need(sha==pointer['sha256'] and evidence['stage']==pointer['stage'],'native_client_update_resume_deferral_changed')
+    if evidence['contract']=='rockingest.native-client-stage-deferral.v2':
+        need(evidence['stage']=='build-engine' and evidence['started'] is True and evidence.get('checkpointed') is True and
+             checked_engine_deferral(attempt,evidence['receipt']),'native_client_update_resume_engine_checkpoint_changed')
+    else:
+        need(evidence['contract']=='rockingest.native-client-stage-deferral.v1' and evidence['started'] is False,
+             'native_client_update_resume_deferral_changed')
     # A durable earlier no-start pointer never licenses replay of a later
     # interrupted native/owner/source operation.
     need(not any(not p.with_name(p.name.replace('.intent.json','.result.json')).exists()

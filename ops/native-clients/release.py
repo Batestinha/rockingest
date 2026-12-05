@@ -210,7 +210,7 @@ def plan(args):
     old_versions={p['command']:p['version'] for p in prior_pins['providers']}
     require(old_versions!=s['versions'] and all(tuple(map(int,s['versions'][k].split('.')))>=tuple(map(int,v.split('.'))) for k,v in old_versions.items()),'native_versions_unchanged_or_regressed')
     before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha,initial=not (args.root/'plan.json').exists())
-    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'guarded-final-path-native-run-and-registry-rebase'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
+    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'guarded-cacheonly-verified-rootfs-stream-and-oci-publication'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
     set_runtime(result)
     require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
     args.root.mkdir(mode=0o700,exist_ok=True);require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
@@ -273,12 +273,18 @@ def guarded(args,role,expected,body):
     require(child.returncode==0 and not cancelled,'guarded_build_incomplete_requires_reconcile')
 INSTALLER='ops/native-clients/install.mjs'
 COMPOSE_HELPERS=('native-layer.py','registry-base.py','node-base-manifest.json','node-base-config.json')
+STREAM_HELPERS=COMPOSE_HELPERS+('stream-export.py','stream-publish-core.py','daily-engine-stream.py')
 NODE_TOOLCHAIN='sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef'
-def engine_dockerfile(source,meta):
+def engine_dockerfile(source,meta,plan_sha=None):
     start=git_file(source,meta['commit'],'engine/Dockerfile').decode().splitlines()[0]
     require(start=='FROM node@'+NODE_TOOLCHAIN+' AS clients','engine_node_toolchain_changed')
-    return (start+'\n'
-      'RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR='+PREFIX+' NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine '+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && '
+    if plan_sha is not None:require(HEX.fullmatch(plan_sha),'engine_cache_scope_invalid')
+    # Each new exact plan gets its own deterministic seed key. A prior
+    # unrelated cache HIT cannot stand in for this plan's stock stdout.
+    scoped='' if plan_sha is None else 'ARG ROCKINGEST_NATIVE_PAYLOAD_SCOPE='+plan_sha+'\n'
+    bind='' if plan_sha is None else 'test "$ROCKINGEST_NATIVE_PAYLOAD_SCOPE" = '+plan_sha+' && '
+    return (start+'\n'+scoped+
+      'RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly '+bind+'mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR='+PREFIX+' NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine '+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && '
       +' && '.join(['ln -s '+PREFIX+'/bin/'+v+' /usr/local/bin/'+v for v in VERSIONS]+['ln -s '+PREFIX+'/lib/node_modules/'+v+' /usr/local/lib/node_modules/'+v for v in ('@openai','@anthropic-ai','@google','@xai-official')])+'\n').encode()
 def payload_tag(commit):return ENGINE_REPO+':native-run-payload-'+commit[:16]
 def payload_labels(x):
@@ -307,22 +313,14 @@ def registry_lookup(tag,allow_absent=False):
     return tag.rsplit(':',1)[0]+'@'+digest
 def registry_ref(tag):
     return registry_lookup(tag)
-def engine_build(args,x,src):
+def legacy_engine_build(args,x,src):
+    # Recover only an already-published, authentic older BuildKit payload.
+    # Never launch the old high-I/O image exporter for a new plan.
     m=module();base=engine_base(m);s=x['source'];tag=role_tag('engine',s['commit']);payload=payload_tag(s['commit']);context=args.root/'engine-context'
     receipt=args.root/'engine-payload-buildkit.json'
     helpers=Path(__file__).resolve().parent
     for name in COMPOSE_HELPERS:require(direct(helpers/name)==git_file(src,s['commit'],'ops/native-clients/'+name),'native_compose_helper_changed:'+name)
-    if not receipt.exists():
-        cmd('python3','-B',helpers/'native-layer.py','--check-empty',payload)
-        require(not context.exists(),'engine_payload_prior_build_requires_reconcile')
-        context.mkdir(mode=0o700)
-        for name in (INSTALLER,PINS):
-            dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True)
-            write(dest,git_file(src,s['commit'],name));dest.chmod(0o644)
-        df=context/'Dockerfile';write(df,engine_dockerfile(src,s))
-        build=['docker','buildx','build','--builder','topomare-guarded','--platform','linux/amd64','--pull=false','--output','type=image,push=true,oci-mediatypes=true','--provenance=false','--metadata-file',receipt,'--progress','plain','--file',df,'--tag',payload]
-        for k,v in payload_labels(x).items():build+=['--label',k+'='+v]
-        guarded(args,'engine',payload,[*build,context])
+    require(receipt.exists(),'legacy_engine_payload_receipt_missing')
     # For known published payload, do not recompile. Even when compose was
     # refused later, pressure clears on a subsequent invocation and the
     # immutable payload registry reference is independently reopened.
@@ -344,6 +342,95 @@ def engine_build(args,x,src):
     d2=json.loads(direct(final));ref=ENGINE_REPO+'@'+d2['containerimage.digest']
     require(d2['payloadReference']==spec['payload'] and registry_ref(tag)==ref,'engine_registry_composition_receipt_changed')
     return ref
+class EngineCheckpointDeferred(ValueError):
+    def __init__(self,receipt,checkpoint):
+        self.receipt=receipt;self.checkpoint=checkpoint
+        super().__init__('engine_verified_checkpoint_pressure_deferred')
+
+def stream_tool(name,src,commit):
+    helpers=Path(__file__).resolve().parent
+    require(name in STREAM_HELPERS and direct(helpers/name)==git_file(src,commit,'ops/native-clients/'+name),'native_stream_helper_changed:'+name)
+    spec=importlib.util.spec_from_file_location('native_daily_'+name.replace('-','_'),helpers/name)
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+
+def engine_stream_pressure(args,checkpoint):
+    try:module().pressure()
+    except ValueError as e:
+        if str(e) not in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):raise
+        require(checkpoint.is_file(),'engine_verified_checkpoint_missing')
+        raise EngineCheckpointDeferred(str(e),{'path':str(checkpoint),'sha256':sha(direct(checkpoint))}) from None
+
+def engine_build(args,x,src):
+    # Pre-existing legacy payload is distinct immutable historical evidence.
+    if (args.root/'engine-payload-buildkit.json').exists():
+        require(not (args.root/'engine-cache-seed.json').exists(),'mixed_legacy_and_streamed_engine_payload')
+        return legacy_engine_build(args,x,src)
+    s=x['source'];root=args.root;context=root/'engine-context';seed=root/'engine-cache-seed.json'
+    helpers=Path(__file__).resolve().parent
+    for name in STREAM_HELPERS:require(direct(helpers/name)==git_file(src,s['commit'],'ops/native-clients/'+name),'native_stream_helper_changed:'+name)
+    stream=stream_tool('stream-export.py',src,s['commit']);stream.N.set_prefix(PREFIX,s['nativePinsSha256'])
+    daily=stream_tool('daily-engine-stream.py',src,s['commit'])
+    base=engine_base(module());tag=role_tag('engine',s['commit']);payload=payload_tag(s['commit'])
+    spec=daily.stream_spec(args,x,src,context,engine_dockerfile(src,s,args.plan_sha),PREFIX,payload,payload_labels(x),engine_labels(x),base)
+    descriptor=root/'engine-stream-spec.json'
+    if descriptor.exists():
+        require(direct(descriptor)==canonical(spec),'engine_stream_plan_changed')
+    else:
+        require(not context.exists() and not (root/'engine-build.log').exists() and not (root/'engine-build-exit.json').exists() and registry_lookup(tag,allow_absent=True) is None,'engine_prior_payload_requires_independent_reconcile')
+        write(descriptor,spec)
+        context.mkdir(mode=0o700)
+        for name in (INSTALLER,PINS):
+            dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True)
+            write(dest,git_file(src,s['commit'],name));dest.chmod(0o644)
+        write(context/'Dockerfile',engine_dockerfile(src,s,args.plan_sha))
+    daily.validate_context(root,spec)
+    # Reopen the actual completed stock seed before every stream attempt.
+    # Cache-only cannot create a registry image or pretend an installer ran.
+    if not seed.exists():
+        seed_interrupted=False
+        if not (root/'engine-build.log').exists():
+            try:guarded(args,'engine',payload,stream.build_argv(context,payload,payload_labels(x),output='cacheonly'))
+            except ValueError as error:
+                if str(error)!='guarded_build_incomplete_requires_reconcile':raise
+                seed_interrupted=True
+        # A completed installer RUN with exact stdout and an independently
+        # settled guard exit may be retained despite later cacheonly cancel.
+        # An incomplete or ambiguous installer never receives this seed.
+        stock=daily.seed_receipt(root,spec,stream)
+        write(seed,stock)
+        if seed_interrupted:
+            raise EngineCheckpointDeferred('guarded_engine_build_pressure_refused',{'path':str(seed),'sha256':sha(direct(seed))})
+    stock=daily.seed_receipt(root,spec,stream)
+    require(direct(seed)==canonical(stock),'native_cache_seed_receipt_changed')
+    checkpoint=root/'native-layer-checkpoint.json'
+    if not checkpoint.exists():
+        engine_stream_pressure(args,seed)
+        require(not any((root/n).exists() for n in ('engine-stream-progress.jsonl','engine-stream-exit.json','native-layer.tar.gz.part','native-layer.tar.gz','engine-stream-receipt.json')),'native_previous_stream_attempt_requires_reconcile')
+        got=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','4','--label','rockingest bounded cached native rootfs stream','--',
+                'python3','-B',helpers/'daily-engine-stream.py','stream',descriptor,'--spec-sha',sha(direct(descriptor)),timeout=2400)
+        data=json.loads(got)
+        deferred_stream_checkpoint(data,seed,daily)
+        require(data['checkpointSha256']==sha(direct(checkpoint)),'native_stream_checkpoint_unbound')
+    checked=daily.validate_checkpoint(root,spec,stock)
+    engine_stream_pressure(args,checkpoint)
+    publication=root/'engine-stream-publication.json'
+    if not publication.exists():
+        result=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','1','--label','rockingest verified streamed OCI native package','--',
+                   'python3','-B',helpers/'daily-engine-stream.py','publish',descriptor,'--spec-sha',sha(direct(descriptor)),timeout=2400)
+        value=json.loads(result);deferred_stream_checkpoint(value,checkpoint,daily)
+        daily.validate_publication(value,spec,checked)
+        write(publication,value)
+    value=json.loads(direct(publication));daily.validate_publication(value,spec,checked)
+    ref=ENGINE_REPO+'@'+value['containerimage.digest']
+    require(registry_ref(tag)==ref,'streamed_native_registry_publication_changed')
+    return ref
+
+def deferred_stream_checkpoint(value,checkpoint,daily):
+    if value.get('contract')!='rockingest.native-client-engine-stream-deferred.v1':return
+    require(set(value)=={'contract','reason','checkpointSha256'} and value['reason'] in daily.PRESSURE and
+            value['checkpointSha256']==sha(direct(checkpoint)),'native_stream_deferral_unbound')
+    raise EngineCheckpointDeferred(value['reason'],{'path':str(checkpoint),'sha256':value['checkpointSha256']})
+
 def automation_build(args,x,src):
     s=x['source'];local='rockingest-direct/automation:'+s['commit']
     program=src/'ops/direct-release/deploy.py';require(sha(direct(program))==s['stockDeploySha256'],'stock_direct_release_changed')
@@ -457,6 +544,18 @@ def build(args):
     if p.exists():
         proof=validate_role_receipt(p,role,x);pin=proof.pop('receiptSha256')
         print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True));return
+    # Streamed publication has its own honest provenance; never manufacture
+    # an engine-buildkit.json for a filesystem export.
+    streamed=role=='engine' and ((args.root/'engine-stream-publication.json').exists() or
+        args.reconcile is not None and (args.root/'native-layer-checkpoint.json').exists())
+    if streamed:
+        require(not (args.root/'engine-buildkit.json').exists(),'mixed_engine_publication_receipts')
+        if args.reconcile is not None:
+            require(registry_ref(role_tag('engine',x['source']['commit']))==args.reconcile,'streamed_reconcile_target_not_current')
+        ref=engine_build(args,x,src)
+        require(args.reconcile is None or args.reconcile==ref,'published_role_reconcile_mismatch')
+        proof=qualify_streamed_role(args,x,role,ref);pin=write(p,proof)
+        print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True));return
     evidence=args.root/('engine-buildkit.json' if role=='engine' else 'automation-registry-publish.json')
     if args.reconcile or evidence.exists():
         require(evidence.exists(),'published_role_receipt_missing')
@@ -465,8 +564,15 @@ def build(args):
         require(expected==receipt_ref and (args.reconcile is None or args.reconcile==receipt_ref),'published_role_reconcile_mismatch')
         ref=receipt_ref
     else:ref=engine_build(args,x,src) if role=='engine' else automation_build(args,x,src)
-    proof=qualify_role(args,x,role,ref);pin=write(p,proof)
+    proof=qualify_streamed_role(args,x,role,ref) if role=='engine' and (args.root/'engine-stream-publication.json').exists() else qualify_role(args,x,role,ref)
+    pin=write(p,proof)
     print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True))
+def qualify_streamed_role(args,x,role,ref):
+    try:return qualify_role(args,x,role,ref)
+    except ValueError as e:
+        if str(e) not in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):raise
+        p=args.root/'engine-stream-publication.json'
+        raise EngineCheckpointDeferred(str(e),{'path':str(p),'sha256':sha(direct(p))}) from None
 def stock_plan(source,meta,refs):
     p=source/'ops/direct-release/deploy.py'
     require(sha(direct(p))==meta['stockDeploySha256'],'stock_direct_release_changed')
@@ -751,6 +857,9 @@ if __name__=='__main__':
     try:main()
     except (ValueError,RuntimeError,sp.TimeoutExpired,sp.CalledProcessError,OSError) as e:
         reason=str(e)[:240]
+        if isinstance(e,EngineCheckpointDeferred):
+            print(json.dumps({'contract':'rockingest.native-client-release-deferred.v1','reason':e.receipt,
+                'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False,'engineCheckpoint':e.checkpoint},sort_keys=True));sys.exit(75)
         if isinstance(e,HeavyLaneDeferred) or reason in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
             print(json.dumps({'contract':'rockingest.native-client-release-deferred.v1','reason':reason,'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False},sort_keys=True));sys.exit(75)
         print('native release refused: '+reason,file=sys.stderr);sys.exit(1)

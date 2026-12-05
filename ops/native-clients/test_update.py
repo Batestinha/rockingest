@@ -587,3 +587,26 @@ class PendingProviderComparisonTests(unittest.TestCase):
                 self.assertEqual(run.call_count,1)
                 publish.assert_called_once_with('blocked','clients_current_observed_model_comparison_pending',decision={})
                 self.assertEqual(stage.call_count,1)
+
+class EngineStreamCheckpointDeferralTests(unittest.TestCase):
+    def test_completed_seed_checkpoint_deferral_is_not_claimed_never_started(self):
+        import json
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp);seed=root/'engine-cache-seed.json'
+            update.dump(seed,{'contract':'rockingest.native-client-daily-cache-seed.v1'},immutable=True)
+            receipt={'contract':'rockingest.native-client-release-deferred.v1','reason':'kernel_io_pressure_refused',
+                     'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False,
+                     'engineCheckpoint':{'path':str(seed),'sha256':sha256(seed.read_bytes()).hexdigest()}}
+            read_user=lambda p:(json.loads(p.read_bytes()),sha256(p.read_bytes()).hexdigest())
+            with patch.object(update,'read',side_effect=read_user):
+                with self.assertRaises(update.work_lane.LaneDeferred):
+                    update.stage(root,'build-engine',lambda:(_ for _ in ()).throw(update.Deferred(receipt)))
+                self.assertFalse((root/'build-engine.intent.json').exists())
+                pointer=read_user(root/'lane-deferral.json')[0];value=read_user(Path(pointer['receipt']))[0]
+                self.assertTrue(value['started']);self.assertTrue(value['checkpointed']);self.assertEqual(value['contract'],'rockingest.native-client-stage-deferral.v2')
+                self.assertTrue(update.checked_engine_deferral(root,receipt))
+                stale={**receipt,'engineCheckpoint':{**receipt['engineCheckpoint'],'sha256':'f'*64}}
+                with self.assertRaises(ValueError):update.checked_engine_deferral(root,stale)
+                self.assertEqual(update.stage(root,'build-engine',lambda:{'verified':True}),{'verified':True})
+                self.assertEqual(update.stage(root,'build-engine',lambda:self.fail('repeated stage')),{'verified':True})

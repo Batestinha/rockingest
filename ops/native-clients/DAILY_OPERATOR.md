@@ -452,3 +452,74 @@ route checks with the existing model assignments retained. If a genuinely
 measured model change qualifies while other observed opportunities remain
 pending, the accepted assignment is preserved and the visible status still
 reports pending comparisons. The exact independent six-case gate is unchanged.
+
+### Guarded daily engine cache-only / native stream publication
+
+New daily client generations no longer ask BuildKit to compress/push a
+complete Node payload image. A new exact candidate plan records its uniquely
+plan-bound, three-file stock installer context (Dockerfile, official pins,
+installer). The installed normal guarded builder first executes the stock
+installer using `type=cacheonly`, with the ordinary heavy-work lease,
+stock storage admission, pressure and bounded build watchdog. An existing
+unattributed cache hit does not constitute a completed stock install.
+Only an exact completed RUN vertex and one actual rawjson stdout installer
+receipt, independently linked to the settled guard log/exit and exact
+candidate pins, can create `engine-cache-seed.json`. No registry image or
+native qualification is inferred at this point.
+
+Under a separate stock guarded operation, the shared streamed exporter
+requires that same exact cached RUN vertex before reading any rootfs tar.
+It uses the same signed context and pinned Node base, bounded paced
+filesystem stream and deterministic native-only compression. No rootfs
+unpack, complete Node-image export or second cold installer is authorized.
+The durable `native-layer-checkpoint.json`, exact stream receipt/progress/
+exit and filtered gzip remain private, with compressed and plain digest,
+actual stock native receipt and member verification. Any cache miss, stale
+context, foreign path, wrong receipt/link/bytes or incomplete stream holds;
+do not blind re-run after an interrupted export or a missing/uncertain
+guard closure. The stock guard and 4 MiB/s aggregate pacing are retained.
+
+A third guarded operation independently reopens the same exact gzip on a
+protected file description, verifies all actual native input hashes, paths,
+receipt and digest, then uses the shared mTLS registry publisher to append
+one verified OCI layer to the exact currently retained engine base. It uses
+the actual base config/diff-ID lineage and all retained descriptor HEADs,
+never fetches inherited base layer bodies. It publishes only exact immutable
+config/manifest/layer; a conflicting target tag or ambiguous temporary
+upload abort is not resumable. Equal retained bytes can be reconciled
+without re-installation or a second image exporter. Its real
+`engine-stream-publication.json` provenance is
+`verified_streamed_oci_package`, **not** a BuildKit image result.
+An authentic legacy `engine-payload-buildkit.json` may still be reopened
+with the exact prior registry proof; it never starts the old exporter for
+a new generation and cannot coexist with the new cache seed.
+
+A typed known pressure defer at a verified seed, stream checkpoint or
+settled publication retains its exact receipt and already-started intent
+as a distinct checkpointed v2 deferral, not a never-started claim. The
+next same-window updater tick can continue the exact unchanged plan; it
+reopens every preceding proof before any next guarded phase. Unknown
+dispatch, partial stream or unknown upload remains held; no custody,
+deadline or native budget reset. Ordinary non-root no-network runtime
+qualification, separate role isolation, actual route canaries, independent
+model decision and normal retired-worker/freeze/activation guards are
+unchanged. Do not launch the inner stream helper directly; the stock
+`release.py build` owns its actual storage/host-lease admission.
+
+The ops-only follow-on must carry the precise source-pinned files
+`daily-engine-stream.py`, `stream-export.py`, `stream-publish-core.py`,
+`native-layer.py`, `registry-base.py`, both Node base metadata files,
+`release.py`, `release_runtime.py` and `update.py` in the ordinary
+reviewed direct-current source. The generic stream publisher's byte-identical
+core is shared with the one-time V10 operator. All helpers are reopened
+against the exact candidate tree before use. This code changes no role
+runtime/installer source or schema, and supplies no production credentials.
+
+Focused portable regression:
+`python3 -m unittest -q test_daily_engine_stream test_release test_update
+test_native_layer` from ops/native-clients with the ordinary engine and
+worker PYTHONPATH. The controls exercise actual stock rawjson seed parsing,
+legacy/new stream scope, cold source-context construction and three guarded
+phases, exact checkpoint reuse without replay, independent tar verification
+and checkpointed pressure deferrals. These are local tests; actual future
+cold-cache host qualification is distinct from V10's real retained cache.
