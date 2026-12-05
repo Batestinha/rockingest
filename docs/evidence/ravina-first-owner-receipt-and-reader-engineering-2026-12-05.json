@@ -1,0 +1,242 @@
+{
+  "contract": "rockingest.independent.ravina-first-owner-subset.v1",
+  "observedAt": "2026-12-05T05:42:18.264Z",
+  "scope": "isolated retained G1 source; external diagnostic selected one climb",
+  "source": {
+    "id": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+    "edition": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+    "originalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "sourceCopySha256": "6afef39a65f7d4b30aadab2c6b5479686f0f3480a8706ca2a2fc24fa10f9e025",
+    "identified": 16,
+    "receivedBefore": 0,
+    "receivedAfter": 1,
+    "completeReceived": 0,
+    "frozenQualificationWindowOpened": false
+  },
+  "product": {
+    "reader": "d834b24d54909c85ef89f2d539f22103fa90036f",
+    "sharedRulesVersion": 9,
+    "owner": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+    "sharedPackage": "2.15.1",
+    "installedPrivateCatalog": "169.254.74.1:5055/topomare/rocksuite-pending-review-20261125-rockdb-api@sha256:91fe435be327c2834f1122013335961c01655d8ef386bc6401019ce251f6d57a",
+    "privateCapabilities": {
+      "contract": "rocksuite.climb-delivery-capabilities.v1",
+      "markedCliffPlacement": false,
+      "markedPublicReview": false,
+      "pendingSourceAssessments": true,
+      "pendingSourceLines": false,
+      "rulesVersion": 9
+    },
+    "anonymousCapabilityHTTP": 401,
+    "modelAttemptsByImporter": 0
+  },
+  "receipt": {
+    "climbId": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+    "complete": false,
+    "contract": "rocksuite.climb-receipt.v1",
+    "id": "cc61238d-fae5-4f9d-9681-a24b639af2e0",
+    "idempotencyKey": "3c2ff5c4-b6f3-5866-b90b-24542281534e",
+    "operation": "UPSERT",
+    "payloadSha256": "a5fb0ed0d3db277fc1cf328f74afa0b9da6cae1cd44818f0ae9fbc608c225094",
+    "receivedAt": "2026-12-05T05:42:18.264Z",
+    "revision": 1,
+    "revisionId": "fd0657d0-5738-54cf-8c07-07ba77bd21c4",
+    "schemaVersion": 1,
+    "through": "118"
+  },
+  "ownerAndProducerMatch": true,
+  "sourceAndRecord": {
+    "name": "Linha de tiro",
+    "printedNumber": "1",
+    "rock": "Placa do ricochete",
+    "rockKind": "CLIFF",
+    "rootSpatialPrecision": "UNKNOWN",
+    "rockSpatialPrecision": "UNKNOWN",
+    "drawingPhotoId": "adc86d90-d730-50f5-8108-e56650b2175d",
+    "drawingPhotoSha256": "75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced",
+    "pending": {
+      "container_maps": "PENDING",
+      "location": "PENDING"
+    },
+    "sourceOmissions": [],
+    "grade": null,
+    "literalGradeReadings": [
+      {
+        "kind": "TABLE",
+        "text": "6a, IV;"
+      },
+      {
+        "kind": "PHOTO_CAPTION",
+        "text": "6a, IV;"
+      }
+    ],
+    "independentlyReopenedTables": {
+      "pt": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+      "en": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+      "bothRow1GradeText": "6a, IV;"
+    },
+    "approachProof": {
+      "proof_sha256": "ff01348d75dbad45974f4d9b820b44990895b8ecafca04ff3fa7dc9fe1235b3a",
+      "coverage": "INSIDE",
+      "trace_status": "MATCHED",
+      "referenced_by": "cc61238d-fae5-4f9d-9681-a24b639af2e0"
+    }
+  },
+  "duplicateUpload": {
+    "freshIngestionRun": null,
+    "sameCurrentAuthenticatedReceipt": true,
+    "sameOutboxAndInventory": true,
+    "precedingBaiaRowsPreserved": 35
+  },
+  "initialPostDeliveryCheck": {
+    "error": "PostgreSQL boolean text f was passed to json.loads",
+    "phase": "quiescence and application projection",
+    "postDeliveryPublicViewVerdict": "open in initial cut",
+    "disposition": {
+      "oldProducerPaused": true,
+      "parked": true,
+      "reason": "ambiguous_or_unsettled_work",
+      "removed": false,
+      "retainCandidates": {
+        "catalog": "1092615115d0b01aa97a96f6363f53781a4115989517c318a0fa21776fbd0031",
+        "owner": "eeac554d52969d32ddec65d7d46aa1133e5fc6b75d80e7c35e3ced0d3ece47d5",
+        "producer": "3265549686b91eecb21a789c8debf4e01ab90cf8e7f359c666187462b35d17f6"
+      }
+    }
+  },
+  "independentOwnerAndProducerEvidence": {
+    "first-plan.json": "64c4ea939202afe40c8d426bb39811f84d0738d94f6e89c57b5add40bd9abb3c",
+    "old-private-readback.json": "2727e0f50a75e6041850d4e07cdae7d647d24662bc6da1138c50414a1bea9d1f",
+    "new-private-readiness.json": "20c9b2e246b7c4d5ca79b236e54dd2f045d9be0c46cf27e6a8106eaa755b86eb",
+    "producer-observation.json": "01c1e65efb2fc77708f4bd616338781b97d4d84bc838211e701adba1fb3e3293",
+    "duplicate-readback.json": "532823c780204e2726c92e171bf24d8e5b815d108f555f59ef766fbe9a376f45",
+    "owner-before.json": "1ee8760c8376cbd7414446d1394a63b92a7b9c784aba975169f4e08e021df0e8",
+    "owner-after.json": "479d13a925eb0c8b41bb158cc910b741506c655e256ec1543c68c752a75bb5a2",
+    "older-baia-before.json": "642d5b5c4bdb8eea0a8a628b23b39b757389e2b56835d2fd4a907f2b360afc89",
+    "older-baia-after.json": "642d5b5c4bdb8eea0a8a628b23b39b757389e2b56835d2fd4a907f2b360afc89",
+    "closure.json": "31889624194b2f2afe0afaa51ca82fc9773c72c6e23eb93271a8709501de4051"
+  },
+  "separateNativeEngineering": {
+    "provider": "OpenAI subscription",
+    "model": "gpt-6.1-sol",
+    "candidateBase": "6ead49f49b5273f2c894266cfdf7fc605ce8acda",
+    "service": "68484eba01f9123936666238a62aaba82ee52a29",
+    "firstSeen": 1796443843,
+    "sourceReferences": 5,
+    "photoReferences": 4,
+    "priorSettledCalls": 2,
+    "newCalls": [
+      {
+        "attemptId": "88083f81-bae0-4a42-a741-d11262b1eea5",
+        "dispatch": null,
+        "job": "6fa05eb798c1d7a777a4a9b30b64176983bc0539a83d532aa25a635b1c0fca1c",
+        "kind": "engineering_canary",
+        "nativeResponseSha256": "2817395b01014065b7871c8d7ca0f7794774b4fb7b2ba1ecfc92f7ed05a7168f",
+        "receiptSha256": "a044ad993eb9d0915088fe70bd0e226c506aa9dfe40318d298845398f861e0a4",
+        "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c",
+        "settled": true,
+        "started": 1796449163
+      },
+      {
+        "attemptId": "dbbf1a49-8ed6-4f0b-bb15-6f4c9b0c9201",
+        "dispatch": "unconfirmed",
+        "job": "6fa05eb798c1d7a777a4a9b30b64176983bc0539a83d532aa25a635b1c0fca1c",
+        "kind": "reader_engineering",
+        "nativeResponseSha256": null,
+        "receiptSha256": "f20c9df5561b0b737b3b668829ded5d1623226fd155fdc87a417ca1ea21fb77e",
+        "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c",
+        "settled": true,
+        "started": 1796449173
+      }
+    ],
+    "outcome": "native_attempt_unconfirmed",
+    "nativeClientOutcome": "agent_timeout",
+    "recordedElapsedSeconds": 75.05,
+    "readerBranchCreated": false,
+    "repeatDispatchesAfterUnconfirmed": 0,
+    "sourceOrOwnerWrites": 0,
+    "allThreePrivatePeersRemoved": true,
+    "newReceiptSha256": "8faccd59e29f0ab64466f86ed07683a6534776c2730d2ea44e17a9b982c0ef49",
+    "nativeJournalWitnessSha256": "cb6150e5e824f4d22c61f3069ca575d5b4fd58cb7a1628b591380ae4aadfab8d",
+    "nativeClosureSha256": "da501040b32730ad12a3c0666cdee1d2f18c88e1d35004f5be0494ef44bf0936",
+    "retainedInspection": {
+      "implementation": "cb8a762814219e9cc49cef04eeda1cb747ad3aa1",
+      "journalSha256": "0611c14f77dcceca5e813f62c6f638595269842fe4b6618e0a6bbab4f5a59337",
+      "inspectionSha256": "ce983ca5dcfd01c2681b630e0f9415bc36773bc23d780621caceee50237de47b",
+      "callsForSameRequest": [
+        {
+          "access": "subscription",
+          "attemptId": "88083f81-bae0-4a42-a741-d11262b1eea5",
+          "deadlineSeconds": null,
+          "dispatch": "response_recorded",
+          "elapsedSeconds": 9.565,
+          "kind": "engineering_canary",
+          "model": "gpt-6.1-sol",
+          "outcome": "response_recorded",
+          "provider": "openai",
+          "receiptSha256": "a044ad993eb9d0915088fe70bd0e226c506aa9dfe40318d298845398f861e0a4",
+          "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c"
+        },
+        {
+          "access": "subscription",
+          "attemptId": "dbbf1a49-8ed6-4f0b-bb15-6f4c9b0c9201",
+          "deadlineSeconds": null,
+          "dispatch": "unconfirmed",
+          "elapsedSeconds": 75.05,
+          "kind": "reader_engineering",
+          "model": "gpt-6.1-sol",
+          "outcome": "agent_timeout",
+          "provider": "openai",
+          "receiptSha256": "f20c9df5561b0b737b3b668829ded5d1623226fd155fdc87a417ca1ea21fb77e",
+          "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c"
+        }
+      ],
+      "otherRequestAndReceiptControlsRejected": 2,
+      "newProviderCalls": 0,
+      "regressionTests": 58
+    }
+  },
+  "postDeliveryReadback": {
+    "authenticatedReadBackSha256": "01c1e65efb2fc77708f4bd616338781b97d4d84bc838211e701adba1fb3e3293",
+    "ownerPublicFixtureSha256": "aaae0e1a5672845c066e3731c576a6893e437aa4252828c3cbcdde098f928fca",
+    "closureSha256": "152f12476f10e261273212a60cc6c6c57fe5a52621ef50591e012be7352c1457",
+    "verifiedPublicFixtureProjection": {
+      "drawings": 1,
+      "effectiveGrade": null,
+      "gradeSelection": "not_asserted",
+      "pending": [
+        "container_maps",
+        "location"
+      ],
+      "printedGradeReadings": [
+        {
+          "kind": "TABLE",
+          "text": "6a, IV;"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6a, IV;"
+        }
+      ]
+    },
+    "catalog": {
+      "ownerFixtureDistinct": true,
+      "reason": "separate_private_public_issuer_unavailable",
+      "state": "actual_catalog_reader_unverified"
+    },
+    "quiescence": {
+      "activeTransactions": 0,
+      "pendingSourceOutbox": false,
+      "runningSourceRuns": false
+    },
+    "newOwnerPosts": 0,
+    "workerRestarted": false,
+    "disposition": {
+      "closureNote": "Rules9 receipt, if accepted, requires newer reader before old peers can be resumed",
+      "oldPeersRestored": true,
+      "oldProducerPaused": true,
+      "parked": true,
+      "removed": true
+    }
+  }
+}

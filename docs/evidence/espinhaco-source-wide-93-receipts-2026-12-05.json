@@ -1,0 +1,227 @@
+{
+  "scope": "Retained private source-wide engineering run, 5 December 2026. Registered archive and previously captured supplement.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "reader": "b681aebb7383a27f1ce606baa35af690e77d948a",
+  "independentlyIdentified": 102,
+  "previousDistinctGuideReceipts": 89,
+  "currentDistinctGuideReceipts": 93,
+  "currentCompleteReceipts": 53,
+  "oldOwnerEnvelopesPreserved": 864,
+  "currentOwnerEnvelopes": 869,
+  "newOwnerEnvelopes": [
+    {
+      "subsector": "Moedinhas",
+      "printedNumber": "3.2",
+      "climbId": "33dc5e69-bae2-531e-abbd-88c5fe68d760",
+      "firstForClimbOnThisCopy": true,
+      "receipt": "14cf524d-5404-4ba2-8c5d-acc02a42d2be",
+      "revision": 1,
+      "complete": false,
+      "payloadSha256": "f495244d03213f0b9bff395f294a8f9bcc5468fc0126ff245c654cbeabedb888",
+      "receivedAt": "2026-12-05T05:57:22.471Z"
+    },
+    {
+      "subsector": "Moedinhas",
+      "printedNumber": "6",
+      "climbId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1",
+      "firstForClimbOnThisCopy": true,
+      "receipt": "39309c2a-07c3-4496-961f-8358dab388d1",
+      "revision": 1,
+      "complete": false,
+      "payloadSha256": "fc7c76cf8d08b295498354718ae9d6b2285892abd74f1c1dbb2bd0d9383f6606",
+      "receivedAt": "2026-12-05T05:57:26.509Z"
+    },
+    {
+      "subsector": "Moedinhas",
+      "printedNumber": "5",
+      "climbId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "firstForClimbOnThisCopy": false,
+      "receipt": "a82194dd-3f1d-4978-8ff7-2f31f9034ab3",
+      "revision": 2,
+      "complete": false,
+      "payloadSha256": "1f3cb7131cdf3896f8053c502b5dbe6763c6f9db3b86298b99ddeb9520e722e3",
+      "receivedAt": "2026-12-05T05:57:30.478Z"
+    },
+    {
+      "subsector": "Moedinhas",
+      "printedNumber": "2.1",
+      "climbId": "c3fb4885-1270-503d-a550-c9661eab9a3b",
+      "firstForClimbOnThisCopy": true,
+      "receipt": "0e26d135-149c-40b8-a062-1f2a0017d265",
+      "revision": 1,
+      "complete": false,
+      "payloadSha256": "113a50eae24c42978cdfb48f8c1acfaf62952a1bd56008caad1dfdc4c70c0e45",
+      "receivedAt": "2026-12-05T05:57:34.425Z"
+    },
+    {
+      "subsector": "Moedinhas",
+      "printedNumber": "4.1",
+      "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+      "firstForClimbOnThisCopy": true,
+      "receipt": "b14e48ee-07c9-4b21-81fb-468a5cb284b3",
+      "revision": 1,
+      "complete": false,
+      "payloadSha256": "0d95f19c5905c3f6cc5b9a5d103686e7d9be7efd75337e0b6d298d2acbcb3eea",
+      "receivedAt": "2026-12-05T05:57:37.691Z"
+    }
+  ],
+  "heldClimbs": [
+    {
+      "subsector": "Espinhaço",
+      "number": "1",
+      "printedName": "Cavalgar o tigre",
+      "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "2",
+      "printedName": "Já não há heróis",
+      "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "3",
+      "printedName": "Kamikaze",
+      "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "6",
+      "printedName": "Tás-me cegando",
+      "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "15",
+      "printedName": "Cuba livre",
+      "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+      "holds": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "number": "10",
+      "printedName": "?",
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "number": "11",
+      "printedName": "?",
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "number": "12",
+      "printedName": "Aresta do cão",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "number": "13",
+      "printedName": "?",
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    }
+  ],
+  "sourceCounts": {
+    "name": {
+      "match": 67,
+      "printed_unknown": 25
+    },
+    "grade": {
+      "match": 92
+    },
+    "style": {
+      "match": 92
+    },
+    "type": {
+      "match": 92
+    },
+    "effectiveGrade": {
+      "not_stored": 80,
+      "present": 12
+    },
+    "orderedPitchRecords": {
+      "not_materialized": 17,
+      "present": 8
+    }
+  },
+  "otherEvidence": {
+    "unchangedEquipmentComparisons": {
+      "Opened by": 64,
+      "Bolt Conditions": 70,
+      "Rebolted": 81,
+      "Date": 43
+    },
+    "documentaryMetadataMatches": 12,
+    "unchangedPriorFullViewComparisons": 17,
+    "freshNativeViewChecks": 0,
+    "galleryOriginalBodiesReopened": 51
+  },
+  "ordinaryWorker": {
+    "heldAssemblies": 9,
+    "identified": 102,
+    "reason": "source_requirements_outstanding",
+    "received": 93,
+    "refusals": [],
+    "retryOn": "source_or_reader_change"
+  },
+  "importerModelAttempts": 0,
+  "repeatUpload": {
+    "http": 200,
+    "sameSource": true,
+    "authority": "private_engine_fixture_intake",
+    "platformUserVerified": false
+  },
+  "publicAudience": {
+    "actualSourceGraphRecords": 146,
+    "existingPositiveTargetRoutesVerified": true,
+    "independentSeparateAudienceQaRequired": true,
+    "negativeAudienceProbePerformed": false,
+    "reason": "owner_withheld_record_comparison_unavailable",
+    "state": "unverified",
+    "witnessSha256": "e309289d96791cc3958c3f4c58e5dff7b760a2c75615092c6c3c13e67e1e9b36"
+  },
+  "recovery": {
+    "parkedRoles": 15,
+    "closureFailure": null
+  },
+  "fullyQualified": false,
+  "witnesses": {
+    "beforeSnapshotProjection": "aa38dc6485e34e9b35fd23080ffb50f1416e3e9833d5e0efbbb7a6e39f55ac19",
+    "fullSectorObservation": "168ce57361cf8f42da728254a6f366367c3d6c13b66a5096c5f05c01d114e80d",
+    "ownerHistory": "c993734a44abcdf79ecab544dca8a08924c6f6ee8e3f979a8444d7ffe029a822",
+    "workerResult": "14ae11cea11a892a6626f3644905181b3f5524c6be72af2a09044a8ccbb2a131",
+    "duplicateSource": "7a6ec60f0b958b346175b1502e617c505795ffff3da8641f1ba7f24107148355",
+    "park": "88e8db11a1e7e1d0318cd3a7e26ce3a70a6a521731adc49830b0f6aa87a11135",
+    "originalMeasuresAndOwnerJoin": "e6d3c00e3b872a96893df337839af14b830c5553abfda87be86eec54d6016bce"
+  }
+}
