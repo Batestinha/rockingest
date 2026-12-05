@@ -148,7 +148,8 @@ def gallery_photo_unit(version, item):
     return stable_id(version["id"], "archived-website-image", item["url"], item["original"])
 
 
-def register_photo(db, version, archive, plate):
+def register_photo(db, version, archive, plate, *, put=None):
+    put = put or blobs.put
     item, reading, g = plate["original"], plate["reading"], plate["gallery"]
     number = plate["pageNumber"]
     original, image = (body(archive, item[k]) for k in ("original", "image"))
@@ -156,7 +157,7 @@ def register_photo(db, version, archive, plate):
         width, height = frame.size
         if list(full.size) != reading["pixels"] or abs((full.width/full.height)/(width/height)-1) > .004:
             raise ValueError("Photo coordinate frame differs from the source")
-    if blobs.put(original) != item["original"] or blobs.put(image) != item["image"]:
+    if put(original) != item["original"] or put(image) != item["image"]:
         raise ValueError("Photo bytes changed during staging")
     unit = gallery_photo_unit(version,item)
     pid = stable_id(unit, "page")

@@ -1719,3 +1719,47 @@ Scoped AI-assisted public PDF literal revisions use the separately opt-in
 [ordinary marked description lane](GUIDE_MARKED_PUBLIC_LITERAL.md). Reader
 qualification comes first; an acknowledged hidden legacy receipt is not a
 public marked revision, and already verified values remain protected.
+
+### Website fact-stage I/O and verified pre-facts continuation
+
+A repeated source photo registration previously wrote and synchronized a
+full scratch copy of both the publisher original and its staged frame even
+when the content-addressed destination already existed. A website transaction
+now retains one exact source occurrence (edition, open archive, original and
+frame SHA, page, slug, dimensions and companion receipt) only after its normal
+registration. Repeated calls within that transaction reuse the same registered
+page; different originals, frames, archive instances or transactions cannot
+reuse it. The existing immutable blob destination is checked by streamed SHA
+and stable regular-file identity, including the actual inode and directory
+durability synchronization. This also safely handles an existing unsynced
+streamed blob. No duplicate full scratch file is written. An existing malformed
+or modified blob fails closed, and a missing blob takes the normal durable
+store path. This website-scoped transition intentionally does not change the
+existing core optical module bytes or generation hash.
+
+Pure station, wall, line, repeated-ink and context work now finishes before
+the source-fact transaction opens. An independent bounded, content-addressed
+pre-facts receipt retains that completed source-only context separately.
+It is not an inventory, authorization, approval, media receipt or owner
+record. Its scope pins the same source edition, archive, selected source
+inputs, reader generation and capabilities as the normal post-facts
+checkpoint. Only an exact fresh stock gallery reopen of every original and
+the exact core and catalogue fingerprints, manifest placements and pending
+crop digests may resume it. A different companion, reader generation,
+corrupt or missing input declines reuse. Diagnostic and explicitly selected
+marked-cliff runs do not create/reuse a pre-facts checkpoint. The subsequent
+ordinary source registrations, facts, approvals, preparation and owner
+delivery checks are unchanged. A process interrupted before that transaction
+commits can reuse the independently completed optical stage, without
+presenting an uncommitted fact as settled.
+
+Optional existing `ROCKINGEST_GALLERY_PROFILE=1` now reports bounded phase
+elapsed times, initial process I/O pressure, process I/O deltas and counts
+of verified existing blob reuse, actual new blob bytes, photo registration
+and decoded-frame reuse. No source data or credentials enter those logs.
+The retained W stage 9–11 original/frame subset (six genuine bodies,
+21,308,618 bytes) exercised the old duplicate path and the new verified
+reuse; the former wrote a full duplicate on every member, the latter
+performed zero scratch writes and still reopened all exact bodies. The
+full-source host resource and delivery outcome remains a separate
+qualification, not a consequence of that local measurement.

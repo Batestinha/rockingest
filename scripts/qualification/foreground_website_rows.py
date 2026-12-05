@@ -100,7 +100,8 @@ def version_record(source, edition, sha, base, receipt, settings):
         return version
 
 
-def register_page(db, version, doc, number):
+def register_page(db, version, doc, number, *, put=None):
+    put=put or blobs.put
     edition = str(version["id"])
     unit = stable_id(edition, RECIPE, doc["url"])
     page_id = stable_id(edition, "published-page", doc["url"])
@@ -109,7 +110,7 @@ def register_page(db, version, doc, number):
     db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at)
                 VALUES (%s,%s,'foreground_capture',%s,%s,%s,now()) ON CONFLICT DO NOTHING""",
                (unit, edition, doc["url"], Jsonb({"sourceUrl": doc["url"]}),
-                Jsonb({"rawHtml": original, "assembledHtml": doc.get("assembledHtmlSha256"), "text": blobs.put(text.encode())})))
+                Jsonb({"rawHtml": original, "assembledHtml": doc.get("assembledHtmlSha256"), "text": put(text.encode())})))
     db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,url,blob,sha256)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
                (page_id, edition, unit, number, doc["title"], text, doc["url"], original, original))
@@ -129,14 +130,15 @@ def fields_for(db, version, unit, entity, subject, cite, values, counts, *, plac
         counts[field] += 1
 
 
-def stage_composite_views(db,version,entity,subject,views,plates,photo_archive,pages,geometry,counts):
+def stage_composite_views(db,version,entity,subject,views,plates,photo_archive,pages,geometry,counts,*,photo_register=None):
+    photo_register=photo_register or register_photo
     for view in views:
         if not (panel:=view.get("panel")) or not panel.get("solidStroke"):
             continue
         slot = view["slot"]
         if slot not in pages:
             plate=plates[slot]
-            pages[slot]=register_photo(db,version,photo_archive(plate),plate)
+            pages[slot]=photo_register(db,version,photo_archive(plate),plate)
         photo,image_unit=pages[slot]
         if evidence:=composite_fields(photo,view,entity["name"]):
             cite,values=evidence
@@ -512,7 +514,8 @@ def main():
     return run(args)
 
 
-def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_archive,rendered):
+def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_archive,rendered,*,photo_register=None):
+    photo_register=photo_register or register_photo
     from rockingest_engine import website_catalog_frames
     from rockingest_engine.reader_delivery import gallery_projection,pending_gallery_views
 
@@ -540,7 +543,7 @@ def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_arc
                 if not all(0<archive.getinfo("sha256/"+item[key]).file_size<=website_catalog_frames.MAX_BYTES
                            for key in ("original","image")):
                     raise ValueError("Gallery frame exceeds the source byte limit")
-                page,_unit = register_photo(db,version,archive,plate)
+                page,_unit = photo_register(db,version,archive,plate)
                 if str(page["id"])!=page_id:
                     raise ValueError("Registered occurrence differs from the gallery")
             bound = {**views[0],"galleryFrame":occurrence}
@@ -783,11 +786,14 @@ def run(args):
     reader_scope = {'reader_section':args.sector_url,'reader_capabilities':reader_delivery_capabilities.available()}
     checkpoint_scope=checkpoint.basis(version,args.sector_url,inventory_basis,immutable_scope,reader_scope['reader_capabilities'],
         diagnostics=bool(args.gallery_readings or args.photo_audit_dir),marked=bool(getattr(args,'marked_cliff_placement',None)))
+    import website_pre_facts_checkpoint as pre_facts
+    pre_scope=pre_facts.basis(checkpoint_scope)
     with connect() as db:
         retained=checkpoint.load(db,checkpoint_scope)
         if retained is not None:
             restored_projections=checkpoint.reopen_rendered(db,version,args.sector_url,retained)
             if restored_projections is None:retained=None
+        refined=pre_facts.load(db,pre_scope) if retained is None else None
         if retained is None:save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
     checked = [e for e in readings["tableClimbs"] if not e.get("identityHold") and len(e["table"]) == len(docs) and
@@ -819,10 +825,26 @@ def run(args):
     checked_drawings = {}
     import time, os, sys
     optical_started=time.monotonic()
+    from website_fact_photo_io import EvidenceBytes,PhotoStaging,RGBWindow
+    photo_store=EvidenceBytes()
+    rgb_window=None
+    def process_io():
+        try:
+            return {k:int(v) for line in Path('/proc/self/io').read_text().splitlines()
+                    for k,v in (line.split(':',1),) if k in ('read_bytes','write_bytes','syscr','syscw')}
+        except (OSError,ValueError):return {}
+    starting_io=process_io()
+    initial_pressure=None
+    if os.environ.get('ROCKINGEST_GALLERY_PROFILE')=='1':
+        try:initial_pressure=Path('/proc/pressure/io').read_text().splitlines()
+        except OSError:pass
     def optical_phase(stage, **details):
         if os.environ.get('ROCKINGEST_GALLERY_PROFILE')=='1':
             print(json.dumps({'stage':'website_foreground_reader','phase':stage,
-                              'elapsedSeconds':round(time.monotonic()-optical_started,3),**details},
+                              'elapsedSeconds':round(time.monotonic()-optical_started,3),
+                             'processIoDelta':{k:v-starting_io.get(k,v) for k,v in process_io().items()},
+                             'photoIo':dict(photo_store.stats),'rgbIo':dict(rgb_window.stats) if rgb_window else {},
+                             **({'initialIoPressure':initial_pressure} if stage=='gallery_started' and initial_pressure else {}),**details},
                              sort_keys=True),file=sys.stderr,flush=True)
     if retained is None:
         optical_phase('gallery_started')
@@ -840,51 +862,160 @@ def run(args):
                     documentary_sources[plate["original"]["original"]].add(photo["key"])
             composite_plates = {slot: plate for slot, plate in gallery_plates.items() if plate["reading"].get("compositePanels")}
             plates = {slot: plate for slot, plate in gallery_plates.items() if slot not in composite_plates}
-            def original_rgb(slot):
+            def photo_archive(plate):
+                return supplement if plate["supplementReceipt"] else archive
+            def load_original_rgb(slot):
                 plate=gallery_plates[slot]
                 source=supplement if plate["supplementReceipt"] else archive
                 with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                     return np.asarray(image.convert("RGB"))
+            rgb_window=RGBWindow(load_original_rgb)
+            original_rgb=rgb_window
             optical_phase("gallery_core_returned",slots=len(gallery_plates))
-            refine_plates(plates,original_rgb,version=args.version_id)
-            refine_featured(checked,plates,original_rgb)
-            recover_itineraries(checked,plates,original_rgb)
-            recover_branches(checked,plates,original_rgb,version=args.version_id)
-            optical_phase("station_refinements_returned")
-            recover_graded_joins(checked,plates,original_rgb)
-            refine_named_exits(checked,plates,original_rgb)
-            recover_decimal_branches(checked,plates,original_rgb)
-            readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
-            register_scans(checked,plates,original_rgb,version=args.version_id)
-            inventory=inventory_rows(readings,args.sector_url)
-            readings["unresolvedLegends"].extend(
-                inventory_composite_panels(inventory,checked,composite_plates,[d for _,d in docs],args.sector_url))
-            readings["unresolvedLegends"].extend(
-                inventory_overlaid_keys(inventory,checked,plates,[d for _,d in docs],args.sector_url))
-            readings["unresolvedLegends"].extend(
-                inventory_side_legends(inventory,checked,plates,[d for _,d in docs],args.sector_url))
-            sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
-            readings["unresolvedLegends"].extend(apply_sheet_evidence(
-                plates,checked,sheets,original_rgb,documents=[d for _,d in docs],originals=manifest["originals"]))
-            for item in inventory:
-                if refs:=sheets.get((item["place"],item["number"])):
-                    item["descriptionSheets"]=refs
-            recover_cross_view_walls(checked,plates,[d for _,d in docs],original_rgb)
-            optical_phase("wall_registration_returned")
-            inventory_cross_view_walls(inventory,plates,args.sector_url)
-            inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
-            inventory_swatch_numerals(inventory,checked,plates)
-            if composite_plates or any(plate["reading"].get("overlaidKey") or plate["reading"].get("sideLegend")
-                                       for plate in plates.values()):
-                with connect() as db:
-                    save_inventory(db,0)
-            if args.photo_audit_dir:
+            core_fingerprint=pre_facts.fingerprint(gallery_plates)
+            catalogue_fingerprint=pre_facts.fingerprint(readings)
+            if refined is not None and pre_facts.validate(refined,gallery_plates,documentary_errors,catalogue_fingerprint):
+                gallery_plates=refined['gallery_plates']
+                readings=refined['readings']
+                checked=refined['checked']
+                inventory=refined['inventory']
+                documentary_errors=refined['documentary_errors']
+                sheets=refined['sheets']
+                photographed=refined['photographed']
+                named_boulders=refined['named_boulders']
+                observed=refined['observed']
+                shared=refined['shared']
+                unnamed=refined['unnamed']
+                authored=refined['authored']
+                unlocated=refined['unlocated']
+                authored_location_by_route=refined['authored_location_by_route']
+                map_rosters=refined['map_rosters']
+                composite_plates={slot:p for slot,p in gallery_plates.items() if p["reading"].get("compositePanels")}
+                plates={slot:p for slot,p in gallery_plates.items() if slot not in composite_plates}
+                optical_phase("pre_facts_optical_resumed",slots=len(gallery_plates))
+            else:
+                refine_plates(plates,original_rgb,version=args.version_id)
+                refine_featured(checked,plates,original_rgb)
+                recover_itineraries(checked,plates,original_rgb)
+                recover_branches(checked,plates,original_rgb,version=args.version_id)
+                optical_phase("station_refinements_returned")
+                recover_graded_joins(checked,plates,original_rgb)
+                refine_named_exits(checked,plates,original_rgb)
+                recover_decimal_branches(checked,plates,original_rgb)
+                readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
+                register_scans(checked,plates,original_rgb,version=args.version_id)
+                inventory=inventory_rows(readings,args.sector_url)
+                readings["unresolvedLegends"].extend(
+                    inventory_composite_panels(inventory,checked,composite_plates,[d for _,d in docs],args.sector_url))
+                readings["unresolvedLegends"].extend(
+                    inventory_overlaid_keys(inventory,checked,plates,[d for _,d in docs],args.sector_url))
+                readings["unresolvedLegends"].extend(
+                    inventory_side_legends(inventory,checked,plates,[d for _,d in docs],args.sector_url))
+                sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
+                readings["unresolvedLegends"].extend(apply_sheet_evidence(
+                    plates,checked,sheets,original_rgb,documents=[d for _,d in docs],originals=manifest["originals"]))
+                for item in inventory:
+                    if refs:=sheets.get((item["place"],item["number"])):
+                        item["descriptionSheets"]=refs
+                recover_cross_view_walls(checked,plates,[d for _,d in docs],original_rgb)
+                optical_phase("wall_registration_returned")
+                inventory_cross_view_walls(inventory,plates,args.sector_url)
+                inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
+                inventory_swatch_numerals(inventory,checked,plates)
+                if composite_plates or any(plate["reading"].get("overlaidKey") or plate["reading"].get("sideLegend")
+                                           for plate in plates.values()):
+                    with connect() as db:
+                        save_inventory(db,0)
+                if args.photo_audit_dir:
+                    for slot,plate in plates.items():
+                        (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
+                rock_map = None if checked_map and checked_map[1].get("scope")=="sector_access" else linked_map
+                photographed = marked_faces(rock_map, photo_archive, args.sha256, primary[1], checked, plates)
+                named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
+                named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
+                observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
+                for face in observed:
+                    recover_hardware_face(plates[face["slot"]],face,original_rgb)
+                recovered_slots = set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
+                recovered_slots.update(register_aid_paths(checked,plates))
+                recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
+                recovered_slots.update(recover_repeated_boulders(checked,plates,original_rgb))
+                recovered_slots.update(recover_project_exits(checked,plates,original_rgb))
+                from website_linked_pitch_traces import recover_linked_pitch_sections
+                recovered_slots.update(recover_linked_pitch_sections(checked,plates,original_rgb))
+                # The repeated-ink observation is *post*-optical. No older expensive
+                # refinement, registration or native grade cache sees this new field.
+                from website_gallery_cache import pending_panorama_observations
+                optical_phase('geometry_settled')
+                pending_panorama_count=0
                 for slot,plate in plates.items():
-                    (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
+                    reading=plate['reading']
+                    if not reading.get('panorama') or not any(
+                            issue.get('code')=='disconnected_numbered_markers' for issue in reading.get('held',())):
+                        continue
+                    raw=body(photo_archive(plate),plate['original']['original'])
+                    reading['pendingRepeatedInk']=pending_panorama_observations(reading,raw,photo_store.put)
+                    pending_panorama_count+=1
+                    if args.photo_audit_dir:
+                        recovered_slots.add(slot)
+                optical_phase('pending_observations_returned',panoramas=pending_panorama_count)
+
+                if args.photo_audit_dir:
+                    for slot in sorted(recovered_slots):
+                        reading=plates[slot]["reading"]
+                        (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
+                for item in inventory:
+                    for observation in shared:
+                        if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
+                            item["sharedRockObservation"]=observation
+                unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
+                                        linked_map,boulders=named_boulders,overviews=overviews,point_rosters=map_rosters)
+                for row in inventory:
+                    if proof:=unnamed.get((row["place"],row["number"])):
+                        row["sourceNameOmission"]=proof
+                established = {(rock["subsection"],number) for rock in [*named_boulders,*observed] for number in rock["routes"]}
+                established.update((name,e["label"]) for name,proof in photographed.items() for e in checked if e["place"]==name and
+                                   ("routes" not in proof or e["label"] in proof["routes"]))
+                authored = authored_cliffs([d for _,d in docs],checked,inventory,plates,composite_plates,args.sector_url,
+                                          original_rgb,established=established)
+                unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
+                                              observed=observed,authored=authored,checked_map=checked_map)
+                # A local panel can establish a physical face using two separate
+                # routes on one original. The location check requires two originals.
+                unlocated = {key:proof for key,proof in unlocated.items()
+                             if not proof.get('authoredCliff') or proof['photo']!=proof['sheet']}
+                authored_location_by_route = {(rock['subsection'],number):rock for rock in authored
+                                              for number,row in rock['rows'].items()
+                                              if row['photo']['originalSha256']!=rock['panel']['originalSha256']}
+                if pre_scope and core_fingerprint and catalogue_fingerprint:
+                    with connect() as db:
+                        saved=pre_facts.save(db,pre_scope,{
+                            'coreFingerprint':core_fingerprint,
+                            'catalogueFingerprint':catalogue_fingerprint,
+                            'gallery_plates':gallery_plates,
+                            'readings':readings,
+                            'checked':checked,
+                            'inventory':inventory,
+                            'documentary_errors':documentary_errors,
+                            'sheets':sheets,
+                            'photographed':photographed,
+                            'named_boulders':named_boulders,
+                            'observed':observed,
+                            'shared':shared,
+                            'unnamed':unnamed,
+                            'authored':authored,
+                            'unlocated':unlocated,
+                            'authored_location_by_route':authored_location_by_route,
+                            'map_rosters':map_rosters,
+                        },photo_store.put)
+                    optical_phase("pre_facts_optical_checkpoint",retained=saved)
+            if rgb_window:rgb_window.clear()
+            optical_phase("source_fact_transaction_start")
         rendered_photos, pending_gallery_assets = {}, set()
         with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
                 ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
-            archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
+            photo_register=PhotoStaging(db,version,photo_store,register_photo)
+            archive_pages = {d["url"]:(*register_page(db, version, d, index,put=photo_store.put), {b["key"]:b for b in d["blocks"]})
                              for index,d in [*docs,*overviews]}
             page, unit, blocks = archive_pages[args.sector_url]
             def photo_archive(plate):
@@ -896,7 +1027,7 @@ def run(args):
                                b["galleryItem"]["slug"] == plate["gallery"]["slug"] for b in d["blocks"]) for _, d in docs):
                     raise ValueError("Supplemental original is missing from a published language placement")
                 try:
-                    staged, _ = register_photo(db, version, supplement, plate)
+                    staged, _ = photo_register(db, version, supplement, plate)
                 except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError) as error:
                     if slot not in documentary_errors:
                         raise
@@ -904,69 +1035,11 @@ def run(args):
                     continue
                 supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
                                            "sourceUrl":staged["url"], **plate["supplementReceipt"]})
-            rock_map = None if checked_map and checked_map[1].get("scope")=="sector_access" else linked_map
-            photographed = marked_faces(rock_map, photo_archive, args.sha256, primary[1], checked, plates)
-            named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
-            named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
-            observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
-            for face in observed:
-                recover_hardware_face(plates[face["slot"]],face,original_rgb)
-            recovered_slots = set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
-            recovered_slots.update(register_aid_paths(checked,plates))
-            recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
-            recovered_slots.update(recover_repeated_boulders(checked,plates,original_rgb))
-            recovered_slots.update(recover_project_exits(checked,plates,original_rgb))
-            from website_linked_pitch_traces import recover_linked_pitch_sections
-            recovered_slots.update(recover_linked_pitch_sections(checked,plates,original_rgb))
-            # The repeated-ink observation is *post*-optical. No older expensive
-            # refinement, registration or native grade cache sees this new field.
-            from website_gallery_cache import pending_panorama_observations
-            optical_phase('geometry_settled')
-            pending_panorama_count=0
-            for slot,plate in plates.items():
-                reading=plate['reading']
-                if not reading.get('panorama') or not any(
-                        issue.get('code')=='disconnected_numbered_markers' for issue in reading.get('held',())):
-                    continue
-                raw=body(photo_archive(plate),plate['original']['original'])
-                reading['pendingRepeatedInk']=pending_panorama_observations(reading,raw,blobs.put)
-                pending_panorama_count+=1
-                if args.photo_audit_dir:
-                    recovered_slots.add(slot)
-            optical_phase('pending_observations_returned',panoramas=pending_panorama_count)
-
-            if args.photo_audit_dir:
-                for slot in sorted(recovered_slots):
-                    reading=plates[slot]["reading"]
-                    (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
-            for item in inventory:
-                for observation in shared:
-                    if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
-                        item["sharedRockObservation"]=observation
-            unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
-                                    linked_map,boulders=named_boulders,overviews=overviews,point_rosters=map_rosters)
-            for row in inventory:
-                if proof:=unnamed.get((row["place"],row["number"])):
-                    row["sourceNameOmission"]=proof
-            established = {(rock["subsection"],number) for rock in [*named_boulders,*observed] for number in rock["routes"]}
-            established.update((name,e["label"]) for name,proof in photographed.items() for e in checked if e["place"]==name and
-                               ("routes" not in proof or e["label"] in proof["routes"]))
-            authored = authored_cliffs([d for _,d in docs],checked,inventory,plates,composite_plates,args.sector_url,
-                                      original_rgb,established=established)
             authored_sources = []
             for proof in authored:
                 plate = composite_plates[proof["panel"]["slot"]]
-                photo, photo_unit = register_photo(db,version,photo_archive(plate),plate)
+                photo, photo_unit = photo_register(db,version,photo_archive(plate),plate)
                 authored_sources.append((proof,photo,photo_unit))
-            unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
-                                          observed=observed,authored=authored,checked_map=checked_map)
-            # A local panel can establish a physical face using two separate
-            # routes on one original. The location check requires two originals.
-            unlocated = {key:proof for key,proof in unlocated.items()
-                         if not proof.get('authoredCliff') or proof['photo']!=proof['sheet']}
-            authored_location_by_route = {(rock['subsection'],number):rock for rock in authored
-                                          for number,row in rock['rows'].items()
-                                          if row['photo']['originalSha256']!=rock['panel']['originalSha256']}
             context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                                   {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
                                                   authored_sources)
@@ -985,6 +1058,8 @@ def run(args):
                 for r in entry["legends"]:
                     if r["slot"] in plates and r["label"] != entry["label"]:
                         plates[r["slot"]]["renumbered"] = True
+            if rgb_window:rgb_window.clear()
+            optical_phase("source_context_staged",factCalls=sum(counts.values()))
             languages = {doc["language"] for _, doc in docs}
             evidence_by_slot = {}
             composite_pages = {}
@@ -1008,7 +1083,7 @@ def run(args):
                         ref={**view,'label':view['number'],'citation':view['source']}
                         evidence_by_slot.setdefault(view['slot'],[]).append((e,subject,ref,[proof['stroke']['mark']]))
                 stage_composite_views(db,version,e,subject,inventory_by_key[key]["appearances"],composite_plates,
-                                      photo_archive,composite_pages,geometry,counts)
+                                      photo_archive,composite_pages,geometry,counts,photo_register=photo_register)
                 for photo in documentary_by_row.get(key,()):
                     slot = photo["slot"]
                     plate = gallery_plates.get(slot)
@@ -1022,7 +1097,7 @@ def run(args):
                         if plate["reading"]["reading"]!="no_numbered_text_legend":
                             raise ValueError("The cited original has a marked or composite reading")
                         supplied = stage_documentary(db,version,e,subject,photo,plate,photo_archive(plate),
-                                                    manifest["originals"],archive_pages,args.sector_url,counts,fields_for)
+                                                    manifest["originals"],archive_pages,args.sector_url,counts,fields_for,put=photo_store.put)
                     except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError) as error:
                         hold = {**photo,"code":"documentary_original_unavailable","reason":str(error)}
                         documentary_holds.append(hold)
@@ -1035,7 +1110,7 @@ def run(args):
                     if not row or ref["citation"]["sourceUrl"]!=args.sector_url:
                         continue
                     plate=plates[ref["slot"]]
-                    sheet,image_unit=register_photo(db,version,photo_archive(plate),plate)
+                    sheet,image_unit=photo_register(db,version,photo_archive(plate),plate)
                     x,y,X,Y=row["box"]
                     cite=semantics.citation(sheet,ref["quote"],dict(x=x,y=y,width=X-x,height=Y-y))
                     cite["locator"].update(embeddedPhotoKey=row,sourceBlock=ref["citation"],gallerySlot=ref["slot"])
@@ -1068,7 +1143,7 @@ def run(args):
                     if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):
                         continue
                     plate=plates[sheet["slot"]]
-                    sheet_page,sheet_unit=register_photo(db,version,photo_archive(plate),plate)
+                    sheet_page,sheet_unit=photo_register(db,version,photo_archive(plate),plate)
                     x,y,X,Y=sheet["box"]
                     cite=semantics.citation(sheet_page,sheet["grade"],{"x":x,"y":y,"width":X-x,"height":Y-y})
                     cite["locator"].update(descriptionSheet=sheet)
@@ -1119,9 +1194,10 @@ def run(args):
                                                "kind":parent["kind"],"citation":parent["citation"]}
                     for slot, ref, marks in views:
                         evidence_by_slot.setdefault(slot, []).append((e, subject, ref, marks))
+            optical_phase("source_catalogue_facts_staged",factCalls=sum(counts.values()),photoSlots=len(evidence_by_slot))
             for slot, by_subject in evidence_by_slot.items():
                 plate = plates[slot]
-                photo, image_unit = register_photo(db, version, photo_archive(plate), plate)
+                photo, image_unit = photo_register(db, version, photo_archive(plate), plate)
                 grades = {}
                 if not plate["reading"].get("embeddedKey") and (plate["reading"].get("lines") or plate["reading"].get("locatedGrades")):
                     grades = registered_grades(blobs.read(photo["sha256"]), plate)
@@ -1200,6 +1276,7 @@ def run(args):
                                        {"source_grade_finding": finding}, counts, placement=photo["sha256"])
                         source_grades.append({"slot":slot,"subject":subject,"label":ref["label"],"photoGrade":grade["grade"],
                                               "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
+            optical_phase("source_visual_facts_staged",factCalls=sum(counts.values()))
             from website_pitch_records import stage as stage_pitches
             record_traces(db,args.version_id,inventory,plates,geometry,identities)
             for entry in inventory:
@@ -1225,7 +1302,7 @@ def run(args):
                 if discrepancy:
                     slot = discrepancy['slot']
                     plate = composite_plates[slot]
-                    photo,photo_unit = register_photo(db,version,photo_archive(plate),plate)
+                    photo,photo_unit = photo_register(db,version,photo_archive(plate),plate)
                     x,y,right,bottom = discrepancy['sourcePixelBox']
                     w,h = plate['reading']['compositePanels']['pixels']
                     printed = discrepancy['printedPhotoLegend']
@@ -1246,11 +1323,11 @@ def run(args):
                 save_inventory(db,1)
                 for proof,rock in eligible_associations:
                     plate = composite_plates[proof['original']['slot']]
-                    photo,_ = register_photo(db,version,photo_archive(plate),plate)
+                    photo,_ = photo_register(db,version,photo_archive(plate),plate)
                     guide_legend_cliff.stage(db,version,proof,rock,photo,route_entities[proof['sourceSubjectId']])
             if 'pendingSourceLines' in capabilities:
                 pending_gallery_assets = prepare_pending_gallery_frames(db,version,args.sector_url,inventory,
-                                            {**plates,**composite_plates},photo_archive,rendered_photos)
+                                            {**plates,**composite_plates},photo_archive,rendered_photos,photo_register=photo_register)
             linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in linked_manifest.get('linkedPitchDocuments', [])
                                 if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
                                 re.fullmatch(r'[0-9a-f]{64}',item['sha256']) and isinstance(item.get('finalUrl'),str)]
@@ -1263,7 +1340,7 @@ def run(args):
             for slot, plate in plates.items():
                 guide_map = printed_access_map(photo_archive(plate), plate, {e["place"] for e in readings["tableClimbs"]})
                 if guide_map:
-                    photo, _ = register_photo(db, version, photo_archive(plate), plate)
+                    photo, _ = photo_register(db, version, photo_archive(plate), plate)
                     printed_maps.append({**guide_map, "pageNumber":photo["number"]})
             if linked_map and context:
                 from website_linked_map import read_map
@@ -1276,6 +1353,7 @@ def run(args):
                                placement=origin)
             # Pending frame registration adds source-bound occurrence evidence to the inventory.
             # Commit the exact final stage-one inventory alongside the facts checkpoint.
+            optical_phase("source_pitches_and_map_facts_staged",factCalls=sum(counts.values()))
             facts_inventory=save_inventory(db,1)
             if checkpoint_scope:
                 checkpoint_saved=checkpoint.save(db,checkpoint_scope,facts_inventory,{
