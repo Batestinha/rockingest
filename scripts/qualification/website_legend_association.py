@@ -6,7 +6,7 @@ from rockingest_engine.db import digest
 from rockingest_engine.guide_historical_questions import region
 from rockingest_engine.web_sector_reading import normalized
 from rockingest_engine.website_pitch_capture import verified_route_records
-from website_authored_cliff import local_panel_evidence
+from website_authored_cliff import authored_route_types, local_panel_evidence
 
 
 def within(inner,outer):
@@ -19,9 +19,11 @@ def literal_name(value):
 
 def literal_panel(row,view,local):
     panel = view['panel']
-    size = panel['pixels']
-    face,key,title,legend,number = (panel['panelBox'],panel['legendBox'],panel['heading']['box'],
-                                 panel['printedLegendRow']['box'],panel['numeral']['box'])
+    size = local['pixels']
+    if panel.get('pixels') != size:
+        return None
+    face,key,title,legend,number = (panel['panelBox'],panel['legendBox'],panel['heading'].get('box'),
+                                   panel['printedLegendRow'].get('box'),panel['numeral'].get('box'))
     if not (all(region(box,size) for box in (face,key,title,legend,number)) and
             within(title,key) and within(legend,key) and within(number,face) and
             face[0]<=key[0]<key[2]<=face[2] and (key[3]<=face[1] or face[3]<=key[1]) and
@@ -62,7 +64,7 @@ def association(row,entry,plates,docs,context,sector_id):
         return None
     records = verified_route_records(entry,{doc['url'] for doc in docs})
     if (not records or records[0]['sourceSectorId']!=sector_id or not all(record.get('datasetSha256') for record in records) or
-            any(source['fields']['Type'].strip().casefold() not in ('single','multipitch') for source in entry['table'])):
+            not authored_route_types(entry['table'])):
         return None
     local = local_panel_evidence(row,plates,docs)
     if len(local)!=1:

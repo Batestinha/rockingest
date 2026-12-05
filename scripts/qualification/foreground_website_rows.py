@@ -671,7 +671,7 @@ def run(args):
         composite_plates = {slot: plate for slot, plate in gallery_plates.items() if plate["reading"].get("compositePanels")}
         plates = {slot: plate for slot, plate in gallery_plates.items() if slot not in composite_plates}
         def original_rgb(slot):
-            plate=plates[slot]
+            plate=gallery_plates[slot]
             source=supplement if plate["supplementReceipt"] else archive
             with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                 return np.asarray(image.convert("RGB"))
@@ -769,7 +769,13 @@ def run(args):
             authored_sources.append((proof,photo,photo_unit))
         unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
                                       observed=observed,authored=authored,checked_map=checked_map)
-        authored_by_route = {(rock['subsection'],number):rock for rock in authored for number in rock['rows']}
+        # A local panel can establish a physical face using two separate
+        # routes on one original. The location check requires two originals.
+        unlocated = {key:proof for key,proof in unlocated.items()
+                     if not proof.get('authoredCliff') or proof['photo']!=proof['sheet']}
+        authored_location_by_route = {(rock['subsection'],number):rock for rock in authored
+                                      for number,row in rock['rows'].items()
+                                      if row['photo']['originalSha256']!=rock['panel']['originalSha256']}
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
                                               authored_sources)
@@ -863,7 +869,7 @@ def run(args):
             if scoped:
                 scoped.update(subjectId=subject,rockSubjectId=parent["sourceSubjectId"])
             if capture_scope and (source_proof:=website_sector_capture.location_proof(
-                    capture_scope,entry,authored_by_route.get(reading_key),scoped,parent)):
+                    capture_scope,entry,authored_location_by_route.get(reading_key),scoped,parent)):
                 inventory_by_key[key]['websiteLocationProof'] = source_proof
             for sheet in sheets.get((entry["place"],entry["label"]),[]):
                 if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):

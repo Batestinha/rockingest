@@ -6,10 +6,13 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+import numpy as np
 
 from rockingest_engine import guide_legend_cliff as guide,reader_delivery
 from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import cited
+from website_authored_cliff import authored_cliffs
+from website_composite_strokes import RECIPE as STROKE_RECIPE
 from website_legend_association import association
 
 
@@ -42,12 +45,13 @@ def layout():
             'issues':[{'code':'composite_panel_trace_unverified','panelId':panel_id}]}
     row = {'subjectId':SUBJECT,'place':'Coastal Ledge','number':'19','name':'Pedra alta','appearances':[view]}
     slate = {'reading':{'compositePanels':{'pixels':panel['pixels'],'originalSha256':PICTURE,'panels':[
-        {'id':panel_id,'box':face,'legend':{'heading':heading},'numerals':[numeral]}]}},'gallery':gallery,
+        {'id':panel_id,'box':face,'legend':{'heading':heading,'box':panel['legendBox'],'rows':[printed]},
+         'numerals':[numeral]}]}},'gallery':gallery,
         'original':{'original':PICTURE,'url':gallery['assetUrl']}}
     record = {'collection':'listed','sourceSectorId':'publisher-place','sourceRowId':'route-record','datasetSha256':'f'*64}
     table = [{'fields':{'Type':'Multipitch','Route Name':'Pedra alta','#':'19'},'publisherRecord':record,
               'citation':{'sourceUrl':doc['url'],'domPath':'main > table > tr'}} for doc in docs]
-    entry = {'place':row['place'],'label':row['number'],'name':row['name'],'table':table}
+    entry = {'place':row['place'],'label':row['number'],'name':row['name'],'table':table,'legends':[]}
     rock = {'sourceSubjectId':CLIFF,'kind':'cliff','name':heading['text'],'parent_key':SECTOR,'citation':{'locator':{
         'photographedCliff':{'panel':{'slot':1,'originalSha256':PICTURE,'panelId':panel_id,'pixelBox':face,'sources':citations}}}}}
     context = {'sector':{'name':row['place'],'key':SECTOR,'sourceSubjectId':SECTOR},'mainCliff':None,'rocks':{},
@@ -90,6 +94,79 @@ class LocalLegend(unittest.TestCase):
                 if reason=='settled':
                     row['rock'] = rock
                 self.assertIsNone(association(row,entry,plates,docs,context,'publisher-place'))
+
+    def test_missing_or_drifted_capture_holds_only_that_observation(self):
+        controls = ('slot','gallery member','reading','original','panel','name evidence','coordinates','route type')
+        for control in controls:
+            with self.subTest(control=control):
+                row,entry,plates,docs,context,_ = layout()
+                view = row['appearances'][0]
+                if control == 'slot':
+                    del view['slot']
+                if control == 'gallery member':
+                    del plates[1]
+                if control == 'reading':
+                    del plates[1]['reading']
+                if control == 'original':
+                    plates[1]['original']['original'] = 'f'*64
+                if control == 'panel':
+                    plates[1]['reading']['compositePanels']['panels'].clear()
+                if control == 'name evidence':
+                    plates[1]['reading']['compositePanels']['panels'][0]['legend']['rows'].clear()
+                if control == 'coordinates':
+                    del view['panel']['pixels']
+                if control == 'route type':
+                    for source in entry['table']:
+                        del source['fields']['Type']
+                self.assertIsNone(association(row,entry,plates,docs,context,'publisher-place'))
+                other_row,other_entry,other_plates,other_docs,other_context,_ = layout()
+                self.assertIsNotNone(association(other_row,other_entry,other_plates,other_docs,other_context,'publisher-place'))
+
+    def test_two_independent_local_strokes_establish_one_word_named_face(self):
+        first,first_entry,plates,docs,_,_ = layout()
+        plate = plates[1]
+        sheet = plate['reading']['compositePanels']
+        frame, = sheet['panels']
+        sheet['analysisPixels'] = sheet['pixels']
+        frame['legend']['heading']['text'] = 'Farol'
+        plate['gallery']['title'] = first['place']
+        second,second_entry = deepcopy((first,first_entry))
+        second.update(number='20',name='Outra via')
+        second_entry.update(label='20',name=second['name'])
+        for source in second_entry['table']:
+            source['fields'].update({'#':'20','Route Name':second['name']})
+            source['publisherRecord']['sourceRowId'] = 'another-route-record'
+        second['appearances'][0]['number'] = '20'
+        frame['numerals'].clear()
+        frame['legend']['rows'].clear()
+        frame['solidStrokes'] = []
+        for index,row in enumerate((first,second)):
+            panel = row['appearances'][0]['panel']
+            key = panel['printedLegendRow']
+            key.update(number=row['number'],name=row['name'],text=f"{row['number']} - {row['name']}, 30m, 6a")
+            panel['numeral'].update(number=row['number'],box=[140+40*index,172,154+40*index,186],pigment='cyan')
+            points = [[147+40*index,174],[146+40*index,150],[152+40*index,122],[149+40*index,90]]
+            panel['solidStroke'] = {'recipe':STROKE_RECIPE,'originalSha256':PICTURE,'panelId':panel['panelId'],
+                                    'panelBox':panel['panelBox'],'number':row['number'],'numeralBox':panel['numeral']['box'],
+                                    'printedKeyBox':key['box'],'pigment':'cyan','points':points,
+                                    'stationStart':{'centre':points[0]},'stationFinish':{'centre':points[-1]}}
+            frame['numerals'].append(panel['numeral'])
+            frame['legend']['rows'].append(key)
+            frame['solidStrokes'].append(panel['solidStroke'])
+        gray = np.random.default_rng(42).integers(30,200,(200,240),dtype=np.uint8)
+        original = np.repeat(gray[:,:,None],3,axis=2)
+        readings = {doc['url']:{'sector':first['place'],'citation':{}} for doc in docs}
+        with patch('website_authored_cliff.wall_descriptions',return_value=readings):
+            entries = [first_entry,second_entry]
+            def resolve(rows,pixels):
+                return authored_cliffs(docs,entries,deepcopy(rows),{},plates,SECTION,lambda _:pixels)
+            resolved, = resolve([first,second],original)
+            self.assertEqual((resolved['name'],resolved['kind'],resolved['routes']),('Farol','cliff',['19','20']))
+            self.assertEqual(resolved['panel']['originalSha256'],PICTURE)
+            self.assertEqual(resolve([first],original),[])
+            split = original.copy()
+            split[:,153:185] = [44,137,231]
+            self.assertEqual(resolve([first,second],split),[])
 
     def test_normal_approval_routes_the_association_as_uncertain_and_requires_current_scope(self):
         row,entry,plates,docs,context,rock = layout()
