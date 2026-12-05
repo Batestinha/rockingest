@@ -216,7 +216,12 @@ def current_entries(db, source, edition, edition_sha, rows, deliveries):
         result=[]
         receipt=deliveries.get(row.get('climbId'))
         for marker in row['ownerDeliveryRefusals'] or ():
-            if not witness_shape(marker) or not (outbox:=sealed.get(marker.get('deliveryId'))):
+            if (not witness_shape(marker) or marker['sourceId']!=str(source) or
+                    marker['editionId']!=str(edition) or marker['sourceSha256']!=edition_sha or
+                    not (outbox:=sealed.get(marker['deliveryId']))):
+                continue
+            if (marker['climbId']!=row.get('climbId') or marker['assemblyId']!=row.get('deliveryAssemblyId') or
+                    marker['revision']!=outbox['revision'] or marker['payloadSha256']!=outbox['payload_sha256']):
                 continue
             witness=audited.get(str(outbox['id']))
             if not witness_shape(witness):

@@ -11,7 +11,7 @@ from unittest.mock import patch,Mock
 from uuid import UUID
 
 import httpx
-from rockingest_engine import owner_delivery_refusal as owner, climb_assembly, guide_observer
+from rockingest_engine import owner_delivery_refusal as owner, climb_assembly, guide_observer, source_appearances
 from rockingest_engine.fact_revisions import wire_digest
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -184,6 +184,37 @@ class RefusalProvenance(unittest.TestCase):
             self.assertNotIn('ownerRefusal',result['refusals'][0]);self.assertFalse(db.events)
             self.assertEqual(result['refusals'][0].get('retryOn'), 'service_recovery' if status==503 else None)
 
+    def test_actual_source_report_retains_prior_receipt_but_not_false_complete(self):
+        row=envelope();w=owner.approach(409,reply(),row)
+        entry={'place':'Synthetic','number':'4','name':'Variant','subjectId':uid(70),'climbId':CLIMB,
+               'source':{'page':1},'appearances':[],'namedVariant':True,
+               'deliveryAssemblyId':ASSEMBLY,'ownerDeliveryRefusals':[w]}
+        class ReportDB(DB):
+            revision=2
+            def execute(self,sql,args=()):
+                if sql.startswith('SELECT id,sha256 FROM versions'):
+                    return Result([{'id':EDITION,'sha256':'a'*64}])
+                if 'FROM source_import_sections' in sql:
+                    return Result([{'input':{'section':'Synthetic','entries':[deepcopy(entry)],'unresolved':[]},'updated_at':None}])
+                if 'SELECT DISTINCT ON (climb_id)' in sql:
+                    return Result([{'climb_id':CLIMB,'revision':self.revision,'payload_sha256':'f'*64,
+                                    'revision_id':REVISION,'operation':'UPSERT'}])
+                if 'FROM climb_requirements' in sql:return Result([])
+                if 'FROM climb_reconciliation' in sql:
+                    return Result([{'publication_observation':{'sourceVersion':EDITION,
+                        'verifiedOmissions':{CLIMB:{'element':'line'}}}}])
+                if 'FROM source_import_runs' in sql:return Result([])
+                return super().execute(sql,args)
+        db=ReportDB(row);db.events.append((DELIVERY,owner.ACTION,w))
+        held=source_appearances.report(db,SOURCE,EDITION,section='Synthetic')
+        self.assertEqual((held['identified'],held['received'],held['allViewsChecked']),(1,1,0))
+        self.assertEqual(held['entries'][0]['ownerReceipt'],{'revision':2,'payloadSha256':'f'*64})
+        self.assertEqual(held['entries'][0]['ownerDeliveryRefusals'],[w])
+        db.revision=3;row['state']='delivered'
+        accepted=source_appearances.report(db,SOURCE,EDITION,section='Synthetic')
+        self.assertEqual((accepted['received'],accepted['allViewsChecked']),(1,1))
+        self.assertFalse(accepted['entries'][0]['ownerDeliveryRefusals'])
+
     def test_current_inventory_and_sidecar_never_relabel_other_seal_or_prior_ack(self):
         row=envelope();w=owner.approach(409,reply(),row);db=DB(row);db.events.append((DELIVERY,owner.ACTION,w))
         self.assertEqual(owner.for_assembly([{'climbId':CLIMB,'ownerRefusal':w}],CLIMB,ASSEMBLY),[w])
@@ -192,6 +223,9 @@ class RefusalProvenance(unittest.TestCase):
                'source':{'page':1},'appearances':[],'deliveryAssemblyId':ASSEMBLY,'ownerDeliveryRefusals':[w]}
         owner.current_entries(db,SOURCE,EDITION,'a'*64,[entry],{CLIMB:{'revision':2}})
         self.assertEqual(entry['ownerDeliveryRefusals'],[w])
+        foreign={**entry,'ownerDeliveryRefusals':[{**w,'sourceId':uid(90)}]}
+        owner.current_entries(db,SOURCE,EDITION,'a'*64,[entry,foreign],{})
+        self.assertFalse(foreign['ownerDeliveryRefusals'])
         item,_=guide_observer.entry_item(entry,'scope')
         hold,=item['holds'];self.assertEqual(hold['kind'],'ownerDelivery');self.assertEqual(hold['code'],owner.APPROACH)
         self.assertEqual(hold['detail'],w);self.assertEqual(hold['locator'],{'page':1})
