@@ -874,7 +874,8 @@ def remember_unchanged(db, identifier, candidate, head, records):
 
 
 def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None,
-                      reader_section=None, reader_capabilities=frozenset(), website_photo_stability=False):
+                      reader_section=None, reader_capabilities=frozenset(), website_photo_stability=False,
+                      website_reference_snapshot=None):
     from .climb_preparation import assessment_ids
     from . import reader_delivery
     reference_book_region(db, version, candidate, owner)
@@ -1050,10 +1051,15 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     assessments = sorted(set(assessment_ids(candidate['records'])) | other_assessments)
     if website_photo_stability and head and delivered:
         from .website_photo_stability import retained_records
-        if witness:=retained_records(db,version,candidate,owner,head,delivered,approvals,sources,other_assessments):
+        if witness:=retained_records(db,version,candidate,owner,head,delivered,approvals,sources,other_assessments,
+                                     refresh_owner=website_reference_snapshot):
             checked,retained = witness
             last = {'revision_id':delivered['payload']['revisionId'],'receipt':delivered['receipt']}
             if (owner_holds(checked,head,last,[],candidate['retireLegacyContext']) and
+                    not db.execute('''SELECT 1 FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+                        AND state='delivered' AND revision>=%s AND id<>%s LIMIT 1''',
+                        (version['source_id'],candidate['id'],delivered['payload']['revision'],
+                         delivered['payload']['idempotencyKey'])).fetchone() and
                     inventory_current(db,version['id'],candidate) and
                     sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
                            if r['payload']['sourceSubjectId'] in candidate['dependencies'])==candidate['evidenceRevisionIds']):

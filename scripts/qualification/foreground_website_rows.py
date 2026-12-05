@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from contextlib import nullcontext
+from functools import cache
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 from uuid import UUID
@@ -422,6 +423,14 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
     candidates = (climb_assembly.compiler("assemble", data) if subjects is None else
                   [climb_assembly.compiler("assembleClimb", {**data, "climbSubjectId": subject})
                    for subject in sorted(subjects)])
+
+    @cache
+    def reference_snapshot():
+        try:
+            return climb_assembly.snapshot(source)
+        except climb_assembly.OwnerUnavailable:
+            return None
+
     current = {}
     if section_subjects is not None:
         candidates = [item for item in candidates if item["subjectId"] in section_subjects]
@@ -433,17 +442,21 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
             item["mediaSha256"] = climb_assembly.wire_digest([m for m in photos if m["subjectId"] in item["dependencies"]])
             climb_assembly.persist_candidate(db,version,item,rows,owner,schedule_delivery=False,
                                               reader_section=reader_section,reader_capabilities=reader_capabilities,
-                                              website_photo_stability=True)
+                                              website_photo_stability=True,website_reference_snapshot=reference_snapshot)
             if not item["errors"]:
                 current[item["id"]] = stable_id(edition, item["id"], item["dependencySha256"], climb_assembly.RECIPE)
     return candidates, current
 
 
-def record_retained_photo_preparations(entry, candidate, revision):
+def record_retained_photo_preparations(entry, candidate, revision, owner=None):
     """Keep the inventory aligned with the actual current owner proof after a no-op."""
     retained = candidate.get("retainedPhotoPreparations")
     previous = (candidate.get("deliveryUnchanged") or {}).get("revisionId")
     if not (retained and previous and previous==revision and entry["subjectId"]==candidate["subjectId"]):
+        return
+    from rockingest_engine.website_photo_stability import owner_reference_is_current
+    if any("referenceRevision" in record and (owner is None or not owner_reference_is_current(record,owner))
+           for record in candidate["records"]):
         return
     by_photo = {(item["assetId"],item["from"]):item["verificationId"] for item in retained}
     for view in entry["appearances"]:
@@ -1142,7 +1155,7 @@ def run(args):
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
-                record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]))
+                record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]),after)
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
         save_inventory(db,3)

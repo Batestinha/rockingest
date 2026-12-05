@@ -84,7 +84,27 @@ def equivalent_media(db, version, subject, accepted, current):
     return True
 
 
-def retained_records(db, version, candidate, owner, head, delivered, approvals, sources, other_assessments):
+def owner_reference_is_current(reference, owner):
+    """Verify a pure area or region reference against the owner's current record."""
+    from .climb_assembly import context_reference
+
+    identifier = reference['id']
+    revision = reference['referenceRevision']
+    kind = reference['fields'].get('kind')
+    if kind not in ('AREA','REGION') or type(revision) is not int or revision<=0:
+        return False
+    boundary = [record for record in owner.get('boundaryRecords',()) if record['id']==identifier]
+    states = [state['record'] for state in owner['records'] if state['record']['id']==identifier]
+    if len(boundary)!=1 or len(states)!=1 or states[0]!=boundary[0]:
+        return False
+    current = boundary[0]
+    return (dict(owner.get('aliases') or []).get(identifier,identifier)==identifier and
+            current.get('stage') not in (None,'ARCHIVED') and current.get('kind')==kind and
+            current.get('revision')==revision and context_reference(current)==reference)
+
+
+def retained_records(db, version, candidate, owner, head, delivered, approvals, sources, other_assessments,
+                     refresh_owner=None):
     """Return an exact owner no-op witness. Never substitute anything into a payload."""
     from .climb_preparation import assessment_ids
 
@@ -106,12 +126,16 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
     if not (set(records)==expected=={record['id'] for record in candidate['records']} and
             len(records)==len(prior['records'])==len(candidate['records'])):
         return None
-    retained = []
+    retained,references = [],[]
     for current in candidate['records']:
         accepted = records[current['id']]
-        if 'referenceRevision' in accepted or 'referenceRevision' in current:
-            return None
         record = except_fields(accepted,{'revision'})
+        if 'referenceRevision' in accepted or 'referenceRevision' in current:
+            if (current['id']==candidate['id'] or record!=current or
+                    accepted['revision']!=current.get('referenceRevision')):
+                return None
+            references.append(current)
+            continue
         if record!=current:
             if (current['id']!=candidate['id'] or except_fields(accepted,{'revision','fields'})!=except_fields(current,{'fields'}) or
                     except_fields(accepted['fields'],{'media'})!=except_fields(current['fields'],{'media'}) or
@@ -127,12 +151,24 @@ def retained_records(db, version, candidate, owner, head, delivered, approvals, 
     if not (retained and wire_digest(prior)==delivered.get('payload_sha256')==receipt.get('payloadSha256') and
             prior['assembly'].get('assessmentIds')==sorted(set(assessment_ids(prior['records']))|other_assessments)):
         return None
+    if references:
+        if not refresh_owner or not all(owner_reference_is_current(ref,owner) for ref in references):
+            return None
+        fresh = refresh_owner()
+        if (not fresh or fresh.get('sourceId')!=str(version['source_id']) or
+                [item for item in fresh['heads'] if item['climb_id']==candidate['id']]!=[head] or
+                not all(owner_reference_is_current(ref,fresh) for ref in references)):
+            return None
+        owner = fresh
+    # References assert no source contribution. They have been checked
+    # against both owner snapshots and do not participate in its write ledger.
     owner_records = {record['record']['id']:record for record in owner['records'] if record['record']['id'] in expected}
     contribution = 'rocksuite:'+str(version['source_id'])+':'
+    written = {identifier:record for identifier,record in records.items() if 'referenceRevision' not in record}
     ledgers = {row['record_id']:row for row in db.execute('''SELECT record_id,revision,accepted_revision,content_sha256
-        FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)''',(version['source_id'],list(records))).fetchall()}
+        FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)''',(version['source_id'],list(written))).fetchall()}
     checked = []
-    for identifier,accepted in records.items():
+    for identifier,accepted in written.items():
         mine = [item for item in owner_records.get(identifier,{}).get('contributions',[]) if
                 item['key']==contribution+identifier and not item['withdrawn']]
         revision = accepted['revision']
