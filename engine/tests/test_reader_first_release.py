@@ -49,9 +49,13 @@ class ReaderFirstRelease(unittest.TestCase):
         self.assertEqual(new['input']['readerFirstAssessmentRecheck']['baselineJobId'],self.prior)
         self.assertEqual(new['input']['linkedMap'],'archived-map')
         self.assertEqual({key:after[key] for key in before if key!=self.prior},{key:before[key] for key in before if key!=self.prior})
+        with patch.dict(os.environ,ROCKINGEST_QUALIFICATION_SOURCE_EDITION=str(self.version)):
+            def ordinary(row):
+                self.assertEqual(str(row['id']),result['jobId'])
+                return 'blocked',{'reason':'source_requirements_outstanding'}
+            self.assertTrue(source_imports.once(ordinary))
+            self.assertFalse(source_imports.once(lambda _: self.fail('unchanged release executed twice')))
         with self.connect() as db:
-            db.execute("UPDATE source_import_runs SET state='blocked',due_at=NULL,outcome=%s WHERE id=%s",
-                       (Jsonb({'reason':'source_requirements_outstanding'}),result['jobId']))
             self.assertEqual(release.admit(db,commissioned=True),[])
         self.assertEqual(len(self.jobs()),len(before)+1)
 
@@ -63,3 +67,15 @@ class ReaderFirstRelease(unittest.TestCase):
             db.execute('UPDATE units SET input=%s WHERE id=%s',(Jsonb(self.inventory),self.scope['inventoryId']))
             self.assertEqual(release.admit(db,commissioned=True),[])
         self.assertEqual(self.jobs(),before)
+
+    def test_inventory_replacement_before_first_claim_is_fail_closed(self):
+        self.baseline['application/zip']=fixture.NEW
+        with self.connect() as db:
+            [result]=release.admit(db,commissioned=True)
+            replacement=uuid4()
+            db.execute("INSERT INTO units(id,version_id,kind,input) VALUES(%s,%s,'source_entry_inventory','{}')",(replacement,self.version))
+            db.execute('UPDATE source_import_sections SET inventory_id=%s WHERE version_id=%s AND section=%s',
+                       (replacement,self.version,fixture.SECTOR))
+        with patch.dict(os.environ,ROCKINGEST_QUALIFICATION_SOURCE_EDITION=str(self.version)):
+            self.assertFalse(source_imports.once(lambda _:self.fail('stale release executed')))
+        self.assertEqual(next(row for row in self.jobs() if str(row['id'])==result['jobId'])['attempts'],0)
