@@ -1622,26 +1622,41 @@ def run(args):
                 delivery[key].extend(final[key])
     candidates = list(by_id.values())
     after = climb_assembly.snapshot(args.source_id)
+    # Updating the in-memory result needs no long write transaction.
+    by_subject={c["subjectId"]:c for c in candidates}
+    heads={str(h["climb_id"]):str(h["revision_id"]) for h in after["heads"]}
+    for entry in inventory:
+        candidate=by_subject.get(entry.get("subjectId"))
+        if candidate:
+            entry.update(climbId=candidate["id"],assemblyErrors=candidate["errors"],missing=candidate["missing"])
+            if candidate.get("dependencySha256") and (delivery["refusals"] or candidate.get("ownerDeliveryRefusals")):
+                assembly_id=stable_id(str(version["id"]),candidate["id"],candidate["dependencySha256"],climb_assembly.RECIPE)
+                if refusals:=owner_delivery_refusal.for_assembly(delivery["refusals"],candidate["id"],
+                        assembly_id,candidate.get("ownerDeliveryRefusals",())):
+                    entry.update(deliveryAssemblyId=str(assembly_id),ownerDeliveryRefusals=refusals)
+            if candidate.get("pendingWork"):
+                entry["pendingWork"]=candidate["pendingWork"]
+            own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
+            if entry.get("rock") and own:
+                entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
+            record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]),after)
+    record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
+                                    (map_audit or {}).get("sha256"),owner=after)
+    # Overview photographs are additional, partial physical-face evidence only.
+    # Reopen the same immutable source/member outside the inventory write transaction.
+    from website_related_surfaces import cached_observations as related_surface_observations
+    with ZipFile(blobs.path(args.sha256)) as related_archive, (
+            ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as related_supplement:
+        def related_rgb(slot):
+            plate=plates[slot]
+            source=related_supplement if plate.get("supplementReceipt") else related_archive
+            with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as original:
+                return np.asarray(original.convert("RGB"))
+        related_surface_observations(version,args.sector_url,hashlib.sha256(manifest_bytes).hexdigest(),
+            args.gallery_supplement_sha256,inventory,plates,[doc for _,doc in overviews],
+            [doc for _,doc in docs],manifest["originals"],related_archive,related_rgb,
+            reader=reader_revision('application/zip'))
     with connect() as db:
-        by_subject={c["subjectId"]:c for c in candidates}
-        heads={str(h["climb_id"]):str(h["revision_id"]) for h in after["heads"]}
-        for entry in inventory:
-            candidate=by_subject.get(entry.get("subjectId"))
-            if candidate:
-                entry.update(climbId=candidate["id"],assemblyErrors=candidate["errors"],missing=candidate["missing"])
-                if candidate.get("dependencySha256") and (delivery["refusals"] or candidate.get("ownerDeliveryRefusals")):
-                    assembly_id=stable_id(str(version["id"]),candidate["id"],candidate["dependencySha256"],climb_assembly.RECIPE)
-                    if refusals:=owner_delivery_refusal.for_assembly(delivery["refusals"],candidate["id"],
-                            assembly_id,candidate.get("ownerDeliveryRefusals",())):
-                        entry.update(deliveryAssemblyId=str(assembly_id),ownerDeliveryRefusals=refusals)
-                if candidate.get("pendingWork"):
-                    entry["pendingWork"]=candidate["pendingWork"]
-                own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
-                if entry.get("rock") and own:
-                    entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
-                record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]),after)
-        record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
-                                        (map_audit or {}).get("sha256"),owner=after)
         from rockingest_engine.source_appearance_media import annotate as account_photos
         account_photos(db,args.source_id,version,inventory,{},candidates=by_subject,section=args.sector_url)
         save_inventory(db,3)
