@@ -83,3 +83,18 @@ class Checkpoint(TestCase):
             self.assertEqual(loaded,value);self.assertNotIn('source_import_sections',db.execute.call_args.args[0])
             blobs.path(expected['sha256']).write_bytes(b'invalid')
             self.assertIsNone(pre.load(db,scope))
+
+class RowChecks(TestCase):
+    def test_single_pitch_drawing_and_verified_location_remain_same_publisher_row(self):
+        from foreground_website_rows import row_checks
+        entry={'place':'Wall','label':'2','name':'Route','legends':[{'slot':7,'label':'2'}]}
+        plates={7:{'pageNumber':12,'reading':{'singlePitchCheck':{'labels':['2']},
+            'lines':[{'label':'2','stationProof':True,'points':[(.2,.9),(.2,.1)]}]}}}
+        rows={('Wall','2','Route'):{},('Other','2','Route'):{}}
+        scope={'complete':True};parent={'sourceSubjectId':'cliff'};drawings={}
+        verified={'kind':'source-scoped-location','sha256':'a'*64}
+        with patch('rockingest_engine.website_sector_capture.location_proof',return_value=verified) as check:
+            row_checks(entry,'subject',plates,drawings,rows,scope,None,None,parent)
+        check.assert_called_once_with(scope,entry,None,None,parent)
+        self.assertEqual(drawings,{('subject',12):{'2':[(.2,.9),(.2,.1)]}})
+        self.assertEqual(rows,{('Wall','2','Route'):{'websiteLocationProof':verified},('Other','2','Route'):{}})

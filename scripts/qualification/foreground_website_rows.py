@@ -147,6 +147,21 @@ def stage_composite_views(db,version,entity,subject,views,plates,photo_archive,p
             geometry[(subject,slot,view["number"],panel["panelId"])]=values["topo_line"]["geometry"]
 
 
+def row_checks(entry,subject,plates,checked_drawings,inventory_by_key,capture_scope,authored,scoped,parent):
+    """A verified drawing's subject/page key is not the publisher row key."""
+    from rockingest_engine.website_sector_capture import location_proof
+    for ref in entry["legends"]:
+        plate=plates.get(ref["slot"])
+        if not plate or ref["label"] not in plate["reading"].get("singlePitchCheck",{}).get("labels",[]):
+            continue
+        drawing_key=(subject,plate["pageNumber"])
+        checked_drawings.setdefault(drawing_key,{})[ref["label"]]=next((line["points"] for line in plate["reading"]["lines"]
+            if line["label"]==ref["label"] and line.get("stationProof")),None)
+    if capture_scope and (source_proof:=location_proof(capture_scope,entry,authored,scoped,parent)):
+        row_key=(entry["place"],entry["label"],entry["name"])
+        inventory_by_key[row_key]['websiteLocationProof']=source_proof
+
+
 def parent_relation(parent):
     return {"schemaVersion": 1, "contract": "source.subject-relation.v1", "relation": "parent",
             "targetSourceSubjectId": parent["sourceSubjectId"]}
@@ -1120,13 +1135,6 @@ def run(args):
                 if parent and parent["kind"] in ("cliff","boulder"):
                     source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"] or None,
                                            "kind":parent["kind"],"citation":parent["citation"]}
-                for ref in entry["legends"]:
-                    plate=plates.get(ref["slot"])
-                    if not plate or ref["label"] not in plate["reading"].get("singlePitchCheck",{}).get("labels",[]):
-                        continue
-                    key=(subject,plate["pageNumber"])
-                    checked_drawings.setdefault(key,{})[ref["label"]]=next((line["points"] for line in plate["reading"]["lines"]
-                        if line["label"]==ref["label"] and line.get("stationProof")),None)
                 if reading["fields"]["Type"].strip().casefold()=="multipitch":
                     multipitch[subject]=(e,entry)
                 if proof := unnamed.get((entry["place"], entry["label"])):
@@ -1136,9 +1144,8 @@ def run(args):
                 scoped = unlocated.get(reading_key)
                 if scoped:
                     scoped.update(subjectId=subject,rockSubjectId=parent["sourceSubjectId"])
-                if capture_scope and (source_proof:=website_sector_capture.location_proof(
-                        capture_scope,entry,authored_location_by_route.get(reading_key),scoped,parent)):
-                    inventory_by_key[key]['websiteLocationProof'] = source_proof
+                row_checks(entry,subject,plates,checked_drawings,inventory_by_key,capture_scope,
+                           authored_location_by_route.get(reading_key),scoped,parent)
                 for sheet in sheets.get((entry["place"],entry["label"]),[]):
                     if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):
                         continue
