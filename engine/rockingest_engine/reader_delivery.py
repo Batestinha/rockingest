@@ -31,39 +31,8 @@ def current_inventory(db, version, section, subject):
     return found[0] if len(found)==1 else None
 
 
-def registered_frame(db,version,original):
-    from .climb_assets import asset_id
-    pages = db.execute('''SELECT p.id,p.number,p.url,p.image_blob,p.width,p.height,u.receipt FROM pages p
-        JOIN units u ON u.id=p.unit_id AND u.kind='foreground_photo_check' AND u.version_id=p.version_id
-        WHERE p.version_id=%s AND p.sha256=%s AND p.blob=p.sha256 LIMIT 2''',(version['id'],original)).fetchall()
-    if len(pages)!=1:
-        return None
-    page, = pages
-    projected = page['image_blob']
-    receipt = page['receipt'] or {}
-    expected = {'originalSha256':original,'imageSha256':projected,'sourceUrl':page['url']}
-    if (not page['url'] or not isinstance(projected,str) or not HEX.fullmatch(projected) or
-            any(receipt.get(k)!=value for k,value in expected.items())):
-        return None
-    identifier = asset_id(projected)
-    catalog = db.execute('''SELECT sha256,image_blob,width,height,mime_type,receipt FROM climb_media_assets
-        WHERE asset_id=%s''',(identifier,)).fetchone()
-    if not catalog or (catalog['sha256'],catalog['image_blob'],catalog['mime_type'],catalog['width'],catalog['height'])!=(
-            projected,projected,'image/jpeg',page['width'],page['height']):
-        return None
-    grant = catalog['receipt'] or {}
-    expected = {'schemaVersion':1,'contract':'rocksuite.photo-asset.receipt.v1','assetId':identifier,
-                'sha256':projected,'width':page['width'],'height':page['height'],'mimeType':'image/jpeg'}
-    if (any(grant.get(k)!=value for k,value in expected.items()) or type(grant.get('byteSize')) is not int or
-            not 0<grant['byteSize']<=32*1024**2 or
-            grant.get('receiptSha256')!=wire_digest({k:v for k,v in grant.items() if k!='receiptSha256'})):
-        return None
-    return {'pageId':str(page['id']),'page':page['number'],'originalPhotoSha256':original,
-            'projectedPhotoSha256':projected,'sourceUrl':page['url'],
-            'catalogAssetId':identifier,'catalogReceiptSha256':grant['receiptSha256']}
-
-
-def blocked_appearances(db,version,row):
+def pending_gallery_views(row):
+    """Visible incomplete paths with one scoped whole-photo appearance per slot."""
     views = row.get('appearances') or []
     if len(views)>80:
         return []
@@ -73,42 +42,56 @@ def blocked_appearances(db,version,row):
             v.get('number')==row.get('number') and isinstance(v.get('originalSha256'),str) and
             HEX.fullmatch(v['originalSha256']) and type(v.get('slot')) is int and v['slot']>0 and
             isinstance(v.get('source'),dict) and v['source'] and v.get('issues')]
-    if not held or any(sum(peer.get('slot')==view['slot'] for peer in views)!=1 for view in held):
+    if any(sum(peer.get('slot')==view['slot'] for peer in views)!=1 for view in held):
         return []
+    return sorted(held,key=lambda value:value['slot'])
+
+
+def blocked_appearances(db,version,row,section):
+    from .website_catalog_frames import registered_frame
+
     accepted = []
-    for view in sorted(held,key=lambda value:value['slot']):
+    for view in pending_gallery_views(row):
         req = db.execute('''SELECT input,state,receipt FROM climb_requirements WHERE version_id=%s AND id=%s
             AND kind='source_appearance_trace' ''',(version['id'],view['traceRequirementId'])).fetchone()
         expected = {**{k:view[k] for k in ('originalSha256','slot','number','source','issues')},
                     'subjectId':row['subjectId'],'geometrySha256':None}
         if (req and req['state']=='blocked' and req['receipt'] is None and
                 all(req['input'].get(k)==v for k,v in expected.items()) and
-                (frame:=registered_frame(db,version,view['originalSha256']))):
+                (frame:=registered_frame(db,version,section,view))):
             accepted.append({'traceRequirementId':str(view['traceRequirementId']),'frame':frame,
                              'view':{k:view[k] for k in ('slot','originalSha256','number','source','issues','extent')}})
+        else:
+            return []
     return accepted
 
 
-def existing_drawn_originals(fields):
-    drawn = set()
+def existing_drawn_originals(fields,version):
+    drawn,pages = set(),set()
     for drawing in (fields.get('climb') or {}).get('drawings',()):
         matches = [media for media in fields.get('media',()) if media.get('kind')=='PHOTO' and
                    (media.get('assetId'),media.get('sha256'))==(drawing.get('photoId'),drawing.get('photoSha256'))]
         if len(matches)!=1:
             return None
-        original = (matches[0].get('preparation') or {}).get('originalSha256')
+        preparation = matches[0].get('preparation') or {}
+        original = preparation.get('originalSha256')
         if not isinstance(original,str) or not HEX.fullmatch(original):
             return None
         drawn.add(original)
+        if preparation.get('sourceDocumentId')==str(version['id']):
+            pages.update(preparation.get('sourcePages',()))
     # A legacy original topology illustration has no attributable preparation.
     # Withhold the pending projection unless all own line media is attributable.
     for media in fields.get('media',()):
         if media.get('kind')=='TOPO':
-            original = (media.get('preparation') or {}).get('originalSha256')
+            preparation = media.get('preparation') or {}
+            original = preparation.get('originalSha256')
             if not isinstance(original,str) or not HEX.fullmatch(original):
                 return None
             drawn.add(original)
-    return drawn
+            if preparation.get('sourceDocumentId')==str(version['id']):
+                pages.update(preparation.get('sourcePages',()))
+    return drawn,pages
 
 
 def missing_line(db,version,candidate,raw_rows,section):
@@ -120,23 +103,26 @@ def missing_line(db,version,candidate,raw_rows,section):
     climb = fields.get('climb') or {}
     if (not climb.get('rockId') or climb.get('ownership')!='ROCK' or
             any(omission['element']=='line' for omission in climb.get('omissions',())) or
-            not fields.get('printedLabel') or (drawn:=existing_drawn_originals(fields)) is None):
+            not fields.get('printedLabel') or (drawn:=existing_drawn_originals(fields,version)) is None):
         return None
     subject = candidate['subjectId']
     row = current_inventory(db,version,section,subject)
     if (not row or row.get('number')!=fields['printedLabel'] or row.get('climbId') not in (None,root['id']) or
-            not (held:=blocked_appearances(db,version,row))):
+            not (held:=blocked_appearances(db,version,row,section))):
         return None
     labels = sorted({str(r['revision_id']) for r in raw_rows if canonical_source_fact(r,version,subject) and
                      r['payload'].get('field')=='source_label' and not r['payload'].get('uncertain') and
                      r['payload'].get('value')==row['number'] and str(r['revision_id']) in root['evidenceIds']})
     if not labels:
         return None
+    projected_drawings, drawn_pages = drawn
     readings = []
     for appearance in held:
         frame = appearance['frame']
         hashes = {field:frame[field] for field in ('originalPhotoSha256','projectedPhotoSha256')}
-        if hashes['projectedPhotoSha256'] in drawn:
+        if frame['page'] in drawn_pages and hashes['projectedPhotoSha256'] not in projected_drawings:
+            return None
+        if hashes['projectedPhotoSha256'] in projected_drawings:
             continue
         statement = {'key':stable_id(POLICY,version['id'],subject,'line',hashes['originalPhotoSha256']),
                      'element':'line','status':'PENDING','reason':LINE_REASON,

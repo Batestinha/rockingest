@@ -107,6 +107,25 @@ def source_photo_jpeg(data, box):
     return output.getvalue(),width,height,applied_crop
 
 
+def render_photo_asset(db, version_id, page, box, embedded, rendered):
+    """The ordinary Catalog photo projection, shared by attachments and gallery proofs."""
+    whole = not embedded and box == (0,0,1,1)
+    key = (page['image_blob'],None if whole else box,embedded)
+    projection = rendered.get(key)
+    if projection is None:
+        source = embedded_photo(page, box, embedded)
+        if source:
+            data,width,height,crop = source
+        else:
+            data,width,height,crop = source_photo_jpeg(blobs.read(page['image_blob']),key[1])
+        sha = blobs.put(data)
+        identifier = remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},sha)
+        projection = {'assetId':identifier,'sha256':sha,'width':width,'height':height,'byteSize':len(data),'crop':crop}
+        rendered[key] = projection
+    return {**projection,'crop':[0,0,1,1]} if whole else projection
+
+
+
 def documentary_reference(fact, citation, source_id):
     # The public assembler fact omits publisher locators. Only the exact retained revision can supply the original.
     if not citation:
@@ -127,10 +146,12 @@ def documentary_reference(fact, citation, source_id):
             'evidenceId':fact['revisionId'],'evidenceSha256':evidence,'originalSha256':original}
 
 
-def attachments(db, version_id, plan=False, *, subjects=None):
+def attachments(db, version_id, plan=False, *, subjects=None, rendered=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
-    result = {};rendered={}
+    result = {}
+    if rendered is None:
+        rendered = {}
     documentary = {}
     documentary_conflicts = set()
     detected = {}
@@ -239,19 +260,8 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 else:
                     saved=fallback
             if not saved and plan and page:
-                render_key=(page['image_blob'],box,embedded)
-                rendered_value=rendered.get(render_key)
-                if rendered_value is None:
-                    source = embedded_photo(page, box, embedded)
-                    if source:
-                        data, width, height, applied_crop = source
-                        sha = embedded
-                    else:
-                        data,width,height,applied_crop=source_photo_jpeg(blobs.read(page['image_blob']),box)
-                        sha=hashlib.sha256(data).hexdigest()
-                    identifier=remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},blobs.put(data))
-                    rendered_value=(identifier,applied_crop);rendered[render_key]=rendered_value
-                identifier,applied_crop=rendered_value
+                projection=render_photo_asset(db,version_id,page,box,embedded,rendered)
+                identifier,applied_crop=projection['assetId'],projection['crop']
                 db.execute('INSERT INTO climb_photo_associations(id,revision_id,asset_id,crop) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING',(key,fact['revisionId'],identifier,Jsonb(applied_crop)))
                 saved={'asset_id':identifier,'crop':applied_crop}
             if not saved:

@@ -58,23 +58,25 @@ class Projection:
             record = {'input':{**view,'subjectId':SUBJECT if not self.drift else ident(42),'geometrySha256':None},
                       'state':'blocked','receipt':None}
             return SimpleNamespace(fetchone=lambda:record)
-        if 'FROM climb_media_assets' in statement:
-            from rockingest_engine.climb_assets import asset_id
-            from rockingest_engine.fact_revisions import wire_digest
-            value, = [item for item in self.projected.values() if asset_id(item)==params[0]]
-            receipt = {'schemaVersion':1,'contract':'rocksuite.photo-asset.receipt.v1','assetId':params[0],
-                       'width':640,'height':480,'mimeType':'image/jpeg','sha256':value,'byteSize':16384}
-            receipt['receiptSha256'] = wire_digest(receipt)
-            return SimpleNamespace(fetchone=lambda:{'sha256':value,'image_blob':value,'mime_type':'image/jpeg',
-                                                    'width':640,'height':480,'receipt':receipt})
-        origin = params[1]
-        url = SECTION+'/original.jpeg'
+        raise AssertionError(statement)
+
+    def registered_frame(self,version,section,view):
+        from rockingest_engine.climb_assets import asset_id
+        origin = view['originalSha256']
         frame = self.projected[origin]
-        return SimpleNamespace(fetchall=lambda:[{'id':ident(91),'number':2,'url':url,'image_blob':frame,'width':640,'height':480,
-            'receipt':{'originalSha256':origin,'imageSha256':frame,'sourceUrl':url}}])
+        return {'pageId':ident(90+view['slot']),'page':view['slot'],'sourceUrl':SECTION+'/original.jpeg',
+                'originalPhotoSha256':origin,'projectedPhotoSha256':frame,
+                'catalogAssetId':asset_id(frame),'catalogReceiptSha256':'1'*64}
+
 
 
 class ReaderDelivery(unittest.TestCase):
+    def setUp(self):
+        # These tests cover Rules 8 marking and sealing. Byte lineage and its
+        # own registration/staging go through the ordinary assets in the gallery tests.
+        self.enterContext(patch('rockingest_engine.website_catalog_frames.registered_frame',
+                            side_effect=lambda db,version,section,view:db.registered_frame(version,section,view)))
+
     def test_scoped_completion_keeps_verified_sibling_drawings_and_omissions(self):
         db = Projection()
         sample = candidate()

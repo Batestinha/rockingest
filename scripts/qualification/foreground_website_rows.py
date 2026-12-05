@@ -25,7 +25,7 @@ from foreground_delivery import deliver, reconcile_deliveries
 from foreground_verified_text import approve, persist, register_entities
 from read_sector_website import captured, with_trusted_catalogue
 from read_website_photos import body
-from website_photo_sources import checked_plates, composite_fields, matched_views, register_photo, visual_fields
+from website_photo_sources import checked_plates, composite_fields, gallery_photo_unit, matched_views, register_photo, visual_fields
 from website_cross_view_wall import cleaning_input, recover_cross_view_walls, visual_fields as wall_fields
 from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
@@ -483,6 +483,70 @@ def main():
     return run(args)
 
 
+def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_archive,rendered):
+    from rockingest_engine import website_catalog_frames
+    from rockingest_engine.reader_delivery import pending_gallery_views
+
+    grouped = defaultdict(list)
+    for entry in inventory:
+        if entry.get("subjectId") and not entry.get("namedVariant"):
+            for view in pending_gallery_views(entry):
+                grouped[view["slot"]].append(view)
+    pending = set()
+    for slot, views in sorted(grouped.items()):
+        plate = plates.get(slot)
+        if not plate or plate["gallery"]["index"]+1!=slot or any(
+                view["originalSha256"]!=plate["original"]["original"] for view in views):
+            for view in views:
+                view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_occurrence_unverified"}
+            continue
+        item = plate["original"]
+        page_id = stable_id(gallery_photo_unit(version,item),"page")
+        occurrence = {"pageId":page_id,"page":plate["pageNumber"],"sourceUrl":item["url"],
+                      "stagedFrameSha256":item["image"]}
+        try:
+            if not db.execute("SELECT id FROM pages WHERE id=%s AND version_id=%s",
+                              (page_id,version["id"])).fetchone():
+                archive = photo_archive(plate)
+                if not all(0<archive.getinfo("sha256/"+item[key]).file_size<=website_catalog_frames.MAX_BYTES
+                           for key in ("original","image")):
+                    raise ValueError("Gallery frame exceeds the source byte limit")
+                page,_unit = register_photo(db,version,archive,plate)
+                if str(page["id"])!=page_id:
+                    raise ValueError("Registered occurrence differs from the gallery")
+            bound = {**views[0],"galleryFrame":occurrence}
+            identifier = website_catalog_frames.prepare(db,version,section,bound,rendered)
+        except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError):
+            identifier = None
+        for view in views:
+            if identifier:
+                view["galleryFrame"] = occurrence
+                pending.add(identifier)
+            else:
+                view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_projection_unverified"}
+    return pending
+
+
+
+def record_pending_gallery_receipts(db,version,section,inventory):
+    from rockingest_engine.website_catalog_frames import registered_frame
+
+    checked = {}
+    changed = False
+    for entry in inventory:
+        for view in entry["appearances"]:
+            if not view.get("galleryFrame"):
+                continue
+            key = (view["slot"],view["galleryFrame"]["pageId"])
+            if key not in checked:
+                checked[key] = registered_frame(db,version,section,view) is not None
+            if not checked[key]:
+                view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_catalog_receipt_unverified"}
+                changed = True
+    return changed
+
+
+
 def delivery_photos(db, version, assets, preparations, checked_drawings):
     """Use this run's cleanup only for the original asset it verified."""
     from website_single_pitch import unchecked_subjects
@@ -708,6 +772,9 @@ def run(args):
         if args.photo_audit_dir:
             for slot,plate in plates.items():
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
+    from rockingest_engine import reader_delivery_capabilities
+    reader_scope = {'reader_section':args.sector_url,'reader_capabilities':reader_delivery_capabilities.available()}
+    rendered_photos, pending_gallery_assets = {}, set()
     with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
@@ -1003,6 +1070,9 @@ def run(args):
                                           "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
         from website_pitch_records import stage as stage_pitches
         record_traces(db,args.version_id,inventory,plates,geometry,identities)
+        if 'pendingSourceLines' in reader_scope['reader_capabilities']:
+            pending_gallery_assets = prepare_pending_gallery_frames(db,version,args.sector_url,inventory,plates,
+                                                                    photo_archive,rendered_photos)
         for entry in inventory:
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
@@ -1042,16 +1112,30 @@ def run(args):
     assets, asset_receipts, preparations = [], [], {}
     if plates or composite_pages:
         with connect() as db:
-            assets = climb_assets.attachments(db, args.version_id, plan=True)
+            assets = climb_assets.attachments(db,args.version_id,plan=True,rendered=rendered_photos)
         historical={slot:(photo,composite_plates[slot]) for slot,(photo,_) in composite_pages.items()}
         preparations = prepare_photos(args.version_id, assets, complete_plates,historical=historical,inventory=inventory)
         record_preparations(inventory,preparations)
         with connect() as db:
             save_inventory(db,2)
-            unstaged = db.execute("SELECT * FROM climb_media_assets WHERE version_id=%s AND receipt IS NULL",
-                                  (args.version_id,)).fetchall()
+            unstaged = db.execute("""SELECT * FROM climb_media_assets
+                WHERE receipt IS NULL AND (version_id=%s OR asset_id=ANY(%s::uuid[]))""",
+                (args.version_id,sorted(pending_gallery_assets))).fetchall()
+        associated_assets = {asset["assetId"] for asset in assets}
+        associated_assets.update(photo["cleanedAsset"] for photo in preparations["prepared"])
         for asset in unstaged:
-            asset_receipts.append(climb_assets.stage(asset, wake=False)["receiptSha256"])
+            try:
+                asset_receipts.append(climb_assets.stage(asset, wake=False)["receiptSha256"])
+            except (ValueError,KeyError):
+                # A pending-only occurrence may remain held without freezing
+                # ordinary media associations on other climbs. Transport failures
+                # still follow the existing source-worker retry path.
+                if str(asset["asset_id"]) not in pending_gallery_assets-associated_assets:
+                    raise
+        if pending_gallery_assets:
+            with connect() as db:
+                if record_pending_gallery_receipts(db,version,args.sector_url,inventory):
+                    save_inventory(db,2)
     owner = climb_assembly.snapshot(args.source_id)
     with connect() as db:
         rows = climb_assembly.approved_rows(db, args.version_id)
@@ -1062,8 +1146,6 @@ def run(args):
                 for i, r in enumerate(rows, 1)]
     routing, name_checks, location_checks = {}, {}, {}
     section_subjects = {marked_subject} if marked_subject else set(subjects) | set(gallery_subjects) | set(pitch_parents)
-    from rockingest_engine import reader_delivery_capabilities
-    reader_scope = {'reader_section':args.sector_url,'reader_capabilities':reader_delivery_capabilities.available()}
     while True:
         candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending,
                                        section_subjects=section_subjects,**reader_scope)
