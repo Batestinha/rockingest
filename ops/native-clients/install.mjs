@@ -2,9 +2,12 @@
  * No account files or provider calls. Fresh prefix supported for a thin layer.
  */
 import {createHash} from 'node:crypto';
-import {createReadStream, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {createReadStream,createWriteStream, existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync, linkSync, symlinkSync, unlinkSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
-import {createGunzip} from 'node:zlib';
+import {createGunzip,createBrotliDecompress} from 'node:zlib';
+import {finished} from 'node:stream/promises';
+import {once} from 'node:events';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {basename, dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
@@ -39,6 +42,18 @@ export function validatePins(m){
     release(p);
     need(Array.isArray(p.linuxX64)&&JSON.stringify(p.linuxX64.map(x=>x.alias).sort())===JSON.stringify(expectedLinuxAliases[p.provider].slice().sort()),
       'native_platform_roster_changed');
+    const deps=p.runtimeDependencies,expectedDeps=p.provider==='google'?['@lydell/node-pty']:p.provider==='xai'?['@iarna/toml']:[];
+    need(hex(64).test(p.exactVersionMetadataSha256)&&Array.isArray(deps)&&JSON.stringify(deps.map(d=>d.package))===JSON.stringify(expectedDeps)&&
+      p.postinstall===({anthropic:'node install.cjs',xai:'node bin/postinstall.js'}[p.provider]??null)&&
+      JSON.stringify(p.omittedOptional)===JSON.stringify(p.provider==='google'?['@github/keytar','node-pty']:[]),'native_runtime_dependency_roster_changed');
+    for(const d of deps){
+      release(d);
+      const supportedRange=d.kind==='regular'&&/^\^\d+\.\d+\.\d+$/.test(d.requested)
+        &&d.version.split('.')[0]===d.requested.slice(1).split('.')[0]
+        &&d.version.split('.').map(Number).reduce((n,v)=>n*1000000+v,0)>=d.requested.slice(1).split('.').map(Number).reduce((n,v)=>n*1000000+v,0);
+      need(d.kind===(p.provider==='xai'?'regular':'optional_wrapper')&&
+        (d.kind==='regular'?supportedRange:d.requested===d.version),'native_runtime_dependency_pin_invalid');
+    }
     for(const o of p.linuxX64){
       release(o,true);
       need(o.alias!==p.package&&safePackage.test(o.alias)&&
@@ -64,14 +79,55 @@ function cleanEnv(base,home,prefix,cache){
     npm_config_cache:cache,npm_config_registry:'https://registry.npmjs.org',npm_config_audit:'false',npm_config_fund:'false',
     CODEX_HOME:join(home,'codex'),CLAUDE_CONFIG_DIR:join(home,'claude'),GROK_HOME:join(home,'grok')};
 }
-async function pack(pin,stage,env){
-  const output=run('npm',['pack','--json','--ignore-scripts','--pack-destination',stage,pin.tarball],env,300000);
-  const docs=JSON.parse(output);need(Array.isArray(docs)&&docs.length===1,'native_npm_pack_invalid');
-  const p=docs[0],name=p.filename;need(typeof name==='string'&&basename(name)===name&&/^[a-zA-Z0-9._-]+\.tgz$/.test(name)&&
-    p.integrity===pin.integrity&&p.shasum===pin.shasum,'native_npm_pack_identity_changed');
-  const file=join(stage,name),st=lstatSync(file);need(st.isFile()&&st.size>0&&st.size<=pin.unpackedBytes+8*1024**2,'native_tarball_size_changed');
-  need('sha512-'+await digestFile(file,'sha512')===pin.integrity&&await digestFile(file,'sha1')===pin.shasum,'native_tarball_integrity_changed');
-  return file;
+function ioPacer(){
+  const rate=Number(process.env.ROCKINGEST_NATIVE_IO_MIB_PER_SECOND??4);
+  need(Number.isFinite(rate)&&rate>=1&&rate<=16,'native_io_rate_invalid');
+  let bytes=0,next=performance.now();
+  return async n=>{
+    bytes+=n;
+    if(bytes<1024**2)return;
+    const now=performance.now();next=Math.max(now,next)+bytes/(rate*1024**2)*1000;bytes=0;
+    if(next>now)await sleep(Math.ceil(next-now));
+  };
+}
+async function hashPaced(file,pace,algorithms=['sha256']){
+  const hashes=algorithms.map(v=>createHash(v));let bytes=0;
+  for await(const b of createReadStream(file,{highWaterMark:1024**2})){
+    bytes+=b.length;for(const h of hashes)h.update(b);await pace(b.length);
+  }
+  return {bytes,hashes:hashes.map((h,i)=>h.digest(algorithms[i]==='sha512'?'base64':'hex'))};
+}
+export async function fetchTar(pin,stage,pace){
+  const max=pin.unpackedBytes+8*1024**2,cache=process.env.ROCKINGEST_NATIVE_TARBALL_DIR;
+  if(cache){
+    const root=realpathSync(cache),file=join(root,pin.shasum+'.tgz');
+    if(existsSync(file)){
+      const st=lstatSync(file);need(st.isFile()&&st.size>0&&st.size<=max&&realpathSync(file)===file,'native_cached_tarball_invalid');
+      const checked=await hashPaced(file,pace,['sha512','sha1']);
+      need('sha512-'+checked.hashes[0]===pin.integrity&&checked.hashes[1]===pin.shasum,'native_cached_tarball_integrity_changed');
+      return {file,temporary:false};
+    }
+  }
+  const file=join(stage,pin.shasum+'.tgz'),h512=createHash('sha512'),h1=createHash('sha1');
+  const response=await fetch(pin.tarball,{redirect:'error',signal:AbortSignal.timeout(25*60*1000),headers:{'accept':'application/octet-stream'}});
+  need(response.status===200&&response.body,'native_official_tarball_unavailable');
+  const length=response.headers.get('content-length');
+  if(length!==null)need(/^\d+$/.test(length)&&Number(length)>0&&Number(length)<=max,'native_official_tarball_size_refused');
+  const output=createWriteStream(file,{flags:'wx',mode:0o600,highWaterMark:1024**2});let written=0;
+  // Write each verified-source stream once. No npm pack/cache/repacking and
+  // no per-file fsync; the guarded Docker layer is the durability boundary.
+  try{
+    for await(const value of response.body){
+      const chunk=Buffer.from(value);written+=chunk.length;need(written<=max,'native_official_tarball_size_refused');
+      h512.update(chunk);h1.update(chunk);
+      if(!output.write(chunk))await once(output,'drain');
+      await pace(chunk.length);
+    }
+    output.end();await finished(output);
+  }catch(error){output.destroy();throw error;}
+  need(written>0&&(length===null||written===Number(length))&&'sha512-'+h512.digest('base64')===pin.integrity&&h1.digest('hex')===pin.shasum,
+    'native_official_tarball_integrity_changed');
+  return {file,temporary:true};
 }
 
 function packageRoot(globalRoot,owner,alias){
@@ -93,13 +149,15 @@ function paxPath(raw){
 /** Hash archive and installed regular bytes in a single decompression pass.
  * Native platform packages are verified in full (no extraction/copies).
  */
-export async function verifyInstalledTar(tar,root,selected=null,maxBytes=800*1024**2){
+export async function verifyInstalledTar(tar,root,selected=null,maxBytes=800*1024**2,{extract=false,pace=async()=>{}}={}){
+  if(extract)mkdirSync(root,{recursive:false,mode:0o755});
   root=realpathSync(root);
   const stream=createReadStream(tar).pipe(createGunzip());
   const it=stream[Symbol.asyncIterator]();let chunk=Buffer.alloc(0),at=0,count=0,total=0,extended=null,ended=false;
-  async function take(n,hash=null,collect=false){
+  async function take(n,hash=null,collect=false,output=null){
     const pieces=[];while(n){if(at===chunk.length){const value=await it.next();need(!value.done,'native_tar_truncated');chunk=value.value;at=0;}
       const size=Math.min(n,chunk.length-at),part=chunk.subarray(at,at+size);if(hash)hash.update(part);if(collect)pieces.push(part);
+      if(output){if(!output.write(part))await once(output,'drain');await pace(part.length);}
       at+=size;n-=size;
     }return collect?Buffer.concat(pieces):null;
   }
@@ -119,15 +177,22 @@ export async function verifyInstalledTar(tar,root,selected=null,maxBytes=800*102
       extended=null;
       need(name.startsWith('package/')&&!name.includes('\\')&&!name.split('/').some(x=>x==='..'||x==='.'),'native_tar_path_invalid');
       const rel=name.slice(8);
-      if(type==='5'){await take(size+pad);continue;}
+      if(type==='5'){if(extract&&rel)mkdirSync(join(root,rel),{recursive:true,mode:0o755});await take(size+pad);continue;}
       need(type==='0'||type==='7','native_tar_special_entry_refused');
       need(rel.length>0&&!seen.has(rel),'native_tar_duplicate_entry');seen.add(rel);
       if(selected!==null&&!selected.has(rel)){await take(size+pad);continue;}
-      const target=join(root,rel),real=realpathSync(target),st=lstatSync(target);
+      const target=join(root,rel),mode=number(header,100,108),critical=Boolean(mode&0o111)||/\.(node|so|wasm|br)$/.test(rel);
+      need(contained(root,target)&&!(mode&0o7000),'native_tar_file_mode_refused');
+      const h=createHash('sha256');
+      if(extract){
+        mkdirSync(dirname(target),{recursive:true,mode:0o755});
+        const out=createWriteStream(target,{flags:'wx',mode:(mode&0o755)|0o644,highWaterMark:1024**2});
+        try{await take(size,h,false,out);out.end();await finished(out);}catch(error){out.destroy();throw error;}
+      }else await take(size,h);
+      await take(pad);const sha256=h.digest('hex'),real=realpathSync(target),st=lstatSync(target);
       need(real===target&&contained(root,real)&&st.isFile()&&st.size===size,'native_installed_artifact_changed:'+rel);
-      const h=createHash('sha256');await take(size,h);await take(pad);const sha256=h.digest('hex');
-      need(await digestFile(target)===sha256,'native_installed_artifact_digest_changed:'+rel);
-      files.push({path:rel,bytes:size,sha256,critical:Boolean(number(header,100,108)&0o111)||/\.(node|so|wasm)$/.test(rel)});
+      if(!extract)need(await digestFile(target)===sha256,'native_installed_artifact_digest_changed:'+rel);
+      files.push({path:rel,bytes:size,sha256,critical});
     }
     need(ended&&files.length>0&&(selected===null||files.length===selected.size),'native_tar_expected_files_missing');
     files.sort((a,b)=>a.path.localeCompare(b.path));
@@ -141,61 +206,98 @@ function binVersion(p,stdout){
   need(text.length<=256&&versions.length===1&&versions[0]===p.version,'native_cli_version_mismatch:'+p.command);
   return versions[0];
 }
+async function extractPinned(pin,destination,stage,pace){
+  mkdirSync(dirname(destination),{recursive:true,mode:0o755});
+  need(!existsSync(destination),'native_package_destination_present');
+  const {file,temporary}=await fetchTar(pin,stage,pace);
+  try{
+    const proof=await verifyInstalledTar(file,destination,null,pin.unpackedBytes,{extract:true,pace});
+    const meta=json(join(destination,'package.json'));
+    need(meta.name===pin.package&&meta.version===pin.version,'native_extracted_package_identity_changed');
+    return proof;
+  }finally{if(temporary)unlinkSync(file);}
+}
+function artifact(proof,path){const f=proof.artifacts.find(x=>x.path===path);need(f,'native_declared_binary_missing:'+path);return f;}
+function summary(proof,base){
+  const {artifacts,...rest}=proof;
+  return {...base,...rest,criticalArtifacts:artifacts.filter(x=>base.kind!=='platform'||x.critical).map(({path,bytes,sha256})=>({path,bytes,sha256}))};
+}
+export async function grokPortableBinary(own,platform,proof,pace){
+  // Official postinstall 1.0.104's portable npm link, without writing a
+  // second native executable or user config into a separate HOME.
+  const compressed='bin/grok.br',src=join(platform,compressed),f=artifact(proof,compressed);
+  const checked=await hashPaced(src,pace);need(checked.bytes===f.bytes&&checked.hashes[0]===f.sha256,'native_grok_brotli_changed');
+  const native=join(own,'bin','grok-native'),out=createWriteStream(native,{flags:'wx',mode:0o755,highWaterMark:1024**2});
+  const h=createHash('sha256');let bytes=0;
+  try{
+    for await(const chunk of createReadStream(src).pipe(createBrotliDecompress())){
+      bytes+=chunk.length;need(bytes<=512*1024**2,'native_grok_expansion_bound');h.update(chunk);
+      if(!out.write(chunk))await once(out,'drain');await pace(chunk.length);
+    }
+    out.end();await finished(out);
+  }catch(error){out.destroy();throw error;}
+  need(bytes>0,'native_grok_expansion_empty');
+  const sha=h.digest('hex');
+  unlinkSync(join(own,'bin','grok'));symlinkSync('./grok-native',join(own,'bin','grok'));
+  return {bytes,sha256:sha};
+}
 export async function install({role,prefix,pins}){
   need(Object.hasOwn(roleProviders,role)&&isAbsolute(prefix)&&process.platform==='linux'&&process.arch==='x64'&&
        process.report.getReport().header.glibcVersionRuntime,'native_install_platform_or_role_refused');
   const raw=readFileSync(pins),manifest=validatePins(JSON.parse(raw)),pinSha256=createHash('sha256').update(raw).digest('hex');
-  mkdirSync(prefix,{recursive:true});prefix=realpathSync(prefix);
-  const stage=mkdtempSync(join(tmpdir(),'rockingest-native-client-')),home=join(stage,'home'),cache=join(stage,'cache'),env=cleanEnv(process.env,home,prefix,cache);
-  mkdirSync(home,{mode:0o700});mkdirSync(cache,{mode:0o700});
+  mkdirSync(prefix,{recursive:true,mode:0o755});prefix=realpathSync(prefix);
+  const stage=mkdtempSync(join(tmpdir(),'rockingest-native-client-')),home=join(stage,'home'),env=cleanEnv(process.env,home,prefix,join(stage,'unused-cache')),pace=ioPacer();
+  mkdirSync(home,{mode:0o700});
   try{
     const packages=manifest.providers.filter(p=>p.roles.includes(role));
     need(JSON.stringify(packages.map(p=>p.provider))===JSON.stringify(roleProviders[role]),'native_role_pin_roster_changed');
-    const root=resolve(run('npm',['root','--global','--prefix',prefix],env,30000).trim());
-    need(contained(prefix,root),'native_global_root_outside_prefix');
-    for(const p of packages)need(!existsSync(join(root,p.package)),'native_install_prefix_already_contains_client');
-    const downloads=new Map();
+    const globalRoot=join(prefix,'lib/node_modules');mkdirSync(globalRoot,{recursive:true,mode:0o755});mkdirSync(join(prefix,'bin'),{recursive:true,mode:0o755});
+    const results=[];
     for(const p of packages){
-      downloads.set(p.package,await pack(p,stage,env));
-      for(const o of p.linuxX64)if(o.libc===null||o.libc.includes('glibc'))downloads.set(o.alias,await pack(o,stage,env));
-    }
-    const args=['install','--global','--prefix',prefix,'--no-audit','--no-fund','--prefer-offline'];
-    if(role==='auto_patch')args.push('--allow-scripts=@anthropic-ai/claude-code');
-    run('npm',[...args,...packages.map(p=>downloads.get(p.package))],env,900000);
-    const globalRoot=realpathSync(root),results=[];
-    for(const p of packages){
-      const own=realpathSync(join(globalRoot,p.package)),meta=json(join(own,'package.json'));
-      need(contained(globalRoot,own)&&meta.name===p.package&&meta.version===p.version&&meta.bin?.[p.command]===p.bin,'native_installed_package_changed:'+p.command);
-      const native=[];let artifactShas=new Set();
+      const own=join(globalRoot,p.package);
+      const primary=await extractPinned(p,own,stage,pace),meta=json(join(own,'package.json'));
+      need(meta.bin?.[p.command]===p.bin&&(meta.scripts?.postinstall??null)===p.postinstall,'native_official_package_entry_changed');
+      const regular=Object.fromEntries(p.runtimeDependencies.filter(x=>x.kind==='regular').map(x=>[x.package,x.requested]));
+      need(JSON.stringify(meta.dependencies??{})===JSON.stringify(regular),'native_regular_dependency_roster_changed');
+      const installed=[],nativeProof=[];
+      for(const d of p.runtimeDependencies){
+        if(d.kind==='optional_wrapper')need(meta.optionalDependencies?.[d.package]===d.requested,'native_optional_wrapper_changed');
+        const dst=join(own,'node_modules',d.package),proof=await extractPinned(d,dst,stage,pace),md=json(join(dst,'package.json'));
+        need(Object.keys(md.dependencies??{}).length===0,'native_unpinned_transitive_dependency');
+        installed.push(summary(proof,{alias:d.package,package:d.package,version:d.version,kind:d.kind}));
+      }
       for(const o of p.linuxX64){
-        if(o.libc!==null&&!o.libc.includes('glibc')){
-          need(!existsSync(join(own,'node_modules',o.alias,'package.json'))&&!existsSync(join(globalRoot,o.alias,'package.json')),'native_unexpected_musl_artifact');continue;
-        }
-        const r=packageRoot(globalRoot,own,o.alias),m=json(join(r,'package.json'));
-        need(m.name===o.package&&m.version===o.version,'native_optional_package_version_changed:'+o.alias);
-        const proof=await verifyInstalledTar(downloads.get(o.alias),r,null,o.unpackedBytes);
-        for(const x of proof.artifacts)artifactShas.add(x.sha256);
-        const {artifacts,...summary}=proof;native.push({alias:o.alias,package:o.package,version:o.version,...summary,criticalArtifacts:artifacts.filter(x=>x.critical).map(({path,bytes,sha256})=>({path,bytes,sha256}))});
+        if(o.libc!==null&&!o.libc.includes('glibc'))continue;
+        const wanted=meta.optionalDependencies?.[o.alias];
+        need(wanted===o.version||wanted==='npm:'+o.package+'@'+o.version,'native_official_platform_dependency_changed');
+        const dst=join(own,'node_modules',o.alias),proof=await extractPinned(o,dst,stage,pace);
+        need(Object.keys(json(join(dst,'package.json')).dependencies??{}).length===0,'native_unpinned_platform_dependency');
+        nativeProof.push({root:dst,proof,alias:o.alias});installed.push(summary(proof,{alias:o.alias,package:o.package,version:o.version,kind:'platform'}));
       }
-      const declared=join(own,p.bin),bin=join(prefix,'bin',p.command),real=realpathSync(bin);
-      need(real===realpathSync(declared)&&contained(globalRoot,real),'native_declared_bin_changed:'+p.command);
-      const executableSha256=await digestFile(real);
+      const declared=join(own,p.bin);let executable;
       if(p.provider==='anthropic'){
-        need(artifactShas.has(executableSha256),'native_claude_launcher_not_verified_platform_artifact');
-      }else{
-        const proof=await verifyInstalledTar(downloads.get(p.package),own,new Set([p.bin]),p.unpackedBytes);
-        need(proof.artifacts[0].sha256===executableSha256,'native_declared_bin_digest_changed');
-      }
+        const n=nativeProof.find(x=>x.alias==='@anthropic-ai/claude-code-linux-x64'),f=artifact(n.proof,'claude');
+        unlinkSync(declared);linkSync(join(n.root,'claude'),declared);executable=f;
+      }else if(p.provider==='xai'){
+        const n=nativeProof.find(x=>x.alias==='@xai-official/grok-linux-x64');
+        executable=await grokPortableBinary(own,n.root,n.proof,pace);
+      }else executable=artifact(primary,p.bin);
+      const bin=join(prefix,'bin',p.command);need(!existsSync(bin),'native_global_bin_present');
+      symlinkSync(relative(dirname(bin),declared),bin);
+      const real=realpathSync(bin);need(contained(globalRoot,real),'native_global_bin_outside_prefix');
+      const observed=await hashPaced(real,pace);
+      need(observed.bytes===executable.bytes&&observed.hashes[0]===executable.sha256,'native_installed_executable_digest_changed');
       const version=binVersion(p,run(bin,['--version'],env,30000));
       results.push({provider:p.provider,package:p.package,version,command:p.command,declaredBin:p.bin,
-                    actualBin:relative(prefix,real),executableSha256,platformPackages:native});
+        actualBin:relative(prefix,real),executableSha256:executable.sha256,platformPackages:installed});
     }
     const receipt={contract:'rockingest.native-client-build.v1',role,platform:manifest.platform,pinSha256,providers:results};
-    const dest=join(prefix,'share','rockingest','native-client-build.json');mkdirSync(dirname(dest),{recursive:true});
+    const dest=join(prefix,'share','rockingest','native-client-build.json');mkdirSync(dirname(dest),{recursive:true,mode:0o755});
     writeFileSync(dest,JSON.stringify(receipt,null,2)+'\n',{flag:'wx',mode:0o644});
     return receipt;
   }finally{rmSync(stage,{recursive:true,force:true});}
 }
+
 export async function verifyRuntime({role,prefix,pins}){
   need(Object.hasOwn(roleProviders,role)&&isAbsolute(prefix),'native_runtime_role_refused');
   prefix=realpathSync(prefix);
@@ -206,26 +308,31 @@ export async function verifyRuntime({role,prefix,pins}){
     JSON.stringify(receipt.providers.map(p=>p.provider))===JSON.stringify(roleProviders[role]),'native_runtime_build_receipt_changed');
   const stage=mkdtempSync(join(tmpdir(),'rockingest-native-probe-'));
   try{
-    const env=cleanEnv(process.env,stage,prefix,join(stage,'cache')),globalRoot=realpathSync(join(prefix,'lib/node_modules'));
-    const providers=[];
+    const env=cleanEnv(process.env,stage,prefix,join(stage,'cache')),globalRoot=realpathSync(join(prefix,'lib/node_modules')),pace=ioPacer();
+    const providers=[],seenHashes=new Map();
+    async function runtimeHash(path){
+      const st=lstatSync(path,{bigint:true}),key=[st.dev,st.ino,st.size,st.mtimeNs].join(':');
+      if(!seenHashes.has(key))seenHashes.set(key,(await hashPaced(path,pace)).hashes[0]);
+      return seenHashes.get(key);
+    }
     for(const p of expected){
       const r=receipt.providers.find(x=>x.provider===p.provider),own=realpathSync(join(globalRoot,p.package)),meta=json(join(own,'package.json'));
       need(r.package===p.package&&r.version===p.version&&r.command===p.command&&r.declaredBin===p.bin&&
          meta.name===p.package&&meta.version===p.version&&meta.bin?.[p.command]===p.bin,'native_runtime_package_changed');
       const bin=join(prefix,'bin',p.command),real=realpathSync(bin);
       need(real===realpathSync(join(own,p.bin))&&contained(globalRoot,real)&&relative(prefix,real)===r.actualBin&&
-        await digestFile(real)===r.executableSha256,'native_runtime_executable_changed:'+p.command);
-      const required=p.linuxX64.filter(x=>x.libc===null||x.libc.includes('glibc'));
+        await runtimeHash(real)===r.executableSha256,'native_runtime_executable_changed:'+p.command);
+      const required=[...p.runtimeDependencies.map(x=>({...x,alias:x.package})),...p.linuxX64.filter(x=>x.libc===null||x.libc.includes('glibc'))];
       need(Array.isArray(r.platformPackages)&&r.platformPackages.length===required.length,'native_runtime_platform_roster_changed');
       for(const o of required){
         const stored=r.platformPackages.find(x=>x.alias===o.alias);
-        need(stored&&stored.package===o.package&&stored.version===o.version&&Array.isArray(stored.criticalArtifacts)&&stored.criticalArtifacts.length>0,
+        need(stored&&stored.package===o.package&&stored.version===o.version&&Array.isArray(stored.criticalArtifacts)&&(stored.criticalArtifacts.length>0||o.kind==='regular'||o.kind==='optional_wrapper'),
           'native_runtime_platform_receipt_changed');
         const installed=packageRoot(globalRoot,own,o.alias),m=json(join(installed,'package.json'));
         need(m.name===o.package&&m.version===o.version,'native_runtime_platform_version_changed');
         for(const f of stored.criticalArtifacts){
           const path=join(installed,f.path);need(realpathSync(path)===path&&contained(installed,path)&&lstatSync(path).isFile()&&
-            lstatSync(path).size===f.bytes&&await digestFile(path)===f.sha256,'native_runtime_platform_artifact_changed');
+            lstatSync(path).size===f.bytes&&await runtimeHash(path)===f.sha256,'native_runtime_platform_artifact_changed');
         }
       }
       providers.push({provider:p.provider,version:binVersion(p,run(bin,['--version'],env,30000)),executableSha256:r.executableSha256});

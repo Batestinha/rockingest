@@ -12,25 +12,23 @@ architecture fails instead of downloading an unpinned native executable.
 Build with the existing guarded release tool, not an independent builder.
 The same stock installer supports an empty private staging prefix:
 `node ops/native-clients/install.mjs engine /absolute/staging/prefix ops/native-clients/pins.json`
-(or `auto_patch`). It downloads only exact official tarballs through npm, verifies
-their actual digests, installs from the verified top-level tarballs and checks
-actual installed platform files against their original tar archives in one
-streaming pass. Claude's postinstall replaces its stub; the resulting binary
-must equal a verified Linux platform artifact. The other declared entrypoints
-must equal actual release tar bytes. All versions are independently executed
-using an empty home. No account, provider grant or model call is used.
+(or `auto_patch`). It streams official HTTPS tarballs directly and checks SHA-512/SHA-1 before
+extracting into the package prefix; no npm pack, repack, cache rewrite, or
+unbounded install script. The default aggregate active I/O pacing is 4 MiB/s
+(`ROCKINGEST_NATIVE_IO_MIB_PER_SECOND`, 1–16); an independently provisioned
+read-only exact tarball directory can be supplied using
+`ROCKINGEST_NATIVE_TARBALL_DIR` (files named <sha1>.tgz, always reverified).
+One archive is downloaded and removed at a time. Streaming extraction avoids
+a second full unpack/tree and does not fsync every small file.
 
-The fresh prefix contains the existing conventional `bin`, `lib/node_modules`
-and `share/rockingest/native-client-build.json` paths. The final image reopens
-the exact manifest and build receipt using the actual runtime identity and
-network-disabled `node ... install.mjs verify ROLE PREFIX PINS`, checking
-critical platform file hashes and all actual declared CLI versions. This
-receipt is not an account or vision/schema commissioning. No activation until
-the normal credential-isolation and independently commissioned model/route
-checks, and all other release gates, pass.
-
-Portable controls: `node --test ops/native-clients/install.test.mjs`.
-The actual pinned Codex offline startup probe remains
-`engine/tests/test_guide_native_startup.py` (set GUIDE_PINNED_CODEX to the actual
-native executable, not the npm wrapper for the deliberately PATH-isolated
-probe).
+Claude uses the official hard-link binary placement. Grok uses the official
+portable sibling native executable link with streamed, verified Brotli
+decompression; it does not duplicate the large binary into a transient HOME
+or install user-specific config. Both claimed installed native binaries are
+reopened by actual digest and version. Grok's exact regular @iarna/toml
+dependency and Gemini's official optional @lydell/node-pty wrapper and Linux
+artifact are separately pinned and checked. Gemini's other optional legacy
+PTY and OS keychain packages are not part of this private isolated
+tool-free native profile; no unpinned build scripts or system keychain
+access are introduced. An upstream dependency/entrypoint change outside
+these declared supported Linux shapes fails before an image can qualify.

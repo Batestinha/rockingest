@@ -8,6 +8,7 @@
     {
       "bin": "bin/codex.js",
       "command": "codex",
+      "exactVersionMetadataSha256": "e985cdf44ddc7758ac7d7788aa90246cac4cae37b9b60cef1d370d7b3af19885",
       "integrity": "sha512-lPOTUPn9688OtXstkfYbllzTrvOjdQQO5n6Z9k6+H6R4G8Yn6ZIJULBlDoDCEmZkQkRhJB0eohT2i7PjjYjxTQ==",
       "linuxX64": [
         {
@@ -25,12 +26,15 @@
       ],
       "metadataSha256": "e985cdf44ddc7758ac7d7788aa90246cac4cae37b9b60cef1d370d7b3af19885",
       "metadataUrl": "https://registry.npmjs.org/@openai%2Fcodex/latest",
+      "omittedOptional": [],
       "package": "@openai/codex",
+      "postinstall": null,
       "provider": "openai",
       "roles": [
         "engine",
         "auto_patch"
       ],
+      "runtimeDependencies": [],
       "shasum": "3062d3048a5e9e2077782fca8cf9ca7721e17317",
       "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.174.0.tgz",
       "unpackedBytes": 13559,
@@ -39,6 +43,7 @@
     {
       "bin": "bin/claude.exe",
       "command": "claude",
+      "exactVersionMetadataSha256": "c4f38e6799a6adb3bcfa712b457eaa8cc7ea64a80a94211486000ed4fa806683",
       "integrity": "sha512-JuH7xI6IzMtpOGblBFQMN9kAWw9WHT5HV8qkg2ITNAjV/57NdLyGASQAfm01lNDl5tnRcP1DHnB+m+sVmQ4GCw==",
       "linuxX64": [
         {
@@ -72,12 +77,15 @@
       ],
       "metadataSha256": "c4f38e6799a6adb3bcfa712b457eaa8cc7ea64a80a94211486000ed4fa806683",
       "metadataUrl": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/latest",
+      "omittedOptional": [],
       "package": "@anthropic-ai/claude-code",
+      "postinstall": "node install.cjs",
       "provider": "anthropic",
       "roles": [
         "engine",
         "auto_patch"
       ],
+      "runtimeDependencies": [],
       "shasum": "477a8d131198a23b3a48afb2dd0a2d976dd9e044",
       "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-2.1.337.tgz",
       "unpackedBytes": 210948,
@@ -86,6 +94,7 @@
     {
       "bin": "bundle/gemini.js",
       "command": "gemini",
+      "exactVersionMetadataSha256": "58a649ed496e84b12fc8211dea0ee2b99e18362e36d7acdbd6523140f8d13574",
       "integrity": "sha512-xPmxRGr5Aur4/Kru8qdLNYxpXgc68UcHeQiu4Kt96HqH+5SMU32ND66tZCtgTkYeCC2uKrGP6MzIepOk/yl5ww==",
       "linuxX64": [
         {
@@ -103,11 +112,30 @@
       ],
       "metadataSha256": "58a649ed496e84b12fc8211dea0ee2b99e18362e36d7acdbd6523140f8d13574",
       "metadataUrl": "https://registry.npmjs.org/@google%2Fgemini-cli/latest",
+      "omittedOptional": [
+        "@github/keytar",
+        "node-pty"
+      ],
       "package": "@google/gemini-cli",
+      "postinstall": null,
       "provider": "google",
       "roles": [
         "engine",
         "auto_patch"
+      ],
+      "runtimeDependencies": [
+        {
+          "integrity": "sha512-VDD8LtlMTOrPKWMXUAcB9+LTktzuunqrMwkYR1DMRBkS6LQrCt+0/Ws1o2rMml/n3guePpS7cxhHF7Nm5K4iMw==",
+          "kind": "optional_wrapper",
+          "metadataSha256": "8ef3a9560fc68f0d708c6f2d523f7bf843cb4788db8922cbc6b6fee902412ab5",
+          "metadataUrl": "https://registry.npmjs.org/@lydell%2Fnode-pty/1.1.0",
+          "package": "@lydell/node-pty",
+          "requested": "1.1.0",
+          "shasum": "a04715b19078692e0dabf5d6e4bff9e75826a22b",
+          "tarball": "https://registry.npmjs.org/@lydell/node-pty/-/node-pty-1.1.0.tgz",
+          "unpackedBytes": 58890,
+          "version": "1.1.0"
+        }
       ],
       "shasum": "d5ddcd602b87e9f1a664dcdf5729b75e89b7ac00",
       "tarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.72.0.tgz",
@@ -117,6 +145,7 @@
     {
       "bin": "bin/grok",
       "command": "grok",
+      "exactVersionMetadataSha256": "86e6a8c08c435a0c18fa9cc8195ce9ba7109ed34b8422962466fc41f5c5734a0",
       "integrity": "sha512-9/Vy1YI4TdINiLerb1CXiugbrqLCWfAcnylEsaAcrAmfnljTAOmedDpBdpA4iAmMl22u0FtFLPxqMXNt5eY7FA==",
       "linuxX64": [
         {
@@ -134,10 +163,26 @@
       ],
       "metadataSha256": "86e6a8c08c435a0c18fa9cc8195ce9ba7109ed34b8422962466fc41f5c5734a0",
       "metadataUrl": "https://registry.npmjs.org/@xai-official%2Fgrok/latest",
+      "omittedOptional": [],
       "package": "@xai-official/grok",
+      "postinstall": "node bin/postinstall.js",
       "provider": "xai",
       "roles": [
         "engine"
+      ],
+      "runtimeDependencies": [
+        {
+          "integrity": "sha512-td6ZUkz2oS3VeleBcN+m//Q6HlCFCPrnI0FZhrt/h4XqLEdOyYp2u21nd8MdsR+WJy5r9PTDaHTDDfhf4H4l6Q==",
+          "kind": "regular",
+          "metadataSha256": "13c9547b6b4dcb61c8eb412c02b6db2193a6cffbbf9643b7b80508b618766184",
+          "metadataUrl": "https://registry.npmjs.org/@iarna%2Ftoml/3.0.0",
+          "package": "@iarna/toml",
+          "requested": "^3.0.0",
+          "shasum": "ccde5292fe9d348bbe93fe90d579fc442b72b0b3",
+          "tarball": "https://registry.npmjs.org/@iarna/toml/-/toml-3.0.0.tgz",
+          "unpackedBytes": 99960,
+          "version": "3.0.0"
+        }
       ],
       "shasum": "42f55eac2572487c5c4550e9d2a040fac9a0e366",
       "tarball": "https://registry.npmjs.org/@xai-official/grok/-/grok-1.0.104.tgz",

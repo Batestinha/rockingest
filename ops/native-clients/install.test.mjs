@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,realpathSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {spawnSync} from 'node:child_process';
-import {validatePins,verifyInstalledTar} from './install.mjs';
+import {brotliCompressSync} from 'node:zlib';
+import {createHash} from 'node:crypto';
+import {validatePins,verifyInstalledTar,grokPortableBinary} from './install.mjs';
 const manifest=JSON.parse(readFileSync(new URL('./pins.json',import.meta.url)));
 test('one explicit provider release and platform pin for every carrying image',()=>{
   const m=validatePins(manifest);
@@ -41,4 +43,22 @@ test('streaming official tar bytes must equal actual installed native bytes',asy
     writeFileSync(join(packageRoot,'bin','native'),'other native bytes',{mode:0o755});
     await assert.rejects(verifyInstalledTar(tar,packageRoot,null,1024),/native_installed_artifact_digest_changed/);
   }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('direct extraction writes exact bytes and Grok portable postinstall has no duplicate HOME binary',async()=>{
+ const root=mkdtempSync(join(tmpdir(),'native-direct-test-'));
+ try{
+  const source=join(root,'package');mkdirSync(join(source,'bin'),{recursive:true});
+  const bytes=Buffer.from('checked native binary');
+  writeFileSync(join(source,'bin','grok.br'),brotliCompressSync(bytes));
+  writeFileSync(join(source,'package.json'),'{}');
+  const tar=join(root,'fixture.tgz');assert.equal(spawnSync('tar',['-czf',tar,'-C',root,'package']).status,0);
+  const installed=join(root,'native'),proof=await verifyInstalledTar(tar,installed,null,1024,{extract:true});
+  assert.equal(proof.files,2);assert.ok(proof.artifacts.find(a=>a.path==='bin/grok.br').critical);
+  const own=join(root,'grok');mkdirSync(join(own,'bin'),{recursive:true});writeFileSync(join(own,'bin','grok'),'original launcher');
+  const result=await grokPortableBinary(own,installed,proof,async()=>{});
+  assert.equal(result.sha256,createHash('sha256').update(bytes).digest('hex'));
+  assert.equal(realpathSync(join(own,'bin','grok')),join(own,'bin','grok-native'));
+  assert.deepEqual(readFileSync(join(own,'bin','grok-native')),bytes);
+ }finally{rmSync(root,{recursive:true,force:true});}
 });
