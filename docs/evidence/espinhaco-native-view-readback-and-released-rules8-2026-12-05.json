@@ -1,0 +1,376 @@
+{
+  "contract": "rockingest.independent.native-view-and-reader-release.v1",
+  "date": "2026-12-05",
+  "edition": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "guidebookRows": 102,
+    "currentGuideHeads": 89,
+    "officialOwnerReceipts": 868
+  },
+  "independentObservation": {
+    "stockGate": "failed_expected_863_observed_868",
+    "modelCalls": 0,
+    "ownerWrites": 0,
+    "ownerReadback": {
+      "before": "af7d64518db9b17c9e04cd912051bc804c230040679395984e93a22e93e6fca7",
+      "after": "af7d64518db9b17c9e04cd912051bc804c230040679395984e93a22e93e6fca7",
+      "receipts": 868
+    },
+    "views": {
+      "reference": "Original unchanged previously registered Moedinhas controls, Native V4 private readbacks, accepted owner record digest and exact public PNG. Per-view readings only.",
+      "downloaded": 5,
+      "selected": 9,
+      "viewsPassed": 5,
+      "attached": 0,
+      "rows": [
+        {
+          "number": "4.1",
+          "slot": 9,
+          "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+          "status": "unavailable",
+          "reason": "receiver_public_card_unavailable"
+        },
+        {
+          "number": "2",
+          "slot": 9,
+          "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+          "status": "unavailable",
+          "reason": "producer_current_delivery_differs_from_owner_head"
+        },
+        {
+          "number": "2",
+          "slot": 10,
+          "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+          "status": "unavailable",
+          "reason": "producer_current_delivery_differs_from_owner_head"
+        },
+        {
+          "number": "3",
+          "slot": 9,
+          "climbId": "349f69c4-e508-5993-a167-36135047b669",
+          "status": "unavailable",
+          "reason": "receiver_public_card_unavailable"
+        },
+        {
+          "number": "3",
+          "slot": 10,
+          "climbId": "349f69c4-e508-5993-a167-36135047b669",
+          "status": "exported",
+          "referenceSha256": "daeb21c0231f75e93114f99dea8442c2213fddc311ea979eede215293d1a11cc",
+          "sourceSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "ownerPayloadSha256": "a5ae5a104fec1e2eb30bcdecac4984fb3a6c1c3391eeea9dd4e026a288c36590",
+          "tolerance": 7,
+          "orderedSourceLineError": 2.598,
+          "negativeControls": true,
+          "sourcePixelChecks": {
+            "whiteWordWindows": [
+              {
+                "sourceWindow": "ownUpperPrintedGrade",
+                "printedWhitePixels": 1094,
+                "remainingWhitePixels": 0,
+                "passed": true
+              },
+              {
+                "sourceWindow": "decimalNeighbourGradeCentre",
+                "printedWhitePixels": 1028,
+                "remainingWhitePixels": 0,
+                "passed": true
+              }
+            ],
+            "bluePixelsOnSourceTrace": 10848,
+            "remainingBluePixels": 0,
+            "naturalRockMeanRgbErrors": [
+              0.4691,
+              0.4609,
+              0.2963,
+              0.1358,
+              0.4609
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "af58b61f73351b408e8aad46a8a1f4992777e61d6a5152ed910b48bfd265e52d",
+            "revisionId": "13c1378e-b467-492d-8e52-c55a92c8c037",
+            "ownerDisplayNumber": 4,
+            "startError": 4.111,
+            "bottomAnchorError": 2.566,
+            "inkError": 4.39
+          },
+          "nativeRecording": {
+            "recordingSha256": "4883fdd491486628082d9833926b532f0e0723827ba1ba2ee415863a94f25f76",
+            "nativeLineId": "349f69c4-e508-5993-a167-36135047b669",
+            "semanticLayer": "be73c394-a81f-4846-98ee-cfa0d7c96751",
+            "appliedOperation": "499a54b5-c3b6-4693-941b-bed86c7e5779",
+            "verifiedLayerPixels": 9557,
+            "nativeDabs": 265,
+            "brushDiameterPixels": 10,
+            "orderedTraceError": 2.58122,
+            "maxDabCenterToGuide": 2.61228,
+            "maxGuideToAttributedBrush": 4.34219,
+            "passed": true
+          },
+          "viewPassed": true
+        },
+        {
+          "number": "7",
+          "slot": 10,
+          "climbId": "f0586b6a-7b9b-51d4-a58f-0ec7ae134cff",
+          "status": "exported",
+          "referenceSha256": "33e8b39f67ae85cbd6db8975ae49ae98e08fb95ee36b9145de94fec58dcfbdad",
+          "sourceSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "ownerPayloadSha256": "dc441be62115aafab35d822971fc9f84766c9994d459a1965524e42c2f61311d",
+          "tolerance": 7,
+          "orderedSourceLineError": 2.927,
+          "negativeControls": true,
+          "sourcePixelChecks": null,
+          "publication": {
+            "sha256": "af58b61f73351b408e8aad46a8a1f4992777e61d6a5152ed910b48bfd265e52d",
+            "revisionId": "13c1378e-b467-492d-8e52-c55a92c8c037",
+            "ownerDisplayNumber": 5,
+            "startError": 1.114,
+            "bottomAnchorError": 1.114,
+            "inkError": 4.432
+          },
+          "nativeRecording": {
+            "recordingSha256": "90578ebe85283d2e6a9b4a21e64e6686cd624f9f1be317976c094d18f4a9a403",
+            "nativeLineId": "0f4b2aa4-daec-434d-a39e-4bb004f1d47c",
+            "semanticLayer": "5aab60b6-a1db-429a-b6cf-ccbc52a000cd",
+            "appliedOperation": "3d8aca0d-ce74-4ead-8a85-7d634edc8747",
+            "verifiedLayerPixels": 7051,
+            "nativeDabs": 198,
+            "brushDiameterPixels": 10,
+            "orderedTraceError": 2.60999,
+            "maxDabCenterToGuide": 2.49666,
+            "maxGuideToAttributedBrush": 4.26067,
+            "passed": true
+          },
+          "viewPassed": true
+        },
+        {
+          "number": "7",
+          "slot": 11,
+          "climbId": "f0586b6a-7b9b-51d4-a58f-0ec7ae134cff",
+          "status": "exported",
+          "referenceSha256": "33e8b39f67ae85cbd6db8975ae49ae98e08fb95ee36b9145de94fec58dcfbdad",
+          "sourceSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "ownerPayloadSha256": "dc441be62115aafab35d822971fc9f84766c9994d459a1965524e42c2f61311d",
+          "tolerance": 7,
+          "orderedSourceLineError": 3.165,
+          "negativeControls": true,
+          "sourcePixelChecks": null,
+          "publication": {
+            "sha256": "82d3cc790a736f6810f163fdecab4689712ac3671f9e9424235c1a66a41ed177",
+            "revisionId": "20d10db2-0093-4499-80fe-cdb8b38f909f",
+            "ownerDisplayNumber": 1,
+            "startError": 1.19,
+            "bottomAnchorError": 1.19,
+            "inkError": 4.837
+          },
+          "nativeRecording": {
+            "recordingSha256": "16495d70ae5bd3ddde5e5bb213108f7f6a6cb4ea2234312484ad35d7ca2321a3",
+            "nativeLineId": "f0586b6a-7b9b-51d4-a58f-0ec7ae134cff",
+            "semanticLayer": "677cc3ab-dea0-4978-8a19-b416c5726f71",
+            "appliedOperation": "1ca3804a-0335-4fa0-9b13-f986a34c3dfc",
+            "verifiedLayerPixels": 10248,
+            "nativeDabs": 236,
+            "brushDiameterPixels": 11,
+            "orderedTraceError": 3.10556,
+            "maxDabCenterToGuide": 2.9854,
+            "maxGuideToAttributedBrush": 4.83389,
+            "passed": true
+          },
+          "viewPassed": true
+        },
+        {
+          "number": "8",
+          "slot": 10,
+          "climbId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+          "status": "exported",
+          "referenceSha256": "33e8b39f67ae85cbd6db8975ae49ae98e08fb95ee36b9145de94fec58dcfbdad",
+          "sourceSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "ownerPayloadSha256": "700a86d4eafd36fa95f59c48f1bef989fa43c20d8089d8085d61af43fd568409",
+          "tolerance": 7,
+          "orderedSourceLineError": 5.647,
+          "negativeControls": true,
+          "sourcePixelChecks": null,
+          "publication": {
+            "sha256": "af58b61f73351b408e8aad46a8a1f4992777e61d6a5152ed910b48bfd265e52d",
+            "revisionId": "13c1378e-b467-492d-8e52-c55a92c8c037",
+            "ownerDisplayNumber": 6,
+            "startError": 1.448,
+            "bottomAnchorError": 1.448,
+            "inkError": 5.988
+          },
+          "nativeRecording": {
+            "recordingSha256": "cc8a72b35def036fcc83c9ab9d103be835f47790dcce9d096be895c1ad0a254e",
+            "nativeLineId": "3be1b542-d6c8-4432-8287-9e093a390dec",
+            "semanticLayer": "2e7f5bb8-3b6b-4aeb-9dc2-c40d5051b7fc",
+            "appliedOperation": "e52b03c7-f316-4db2-98bb-d07b75421a1a",
+            "verifiedLayerPixels": 5223,
+            "nativeDabs": 150,
+            "brushDiameterPixels": 10,
+            "orderedTraceError": 5.81781,
+            "maxDabCenterToGuide": 6.26048,
+            "maxGuideToAttributedBrush": 5.71053,
+            "passed": true
+          },
+          "viewPassed": true
+        },
+        {
+          "number": "8",
+          "slot": 11,
+          "climbId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+          "status": "exported",
+          "referenceSha256": "33e8b39f67ae85cbd6db8975ae49ae98e08fb95ee36b9145de94fec58dcfbdad",
+          "sourceSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "ownerPayloadSha256": "700a86d4eafd36fa95f59c48f1bef989fa43c20d8089d8085d61af43fd568409",
+          "tolerance": 7,
+          "orderedSourceLineError": 2.876,
+          "negativeControls": true,
+          "sourcePixelChecks": null,
+          "publication": {
+            "sha256": "82d3cc790a736f6810f163fdecab4689712ac3671f9e9424235c1a66a41ed177",
+            "revisionId": "20d10db2-0093-4499-80fe-cdb8b38f909f",
+            "ownerDisplayNumber": 2,
+            "startError": 0.573,
+            "bottomAnchorError": 0.573,
+            "inkError": 4.754
+          },
+          "nativeRecording": {
+            "recordingSha256": "2be7745be5205e864a7ca56290f849cba5bea9f6ec1ea0129abce31b6ab89489",
+            "nativeLineId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+            "semanticLayer": "4cbab264-5890-445b-94b8-5d12685f0a03",
+            "appliedOperation": "f07e7426-1ca3-4257-97ec-67b0e349486b",
+            "verifiedLayerPixels": 7587,
+            "nativeDabs": 171,
+            "brushDiameterPixels": 11,
+            "orderedTraceError": 2.92879,
+            "maxDabCenterToGuide": 2.4798,
+            "maxGuideToAttributedBrush": 4.77017,
+            "passed": true
+          },
+          "viewPassed": true
+        }
+      ]
+    },
+    "archivedRaw": {
+      "file": "rockingest-espinhaco-five-authenticated-native-views-2026-12-05.tar.gz",
+      "sha256": "0e0fad5c96515c8ed8ed77d8d98fbbe1fbdfe986cf7731ee1d7bb75c853e50e7",
+      "bytes": 28228674,
+      "paths": 82,
+      "distinctObjects": 72,
+      "owner": "Rockingest engineering qualification",
+      "retention": "Keep while referenced by independent source qualification."
+    },
+    "privateTrialClosed": true,
+    "baselineControlPreserved": true
+  },
+  "sharedPackage": {
+    "version": "2.14.0",
+    "commit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+    "tree": "a994be0bc4deb916404d1ef4d17fcc87d41688af",
+    "packageSha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
+    "integrity": "sha512-BxJVVHBmy4rhnPqjVRUjYE9yR31zZVkW0lnsazc/plG6ftvLHMbd4btvM2gMt0qFji4nLj6/IFX+cjlkCdxe3Q==",
+    "releaseUrl": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.14.0",
+    "releaseCI": 47463089950,
+    "sourceCI": 47462326696,
+    "consumerCandidates": {
+      "rockdb": "d48b2fe2f7f84668f081f6169f931a11d138cdbb",
+      "rockdev": "5cb23c2ec8d122fb29edc7af1df08ffcfb6f2f6c",
+      "productionCompatibleRockingest": "7eeb1707b0af598a79f7c18cc7ed05dca16830fd",
+      "qualificationRockingest": "49df3d93cad89995af4c58b388f44a5dce138c9e"
+    },
+    "compiledProductionAssembler": {
+      "rules": 8,
+      "sha256": "0419a3be45cd4e55916788efbf4912650650505c725c2815568abf937e77a192",
+      "passedTests": 108
+    },
+    "compiledQualificationAssembler": {
+      "rules": 8,
+      "sha256": "0f32b6134f634e0ef4c44982b005959ec8392a76328eec8afce80de6cdbdcab2",
+      "passedTests": 114
+    },
+    "retainedOwnerReadback": {
+      "states": {
+        "compared": 145,
+        "identical": true
+      },
+      "receipts": {
+        "compared": 868,
+        "identical": true
+      },
+      "bodies": {
+        "compared": 11,
+        "identical": true
+      }
+    },
+    "isolatedPhotoBinding": {
+      "cases": {
+        "registered": {
+          "verified": true,
+          "requestedRegisteredOriginal": true
+        },
+        "crossedRaw": {
+          "verified": false,
+          "reason": "climb_pending_line_photo_binding_mismatch",
+          "requestedRegisteredOriginal": false
+        },
+        "missingRegistration": {
+          "verified": false,
+          "reason": "pending_photo_bindings_unavailable",
+          "requestedRegisteredOriginal": false
+        },
+        "wrongCatalogDigest": {
+          "verified": false,
+          "reason": "climb_pending_line_catalog_receipt_mismatch",
+          "requestedRegisteredOriginal": true
+        },
+        "wrongReceipt": {
+          "verified": false,
+          "reason": "climb_pending_line_catalog_receipt_mismatch",
+          "requestedRegisteredOriginal": true
+        },
+        "alreadyHeld": {
+          "verified": true,
+          "requestedRegisteredOriginal": true
+        }
+      },
+      "originalEvidence": {
+        "assetId": "a70e72ba-509c-51c4-bc4f-95a4f3deb4cb",
+        "associationId": "c605684d-28b1-5ba8-88dc-c79ee593888e",
+        "pageId": "dafd022a-ebd2-5c76-8f65-ba8b64836800",
+        "projectedBytes": 1032414,
+        "projectedSha256": "150e60798f934fc899d9b812b7cccfd18db833380b7101ac6c20f6efdbcca200",
+        "rawSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "registeredSha256": "fc8747f20d51513c5d0df7206ed88b060024c14b2e908955d3c2af523548d2ce",
+        "size": [
+          2274,
+          1708
+        ]
+      },
+      "catalogReceiptCalculatedFromCapturedBytes": "fd2dad737828d67cffb6e26d08faf248c4dc2fb83e23918af00ad18eb74ef389",
+      "scope": "In-memory modified historical envelope and isolated provider replies. The registered original and the published photo bytes were measured independently. Zero new submissions."
+    },
+    "integratedPythonChecks": {
+      "run": 153,
+      "passed": 147,
+      "skipped": 6
+    }
+  },
+  "migrationRehearsal": {
+    "from": 74,
+    "restoredThrough": 75,
+    "priorReconciliationRows": 38,
+    "priorVersions": 74,
+    "priorContentsPreserved": true,
+    "liveSchemaAtObservation": 74
+  },
+  "qualification": {
+    "windowStarted": false,
+    "completeSourcesInWindow": 0,
+    "newGuideReceiptsInReadback": 0,
+    "newPublicWriterStatesEnabledAtObservation": false
+  }
+}
