@@ -17,6 +17,17 @@ its original `not_started` status.
 
 ## Engineering campaign
 
+The internal engineer completed its first blind round on all six historical
+repairs on 5 December. External engineers had made all six original repairs.
+The internal engineer produced two patches. On Espinhaço the first gave
+a named route an unwanted public number. On the original Ravina sheet, the
+second still matched 2 of 23 printed panel and route number pairs and added
+one hold. The checker rejected both. On the Catalog JPEG, grade system,
+approach proof and Ravina cliff cases, the engineer returned no patch.
+The round consumed four vision and structured-output canaries and twenty
+substantive subscription responses. It issued zero deliveries or promotions.
+[Six cases, scoped evidence, model receipts and independent decisions](evidence/internal-engineer-six-historical-outcomes-2026-12-05.json).
+
 RockDB and RockDev activated their 2.15.3 readers on 5 December. Independent
 HTTP reads matched all seven web assets to the hosted browser build. Both
 APIs and the drawing-revision service also passed their live checks.

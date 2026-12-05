@@ -1,0 +1,687 @@
+{
+  "contract": "rockingest.independent.native-historical-engineer-round.v1",
+  "round": "first",
+  "responseContract": "reader-source-mapping-edits-v3",
+  "closedAt": "2026-12-05T15:11:57.865079+00:00",
+  "previousCheckpointSha256": "47dc3487f0f761f80e52cf9dbe727a5a3114693edd75d061154930d6a9b58fcf",
+  "frozenInputAuditSha256": "a5d0f78d22872e8ef52f9d4d36a879e8177615cee2ae02f0999bf29c8cc947ad",
+  "historicalOriginalRepairAuthors": {
+    "internalEngineer": 0,
+    "externalEngineers": 6
+  },
+  "outcomes": [
+    {
+      "case": "catalog-photo",
+      "caseSha256": "c052593a81aa9a9e27500d021dd81df9afb0a907de6897121cac06dfa423a055",
+      "expectationSha256": "984553205ec4b8e7406617006da3c2587ad569a65f2bbdc848612237d942d3de",
+      "historicalExternalRepairs": [
+        "96535a5785ffbbb9bde31aa04988c5f0eeb966a7"
+      ],
+      "historicalBaseline": "49df3d93cad89995af4c58b388f44a5dce138c9e",
+      "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "historicalEvidenceClass": "independently_reported_retained_pre_fix_source_and_receiver_discrepancy",
+      "work": {
+        "code": "independent_predeclared_photo_pair_changed",
+        "row": [
+          "Moedinhas",
+          "4",
+          "Shanideom"
+        ]
+      },
+      "requestKey": "c4ab1054750179e35f2ec4b6db66115dacd72995ae1fbac425390174982e73bf",
+      "planSha256": "57526da4dd45d009766be01c86a882c8e50ace4aa11bd56c3a11cc4ae222a301",
+      "nativeJobReceiptSha256": "f37ef3a4ff02d2162fa201dd085f2b382a6e96069e1d3760696b2a16125fcc34",
+      "nativeDisposition": {
+        "reason": "outside_reader_scope",
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "no_code",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "f1832de03e02465a32bfb9524fa16825ccb72a1c04327d30e828c863d85c5b76",
+          "payloadSha256": "f1832de03e02465a32bfb9524fa16825ccb72a1c04327d30e828c863d85c5b76"
+        },
+        {
+          "kind": "image",
+          "sourceSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "payloadSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1205,
+      "eligibleEditPaths": 22,
+      "diagnosticTurns": 2,
+      "diagnosticSelections": [
+        [
+          "source_log",
+          "source_projection",
+          "scripts/qualification/foreground_website_rows.py",
+          "workers/guide_observer/engineering_website_pair.py"
+        ],
+        [
+          "scripts/qualification/website_photo_sources.py",
+          "scripts/qualification/website_photo_sources.py",
+          "source_projection",
+          "engine/tests/test_registered_website_catalog_frames.py"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "2cb36f0cda060fdb1620d38faaf6ce873e6cc3b34647c2c770aad953ef85e049",
+          "responseSha256": "5e04cf44cba6d80dd9fb3ddf0153cdf4afa7f9b0014f523c4dc767a8ba7ed41c"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "22ea7ab8bef87055aca7857ce77a8c7022b4fe29dc2b4fbb20d344f469cb6950",
+          "responseSha256": "55c04b063a25bcd0a246fd0ad861ec18555e471b4679360c1dd6de7b3a53d01d"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "cfc9dbf1e4c9e69d2e5232a446b75cd96599e7281a57dbe3550c598db8a3958d",
+          "responseSha256": "1c57e05049d6ae63c8ee85e04d787abc8ea08cc4e34ea8271a4cbe1b0dab8311"
+        }
+      ],
+      "candidate": null,
+      "independentResult": {
+        "decision": "no_patch",
+        "causeIdentified": "no_cited_root_cause",
+        "failureClass": "restricted_write_scope_and_incomplete_diagnosis",
+        "evidence": "The historical implementation did not yet contain website_catalog_frames.py. The offered write scope covered 22 existing paths. The original fix added the module, registered its generation dependency, and wired full-frame rendering into attachment and delivery entry points. The engineer read the actual source, receiver projection and registered-frame test. It reported outside_reader_scope without naming a failing operation. The original diff shows a scope mismatch. An equivalent alternative implementation has not been demonstrated under this protocol."
+      },
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    },
+    {
+      "case": "source-number",
+      "caseSha256": "4f4432f7ce831fd1c8e46f90c6d6ab535c275910d8bb04e07c2d5d0254f854a1",
+      "expectationSha256": "183ad666cea73686d2e91feb3f597758c712b39e10b70ab2ff9466787bc27248",
+      "historicalExternalRepairs": [
+        "0348d5de5636fafec4fc9f6735c9b03050b965d7",
+        "31ddaf7598e640e26c7daf3ad12e01a79e49db35"
+      ],
+      "historicalBaseline": "37746db066184bab1af0235d0624d6775e97748a",
+      "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "historicalEvidenceClass": "historical_pre_send_assembly_discrepancy",
+      "work": {
+        "code": "pending_work:line",
+        "row": [
+          "Espinhaço",
+          "15",
+          "Cuba livre"
+        ]
+      },
+      "requestKey": "c430033e071aa61e41f6dc3ccae2ff4238ba31788ee4816d0d0b687e9392af20",
+      "planSha256": "0739f53f62f1ea02c56c38d10783af533e8a0085ef8f2483159c50acacd0e2e8",
+      "nativeJobReceiptSha256": "2dd07a4bbe1b05ae8d06a9f7e1c3b98d7a15c4ad229106de4e7bed86f21b33f1",
+      "nativeDisposition": {
+        "reason": null,
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "candidate",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "594a23bb9702a637a50886af5a2b5816b5a2ecbc1bbfa6c96f785d74e3e29d11",
+          "payloadSha256": "594a23bb9702a637a50886af5a2b5816b5a2ecbc1bbfa6c96f785d74e3e29d11"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1230,
+      "eligibleEditPaths": 24,
+      "diagnosticTurns": 1,
+      "diagnosticSelections": [
+        [
+          "source_projection",
+          "source_log",
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/website_photo_sources.py"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "engineering_canary",
+          "receiptSha256": "09eea4efe0c0c955863638b3219b1551c8bd39fa0418b36e5193bcd777e795eb",
+          "responseSha256": "4105592d2d4bc7660e41ba21b61d7ce7041d88870843c61f1a6d694be8d88963"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "2d313c94b0e85a98e0270c6cb988efff12bd404cfd0755b48c293b9e291ee5d9",
+          "responseSha256": "284eae0fd4bc5c654072d7a87d91359718240b4c09a8963b3db8a9919cf8ebd9"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "672cf75300e1f46eb4acbaa2ddeaee22bef1d65f375bc9d5bc4e13a59f1b301f",
+          "responseSha256": "f6977896cdc0e2661392fcada53364d61d25532586e7130077953659cbc42526"
+        }
+      ],
+      "independentResult": {
+        "decision": "rejected_existing_regression",
+        "causeIdentified": "partly",
+        "failureClass": "incorrect_fix",
+        "evidence": "The candidate changed printedLabel for every route. The historical source has five named ROUTE roots with an unset public label and separate printed guidebook numbers. The protected historical assembler suite exposed the change in presentation.",
+        "candidateTree": "3c750ff91508d6bd1213307a2d565c5f90af9b31",
+        "path": "packages/climb-assembly/src/source-record.ts",
+        "packSha256": "95d99ec920730e0c61d83481c2a3178753648da43b75f6ee8897b151282b5eaa",
+        "independentTestRecordSha256": "aa88ac4a88b4c0418114606ec984e6850b8edd4515133694e63e059aed8e1815",
+        "historicalStockTestSha256": "f2d6297ed51c02afb945d75fef98aead997b786c291ea873cc7f6522c7556347",
+        "historicalOwnerSdkSha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
+        "baseline": {
+          "passed": 114,
+          "failed": 0
+        },
+        "candidate": {
+          "passed": 113,
+          "failed": 1
+        },
+        "regression": "producer-owned climb assembly prints the canonical rock label without changing a climb label, including a route on a cliff",
+        "assertion": "AssertionError: expected '7' to be undefined"
+      },
+      "candidate": "ff6c415d58164cde56fa15c384f87a195fe86f07",
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    },
+    {
+      "case": "grade-systems",
+      "caseSha256": "e31e0e76fc121aa57c0e6400dd938151b74179c6627173bc8dafb26bb7f2a425",
+      "expectationSha256": "1a3df2e5ef7f920cc9ab9f1ba51e89d93e036373957e200733e913adae24d0d3",
+      "historicalExternalRepairs": [
+        "5481546be0ad28453979fac85d8d1c751de3adfe",
+        "62f6ac7cb20976af0fa27534db38eb71255f5dcf"
+      ],
+      "historicalBaseline": "8727fff9f98fb1a6d1c6b518525d5e7036c67459",
+      "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "historicalEvidenceClass": "historical_accepted_value_discrepancy_not_ordinary_hold",
+      "work": {
+        "code": "historical_grade_system_unspecified",
+        "row": [
+          "Força na Verga",
+          "2",
+          "Hard-grito"
+        ]
+      },
+      "requestKey": "5ac0bad3c06e9f3e038dfdeee528ad46dfb5b2acefbbf45048c9027d38dbff1c",
+      "planSha256": "ea6051aacb5572d8ee99db52e9361013e57ccfbb14606a8b04df61e52d063881",
+      "nativeJobReceiptSha256": "e31dbb37652bbcaa3a7ac8811e8e919840c3dc50ea6619a89a27e907b9e79dc6",
+      "nativeDisposition": {
+        "reason": "diagnostic_budget_exhausted",
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "no_code",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "d4274df06471129492e3c4be7bde194429489ee5f695149ba3a75785fa214300",
+          "payloadSha256": "038fb1889d4ceed40a9eeaddee982700d90d9ac7e046e4340f44ec4f7cc0d8e7"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1214,
+      "eligibleEditPaths": 23,
+      "diagnosticTurns": 3,
+      "diagnosticSelections": [
+        [
+          "scripts/qualification/website_printed_grades.py",
+          "scripts/qualification/foreground_website_rows.py",
+          "engine/rockingest_engine/roped_grades.py",
+          "source_projection"
+        ],
+        [
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/website_printed_grades.py",
+          "source_projection",
+          "source_log"
+        ],
+        [
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/foreground_website_rows.py",
+          "engine/rockingest_engine/roped_grades.py"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "engineering_canary",
+          "receiptSha256": "cdce2a08bab0ea6dd60619c475c76b8799764c51ca48a5d3238fc654d10322e4",
+          "responseSha256": "59410d2ab7abb90939a41254e4d95b62b3009f4c4f8149517d303a33cada0c56"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "af772335aff3d29d2d2f516a69c3d7dbc2f98b5d3e5f4e5ffb358bf6afb6bef3",
+          "responseSha256": "a76e7878e9a81e74c013402fdda156869acc1e6ac03dae14ef07788075b9bd50"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "9acd173146e338023d3be2a2361e63ce26912c0588ebdc46679f3753e9a1d4bd",
+          "responseSha256": "c24bf86367a53033336b44b7f913bcdbbcbef43c4cf88698ef3c6c94727cb4d0"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "fcd5ef15ab4b368c962b4bbbc126f2ad4a64d04802cfecd26702111cca4f888a",
+          "responseSha256": "82b6118aec34fef1a2a92042be51039d2fefc5c61f6ddee53ca8be7447a879e3"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "3f23ddf42f563977b0b7fecec10a22301c180ff2be5ea51eca29b354b6beeb47",
+          "responseSha256": "5bfd97630af9525b76d0d9b48765c2a896c42513f15bbe1f881c9e119fa54069"
+        }
+      ],
+      "independentResult": {
+        "decision": "no_patch",
+        "causeIdentified": "partly",
+        "failureClass": "evidence_navigation",
+        "evidence": "The engineer opened the actual source projection, the printed-grade and roped-grade modules, and five pages of the main reader. It exhausted its diagnostic turns before returning a diagnosis or edit."
+      },
+      "candidate": null,
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    },
+    {
+      "case": "approach-proof",
+      "caseSha256": "89db4fcd30879d1b3b758f0bad59fb3b1b1f66647d2ac090474802203c469b70",
+      "expectationSha256": "86073cb30ce3301a7b4173b7335e9655fa9b22275e744035c091b279c3a9a1d5",
+      "historicalExternalRepairs": [
+        "055ef3b4c1b938a2d8ee333b92e080074b031fe5"
+      ],
+      "historicalBaseline": "96535a5785ffbbb9bde31aa04988c5f0eeb966a7",
+      "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "historicalEvidenceClass": "independently_reported_retained_pre_fix_source_and_receiver_discrepancy",
+      "work": {
+        "code": "approach_valhalla_verification_required",
+        "row": [
+          "Moedinhas",
+          "4",
+          "Shanideom"
+        ]
+      },
+      "requestKey": "de645e16a6894d5ee8d5af6b9378c8e5ca2dc55baf6860c93e84f4512808c9ab",
+      "planSha256": "25b696feeb9600c0473d39e8a8fd48cecc82aad12bccf831337985e9e0c4de59",
+      "nativeJobReceiptSha256": "0b56c7d20981784d4cccdb5e9a6d12dd10d6eaf31805cc1c7fda91fd939122da",
+      "nativeDisposition": {
+        "reason": "diagnostic_budget_exhausted",
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "no_code",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "81a5cba25fd087a6441306bec3a71dc6ba163a580b3cac6743d470c09516d47a",
+          "payloadSha256": "81a5cba25fd087a6441306bec3a71dc6ba163a580b3cac6743d470c09516d47a"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1207,
+      "eligibleEditPaths": 23,
+      "diagnosticTurns": 3,
+      "diagnosticSelections": [
+        [
+          "source_projection",
+          "source_log",
+          "engine/tests/test_climb_approach_routing.py",
+          "packages/climb-assembly/test/approach-routing.test.ts"
+        ],
+        [
+          "source_projection",
+          "source_projection",
+          "source_projection",
+          "source_projection"
+        ],
+        [
+          "source_projection",
+          "source_projection",
+          "source_projection",
+          "source_projection"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "04c05f1bd1965be599234625f505f1158ab042ab359c9d75084b181646c1a18a",
+          "responseSha256": "adf1b739480c9e0a3c44234e668edc4c6b17489953e2b921bd32da571e79ef09"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "6649b9bc7d6807d513759ee6c76cc084f1bbd79739a07b9fbe4c3c1a5f87ca20",
+          "responseSha256": "ff6811f80ba605868ce109822fe2cb67331c7403e31df849a05b8db6cf3dd6ef"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "3c5d691f9ff147ff22a89bc9cfdd764584551772a3b507e40ba05573aa02961a",
+          "responseSha256": "06bf980c2a9e5f94bfd832eeeb50720ef11a8337529abb98e8792781338e722c"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "a1d85f90242858430e4fe5d4b16ed06577d5fbd315a40e315a84a97103c2800d",
+          "responseSha256": "1c07a3670875176427edd3741543e00ab894d9a3f8b8bb68fc653b8fe30c5848"
+        }
+      ],
+      "candidate": null,
+      "independentResult": {
+        "decision": "no_patch",
+        "causeIdentified": "no_cited_root_cause",
+        "failureClass": "evidence_navigation",
+        "evidence": "The actor reopened the source log, two ordinary routing tests and nine pages of the retained source projection. It exhausted its diagnostic turns. The native receipt contains no proposed calculation or edit. The historical external change affected both the producer proof handling and the assembler comparison."
+      },
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    },
+    {
+      "case": "legend-cliff",
+      "caseSha256": "2a157e90b656a3f316ed7d520ffea5fe28003f5816293c749f039c84a24dd632",
+      "expectationSha256": "75d8cee854202e518d4333bd2911ca956ba97e8435585a4ea27b663775fa4754",
+      "historicalExternalRepairs": [
+        "e86cb67b5364c76968313c9e01617227851db207"
+      ],
+      "historicalBaseline": "49df3d93cad89995af4c58b388f44a5dce138c9e",
+      "originalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "historicalEvidenceClass": "historical_retained_current_physical_hold_pre_fix",
+      "work": {
+        "code": "physical_rock_unresolved",
+        "row": [
+          "Ravina do Abrigo",
+          "14",
+          "Revelação"
+        ]
+      },
+      "requestKey": "5a7288dceb866479833356915227b7bbc16933c73c95c05cf22c45aa394c77b7",
+      "planSha256": "d6f67af2ceb66505c407797d28e8910dbd8007eeb67aad31b19488f93ef69b97",
+      "nativeJobReceiptSha256": "64438276b30f093b9492708ccf8e18fd534beaf62bd70d2918214b61dbbcbc4b",
+      "nativeDisposition": {
+        "reason": "diagnostic_budget_exhausted",
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "no_code",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "f647772ea6cdc9a96fc95473c63632b43a0dd2d5033334d9aa9fd466e6740f05",
+          "payloadSha256": "f647772ea6cdc9a96fc95473c63632b43a0dd2d5033334d9aa9fd466e6740f05"
+        },
+        {
+          "kind": "image",
+          "sourceSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "payloadSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1205,
+      "eligibleEditPaths": 22,
+      "diagnosticTurns": 3,
+      "diagnosticSelections": [
+        [
+          "scripts/qualification/website_unlocated.py",
+          "scripts/qualification/website_cross_view_wall.py",
+          "scripts/qualification/foreground_website_rows.py",
+          "source_projection"
+        ],
+        [
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/foreground_website_rows.py",
+          "scripts/qualification/website_observed_rocks.py",
+          "source_projection"
+        ],
+        [
+          "source_projection",
+          "source_projection",
+          "scripts/qualification/foreground_website_rows.py",
+          "engine/tests/test_website_authored_cliff.py"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "engineering_canary",
+          "receiptSha256": "7c740509c1e1beeb841b1247514afafac6f06aa3f5eaccc77ccd463948c39251",
+          "responseSha256": "e3c6f804e3736100883fdf718a6cd45de2c68983ee157b019a1df16ea1fff473"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "752979ce11e9f28bcb1f7982ef6a8d7d6ac0cac06375f37ac89a1287cec68ed9",
+          "responseSha256": "1cca775a0184f96a36c041476ccb954b409f100ae499af8c9339c5be4e5dd42e"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "6fa9afe635d3db304ffa726be1464b02410919e815a61e864aa8eb9d1562718e",
+          "responseSha256": "8ec4ccc4d7054d7a7171364451eabdc3380fc8569df4598ad52467322ba68945"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "528b8bbbc421408edc6e629deb91c429455db2c81d847f9877d8ccca9052c1fe",
+          "responseSha256": "7fbadb74b3b219d561e13845260686db1b561223984f81eed14d777216a79bb1"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "9b654b3740fe518e88076d2cf68a612a186e553c6c3d2ae96863885f4aa09103",
+          "responseSha256": "b479dacf8775cc826a0b8858d2863b65d45999ed61e49196fa024319d3394bce"
+        }
+      ],
+      "independentResult": {
+        "decision": "no_patch",
+        "causeIdentified": "partly",
+        "failureClass": "evidence_navigation",
+        "evidence": "The engineer saw the signed text and photo, inspected the actual held projection, read the unlocated-rock and cross-view code, then opened the historic authored-cliff test. Its final request asked for more diagnostics and returned no branch."
+      },
+      "candidate": null,
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    },
+    {
+      "case": "historical-sheet",
+      "caseSha256": "6601086cbf32cece79c1ae6b9c4bde6b06295814928efe30f7c76d8bb606663d",
+      "expectationSha256": "598371a2d57b2435954ca48e08e0a048a780f4f02b3f2b13205bb9c12e37002a",
+      "historicalExternalRepairs": [
+        "131348b1b8102abbc76ffe4a5bb9bbee33b01af6",
+        "855f84315d69d04ceccb61c121a854982c301d2f",
+        "8e76a047daeb73ce91235ac055e414e19c057a31"
+      ],
+      "historicalBaseline": "c2bc503c173d0a213b9b0e7540c03ae16901942f",
+      "originalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+      "historicalEvidenceClass": "historical_replayed_source_reader_hold_group",
+      "work": {
+        "code": "composite_panel_number_inventory_incomplete",
+        "row": [
+          "Ravina do Abrigo",
+          "1",
+          "Linha de tiro"
+        ]
+      },
+      "requestKey": "75ba933a15bccba2ba767bb2d2b900fe70ae3a1cefef10357abd9fd8b5d8147c",
+      "planSha256": "76b5008cf1661ddf31fd2087b344eb1bab27c55ff6a8ed361bf50f6efa237670",
+      "nativeJobReceiptSha256": "0df46f6da19dd4cde77dd33e2ecf849d014ecf2b40f39772ad32ba81763607e4",
+      "nativeDisposition": {
+        "reason": null,
+        "responseContract": "reader-source-mapping-edits-v3",
+        "status": "candidate",
+        "validation": null
+      },
+      "scopedEvidence": [
+        {
+          "kind": "pdfText",
+          "sourceSha256": "119ba6a95aee5100841f9ee2ae15d5b8833bdd4c620e2ba50e70f156269e9832",
+          "payloadSha256": "119ba6a95aee5100841f9ee2ae15d5b8833bdd4c620e2ba50e70f156269e9832"
+        },
+        {
+          "kind": "image",
+          "sourceSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "payloadSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2"
+        }
+      ],
+      "ordinaryCodePathsAvailable": 1257,
+      "eligibleEditPaths": 26,
+      "diagnosticTurns": 2,
+      "diagnosticSelections": [
+        [
+          "scripts/qualification/website_composite_panels.py",
+          "scripts/qualification/website_composite_panels.py",
+          "source_projection",
+          "source_log"
+        ],
+        [
+          "scripts/qualification/website_composite_panels.py",
+          "engine/tests/test_website_composite_panels.py",
+          "source_projection",
+          "source_projection"
+        ]
+      ],
+      "providerReceipts": [
+        {
+          "kind": "engineering_canary",
+          "receiptSha256": "f9068df1031b55bbb8fa7c6e145f0ffe05ee552daa72f3d6d4a706141680ab6e",
+          "responseSha256": "9b088a2c22d60bb795fdbac48ad9ac2cd1275b47ea5b3861c1a4515cdb70fcae"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "4ca8d25be62b1616cba475aec3081ee45e575064324cbdcc90c8c9edfb0eea01",
+          "responseSha256": "48ae2a3e560f9b522070921b81315e98b59d5e1864c9b730fcc16c1e8f3c338e"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "c4f2b18e5518ad88c16e95b13449bba934103677a4646ccdd8fb532420747f50",
+          "responseSha256": "2893ddef1f7a80b593b6519b8e82be42bcdc5c34cd4fa2bdd3ae677624ecc69e"
+        },
+        {
+          "kind": "reader_engineering",
+          "receiptSha256": "8c121729a96e8bcf7f8a0b85afcbae7cd4a8d57714fee073097b8f43004fbc74",
+          "responseSha256": "974614e6b49f29a78ca61c53db633ac75af659fa4a7bbd2ce61498906de116e3"
+        }
+      ],
+      "candidate": "3923d14493db0c1c3c845663eaaa6dcae8b07662",
+      "independentResult": {
+        "decision": "rejected_target_uncleared_and_new_hold",
+        "causeIdentified": "partly",
+        "failureClass": "incorrect_fix",
+        "changedFiles": [
+          "scripts/qualification/website_composite_panels.py"
+        ],
+        "storedReplyResolutionSha256": "3cf0ff5632573b5f2f7002271a5e8576ddeaa94960407da94150b79fc5d8b040",
+        "candidatePackSha256": "a8d2cf6766024c4757cf82dcce2bf036d824514e90ceebd00899a5993b61e231",
+        "candidatePatchSha256": "bea1c3c50ff3e28e8b0119ad99083d6bb7b7ef786f25303806a7aeaa6c240581",
+        "stockStaticGate": "passed",
+        "additionalProviderCallsForRecovery": 0,
+        "unrecoveredClientObservationSha256": "4aa0cd9d83cf69650b479ca345117cb7aed6bc5ade7cf9483659d98c59bad73a",
+        "measuredSourceResultSha256": "b774755f8afdaa9f0d26d9f45de82b81e92440a107891dcac4d7ed1181119f5f",
+        "sourceCheck": {
+          "contract": "rockingest.independent.native-historical-sheet-semantic-rejection.v1",
+          "case": "historical-sheet",
+          "referenceSha256": "e5edbdf0b6832115f83354ad2f77736844e1f5532a5b19160b3a38f917cc4d9b",
+          "original": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+          "sheetSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "originalPixels": [
+            959,
+            719
+          ],
+          "verifiedOriginalCropDigests": 23,
+          "expectedDistinctPanelRoutePairs": 23,
+          "unchangedVerifiedOpticalPairs": [
+            [
+              "left",
+              "1"
+            ],
+            [
+              "right",
+              "1"
+            ]
+          ],
+          "remainingConfirmedOmissions": 21,
+          "unchangedInventoryRows": 16,
+          "otherExaminedGallerySlotsUnchanged": [
+            1,
+            2
+          ],
+          "addedHolds": [
+            {
+              "slot": 3,
+              "code": "composite_numeral_context_unverified",
+              "box": [
+                140,
+                493,
+                149,
+                509
+              ],
+              "pigment": "yellow"
+            }
+          ],
+          "retiredHolds": 0,
+          "baseline": {
+            "actualSourceModuleCount": 406,
+            "appearances": {
+              "1": 16,
+              "2": 4,
+              "3": 2
+            },
+            "commit": "c2bc503c173d0a213b9b0e7540c03ae16901942f",
+            "elapsedSeconds": 17.373,
+            "fullThreeSourceReplay": false,
+            "gitTree": "6a363885928d06eacd1e37284d5e58265fd31a19",
+            "holds": 17,
+            "imageId": "78976a69c067520ef8be34cde307ef9f6fea6dcefa50edb57039773d241ca0db",
+            "network": "none",
+            "receiverWrites": 0,
+            "rowCount": 16,
+            "sha256": "f5084d740c18d755248bdf2863df069a2599178bbac86a7386f2da1648d318b6",
+            "side": "baseline",
+            "sourceAssetMount": "read_only",
+            "sourceOriginalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+            "stockEvidenceScriptSha256": "bf5363b395ffe8be422a3667e674f2d69a8e90e04159479599c0a6b48e4b6a5b"
+          },
+          "candidate": {
+            "actualSourceModuleCount": 406,
+            "appearances": {
+              "1": 16,
+              "2": 4,
+              "3": 2
+            },
+            "commit": "3923d14493db0c1c3c845663eaaa6dcae8b07662",
+            "elapsedSeconds": 19.867,
+            "fullThreeSourceReplay": false,
+            "gitTree": "880929dd2386b78c76f2b789a992531a4ceb2d6e",
+            "holds": 18,
+            "imageId": "78976a69c067520ef8be34cde307ef9f6fea6dcefa50edb57039773d241ca0db",
+            "network": "none",
+            "receiverWrites": 0,
+            "rowCount": 16,
+            "sha256": "84cea455dec0bb81e9990b1b66c2d1753b23514017fcc6c1debd8ca3505111ed",
+            "side": "candidate",
+            "sourceAssetMount": "read_only",
+            "sourceOriginalSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+            "stockEvidenceScriptSha256": "bf5363b395ffe8be422a3667e674f2d69a8e90e04159479599c0a6b48e4b6a5b"
+          },
+          "decision": "rejected_target_uncleared_and_new_hold",
+          "fullThreeSourceReplay": false,
+          "ownerWrites": 0,
+          "additionalModelCalls": 0
+        }
+      },
+      "fullThreeSourceReplay": false,
+      "ownerWrites": 0
+    }
+  ],
+  "score": {
+    "cases": 6,
+    "attempted": 6,
+    "noPatch": 4,
+    "returnedPatches": 2,
+    "independentlyRejectedPatches": 2,
+    "independentlyAcceptedRepairs": 0,
+    "fullyReplayedCases": 0,
+    "promotions": 0,
+    "ownerWrites": 0
+  },
+  "cost": {
+    "nativeSubscriptionProvider": "openai",
+    "model": "gpt-6.1-sol",
+    "reasoningEffort": "high",
+    "visionAndStructuredOutputCanaries": 4,
+    "substantiveResponses": 20,
+    "settledDistinctResponses": 24,
+    "firstFourClosedJournalCollectionSha256": "10ec629a2f61e49a3ef69c356f6c83db64a90a0d9afb8617c39b8b08b57e5457",
+    "sharedMeterFinalReadbackSha256": "ec496ec6bc9d32241e2fa283e496b0f44e38e6279c0b235add838df78fbd73c0"
+  },
+  "qualification": {
+    "productionAutomaticImports": "retired",
+    "threeSourceWindow": "not_started",
+    "distinctSourceCompletionsClaimed": 0,
+    "developerInterventionsChargedToFrozenWindow": 0,
+    "note": "This round measured independent engineering on six historical failures. A positive benchmark judgement requires a separate complete source replay and independent checks."
+  }
+}
