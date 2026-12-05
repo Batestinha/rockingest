@@ -147,8 +147,11 @@ def capture(args):
             source=str(UUID(raw['captureReply']['capture']['id']))
             census=source_census(db,source,args.original_sha256)
             need(owner_count(owner,source)==0,'private_ingress_owner_receipts_exist')
+            # Explicit private CA, not ambient trust_env (which is disabled).
+            import ssl
+            trust=ssl.create_default_context(cafile=str(args.tls_ca_file)) if args.tls_ca_file else True
             with httpx.Client(base_url=private_origin(args.owner_origin),headers=owner_headers,timeout=15,
-                              follow_redirects=False,trust_env=False) as client:
+                              follow_redirects=False,trust_env=False,verify=trust) as client:
                 response=client.get('/v1/climbing/sources/'+source+'/assembly-snapshot')
                 need(response.status_code==200 and len(response.content)<=1024*1024,'private_ingress_owner_readback_unavailable')
                 body=response.json()
@@ -211,6 +214,7 @@ def main():
     a.add_argument('--engine-origin',required=True)
     a.add_argument('--engine-token-file',type=Path,required=True)
     a.add_argument('--owner-origin',required=True)
+    a.add_argument('--tls-ca-file',type=Path,help='Explicit private issuer CA, never disable certificate verification')
     a.add_argument('--owner-token-file',type=Path,required=True)
     a.add_argument('--owner-database-url-file',type=Path,required=True)
     a.add_argument('--confirm-private-qualification',required=True)

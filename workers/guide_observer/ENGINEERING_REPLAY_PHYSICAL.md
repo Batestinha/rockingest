@@ -175,3 +175,218 @@ mocked Docker/SQL responders with actual query generation. They prove no
 real host processes or three-source replay; real cold provisioning,
 checkpoint, independent fresh restore, ordinary complete read, and
 independent source scoring must be run under separate parent authority.
+
+## Executable cold parent and stock ordinary run (new integration)
+
+The prior sections' manual cold/auxiliary seams are now implemented by
+`engineering_replay_cold.py` and `engineering_replay_run.py`; initial
+host qualification is still outstanding. All host operator entrypoints
+take the installed heavy-work lock themselves (do not wrap a second
+non-reentrant flock). Use the board and exact lane, priority guard,
+`ionice -c3 nice -n14`, and no competing host work. Cold tasks are
+single-use; each source parent must be fully checkpointed and retired
+before the next starts. An active case persists across commands.
+No production source or owner data is used.
+
+### Prepare immutable parent input JSON (per original)
+
+An independent operator transfers/pins a new private source-only spec
+with these keys (no credentials in JSON):
+- `stage`: fresh direct root-owned private namespace described above;
+  `originalSha256`, `original` file descriptor `{path,bytes,sha256}`
+  for the actual full exact original; `actor` is the real existing
+  approved isolated fixture actor (the stock private setup's actor,
+  not a claimed historic production uploader).
+- `repo`, `commit`, `tree`: independent bare/real repo read location
+  and exact qualified baseline Git object. `assembler` plus
+  `compilerReceipt` file descriptors, with an independently generated
+  compiler receipt identifying that exact commit/tree/assembler SHA.
+  Actual SDK/lock/source equality must be proved by the same normal
+  compiled runtime release procedure; do not merely write a JSON
+  receipt around arbitrary bundle bytes. Each fork gets its own
+  actual compiled baseline/candidate input (reuse only after exact
+  input-tree proof, as in prior stock compiled release).
+- `releasePin`: independently verified stock private role/image/SDK
+  and schema pin JSON, including producer commit/tree, owner and
+  engine image IDs/schema, app roles, exact baseSpecsSha256 and
+  seedHashesSha256. The old R5 recipe is allowed to consume these
+  new independently verified component pins; it never consumes
+  earlier source records. The legacy private seed files contain
+  schemas and selected platform/navigation config only; source and
+  owner zero census is independently enforced. If using the newly
+  deployed 2.15.3 app version, independently supply stock migration
+  421-compatible **empty** private schema seeds or run the normal
+  migration on the new isolated empty private DB; do not use a live
+  producer/owner/application database dump.
+- `stockTemplate`: exact retained
+  `baia-current-cold-native-r5/stack-fresh-corrected.py` (corrected
+  canonical private HTTPS Platform origin), SHA
+  printed by the code constant STOCK_TEMPLATE_SHA. `credentialTemplate`:
+  exact `baia-current-cold-v2/private_credentials.py` SHA
+  CREDENTIAL_TEMPLATE_SHA. Both are stock actual private fixture
+  recipes; patch points are exact and checked once. The trusted
+  fixture's old `KIT` directory is
+  `/srv/topomare-hot/staging/rk-baia-l8rxta9w-kit`; retain its exact
+  known specs, approved private service config and schema-only seeds.
+- `diagFiles`: explicit relative `diag/... -> descriptor` emitted from
+  the sealed stock private tooling (archive-tls.mjs,
+  credential-recovery-r2/private-catalog-launch.mjs,
+  private-platform-launch.mjs, private-public-viewer.mjs,
+  render-bootstrap.mjs, check-service.mjs, app-projection.mjs
+  and their actual local imported helper files). No reference or
+  source-answer directory. Copy only these reviewed bounded files.
+- `frozenStockFiles`: explicit relative
+  `frozen-stock/platform/... -> descriptor`, and
+  `frozen-stock/cabo-authoring.mjs` replacing the original two
+  old stock read-only mount roots. `legacyFiles`: exact named
+  stock source descriptors for consumed legacy read-only launchers,
+  platform-server.js, system-handler.js, cabo-provision-drawing.mjs,
+  old geometry modules and other actual private fixture inputs;
+  validate their pins explicitly, never scan unrelated data roots.
+- `pressureGuardSha256`: existing independently pinned private stock
+  guard. `geography`: `{releaseId,manifestSha256,manifest,sourceBounds,shards}`.
+  The manifest descriptor must be **canonical manifest-only bytes**
+  whose SHA is the actual published CDN/owner manifest SHA from the
+  normal authenticated geography endpoint. `sourceBounds` are the
+  independent source-only enclosure(s) of all authored location/
+  approach material (not reference answers); `shards` map every
+  intersecting manifest shard ID to its exact byte descriptor. The
+  stock Geography contract verifies the same release ID, shard
+  ID/unique paths, byte sizes and SHA. The operator matches the
+  private seed current release and copies all intersecting shard
+  files into the new private root (512 MiB cap). Missing scope,
+  missing shard or mismatched release is held. No live geography
+  mount or full mutable store copy. Other real geography endpoint
+  needs that cannot be served by the frozen input are reported as
+  missing, not treated as verified source absence.
+
+First host action is a bounded **nonmutating plan** with exact transfer,
+read access, local images, source SHA, seed/blueprint SHA and geography
+selection checks:
+
+    python -B engineering_replay_cold.py plan-parent --root "$A" \
+        --spec "$SPEC" --spec-sha "$SPEC_SHA"
+
+The result includes `planSha256` (canonical plan excluding that field).
+After independent approval, same inputs:
+
+    python -B engineering_replay_cold.py provision --root "$A" \
+        --spec "$SPEC" --spec-sha "$SPEC_SHA" --approve-plan "$PLAN_SHA"
+
+It executes the stock R5 cold schema/credential/start recipe: audited
+private seeds, true PG17 and owner/Catalog/Platform/RockDev/native
+roles, normal fixture TLS/API listeners; source-free census; exact
+published geography binding; source settings paused, engine API only
+(no reader thread, no provider authority, no copied source mounted).
+Runtime tree is materialized with trusted Git archive of selected
+normal code and separately compiled bundle. No .git, gold, baselines,
+or independent reference material in candidate container. The image
+fallback gold directory is masked read-only. The ordinary source is
+mounted only inside the separate trusted transient controller during
+intake:
+
+    python -B engineering_replay_cold.py admission --root "$A" \
+        --spec "$SPEC" --spec-sha "$SPEC_SHA" \
+        --roster "$ROSTER" --roster-sha "$ROSTER_SHA"
+
+This calls the existing ordinary upload/chunk/complete through the
+actual private HTTP worker API, checks source-bound owner HTTP snapshot
+using explicit TLS CA + scoped private read credential and PostgreSQL
+zero census while the deterministic worker is stopped. It records
+real envelope bytes and IDs. The controller has no candidate source
+mount and is retired before snapshot. No retries after an ambiguous
+upload. Use its zeroCensus descriptor, actual `checkpoint` step and
+ordinary admission collector above. Then retire original exact peers
+and network, retaining the independently verified snapshot:
+
+    python -B engineering_replay_cold.py retire-parent --root "$A" \
+      --roster "$ROSTER" --roster-sha "$ROSTER_SHA" --active-sha "$PARENT_ACT_SHA" \
+      --state-manifest "$PHYSICAL_STATE" --state-sha "$STATE_SHA" \
+      --checkpoint "$CHECKPOINT" --checkpoint-sha "$CHECKPOINT_SHA" --remove-stage
+
+The external stage can be deleted only after the copied bytes and
+three actual checkpoint wrappers verify. Repeat for the three exact
+originals sequentially. A partial failed start is retained under its
+single-use intent; independent exact cleanup is necessary, no blind
+retry.
+
+### Real fork and pure observer
+
+After stock collector prepare, each planned baseline/candidate case
+restores the exact common source ID, edition ID and original and
+distinct private physical runtime. After `restore`, materialize runtime
+from independently compiled exact case spec `{repo,commit,tree,assembler,
+compilerReceipt}`:
+
+    python -B engineering_replay_cold.py materialize-fork --root "$A" \
+       --runtime-spec "$RUNTIME" --runtime-spec-sha "$RUNTIME_SHA" --active-sha "$ACTIVE_SHA"
+
+Use `launch-fork` and `verify-fork` above. The latter now verifies
+every runtime file against the trusted case manifest, **not** a
+mounted Git repo. A new owner/process id belongs to each fork.
+
+    python -B engineering_replay_run.py --root "$A" --plan "$PLAN" \
+      --plan-sha "$PLAN_SHA" --trust "$TRUST" --trust-sha "$TRUST_SHA" \
+      --roster "$FORK_ROSTER" --roster-sha "$ROSTER_SHA" \
+      --active-sha "$ACTIVE_SHA" --fork-sha "$FORK_SHA" --actor "$FIXTURE_ACTOR" \
+      --timeout-seconds 3600
+
+This restores the normal ephemeral archive/native reader listeners,
+starts stock engine main and verifies actual deterministic scheduler
+health while source remains paused. The one qualification-only pause
+transition opens the exact restored unique source, without per-climb
+selectors, facts/owner writes by the operator, or reader shortcut.
+The source worker runs normal discovery/reader/assembly/delivery.
+
+Pure observer runs separately on an internal engine-only network
+with dedicated original-bound read token, unchanged stock service
+main, read-only operator pause/control and independently retained
+SQLite; it gets no database/owner/provider credentials or candidate
+code. A complete scan must cover every current section and inventory
+ID after source settlement. The output includes hold keys/codes and
+first-seen/progress ages only, not evidence capability handles.
+An error/pressure stop or deadline parks future technical work;
+active in-flight jobs must reach a safe boundary before retirement.
+No source or owner receives another upload for the fork.
+
+Once frozen, a separate trusted HTTP readback controller pages every
+enrolled section, rejects shifted/missing/duplicate roster, retrieves
+actual owner snapshot, and looks up every acknowledged exact sealed
+receipt by idempotency key and payload hash (must match local receipt
+bytes). It separately accounts non-delivered seals and records raw
+HTTP digests. The output `cold-run-unscored-<runId>.json` is real
+data but intentionally **not** a passing qualification. An independent
+checker (not candidate/observer) must still read the captured source
+photos and current owner/media/app data and produce actual field,
+trace, topology and independent reference proof for each enrolled
+scope; current source evidence bodies must be verified through the
+normal read-only owner/media/observer contracts, as specified by the
+existing gate. Never infer those proofs from ledger declarations
+or the result count. To bind independent checker descriptors:
+
+    python -B engineering_replay_seal_run.py --root "$A" \
+      --plan "$PLAN" --trust "$TRUST" --case-id "$CASE_ID" \
+      --unscored "$UNSCORED" --checks "$CHECKER_DESCRIPTOR_MAP"
+
+It verifies exact independent source/section/commit/reference/owner/
+ledger/receipts binding and produces the standard case result for
+unchanged collector seal. Six distinct actual results required. No
+promotion is done here. After the independent evidence is retained,
+retire exact fork peers/network/stage with `retire ... --remove-stage`.
+Do not retire an in-flight ordinary source job.
+
+Local controls run 26 tests (one optional real earlier admission skip):
+```
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=workers/guide_observer:workers/guide_observer/tests \
+python -m unittest test_engineering_replay_cold test_engineering_replay_physical test_engineering_full_replay
+```
+Includes actual retained stock template compilation, real Git archive
+with protected-file exclusions, local physical copies and mutation
+controls, exact synthetic frozen shard bounds/hash, pure SQLite state
+(no capability export), and full pagination negative controls. It is
+not a real host replay or model study. First host plan should need
+roughly 1–3 minutes if the actual pinned source and graph bytes are
+ready; allow 10–15 minutes uninterrupted for first parent provisioning,
+upload and physical checkpoint, depending on guard/storage. Each
+actual baseline/candidate ordinary run needs its own bounded source
+processing window (default one hour), only one active at a time.

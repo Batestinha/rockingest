@@ -142,6 +142,16 @@ def guard(stage, spec=None):
 
 
 @contextlib.contextmanager
+def host_lane():
+    lock=Path('/run/topomare/heavy-work.lock')
+    need(lock.is_file() and lock.resolve()==lock,'physical_stock_host_lock_missing')
+    with lock.open('a') as fd:
+        try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise PhysicalError('physical_host_heavy_lane_held') from None
+        yield
+
+
+@contextlib.contextmanager
 def serial(root):
     # All six runs use the same independent private artifact root. Hold this
     # during materialization, and refuse another launch until prior retirement.
@@ -232,6 +242,7 @@ def inspect_roster(spec,get=get_container,network=get_network):
         # private network/physical bind locations differ after a stock relaunch.
         runtime_cfg={k:v for k,v in config.items() if k not in ('Hostname','Labels')}
         runtime_cfg['Labels']={k:v for k,v in config.get('Labels',{}).items() if k!='de.topomare.task'}
+        runtime_cfg['Image']=obj['Image']
         runtime_host={k:v for k,v in host.items() if k not in ('Binds','Mounts','NetworkMode')}
         if runtime_host.get('ContainerIDFile'):
             f=Path(runtime_host['ContainerIDFile'])
@@ -287,7 +298,7 @@ def copy_checked(source,target,roots,expected):
     for rel in roots:
         src=exact_child(source,str(rel)); dest=exact_child(target,str(rel))
         dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-        run('cp','-a','--reflink=auto','--sparse=always','--',src,dest,timeout=240)
+        run('ionice','-c3','nice','-n','14','cp','-a','--reflink=auto','--sparse=always','--',src,dest,timeout=240)
     need(manifest(target,roots)==expected and manifest(source,roots)==expected,'physical_snapshot_verify_failed')
 
 
@@ -325,7 +336,7 @@ def pg_clean(spec,stage,pgdata):
         guard(stage,spec)
         name=stage.name+'-pgcontrol'
         output=run('docker','run','--rm','--pull=never','--name',name,'--label','de.topomare.task='+stage.name,
-                   '--network','none','--user','999:999','--read-only','--cap-drop','ALL',
+                   '--network','none','--cgroup-parent','topomare-work-heavy.slice','--cpu-shares','112','--user','999:999','--read-only','--cap-drop','ALL',
                    '--security-opt','no-new-privileges','--cpus','.15','--memory','128m','--memory-swap','128m',
                    '--pids-limit','24','--mount',f'type=bind,src={path},dst=/checked-pgdata,readonly',
                    '--entrypoint','pg_controldata',image,'/checked-pgdata',timeout=30).decode()
@@ -499,7 +510,7 @@ def restore(args):
         parent_spec=pinned(args.parent_roster,args.parent_roster_sha)
         guard(stage,parent_spec)
         need(not stage.exists(),'physical_restore_stage_already_exists')
-        need(not (artifacts/'physical-active.json').exists(),'physical_previous_fork_not_retired')
+        need(not (artifacts/'physical-active.json').exists() and not (artifacts/'cold-parent-active.json').exists(),'physical_previous_fork_or_parent_not_retired')
         sd,body=state_for_case(artifacts,case)
         need(args.parent_roster_sha==body['sourceRosterSha256'],'physical_restore_parent_roster_changed')
         roots=[relative(p) for paths in body['roots'].values() for p in paths]
@@ -527,7 +538,8 @@ def stock_create_body(role, config, view, old_stage, stage, network_name):
          not host.get('VolumesFrom') and not host.get('PortBindings') and not host.get('PublishAllPorts') and
          host.get('RestartPolicy',{}).get('Name','') in ('','no','none'),
          'physical_stock_launch_unisolated_host_option:'+role)
-    need(cfg.get('Image')==view['image'],'physical_stock_launch_image_not_exact:'+role)
+    need(re.fullmatch(r'sha256:[0-9a-f]{64}',view['image']),'physical_stock_launch_image_not_exact:'+role)
+    cfg['Image']=view['image']
     expected={m['source'] for m in view['mounts']}
     def remap(source):
         need(source in expected,'physical_stock_launch_bind_not_in_inspected_roster:'+role)
@@ -596,10 +608,9 @@ def launch_fork(args):
         stage=private_stage(Path(active['stage']))
         old_stage=Path(spec['stage'])
         code=exact_child(stage,spec['candidateCodeRoot'])
-        need(run('git','-C',code,'rev-parse','HEAD').decode().strip()==active['commit'] and
-             run('git','-C',code,'rev-parse','HEAD^{tree}').decode().strip()==active['tree'] and
-             not run('git','-C',code,'status','--porcelain','--untracked-files=all').strip(),
-             'physical_fork_reader_tree_not_exact')
+        from engineering_replay_cold import verify_runtime
+        proof=pinned(artifacts/('physical-runtime-'+active['runId']+'.json'))
+        verify_runtime(code,proof,active['commit'],active['tree'])
         guard(stage,spec)
         roots=[relative(p) for paths in src['roots'].values() for p in paths]
         need(manifest(stage,roots)==src['state'],'physical_restored_bytes_changed_before_launch')
@@ -684,10 +695,9 @@ def verify_fork(args):
         need(identifier==source['pgShutdown']['systemIdentifier'],'physical_fork_postgres_generation_changed')
         need(hashfile(exact_child(stage,spec['originalBlob']))==active['originalSha256'],'physical_fork_original_blob_changed')
         tree=exact_child(stage,str(code))
-        need(run('git','-C',tree,'rev-parse','HEAD').decode().strip()==active['commit'] and
-             run('git','-C',tree,'rev-parse','HEAD^{tree}').decode().strip()==active['tree'] and
-             not run('git','-C',tree,'status','--porcelain','--untracked-files=all').strip(),
-             'physical_fork_reader_tree_not_exact')
+        from engineering_replay_cold import verify_runtime
+        proof=pinned(artifacts/('physical-runtime-'+active['runId']+'.json'))
+        verify_runtime(tree,proof,active['commit'],active['tree'])
         ck=replay.load_checked(artifacts,active['checkpoint'])
         fork={'contract':'rockingest.independent-reader-fork.v1','runId':active['runId'],**bind,
               'commit':active['commit'],'tree':active['tree'],'admissionCheckpointSha256':active['checkpoint']['sha256'],
@@ -698,6 +708,22 @@ def verify_fork(args):
         write_once(artifacts/('physical-fork-readiness-'+active['runId']+'.json'),
                    {'at':now(),'rosterSha256':args.roster_sha,'peers':actual,'before':before})
         print(canonical({'fork':replay.put(artifacts,'physical-fork-'+active['runId'],fork)}).decode())
+
+
+def retire_stopped_roles(roster,stage):
+    # Exact inspected retained containers only; AutoRemove normally removes
+    # eleven roles itself. A missing object is accepted only with the daemon
+    # exact full-ID not-found response.
+    for role,entry in roster['roles'].items():
+        cid=entry['id']
+        need(stopped(cid,database=role=='pg'),'physical_retire_peer_not_stopped:'+role)
+        p=subprocess.run(['docker','container','inspect',cid],capture_output=True,timeout=15)
+        if p.returncode==0:
+            rows=json.loads(p.stdout)
+            need(len(rows)==1 and rows[0]['Id']==cid and rows[0]['Config']['Labels'].get('de.topomare.task')==stage.name and
+                 rows[0]['Image']==entry['image'],'physical_retire_stopped_peer_identity_changed')
+            run('docker','rm','-v',cid,timeout=35)
+        need(stopped(cid,database=role=='pg'),'physical_retire_stopped_peer_removal_unverified')
 
 
 def retire(args):
@@ -715,6 +741,10 @@ def retire(args):
         need(result.get('caseId')==active['caseId'] and result.get('contract') in
              ('rockingest.independent-three-source-run.v1','rockingest.independent-physical-held-run.v1'),
              'physical_retire_result_mismatch')
+        from engineering_replay_run import work_status
+        status=work_status(spec['roles']['pg']['id'],active['editionId'])
+        need(status['paused'] is True and not status['runs'].get('running',0),
+             'physical_retire_source_still_running')
         n=get_network(spec['networkId'])
         known={readiness['peers'][r]['id'] for r in ROLES}
         need(n.get('Internal') and n.get('Labels',{}).get('de.topomare.task')==stage.name and
@@ -732,9 +762,12 @@ def retire(args):
             need(stopped(cid,database=role=='pg'),'physical_retire_peer_stop_unverified:'+role)
             closures[role]=cid
         need(not get_network(spec['networkId']).get('Containers'),'physical_retire_network_not_empty')
+        retire_stopped_roles(spec,stage)
+        run('docker','network','rm',spec['networkId'],timeout=20)
+        if args.remove_stage:shutil.rmtree(stage)
         receipt={'contract':'rockingest.independent-physical-retirement.v1','caseId':active['caseId'],
                  'runId':active['runId'],'stage':str(stage),'closedAt':now(),'peerIds':closures,
-                 'resultSha256':args.result_sha,'networkId':spec['networkId'],'retainedStage':True}
+                 'resultSha256':args.result_sha,'networkId':spec['networkId'],'retainedStage':not args.remove_stage}
         write_once(artifacts/('physical-retired-'+active['runId']+'.json'),receipt)
         # Keep original active marker as an immutable prior intent. No code
         # removes another case's data or purges independent evidence.
@@ -762,10 +795,12 @@ def main(argv=None):
     p=sub.add_parser('retire')
     for name in ('root','roster','result'): p.add_argument('--'+name,type=Path,required=True)
     for name in ('roster-sha','active-sha','result-sha'): p.add_argument('--'+name,required=True)
+    p.add_argument('--remove-stage',action='store_true')
     args=parser.parse_args(argv)
     try:
         need(os.geteuid()==0,'physical_operator_requires_private_root')
-        {'checkpoint':checkpoint,'restore':restore,'launch-fork':launch_fork,'verify-fork':verify_fork,'retire':retire}[args.phase](args)
+        with host_lane():
+            {'checkpoint':checkpoint,'restore':restore,'launch-fork':launch_fork,'verify-fork':verify_fork,'retire':retire}[args.phase](args)
         return 0
     except PhysicalError as exc:
         print(canonical({'error':str(exc)}).decode(),file=sys.stderr)
