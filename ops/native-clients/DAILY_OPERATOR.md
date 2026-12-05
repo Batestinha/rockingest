@@ -797,3 +797,14 @@ change model/effort, or rewrite other task settings. No automatic transition is
 possible on legacy assignment evidence without the scoped order proof. This
 new contract is inactive until the corresponding owner runtime and registered
 runner/release validator are actually qualified and installed.
+
+The maintained strict old-stock native catalogue reader rejects incomplete,
+cyclic and duplicate paginated results; an older runtime's convenience list
+is never declared exhaustive. Distinct explicitly named native quota
+buckets remain distinct even when their current windows have equal values.
+Only a duplicate observation of the same actual bucket is coalesced.
+The ordinary daily Gemini observation uses its own enforced OAuth-personal
+and never-overage settings and still provides metadata only, not native
+comparison authority. The optional stock worker pagination and Gemini
+subscription-dispatch hardening are separate runtime changes, not required
+to infer entitlement or authorize the current daily comparison.
