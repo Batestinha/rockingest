@@ -5,7 +5,7 @@ import json
 from itertools import islice
 import re
 
-from . import line_protocol, pdf_recheck, proposal_protocol as protocol
+from . import line_protocol, pdf_name_vision, pdf_recheck, proposal_protocol as protocol
 from .__main__ import packed, scope
 
 POLICY = 'guide-model-admission-v2'
@@ -18,7 +18,8 @@ USABLE_RESULTS = frozenset(('literal_supported','partial_requires_independent_re
 DIRECT_REUSE = REUSABLE_FIELDS|protocol.PDF_FIELDS|protocol.FIELD_LABELS.keys()|{'pageLiteral'}
 UNAVAILABLE_RESULTS = frozenset(('evidence_unavailable','visual_membership_original_unavailable',
                                  'line_full_frame_or_caption_evidence_unavailable',
-                                 'numbered_visual_original_or_scope_unavailable','website_assessment_scope_unavailable'))
+                                 'numbered_visual_original_or_scope_unavailable','website_assessment_scope_unavailable',
+                                 pdf_name_vision.UNAVAILABLE))
 REFRESHABLE_EVIDENCE = frozenset(('inventory_superseded','guide_observer_snapshot_changed',
                                  'feed_transport_error','feed_response_deadline','website_assessment_scope_stale'))
 MAX_TARGET_ATTEMPTS = 3

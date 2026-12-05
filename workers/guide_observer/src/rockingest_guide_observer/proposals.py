@@ -10,10 +10,11 @@ import signal
 import sqlite3
 from threading import Event
 import time
+from uuid import UUID
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_name_review, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_name_review, pdf_name_vision, pdf_recheck, physical_rock, proposal_liveness, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
@@ -246,6 +247,60 @@ def website_placements(db,row):
     return placements
 
 
+def audited_pdf_name(db,row,item):
+    location = item.get('locator') or {}
+    expected_roles = pdf_name_vision.roles(item.get('textOrigin'))
+    refs = {ref.get('role'):ref for ref in item.get('evidence',())}
+    if (item['status']!='bound' or not expected_roles or set(refs)!=set(expected_roles)
+            or len(refs)!=len(item['evidence'])):
+        return None
+    observed = db.execute("""SELECT state,result FROM pdf_name_checks
+          WHERE (source,edition,section,inventory,snapshot,item_key)=(?,?,?,?,?,?)
+          AND json_extract(result,'$.outputSnapshot')=? ORDER BY observed_at DESC,rowid DESC LIMIT 1""",
+                          (*scope(row),row['inventory'],row['complete_snapshot'],item['key'],row['output_snapshot'])).fetchone()
+    if not observed or observed['state']!='unverified':
+        return None
+    result = json.loads(observed['result'])
+    if (result.get('reason') not in pdf_name_vision.AUDIT_REASONS or result.get('originalSha256')!=row['original_sha'] or
+            (result.get('row') or {}).get('sourceBasis')!=item.get('sourceBasis') or
+            result.get('textOrigin')!=item.get('textOrigin')):
+        return None
+    reads = result.get('readReceipts') or []
+    if (len(reads)!=len(refs) or {r.get('role') for r in reads}!=set(refs) or not all(
+        r.get('evidenceId')==refs[r['role']]['id'] and protocol.checksum(r.get('readSha256')) and
+        r.get('sourceSha256')==refs[r['role']].get('expectedTextSha256' if r['role']==pdf_name_vision.TEXT else 'imageSha256')
+        for r in reads)):
+        return None
+    case = {'sourceId':row['source'],'editionId':row['edition'],'editionSha256':row['original_sha'],
+            'inventoryId':row['inventory'],'section':row['section'],'place':None,'name':None,'number':item['number'],
+            'page':location['page'],'slot':None,'panelId':None,'kind':'sample','field':pdf_name_vision.FIELD,
+            'holdCode':result['reason'],'sourceLocation':{
+                'captureItemKey':item['key'],'accountingKey':item['sourceBasis'],'pageId':location['pageId'],
+                'originalSha256':refs[pdf_name_vision.NAME]['imageSha256'],'box':location['rowRegion'],
+                'cellBox':refs[pdf_name_vision.NAME]['cell']['box']}}
+    case['targetKey'] = protocol.proposal_key(case,())
+    return case
+
+
+def pdf_name_scopes(db,edition):
+    return db.execute("""SELECT s.*,c.complete_snapshot,i.snapshot AS output_snapshot,i.original_sha
+         FROM sections s JOIN capture_scans c USING(source,edition,section)
+         JOIN review_item_scans i USING(source,edition,section)
+         WHERE s.edition=? AND s.status='active' AND c.complete_snapshot IS NOT NULL
+         AND s.inventory=c.inventory AND s.inventory=i.inventory
+         AND s.cursor=0 AND c.cursor=0 AND s.error IS NULL AND c.error IS NULL
+         ORDER BY s.source,s.edition,s.section""",(edition,))
+
+
+def choose_pdf_name_targets(db,now,edition,seed,samples):
+    for row in pdf_name_scopes(db,edition):
+        placements = [admission.Placement(case,item,{'reason':case['holdCode']})
+                      for item in capture_rows(db,row,(pdf_name_review.KIND,))
+                      if (case:=audited_pdf_name(db,row,item))]
+        if placements:
+            admission.plan(db,row,placements,now,seed,samples,target)
+
+
 def choose_targets(db,now,seed,samples):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
          WHERE s.status='active' AND h.state='open' AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
@@ -410,6 +465,18 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
+    if case['field']==pdf_name_vision.FIELD:
+        current = next((r for r in pdf_name_scopes(db,case['editionId']) if scope(r)==scope(row)),None)
+        if not current:
+            return [],'pdf_name_vision_audit_not_current'
+        items = capture_rows(db,current,(pdf_name_review.KIND,),keys=(capture_key,))
+        if len(items)!=1 or audited_pdf_name(db,current,items[0])!=case:
+            return [],'pdf_name_vision_audit_not_current'
+        expected = items[0]['evidence']
+        refs = read_refs(db,row,[(capture_key,ref['id']) for ref in expected])
+        if len(refs)!=len(expected) or {ref['snapshot'] for ref in refs}!={current['complete_snapshot']}:
+            return [],'pdf_name_vision_signed_evidence_unavailable'
+        return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in refs],None
     if case['field'] in website.FIELDS:
         items = capture_rows(db,active,(website.KIND,),keys=(capture_key,))
         if len(items)!=1 or items[0]['questionKey']!=location['accountingKey'] or items[0]['field']!=case['field']:
@@ -555,7 +622,7 @@ class Broker(Feed):
         return result
 
 
-def fair_target(db,now):
+def fair_target(db,now,pdf_edition=None):
     return db.execute("""WITH activity AS (
         SELECT source,edition,section,max(last_attempt) AS last_attempt FROM proposal_targets GROUP BY source,edition,section)
         SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,h.seen_snapshot AS hold_snapshot
@@ -564,6 +631,8 @@ def fair_target(db,now):
         LEFT JOIN capture_scans c USING(source,edition,section)
         LEFT JOIN holds h ON h.key=p.key
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
+          AND ((? IS NULL AND json_extract(p.case_json,'$.field') IS NOT ?) OR
+               (p.edition=? AND json_extract(p.case_json,'$.field')=?))
           AND NOT (json_extract(p.case_json,'$.field') IN ('panelHeadingForNumber','legendRowForNumber')
                    AND p.evidence_state IS 'provider_structured_output_invalid')
           AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS(
@@ -578,7 +647,8 @@ def fair_target(db,now):
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
                       'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock'),
-                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
+                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,pdf_edition,pdf_name_vision.FIELD,
+                                                               pdf_edition,pdf_name_vision.FIELD)).fetchone()
 
 
 def unavailable(db,row,reason):
@@ -860,15 +930,17 @@ def transport_deferral(error,now,interval):
     return None
 
 
-def run_one(db,broker,now,interval,*,retain_marked=False):
-    if recheck_one(db,broker,now,interval,retain_marked):
-        return 'retained_attempt_rechecked'
-    if result:=historical_upgrade_one(db,broker,now,interval):
-        return result
-    physical_upgrade=physical_upgrade_one(db,broker,now,interval)
-    if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
-        return physical_upgrade
-    row = fair_target(db,now)
+def run_one(db,broker,now,interval,*,retain_marked=False,pdf_edition=None):
+    physical_upgrade=None
+    if pdf_edition is None:
+        if recheck_one(db,broker,now,interval,retain_marked):
+            return 'retained_attempt_rechecked'
+        if result:=historical_upgrade_one(db,broker,now,interval):
+            return result
+        physical_upgrade=physical_upgrade_one(db,broker,now,interval)
+        if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
+            return physical_upgrade
+    row = fair_target(db,now,pdf_edition)
     if not row:
         return physical_upgrade
     case = json.loads(row['case_json'])
@@ -1094,6 +1166,8 @@ def main():
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--export',action='store_true')
     parser.add_argument('--review-only',action='store_true',help='Compare scoped coverage and output without a provider')
+    parser.add_argument('--pdf-name-vision-only',type=UUID,metavar='EDITION',
+                        help='Propose only PDF names from prior unverified deterministic audits for this edition')
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--limit',type=bounded(1,100),default=30)
     parser.add_argument('--admission-after',type=bounded(0,2**31-1),default=0)
@@ -1109,6 +1183,9 @@ def main():
         parser.error('independent coverage requires its read-only origin and token file')
     if args.review_only and any((args.broker_origin,args.broker_token_file,args.marked_delivery_origin,args.marked_delivery_token_file)):
         parser.error('--review-only uses only the read-only feed')
+    pdf_edition=str(args.pdf_name_vision_only) if args.pdf_name_vision_only else None
+    if pdf_edition and (args.review_only or not args.control or args.marked_delivery_origin or args.marked_delivery_token_file):
+        parser.error('--pdf-name-vision-only requires --control and the broker, with no marked delivery')
     if not args.review_only and not all((args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
     if bool(args.marked_delivery_origin)!=bool(args.marked_delivery_token_file):
@@ -1143,7 +1220,10 @@ def main():
                 result = scan_step(db,feed,now,args.poll_seconds,warm_due)
                 if broker:
                     with db:
-                        choose_targets(db,now,args.seed,args.samples_per_section)
+                        if pdf_edition:
+                            choose_pdf_name_targets(db,now,pdf_edition,args.seed,args.samples_per_section)
+                        else:
+                            choose_targets(db,now,args.seed,args.samples_per_section)
                 return result
 
             def compare_acknowledged_output():
@@ -1158,8 +1238,8 @@ def main():
                         lambda: marked_delivery.step(db,submitter,int(time.time())))
                 if admitted and broker and not stop.is_set():
                     admitted = supervision.perform(runtime,'proposing',lambda: run_one(
-                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter)))
-                if admitted and not stop.is_set():
+                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter),pdf_edition=pdf_edition))
+                if admitted and not pdf_edition and not stop.is_set():
                     supervision.perform(runtime,'reviewing',compare_acknowledged_output)
                 if args.once:
                     return

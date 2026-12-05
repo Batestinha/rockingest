@@ -28,7 +28,7 @@ from climbing_ingest_worker.codex_environment import (
     codex_child_process_config, disposable_codex_directory, prepare_codex_workspace,
 )
 from rockingest_guide_observer.__main__ import Feed, FeedError
-from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck, physical_rock
+from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_name_vision, pdf_recheck, physical_rock
 from rockingest_guide_observer import proposal_protocol as protocol, supervision
 from rockingest_guide_observer import website_assessment as website
 
@@ -202,6 +202,17 @@ def acquire_evidence(config,case,refs):
             continue
         mime = headers.get_content_type()
         representation = headers['X-Evidence-Representation']
+        if case['field']==pdf_name_vision.FIELD:
+            try:
+                record, attach = pdf_name_record(ref,raw,headers,mime)
+            except (AgentError,ValueError,TypeError,KeyError,OSError):
+                skips.append({'evidenceId':ref['evidenceId'],'reason':'pdf_name_signed_crop_unverified'})
+                continue
+            result.append(record)
+            if attach:
+                images.append((mime,raw))
+                record['attachment']=len(images)
+            continue
         website_data = None
         if website_field and representation in (website.MANIFEST,website.TEXT,website.MAP):
             website_data = strict_json(raw.decode()) if mime=='application/json' else None
@@ -262,6 +273,35 @@ def acquire_evidence(config,case,refs):
     if case['field']=='documentaryAttribution':
         guide_proposal_semantics.documentary_evidence(case,result)
     return result,images,skips
+
+
+def pdf_name_record(ref,raw,headers,mime):
+    scope = strict_json(headers['X-Evidence-Pdf-Name-Scope'])
+    role = headers.get('X-Evidence-Role')
+    page = headers.get('X-Evidence-Page','')
+    if (not isinstance(scope,dict) or set(scope)!={'basis','origin','row','label','cell'}
+            or role not in pdf_name_vision.roles(scope['origin']) or not page.isascii() or not page.isdigit() or
+            not protocol.checksum(scope['basis']) or not pdf_name_vision.box(scope['row'])):
+        raise ValueError('pdf_name_signed_crop_unverified')
+    read = sha256(raw).hexdigest()
+    representation = headers['X-Evidence-Representation']
+    if role==pdf_name_vision.TEXT:
+        if mime!='text/plain' or representation!='page-text' or scope['cell'] is not None:
+            raise ValueError('pdf_name_signed_text_unverified')
+        kind,frame = 'pdfText',{}
+    else:
+        if mime!='image/png' or representation!='pdf-table-cell' or not pdf_name_vision.box(scope['cell']):
+            raise ValueError('pdf_name_signed_crop_unverified')
+        with Image.open(BytesIO(raw),formats=('PNG',)) as image:
+            if not (24<image.width<=1224 and 24<image.height<=224) or getattr(image,'n_frames',1)!=1:
+                raise ValueError('pdf_name_signed_crop_frame_invalid')
+            frame = {'readFrame':{'width':image.width,'height':image.height}}
+        kind = 'image'
+    return {'evidenceId':ref['evidenceId'],'itemKey':ref['itemKey'],'readSha256':read,
+            'sourceSha256':headers['X-Evidence-Source-Sha256'],'representation':representation,'kind':kind,
+            'pdfNameRole':role,'pdfNamePage':int(page),'pdfNamePageId':headers.get('X-Evidence-Page-Id'),
+            'pdfNameBasis':scope['basis'],'pdfNameRow':scope['row'],'pdfNameCell':scope['cell'],
+            'pdfNameLabel':scope['label'],'pdfNameOrigin':scope['origin'],**frame}, role==pdf_name_vision.NAME
 
 
 def public_usage(value):
@@ -345,8 +385,11 @@ def call(db,config,job,route,prompt,schema,images,kind):
     return answer,meta
 
 
-def profile_route(route,line=False,historical=False,website_field=None):
-    if website_field==physical_rock.FIELD:
+def profile_route(route,line=False,historical=False,website_field=None,pdf_vision=False):
+    if pdf_vision:
+        key=protocol.digest([pdf_name_vision.STRATEGY,pdf_name_vision.CANARY,route['route'],route['provider'],
+                              route['model'],pdf_name_vision.PROMPT,pdf_name_vision.CANARY_PROMPT,pdf_name_vision.SCHEMA])
+    elif website_field==physical_rock.FIELD:
         key=protocol.digest([physical_rock.STRATEGY,physical_rock.CANARY,route['route'],route['provider'],route['model'],
                              physical_rock.PROMPT,physical_rock.CANARY_PROMPT,physical_rock.SHEET_SCHEMA])
     elif website_field:
@@ -450,6 +493,64 @@ def physical_canary_fixture(nonce):
     answer = {'attachmentRole':physical_rock.SHEET,
               'reading':'cross_face_or_gap' if crossing else 'rock_surface_along_trace','detail':nonce}
     return fixture,answer
+
+
+def pdf_name_canary_fixture(nonce,partial):
+    name = 'Ruta Cálida '+nonce
+    with Image.new('RGB',(480,104),'white') as image, BytesIO() as raw:
+        draw = ImageDraw.Draw(image)
+        draw.text((20,30),name,fill='black',font_size=41)
+        if partial:
+            draw.rectangle((94,20,274,81),fill='#777777')
+        image.save(raw,format='PNG')
+        fixture=raw.getvalue()
+    return fixture,{'attachmentRole':pdf_name_vision.NAME,'decision':'abstain' if partial else 'propose',
+                    'name':None if partial else name,'reason':'partially_readable' if partial else 'complete_print'}
+
+
+def pdf_name_canary(db,config,key,route,require_commissioned):
+    route=profile_route(route,pdf_vision=True)
+    now=int(time())
+    accepted=db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
+    if accepted:
+        receipt=json.loads(accepted['receipt'])
+        stored=receipt.get('canaries') or []
+        if (receipt.get('strategy')!=pdf_name_vision.STRATEGY or len(stored)!=2 or stored[0].get('attemptId')!=accepted['id'] or
+                not all(witness.get('kind')==kind and witness.get('route')==route['route'] and
+                    witness.get('visionAndStructured') is True and witness.get('pdfNameVisionCanary')==pdf_name_vision.CANARY and
+                    all(protocol.checksum(witness.get(k)) for k in ('imageSha256','nativeResponseSha256'))
+                    for kind,witness in zip(('pdf_name_vision_literal_canary','pdf_name_vision_abstention_canary'),stored,strict=True))):
+            raise Refusal(503,'proposal_pdf_name_vision_canary_receipt_invalid')
+        return accepted['id']
+    if require_commissioned:
+        raise Refusal(503,'proposal_pdf_name_vision_uncommissioned')
+    nonce=str(100000+secrets.randbelow(900000))
+    checks=[]
+    for partial in (False,True):
+        fixture,expected=pdf_name_canary_fixture(nonce,partial)
+        raw,receipt=call(db,config,key,route,pdf_name_vision.CANARY_PROMPT,pdf_name_vision.SCHEMA,
+                         [('image/png',fixture)],'pdf_name_vision_abstention_canary' if partial else 'pdf_name_vision_literal_canary')
+        try:
+            validated,_=pdf_name_vision.validate(strict_json(raw))
+        except (AgentError,ValueError,TypeError):
+            validated=None
+        passed=validated==expected
+        completed={**receipt,'imageSha256':sha256(fixture).hexdigest(),'visionAndStructured':passed,
+                   'pdfNameVisionCanary':pdf_name_vision.CANARY}
+        with db:
+            db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(completed).decode(),receipt['attemptId']))
+            if not passed:
+                db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
+                           (route['route'],now+3600))
+        if not passed:
+            raise Refusal(503,'proposal_pdf_name_vision_canary_failed')
+        checks.append(completed)
+    identifier=checks[0]['attemptId']
+    with db:
+        db.execute("""INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
+            id=excluded.id,receipt=excluded.receipt""",(route['route'],now+CANARY_SECONDS,identifier,
+            protocol.canonical({'strategy':pdf_name_vision.STRATEGY,'canaries':checks}).decode()))
+    return identifier
 
 
 def canary(db,config,key,route,*,line=False,historical=False,website_field=None,require_commissioned=False):
@@ -658,7 +759,8 @@ def historical_upgrade(db,case,refs,retry_of,records):
 
 def evidence_receipt(records):
     return [{key:record[key] for key in ('evidenceId','itemKey','readSha256','sourceSha256','representation',
-                                         'readFrame','websiteRole','websitePage') if key in record} for record in records]
+                                         'readFrame','websiteRole','websitePage','pdfNameRole','pdfNamePage','pdfNamePageId',
+                                         'pdfNameBasis','pdfNameRow','pdfNameCell') if key in record} for record in records]
 
 
 def website_rejection_scope(manifest, refs, reopened):
@@ -711,11 +813,14 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
     line=case['field']==line_protocol.FIELD
     numbered_visual=case['field'] in historical_protocol.FIELDS
     website_field=case['field'] if case['field'] in website.FIELDS else None
+    pdf_vision=case['field']==pdf_name_vision.FIELD
     physical = website_field==physical_rock.FIELD
     generic_rock = case['field']=='physicalRock'
     hosted_rock = generic_rock and not case['page'] and (case['section'] or '').startswith(('https://','http://'))
     if website_field and (retry_of or recheck_of):
         raise Refusal(409,'website_assessment_retry_not_available')
+    if pdf_vision and (retry_of or recheck_of):
+        raise Refusal(409,'pdf_name_vision_retry_not_available')
     if physical_upgrade_of and not physical:
         raise Refusal(409,'proposal_physical_upgrade_unavailable')
     if not _WORK.acquire(blocking=False):
@@ -777,13 +882,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     reopened,_,skips = acquire_evidence(config,case,refs)
                     if (evidence_identity(reopened)!=evidence_identity(saved['evidence']) or
                             website_field and (skips or not website.binding(case,reopened)) or
+                            pdf_vision and (skips or not pdf_name_vision.evidence_scope(case,reopened)) or
                             hosted_rock and (skips or not physical_rock.reopened_context(case,reopened))):
                         return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips,
-                                **({'output':None} if numbered_visual or website_field or generic_rock else {}),
+                                **({'output':None} if numbered_visual or website_field or generic_rock or pdf_vision else {}),
                                 **({'checks':physical_rock.pending('source_inspection_scope_changed')}
                                    if physical or generic_rock else
                                    {'checks':{'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_changed'}}
-                                   if website_field else {})}
+                                   if website_field else {'checks':pdf_name_vision.checks('evidence_changed_before_replay')}
+                                   if pdf_vision else {})}
                 if prior['status']==protocol.DEFERRED:
                     if (saved.get('key')!=key or saved.get('inputSha256')!=prior['input_sha'] or not saved.get('evidence')
                             or type(saved.get('nextEligibleAt')) is not int
@@ -791,7 +898,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                         raise Refusal(409,'proposal_deferral_unverified')
                     if saved['nextEligibleAt']>int(time()):
                         return saved
-                elif not resuming and (numbered_visual or website_field):
+                elif not resuming and (numbered_visual or website_field or pdf_vision):
                     return saved
                 if not resuming:
                     prior_attempt = (saved.get('provider') or {}).get('attemptId')
@@ -803,6 +910,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             elif retry_of and not numbered_visual:
                 raise Refusal(409,'proposal_retry_predecessor_unavailable')
             records,images,skips = acquire_evidence(config,case,refs)
+            pdf_scope = pdf_name_vision.evidence_scope(case,records) if pdf_vision and not skips else None
+            if pdf_vision and (not pdf_scope or len(images)!=1):
+                return {'key':key,'status':pdf_name_vision.UNAVAILABLE,'provider':None,'output':None,
+                        'checks':pdf_name_vision.checks(pdf_name_vision.UNAVAILABLE),'skippedEvidence':skips}
             website_manifest=website.binding(case,records) if website_field and not skips else None
             if legacy and (not website_manifest or evidence_identity(records)!=evidence_identity(legacy['evidence'])):
                 raise Refusal(409,'proposal_physical_upgrade_evidence_changed')
@@ -838,12 +949,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             if line and not binding:
                 return {'key':key,'status':'line_full_frame_or_caption_evidence_unavailable','provider':None,
                         'checks':{'linePending':True},'skippedEvidence':skips}
-            context = (physical_inputs[0] if physical else website.context(case,website_manifest,records) if website_field
+            context = ({'attachmentRole':pdf_name_vision.NAME} if pdf_vision else physical_inputs[0] if physical else
+                       website.context(case,website_manifest,records) if website_field
                        else protocol.prompt_context(case,records))
             if binding:
                 context.pop('task',None)
                 context['lineEvidence']=binding
-            if website_field:
+            if pdf_vision:
+                instructions,schema = pdf_name_vision.PROMPT,pdf_name_vision.SCHEMA
+            elif website_field:
                 instructions=website.prompt(website_field)
                 schema=website.schema(website_field)
             elif historical:
@@ -870,6 +984,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 metadata['websiteAssessment'] = website.CONTRACT
             if physical:
                 metadata['physicalStrategy'] = physical_rock.STRATEGY
+            if pdf_vision:
+                metadata['pdfNameVisionStrategy'] = pdf_name_vision.STRATEGY
             if physical_upgrade:
                 metadata['physicalUpgrade'] = physical_upgrade
             if legacy_budget:
@@ -893,10 +1009,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                              in commissioned_profiles]
                 if not available:
                     raise Refusal(503,'proposal_physical_strategy_uncommissioned')
-            deadlines = [rested[active] for route in available
-                         if (active:=profile_route(route,line,numbered_visual,website_field)['route']) in rested]
-            available = [route for route in available if
-                         profile_route(route,line,numbered_visual,website_field)['route'] not in rested][:MAX_ROUTE_TRIES]
+            def active_route(route):
+                return profile_route(route,line,numbered_visual,website_field,pdf_vision)
+            if pdf_vision:
+                admitted = {row['route'] for row in db.execute('SELECT route FROM canaries WHERE expires>?',(now,))}
+                available = [route for route in available if active_route(route)['route'] in admitted and route['access']=='subscription']
+                if not available:
+                    raise Refusal(503,'proposal_pdf_name_vision_uncommissioned')
+            deadlines = [rested[active] for route in available if (active:=active_route(route)['route']) in rested]
+            available = [route for route in available if active_route(route)['route'] not in rested][:MAX_ROUTE_TRIES]
             if physical_upgrade:
                 available = available[:1]
             if not available:
@@ -912,19 +1033,20 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
                                   ON CONFLICT(key) DO UPDATE SET status='running'""",(key,now,input_sha))
 
-            if not numbered_visual and not physical_upgrade:
+            if not numbered_visual and not physical_upgrade and not pdf_vision:
                 begin_job()
             failures,receipt = [],None
             reviewed=[]
             started=False
             for route in available:
-                active=profile_route(route,line,numbered_visual,website_field)
+                active=active_route(route)
                 try:
                     route_options={'website_field':website_field} if website_field else {}
                     if physical_upgrade:
                         route_options['require_commissioned'] = True
-                    canary_id = canary(db,config,key,route,line=line,historical=numbered_visual,**route_options)
-                    if (numbered_visual or physical_upgrade) and not started:
+                    canary_id = (pdf_name_canary(db,config,key,route,True) if pdf_vision else
+                                 canary(db,config,key,route,line=line,historical=numbered_visual,**route_options))
+                    if (numbered_visual or physical_upgrade or pdf_vision) and not started:
                         # Keep the legacy result authoritative until a compatible canary passes.
                         begin_job()
                         started=True
@@ -937,7 +1059,24 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                             isinstance(error,NativeAttemptFailed) and not error.not_dispatched):
                         break
                     continue
-                if website_field:
+                if pdf_vision:
+                    reopened,_,fresh_skips = acquire_evidence(config,case,refs)
+                    if (fresh_skips or pdf_name_vision.evidence_scope(case,reopened)!=pdf_scope or
+                            evidence_identity(reopened)!=evidence_identity(records)):
+                        answer,checks=None,pdf_name_vision.checks('evidence_changed_before_audit')
+                        skips.extend(fresh_skips)
+                    else:
+                        try:
+                            answer,reason=pdf_name_vision.validate(strict_json(raw))
+                        except (AgentError,ValueError,TypeError):
+                            answer,reason=None,'pdf_vision_native_json_invalid'
+                        status=(pdf_name_vision.PENDING if answer and answer['decision']=='propose' else
+                                pdf_name_vision.ABSTAINED if answer else pdf_name_vision.INVALID)
+                        checks=pdf_name_vision.checks(status,pdf_scope,reason)
+                    meta.update(outcome=checks['status'])
+                    with db:
+                        db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
+                elif website_field:
                     expected_answers = 1 if physical else len(website_manifest['originals'])
                     try:
                         submitted = strict_json(raw)
@@ -977,7 +1116,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 else:
                     answer,checks = validated_answer(raw,records,structured_attempt,line=line,
                                                     historical_field=case['field'] if numbered_visual else None)
-                if checks and not website_field:
+                if checks and not website_field and not pdf_vision:
                     if line or numbered_visual:
                         checks={**checks,'linePending':True}
                     if numbered_visual:
@@ -988,7 +1127,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                                 rejectedReading=checks['submitted'],structuredAttempt=structured_attempt)
                     with db:
                         db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
-                elif not website_field:
+                elif not website_field and not pdf_vision:
                     # Check the durable bytes and owner/import cut again after inference.
                     reopened,_,fresh_skips = acquire_evidence(config,case,refs)
                     if (evidence_identity(reopened)!=evidence_identity(records) or
@@ -1025,7 +1164,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     raise Refusal(503,'proposal_physical_strategy_uncommissioned')
                 receipt = {'key':key,'status':'provider_unavailable','provider':None,'skippedEvidence':skips,'routeFailures':failures,
                            'inputSha256':input_sha,'evidence':evidence_receipt(records),
-                           **({'checks':physical_rock.pending('provider_unavailable')} if physical or generic_rock else
+                           **({'checks':pdf_name_vision.checks('provider_unavailable',pdf_scope)} if pdf_vision else
+                              {'checks':physical_rock.pending('provider_unavailable')} if physical or generic_rock else
                               {'checks':{'linePending':True}} if line or numbered_visual else {})}
             receipt.update(metadata,attempts=job_attempts(db,key))
             with db:
@@ -1059,6 +1199,8 @@ def commissioned_operation(config, runtime):
 
 
 def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade_of=None):
+    if case['field']==pdf_name_vision.FIELD and runtime is None:
+        raise Refusal(503,'proposal_pdf_name_vision_control_required')
     with commissioned_operation(config,runtime):
         if runtime:
             runtime.update('proposing',active=True)
@@ -1068,7 +1210,7 @@ def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade
             attestable=result
             if derived:=result.get('sourceDerivation'):
                 attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
-            if case['field'] not in website.FIELDS and case['field']!='physicalRock' and (
+            if case['field'] not in (*website.FIELDS,'physicalRock',pdf_name_vision.FIELD) and (
                     offer:=guide_literal_offer.from_receipt(case,attestable)):
                 result={**result,'markedOffer':offer}
             status = result['status']
@@ -1134,7 +1276,10 @@ def main():
     selection.add_argument('--line',action='store_true',help='Commission the independent line geometry schema and image canary')
     selection.add_argument('--historical',action='store_true',help='Commission the numbered historical image schema')
     selection.add_argument('--website-assessment',choices=tuple(website.FIELDS),help='Commission one read-only website assessment schema')
+    selection.add_argument('--pdf-name-vision',action='store_true',help='Commission the independent PDF name crop literal and abstention canaries')
     options = parser.parse_args()
+    if options.pdf_name_vision and (options.mode!='canary' or not options.control):
+        parser.error('--pdf-name-vision commissions the canary under --control')
     os.umask(0o077)
     config = configuration()
     path = Path(config['state'])
@@ -1184,12 +1329,18 @@ def main():
 def run_canary_cli(config,options):
     checked = []
     with closing(db_state(config)) as db:
+        pdf_vision=getattr(options,'pdf_name_vision',False)
         for route in routing(commissioned(config,time()),'0'*64):
+            if pdf_vision and route['access']!='subscription':
+                continue
             try:
                 field=getattr(options,'website_assessment',None)
-                identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
-                                    **({'website_field':field} if field else {}))
+                identifier = (pdf_name_canary(db,config,'commissioning',route,False) if pdf_vision else
+                              canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
+                                     **({'website_field':field} if field else {})))
                 receipt = {'provider':route['provider'],'model':route['model'],'canaryId':identifier}
+                if pdf_vision:
+                    receipt.update(pdfNameVisionStrategy=pdf_name_vision.STRATEGY,pdfNameVisionCanary=pdf_name_vision.CANARY)
                 if field==physical_rock.FIELD:
                     receipt.update(physicalStrategy=physical_rock.STRATEGY,physicalCanary=physical_rock.CANARY)
                 checked.append(receipt)

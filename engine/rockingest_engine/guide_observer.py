@@ -691,11 +691,14 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
             from .guide_pdf_name_review import read
-            data,mime,source_digest = read(db,row,inventory,bound_inventory(db,edition,inventory)['section'],item,spec)
+            data,mime,source_digest,scope = read(db,row,inventory,bound_inventory(db,edition,inventory)['section'],item,spec)
             return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                 'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                 'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
-                'X-Evidence-Role':spec['role'],'X-Evidence-Page':str(spec['page'])})
+                'X-Evidence-Role':spec['role'],'X-Evidence-Page':str(spec['page']),'X-Evidence-Page-Id':spec['pageId'],
+                'X-Evidence-Pdf-Name-Scope':json.dumps({'basis':spec['sourceBasis'],'origin':spec['textOrigin'],
+                    'row':scope['row'],'label':scope['label'],'cell':(spec.get('cell') or {}).get('box')},
+                    separators=(',',':'),ensure_ascii=True)})
         if packet := spec.get('websiteItem') or spec.get('physicalRockItem'):
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
