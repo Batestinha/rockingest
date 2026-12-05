@@ -1084,14 +1084,16 @@ class ProposalBroker(unittest.TestCase):
         panel = {'slot':2,'panelId':'a'*64,'pixels':[32,32],'panelBox':[0,9,24,32],
                  'heading':{'text':'Moon wall','box':[0,0,9,3]},'number':{'label':'4','box':[9,23,10,26]},
                  'legend':{'name':'Moon','box':[0,6,12,8]},'originalSha256':'6'*64,
-                 'trace':{'state':'confined_to_panel','geometrySha256':'7'*64,'points':[[9,26],[8,11]],
+                 'trace':{'state':'confined_to_panel','requirementId':'00000000-0000-4000-8000-000000000022',
+                          'geometrySha256':'7'*64,'points':[[9,26],[8,11]],
                           'sharedLower':{'peerNumber':'3','point':[9,23]}}}
         verified_trace=deepcopy(panel['trace'])
         identity = {key:case[key] for key in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
         scope = {'id':'1'*64,'kind':website.MANIFEST,'sha256':'8'*64,'page':None,'role':'inspectionScope'}
         manifest = {**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':scope['sha256'],
                     'originals':specs,'originalsSha256':protocol.digest(parts),'questionKey':'4'*64,
-                    'sourceProof':{'panel':panel,'publisherRows':publisher_rows}}
+                    'sourceProof':{'sourceSubjectId':'00000000-0000-4000-8000-000000000023',
+                                   'panel':panel,'publisherRows':publisher_rows}}
         selectors = {spec['id']:spec for spec in [*specs,scope]}
         refs = [{**REF,'evidenceId':key} for key in selectors]
         with BytesIO() as raw:
