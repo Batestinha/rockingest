@@ -4,6 +4,8 @@ import {assemble,assembleClimb,finishGuideAccess,recomputeAccess,validate,valida
 import {alignGuideSection,checkParking,estimateParking,routeConnector} from './approach-routing.js';
 import {visualInventory} from './visual-inventory.js';
 import {validateFacility} from './facility.js';
+import {sourceLocationHint} from './source-location.js';
+import {sourceRecordInformation} from './source-information.js';
 
 type Request={operation:string;input:unknown};
 
@@ -20,6 +22,11 @@ function pure(request:Request):unknown{
     if(request.operation==='receipt')return validateReceipt(request.input);
     if(request.operation==='validateFacility')return validateFacility(request.input);
     if(request.operation==='deliveryRulesVersion')return CLIMB_RULES_VERSION;
+    if(request.operation==='projectSourceLocationHint')return sourceLocationHint(request.input as Parameters<typeof sourceLocationHint>[0])??null;
+    if(request.operation==='projectSourceInformation'){
+      const {kind,rows,sourceId}=request.input as {kind:string;rows:Parameters<typeof sourceRecordInformation>[1];sourceId:string};
+      return sourceRecordInformation(kind,rows,sourceId)??null;
+    }
     throw Error('Unsupported RockSuite assembly operation');
 }
 

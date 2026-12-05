@@ -1527,6 +1527,18 @@ def proof(db, body, *, recent=True):
                                 (row['assembly_id'],)).fetchone()
         if comparison and not comparison['candidate'].get('retraction'):
             assert_current_delivery(db,row['version_id'],comparison['candidate'])
+    if row['payload']['operation']=='UPSERT':
+        from .source_location_evidence import hints,check as check_location_hint
+        if any(hints(row['payload'])):
+            assembly=db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
+            if not assembly:
+                raise EvidenceChanged('location_hint_evidence')
+            if not assembly['candidate'].get('retraction'):
+                try:
+                    if not check_location_hint(db,row):
+                        raise EvidenceChanged('location_hint_evidence')
+                except ValueError as error:
+                    raise EvidenceChanged('location_hint_evidence') from error
     # A withdrawal is verified the same way just before posting (snapshot, graph, authorization); repeating it
     # here exceeded the owner's 10 s seal budget for a 2,000-record source (2026-11-19).
     if recent and row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):
