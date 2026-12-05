@@ -808,3 +808,13 @@ and never-overage settings and still provides metadata only, not native
 comparison authority. The optional stock worker pagination and Gemini
 subscription-dispatch hardening are separate runtime changes, not required
 to infer entitlement or authorize the current daily comparison.
+
+The first owner/installer-code follow-on carries an explicit changed
+engine module and installed JS overlay with its own actual networkless
+stock verifier compatibility proof against the retained native package.
+The dormant BBA automation image still uses its own exact old installer
+and package receipt; daily observations reopen both roles' actual
+installed verifier and native pin bytes and retain that role-specific
+lineage. The source transition does not claim new worker modules on
+automation; a future true worker change needs its own qualified runtime
+code release.

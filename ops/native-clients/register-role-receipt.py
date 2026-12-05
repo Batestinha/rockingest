@@ -244,6 +244,19 @@ def validate_stage(stage,qualification_sha,active_sha,*,stage_root=STAGES,curren
     return result,{'commit':commit,'tree':tree,'qualificationSha256':digest(q_raw),'activationSha256':digest(active_raw),
                    'stockActiveReceiptSha256':active['stockActiveReceiptSha256']}
 
+def verify_installed_verifier_overlay(manifest,engine):
+    # Explicit new owner/installed-verifier overlay, not a runtime label.
+    installer=manifest['engineDelta'].get('/app/native-client-install.mjs')
+    if installer is not None:
+        need(installer['beforeSha256']=='3cd2120c442e46e9675ca5b4f6ce9de6e6f08fe9b5337f2eefed1b39fdf4f9a2' and
+             installer['afterSha256']=='0110c001cab515f0601141f001a83cf37ece106c81b98e20b438f2e7ec37c0be' and
+             manifest['changedSource']['ops/native-clients/install.mjs']['sha256']==installer['afterSha256'] and
+             engine['baseRuntime']['installedVerifierSha256']==installer['beforeSha256'] and
+             engine['baseRuntime']['installedVerifierCompatibleWithRetainedNativePackage'] is None and
+             engine['candidateRuntime']['installedVerifierSha256']==installer['afterSha256'] and
+             engine['candidateRuntime']['installedVerifierCompatibleWithRetainedNativePackage'] is True,
+             'native_role_index_followon_installed_verifier_unqualified')
+
 def validate_followon(stage,qualification_sha,active_sha,prior_stage,*,stage_root=STAGES,current=CURRENT,
                       envfile=ENV,stock_root=STOCK,uid=0,inspect_runtime=inspect,prior_commit=FIRST_COMMIT):
     """Verify actual code-only successor, and index old native proof as inherited."""
@@ -331,6 +344,7 @@ def validate_followon(stage,qualification_sha,active_sha,prior_stage,*,stage_roo
              proof['nativePinsSha256']==pins and proof['nativeBuildReceiptSha256']==build['buildReceiptSha256'] and
              proof['schema']==75 and proof['uid']==62005 and proof['verifiedEngineDelta']==len(manifest['engineDelta']),
              'native_role_index_followon_engine_probe_changed')
+    verify_installed_verifier_overlay(manifest,engine)
     api=roles['api'][0];need(api['candidateRuntime']['verifiedExactRuntime'] is True and
                             api['candidateRuntime']['mountedStatusFixture'] is True and api['candidateRuntime']['uid']==62005,
                             'native_role_index_followon_api_probe_changed')

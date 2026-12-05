@@ -25,6 +25,25 @@ def env_current():
 def module(path,name):
     spec=importlib.util.spec_from_file_location(name,path);value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
 
+BBA_NATIVE_ROLE_SOURCE='bba46bfd710fec762443a732e4550e288cc1377d'
+BBA_INSTALLER='3cd2120c442e46e9675ca5b4f6ce9de6e6f08fe9b5337f2eefed1b39fdf4f9a2'
+UNIT_INSTALLER='0110c001cab515f0601141f001a83cf37ece106c81b98e20b438f2e7ec37c0be'
+
+def installed_verifier_lineage(current,role,release,commit,observed):
+    # Probe measures actual bytes in each immutable role. The retained dormant
+    # BBA automation role is never presented as having the engine's new script.
+    need(freeze.SHA.fullmatch(observed or ''),'native_client_installed_verifier_unavailable')
+    expected=sha256((current/'ops/native-clients/install.mjs').read_bytes()).hexdigest()
+    if observed==expected:
+        return {'installedVerifierSha256':observed,'installedVerifierStatus':'current_source_bytes','installedVerifierRoleSourceRevision':release}
+    need(role=='auto_patch' and release==BBA_NATIVE_ROLE_SOURCE and observed==BBA_INSTALLER and expected==UNIT_INSTALLER,
+         'native_client_installed_verifier_lineage_unqualified')
+    lineage=json.loads((current/'ops/native-clients/installer-lineage.json').read_bytes())
+    need(lineage=={'contract':'rockingest.native-client-installer-unit-lineage.v1','priorInstallerSha256':BBA_INSTALLER,
+          'controllerInstallerSha256':UNIT_INSTALLER,'normalCLI':'unchanged','receiptContract':'rockingest.native-client-build.v1',
+          'unitContract':'rockingest.native-client-build-unit.v1','pinsChangeAllowed':False},'native_client_installed_verifier_lineage_unqualified')
+    return {'installedVerifierSha256':observed,'installedVerifierStatus':'retained_bba_automation_source_bytes','installedVerifierRoleSourceRevision':release}
+
 def role_versions(current,pins,role,reference,commit):
     image=json.loads(command(['docker','image','inspect',reference,'--format','{{json .}}']))
     identity=image['Id'];need(freeze.IMAGE.fullmatch(identity),'native_client_live_image_invalid')
@@ -46,10 +65,14 @@ receipt=active_receipt(sys.argv[1],sys.argv[2] if sys.argv[2]!='-' else None)
 result['embeddedPinSha256']=receipt['pinSha256'] if receipt else None
 result['embeddedReceiptSha256']=receipt['receiptSha256'] if receipt else None
 result['embeddedRolePinsSha256']=None
+result['embeddedInstallerSha256']=None
 if receipt:
  p=pathlib.Path('/app/native-client-pins.json')
+ script=pathlib.Path('/app/native-client-install.mjs')
+ if not p.is_file() or p.is_symlink() or not script.is_file() or script.is_symlink():raise ValueError('embedded native source bytes unavailable')
+ import hashlib
+ result['embeddedInstallerSha256']=hashlib.sha256(script.read_bytes()).hexdigest()
  if p.is_file():
-  import hashlib
   raw=p.read_bytes()
   if hashlib.sha256(raw).hexdigest()!=receipt['pinSha256']:raise ValueError('embedded source pins changed')
   result['embeddedRolePinsSha256']=d.role_pin_sha(json.loads(raw),sys.argv[1])
@@ -63,6 +86,7 @@ print(json.dumps(result))
     embedded=result.pop('embeddedPinSha256')
     receipt_sha=result.pop('embeddedReceiptSha256')
     role_pin_sha=result.pop('embeddedRolePinsSha256')
+    installer=result.pop('embeddedInstallerSha256')
     labels=image.get('Config',{}).get('Labels',{}) or {}
     if role=='engine':
         running=command(['docker','inspect','--format','{{.Image}}','rockingest-engine-1']).decode().strip()
@@ -74,7 +98,8 @@ print(json.dumps(result))
     pin_sha=labels.get('de.topomare.rockingest.native-client-pins-sha256') or labels.get('de.topomare.native-client.pins-sha256') or embedded
     need(not embedded or embedded==pin_sha,'native_client_image_pin_provenance_changed')
     if pin_sha is not None:need(freeze.SHA.fullmatch(pin_sha),'native_client_image_pin_label_invalid')
-    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,'buildReceiptSha256':receipt_sha,'rolePinsSha256':role_pin_sha,**result}
+    lineage=installed_verifier_lineage(current,role,release,commit,installer) if embedded else {'installedVerifierSha256':None,'installedVerifierStatus':'unavailable','installedVerifierRoleSourceRevision':release}
+    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,'buildReceiptSha256':receipt_sha,'rolePinsSha256':role_pin_sha,**lineage,**result}
 
 def merge_pipeline_observations(observations,public,all_results):
     for role in ('engine','auto_patch'):
