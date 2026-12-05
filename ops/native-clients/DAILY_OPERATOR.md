@@ -897,3 +897,45 @@ An offered concrete model whose generation cannot be established remains
 explicitly pending (a known alias or explicit nonvision offer is not a
 candidate). The exact old and successor embedded test modules run against
 their respective hash-pinned runtime trees; they are not model evidence.
+
+### Cold automation fallback when there is no authenticated compatible role
+
+An absent retired automation image is not a usable runtime base. The ordinary
+updater keeps the compatible immutable role path whenever available. A genuinely
+new cold attempt instead seals `automation-cold-checkpoint.json` against the
+actual release plan, source/tree, stock Dockerfile and native pins. It uses the
+stock direct-release source archive and single-main bundle under the ordinary
+storage guard. Nine checksum-pinned HTTP ADD vertices (one at a time) and the
+ordinary dependency/build prefixes are cache-only guarded solves. A prior
+successful solve does not assert future cache residency. Per-stage growth
+bounds distinguish individual source inputs from Python, distro and OCI output.
+
+The final full stock image is built on the shared guarded builder to an OCI
+directory, not --load or an unproven BuildKit registry trust path. The mTLS
+registry ingress checks the exact export's manifest/config/architecture,
+descriptor sizes and single runtime roster, and transfers one missing layer
+under the normal storage guard, with a digest/identity checkpoint and the
+maintained confirmed-offset UUID journal. Existing exact registry blobs are
+reused. A complete manifest/config is published only after all layer HEAD
+proofs; the real immutable pull and stock nonroot offline role checks still
+run before canaries or activation. A completed prior exporter without its
+durable receipt, unresolved canceled exporter, unknown upload session or
+changed target is held for reconciliation. Legacy unconfirmed full-build
+intents are never implicitly converted into this new attempt.
+
+If an isolated stock remote source solve is genuinely stopped with kernel I/O
+full pressure >=8, the next continuation may choose a distinct verified
+local-input recipe. The exact original failed solve is retained. The nine
+reviewed stock Docling/npm HTTP inputs are fetched independently at bounded
+pace under the stock guard, via the upstream TLS endpoint, and each complete
+archive/file SHA256 and immutable identity is verified. Only the original
+checksum ADD instructions are changed: same exact bytes, destination and
+root:root 0600 initial file mode, with observed upstream mtime. The subsequent
+stock model chmod, npm extraction/deletion, installation, source import,
+and unprivileged offline runtime checks remain intact. The derived recipe,
+input receipts and original source recipe are separately attributed; it is
+not represented as a cache hit or an unchanged full image. An unfamiliar
+remote source kind or digest mismatch is a hold. On either graph, an actual
+pressure deferral or bounded active slice end retains the same immutable
+checkpoint and normal scheduler reentry; the 48-hour freeze and retirement
+rules are unchanged.

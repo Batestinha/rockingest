@@ -233,7 +233,7 @@ def plan(args):
     old_versions={p['command']:p['version'] for p in prior_pins['providers']}
     require(old_versions!=s['versions'] and all(tuple(map(int,s['versions'][k].split('.')))>=tuple(map(int,v.split('.'))) for k,v in old_versions.items()),'native_versions_unchanged_or_regressed')
     before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha,initial=not (args.root/'plan.json').exists())
-    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'verified-official-package-units-and-oci-publication'},'automation':{'growthGiB':24,'kind':'compatible-registry-base-or-stock-clean-main-full'}}}
+    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'verified-official-package-units-and-oci-publication'},'automation':{'growthGiB':24,'kind':'compatible-registry-base-or-staged-stock-oci'}}}
     set_runtime(result)
     require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
     args.root.mkdir(mode=0o700,exist_ok=True);require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
@@ -242,7 +242,7 @@ def plan(args):
         prior_plan=json.loads(direct(p))
         if prior_plan.get('builds',{}).get('engine',{}).get('kind')=='guarded-cacheonly-verified-rootfs-stream-and-oci-publication':
             result['builds']['engine']=prior_plan['builds']['engine']
-        if prior_plan.get('builds',{}).get('automation',{}).get('kind')=='stock-clean-main-full':result['builds']['automation']=prior_plan['builds']['automation']
+        if prior_plan.get('builds',{}).get('automation',{}).get('kind') in ('stock-clean-main-full','compatible-registry-base-or-stock-clean-main-full'):result['builds']['automation']=prior_plan['builds']['automation']
         require(same_baseline(prior_plan['before'],result['before']) and {k:v for k,v in prior_plan.items() if k!='before'}=={k:v for k,v in result.items() if k!='before'},'prior_plan_or_live_basis_changed')
         result=prior_plan;pin=sha(direct(p))
     else:pin=write(p,result)
@@ -282,8 +282,8 @@ def verify_build_child(pid,expected):
         argv=Path(f'/proc/{pid}/cmdline').read_bytes().decode().rstrip('\0').split('\0')
         return len(argv)>2 and Path(argv[0]).name=='docker' and argv[1:3]==['buildx','build'] and expected in argv and 'topomare-guarded' in argv
     except (FileNotFoundError,ProcessLookupError,UnicodeError):return False
-def guarded(args,role,expected,body):
-    m=module();m.pressure();guard=[GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(6 if role=='engine' else 24),'--label','rockingest native clients '+role,'--',*map(str,body)]
+def guarded(args,role,expected,body,*,growth_gib=None):
+    m=module();m.pressure();guard=[GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(growth_gib if growth_gib is not None else 6 if role=='engine' else 24),'--label','rockingest native clients '+role,'--',*map(str,body)]
     log=args.root/(role+'-build.log')
     require(not log.exists(),'one_build_attempt_requires_independent_reconcile')
     with log.open('xb') as f:
@@ -293,7 +293,7 @@ def guarded(args,role,expected,body):
             if not cancelled:
                 try:m.pressure(running=True);hold=False
                 except Exception:hold=True
-                if value>8 or hold or time.monotonic()-started>(4200 if role=='automation' else 2100):
+                if value>=8 or hold or time.monotonic()-started>(4200 if role=='automation' else 2100):
                     matches=[p for p in descendants(child.pid) if verify_build_child(p,expected)]
                     if len(matches)==1 and verify_build_child(matches[0],expected):
                         os.kill(matches[0],signal.SIGINT);cancelled=True;cancelled_at=time.monotonic()
@@ -613,8 +613,18 @@ def automation_build(args,x,src):
     # exporting/loading its unchanged Python/Docling layers.
     if any((args.root/n).exists() for n in ('automation-build.log','automation-build-exit.json','automation-publish-intent.json')):
         return automation_stock_build(args,x,src)
-    compatible=compatible_automation_base(args,x,src)
-    if compatible is None:return automation_stock_build(args,x,src)
+    compatible=None if (args.root/'automation-cold-checkpoint.json').exists() else compatible_automation_base(args,x,src)
+    if compatible is None:
+        s=x['source'];program=src/'ops/direct-release/deploy.py'
+        require(sha(direct(program))==s['stockDeploySha256'],'stock_direct_release_changed')
+        stock=json.loads(cmd('python3','-B',program,'plan','--source',src,'--role','automation','--builder','topomare-guarded'))
+        require(stock=={'commit':s['commit'],'tree':s['tree'],'build':['automation'],'reuse':{},'runtimeBases':{},'migrate':False},'stock_automation_build_plan_changed')
+        helper=src/'ops/native-clients/automation-cold.py'
+        require(direct(helper)==git_file(src,s['commit'],'ops/native-clients/automation-cold.py'),'automation_cold_helper_changed')
+        spec=importlib.util.spec_from_file_location('native_automation_cold',helper)
+        cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
+        from types import SimpleNamespace
+        return cold.build(SimpleNamespace(**globals()),args,x,src,stock)
     return automation_compatible_build(args,x,src,*compatible)
 
 def automation_compatible_build(args,x,src,old,base):
@@ -862,13 +872,16 @@ def qualify_role(args,x,role,ref):
         require(prior['Id']==v['baseImageId'] and i['RootFS']['Layers'][:len(prior['RootFS']['Layers'])]==prior['RootFS']['Layers'] and len(i['RootFS']['Layers'])>len(prior['RootFS']['Layers']),'automation_compatible_inherited_layers_changed')
         a=dict(prior['Config']);b=dict(i['Config']);la=a.pop('Labels');lb=b.pop('Labels')
         require(a==b and lb=={**la,'org.opencontainers.image.revision':x['source']['commit'],'de.topomare.source.tree':x['source']['tree']},'automation_compatible_runtime_config_changed')
+    elif role=='automation' and (args.root/'automation-cold-checkpoint.json').exists():
+        v=json.loads(direct(args.root/'automation-registry-publish.json'))
+        require(v['contract']=='rockingest.guarded-stock-automation-publication.v1' and v['reference']==ref and v['imageId']==i['Id'] and v['sourceCommit']==x['source']['commit'] and v['sourceTree']==x['source']['tree'] and v['checkpointSha256']==sha(direct(args.root/'automation-cold-checkpoint.json')),'automation_cold_publication_identity_changed')
     test=offline_probe(role,ref,x)
     require(test['uid']==(62005 if role=='engine' else 62010) and test['noNetwork'] is True and test['pinSha256']==x['source']['nativePinsSha256'] and {k:v['version'] for k,v in test['providerPackages'].items()}==declared_versions(role),'native_role_qualification_incomplete')
     proof={'imageId':i['Id'],'reference':ref,'buildReceipt':test,'commit':x['source']['commit'],'tree':x['source']['tree'],'activated':False}
     witness=args.root/('engine-official-publication.json' if role=='engine' else 'automation-registry-publish.json')
     if witness.exists():
         v=json.loads(direct(witness))
-        if v.get('provenance') in ('verified_official_package_units','verified_compatible_registry_automation'):
+        if v.get('provenance') in ('verified_official_package_units','verified_compatible_registry_automation','verified_guarded_stock_automation_oci','verified_guarded_stock_automation_equivalent_inputs'):
             proof['packagingProvenance']={'kind':v['provenance'],'publicationSha256':sha(direct(witness))}
     return proof
 def build(args):
@@ -903,14 +916,14 @@ def build(args):
         require(expected==receipt_ref and (args.reconcile is None or args.reconcile==receipt_ref),'published_role_reconcile_mismatch')
         ref=receipt_ref
     else:ref=engine_build(args,x,src) if role=='engine' else automation_build(args,x,src)
-    proof=qualify_streamed_role(args,x,role,ref) if (role=='engine' and any((args.root/n).exists() for n in ('engine-stream-publication.json','engine-official-publication.json')) or role=='automation' and (args.root/'automation-compatible-spec.json').exists()) else qualify_role(args,x,role,ref)
+    proof=qualify_streamed_role(args,x,role,ref) if (role=='engine' and any((args.root/n).exists() for n in ('engine-stream-publication.json','engine-official-publication.json')) or role=='automation' and any((args.root/n).exists() for n in ('automation-compatible-spec.json','automation-cold-checkpoint.json'))) else qualify_role(args,x,role,ref)
     pin=write_package_marker(p,proof) if 'packagingProvenance' in proof else write(p,proof)
     print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True))
 def qualify_streamed_role(args,x,role,ref):
     try:return qualify_role(args,x,role,ref)
     except ValueError as e:
         if str(e) not in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):raise
-        p=args.root/('daily-package-checkpoint.json' if (args.root/'engine-official-publication.json').exists() or role=='automation' else 'engine-stream-publication.json')
+        p=args.root/('automation-cold-checkpoint.json' if role=='automation' and (args.root/'automation-cold-checkpoint.json').exists() else 'daily-package-checkpoint.json' if (args.root/'engine-official-publication.json').exists() or role=='automation' else 'engine-stream-publication.json')
         raise EngineCheckpointDeferred(str(e),{'path':str(p),'sha256':sha(direct(p))}) from None
 def stock_plan(source,meta,refs):
     p=source/'ops/direct-release/deploy.py'

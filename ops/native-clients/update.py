@@ -469,15 +469,20 @@ def checked_engine_deferral(attempt,receipt,stage='build-engine'):
     if marker is None:return False
     need(isinstance(marker,dict) and set(marker)=={'path','sha256'},'native_client_engine_checkpoint_unbound')
     p=Path(marker['path'])
-    need(p.parent==attempt and p.name in ('engine-cache-seed.json','native-layer-checkpoint.json','engine-stream-publication.json','daily-package-checkpoint.json') and
+    need(p.parent==attempt and p.name in ('engine-cache-seed.json','native-layer-checkpoint.json','engine-stream-publication.json','daily-package-checkpoint.json','automation-cold-checkpoint.json') and
          freeze.SHA.fullmatch(marker['sha256']),'native_client_engine_checkpoint_scope')
     value,sha=read(p)
     contracts={'engine-cache-seed.json':'rockingest.native-client-daily-cache-seed.v1',
                'native-layer-checkpoint.json':'rockingest.streamed-native-layer-checkpoint.v1',
                'engine-stream-publication.json':'rockingest.native-client-streamed-oci-publication.v1',
-               'daily-package-checkpoint.json':'rockingest.native-client-daily-package-checkpoint.v1'}
+               'daily-package-checkpoint.json':'rockingest.native-client-daily-package-checkpoint.v1',
+               'automation-cold-checkpoint.json':'rockingest.native-client-automation-cold-checkpoint.v1'}
     need(sha==marker['sha256'] and value.get('contract')==contracts[p.name],'native_client_engine_checkpoint_changed')
-    if p.name=='daily-package-checkpoint.json':
+    if p.name=='automation-cold-checkpoint.json':
+        plan,plan_sha=read(attempt/'plan.json');source=plan['source']
+        need(stage=='build-automation' and value['planSha256']==plan_sha and value['sourceCommit']==source['commit'] and value['sourceTree']==source['tree'] and value['pinsSha256']==source['nativePinsSha256'] and freeze.SHA.fullmatch(value['recipeSha256']) and
+             not any((attempt/n).exists() for n in ('automation-build.log','automation-build-exit.json','automation-publish-intent.json')),'native_client_automation_cold_checkpoint_changed')
+    elif p.name=='daily-package-checkpoint.json':
         spec,_=read(attempt/'daily-package-spec.json');_,plan_sha=read(attempt/'plan.json')
         need(stage in ('build-engine','build-automation') and spec['planSha256']==plan_sha and
              all(value[k]==spec[k] for k in ('planSha256','pinsSha256','installerSha256','unitInstallerSha256','sourceCommit')),
@@ -487,16 +492,20 @@ def checked_engine_deferral(attempt,receipt,stage='build-engine'):
     return True
 
 
+def packaging_checkpoint(attempt,key):
+    if key=='build-automation' and (attempt/'automation-cold-checkpoint.json').exists():return attempt/'automation-cold-checkpoint.json'
+    return attempt/'daily-package-checkpoint.json'
+
 def packaging_restart_key(attempt):
     pending=[p.name.removesuffix('.intent.json') for p in attempt.glob('*.intent.json') if not p.with_name(p.name.replace('.intent.json','.result.json')).exists()]
     if len(pending)!=1 or pending[0] not in ('build-engine','build-automation'):return None
-    key=pending[0];marker=attempt/'daily-package-checkpoint.json'
+    key=pending[0];marker=packaging_checkpoint(attempt,key)
     if not marker.exists():return None
     need(not (attempt/'packaging-recovery-held.json').exists(),'native_client_daily_package_recovery_held')
     _,pin=read(marker)
     need(checked_engine_deferral(attempt,{'engineCheckpoint':{'path':str(marker),'sha256':pin}},key),'native_client_daily_package_checkpoint_changed')
     # Old opaque stock full-build intents are never silently upgraded.
-    if key=='build-automation':
+    if key=='build-automation' and marker.name!='automation-cold-checkpoint.json':
         need(not any((attempt/n).exists() for n in ('automation-build.log','automation-build-exit.json','automation-publish-intent.json')),'native_client_daily_package_legacy_build_held')
         # Engine's prior checkpoint alone cannot authorize a fallback
         # full automation build. Exact compatible marker/plan required.
@@ -522,7 +531,7 @@ def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
                 # Preserve original intent and exact checkpoint. Actual
                 # heavy lane is now ours; individual child/UUID recovery
                 # must still prove its own terminal/confirmed state.
-                _,ipin=read(intent);_,cpin=read(attempt/'daily-package-checkpoint.json')
+                _,ipin=read(intent);_,cpin=read(packaging_checkpoint(attempt,key))
                 dump(attempt/(key+'-reentry-'+str(time.time_ns())+'.json'),
                      {'contract':'rockingest.native-client-package-stage-reentry.v1','stage':key,'priorIntentSha256':ipin,'checkpointSha256':cpin,'at':now()},immutable=True)
             else:dump(intent,{'stage':key,'startedAt':now()},immutable=True)
@@ -940,7 +949,7 @@ def settle_safe_failure(code):
     current,_=read(custody);attempt=Path(current['root']);identity=current['attemptId']
     need(attempt.parent==STAGING and attempt.name in ('rockingest-native-release-'+identity,'rockingest-native-model-'+identity),
          'native_client_update_custody_invalid')
-    if (attempt/'daily-package-checkpoint.json').exists() and any((attempt/(k+'.intent.json')).exists() and not (attempt/(k+'.result.json')).exists() for k in ('build-engine','build-automation')):
+    if any(packaging_checkpoint(attempt,k).exists() for k in ('build-engine','build-automation')) and any((attempt/(k+'.intent.json')).exists() and not (attempt/(k+'.result.json')).exists() for k in ('build-engine','build-automation')):
         hold=attempt/'packaging-recovery-held.json'
         if not hold.exists():dump(hold,{'contract':'rockingest.native-client-package-recovery-held.v1','reason':code,'at':now()},immutable=True)
         return
