@@ -350,3 +350,29 @@ started unless the registered checker admits it within that budget. Use
 the actual protected board lease and retain custody of any active or
 uncertain physical side; never retry the native request. Automatic use of
 this continuation must await the checker’s typed physical-custody result.
+
+### Fresh workstation Codex catalogue
+
+The Fedora relay first uses the **installed** Codex CLI with the actual
+existing local login and the ordinary stdio app-server metadata protocol:
+initialize, initialized, account/read with refreshToken=false, followed by
+model/list with includeHidden=false and every bounded nextCursor page.
+No user message, thread, turn, tool, quota redemption, account enrollment,
+API key, profile copy or standalone inference endpoint is used. The
+process has a disposable empty working directory, minimal environment,
+12-second response deadline, bounded bytes/pages and its own process
+group; it is reaped before removing scratch. The relay only reports
+validated model IDs, offered effort levels, local login confidence,
+client version and timestamp; account fields, provider response text and
+stderr never leave the probe.
+
+A native list is accepted as complete only on a positively reported
+local ChatGPT login, matched request/response IDs, valid unique visible
+model IDs and complete explicit pagination. If the native probe fails,
+the original local cache is an **explicit** fallback with its own version
+and fetch time. A stale, incompatible or unavailable cache cannot stand
+in for a fresh list. A valid workstation native observation has
+modelsSource=runtime_native (fallback local_cache), accountRef=null;
+neither proves identity equality with either commissioned pipeline
+account. Continued discrepancy alerts distinguish visibility from
+same-account availability and do not change routing by themselves.

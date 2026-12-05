@@ -114,6 +114,80 @@ class RelayTest(unittest.TestCase):
    x=m.grok_models(self.root,'1.0.49',self.t);self.assertEqual(x['models'],[{'model':'grok-4.7','reasoningEfforts':[]}]);self.assertEqual(call.call_args.args[0][1:],['models'])
   with patch.object(m,'installed_client',return_value=self.root/'grok'),patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,body+b'account:private@example.invalid\n',b'')):
    self.assertEqual(m.grok_models(self.root,'1.0.49',self.t)['visibility'],'model_catalog_unavailable')
+ def make_fake_codex(self,mode='valid'):
+  path=self.root/'codex';trace=self.root/'methods.jsonl'
+  body=r"""#!/usr/bin/python3
+import sys,json,os,time
+path=__TRACE__
+mode=__MODE__
+assert sys.argv[1:]==['app-server','--listen','stdio://']
+assert 'OPENAI_API_KEY' not in os.environ
+print('never export private stderr',file=sys.stderr,flush=True)
+for line in sys.stdin:
+ q=json.loads(line)
+ with open(path,'a') as f:f.write(json.dumps(q)+'\n')
+ name=q['method']
+ if name=='initialized':continue
+ if name=='initialize':result={}
+ elif name=='account/read':result={'account':{'type':'apiKey' if mode=='unauth' else 'chatgpt','email':'private@example.invalid','token':'private-test-token'}}
+ elif name=='model/list':
+  if mode=='timeout':time.sleep(10);continue
+  page=q['params']['cursor']
+  entry={'model':'gpt-test-1' if page is None else 'gpt-test-2','supportedReasoningEfforts':[{'reasoningEffort':'high' if page is None else 'ultra'}],'description':'private-test-description'}
+  result={'data':[entry],'nextCursor':'page-2' if page is None or mode=='cycle' else None}
+  if mode=='missing_cursor':result.pop('nextCursor')
+  if mode=='turn':print(json.dumps({'method':'turn/started','params':{}}),flush=True)
+ else:raise AssertionError(name)
+ print(json.dumps({'id':999 if mode=='wrong_id' and name=='model/list' else q['id'],'result':result}),flush=True)
+"""
+  path.write_text(body.replace('__TRACE__',repr(str(trace))).replace('__MODE__',repr(mode)));path.chmod(0o700)
+  return path,trace
+ def test_codex_actual_subprocess_paginated_metadata_only_and_projection(self):
+  path,trace=self.make_fake_codex()
+  with patch.object(m,'installed_client',return_value=path),patch.dict(m.os.environ,{'OPENAI_API_KEY':'must-not-inherit'}):
+   result=m.codex_native(self.root,'0.174.0',self.t)
+  self.assertEqual(result['visibility'],'fresh_local_authenticated_native_catalog')
+  self.assertEqual(result['models'],[{'model':'gpt-test-1','reasoningEfforts':['high']},{'model':'gpt-test-2','reasoningEfforts':['ultra']}])
+  packets=[json.loads(x) for x in trace.read_text().splitlines()]
+  self.assertEqual([q['method'] for q in packets],['initialize','initialized','account/read','model/list','model/list'])
+  self.assertEqual(packets[2]['params'],{'refreshToken':False})
+  self.assertEqual([q['params'] for q in packets[3:]],[{'limit':100,'includeHidden':False,'cursor':None},{'limit':100,'includeHidden':False,'cursor':'page-2'}])
+  self.assertNotIn('private',json.dumps(result));self.assertEqual(result['catalogSha256'],m.sha(m.canonical(result['models'])))
+ def test_codex_incomplete_wrong_identity_events_and_timeout_not_a_catalogue(self):
+  for mode in ('unauth','cycle','missing_cursor','wrong_id','turn','timeout'):
+   with self.subTest(mode=mode):
+    path,trace=self.make_fake_codex(mode)
+    with patch.object(m,'installed_client',return_value=path):
+     result=m.codex_native(self.root,'0.174.0',self.t,seconds=.4 if mode=='timeout' else 3)
+    self.assertEqual(result['visibility'],'model_catalog_unavailable');self.assertEqual(result['models'],[])
+    trace.unlink()
+ def test_codex_fallback_explicit_and_stale_cache_never_fresh(self):
+  c=self.root/'.codex';c.mkdir();file=c/'models_cache.json'
+  payload={'client_version':'0.174.0','fetched_at':m.iso(self.t),'models':[{'slug':'cached','visibility':'list','supported_reasoning_levels':[]}], 'identity':'not-exported'}
+  file.write_text(json.dumps(payload))
+  with patch.object(m,'codex_native',return_value={'visibility':'model_catalog_unavailable','models':[]}):
+   x=m.codex_models(self.root,'0.174.0',self.t)
+   self.assertEqual(x['visibility'],'fresh_local_model_cache');self.assertEqual(x['catalogSource'],'codex_local_cache')
+   self.assertEqual(x['nativeCatalogStatus'],'unavailable');self.assertNotIn('not-exported',json.dumps(x))
+   stale=m.codex_models(self.root,'0.174.0',self.t+datetime.timedelta(days=2))
+   self.assertEqual(stale['visibility'],'stale_or_client_mismatched_cache');self.assertEqual(stale['models'],[])
+  with patch.object(m,'codex_native',return_value={'complete':True,'visibility':'fresh_local_authenticated_native_catalog','models':[{'model':'native'}]}),patch.object(m,'codex_cache',side_effect=AssertionError('cache should not be read')):
+   self.assertEqual(m.codex_models(self.root,'0.174.0',self.t)['models'],[{'model':'native'}])
+ def test_native_host_projection_distinct_account_not_cache_or_same_account(self):
+  import observe
+  row={'reportedVersion':'0.174.0','installed':True,'visibility':'fresh_local_authenticated_native_catalog',
+       'catalogSource':'codex_app_server_model_list','complete':True,'metadataOnly':True,
+       'fetchedAt':m.iso(self.t),'models':[{'model':'gpt-6.2-astra','reasoningEfforts':['ultra']}]}
+  workstation={'observedAt':m.iso(self.t),'providers':{'openai':row},'accountIdentityBinding':'not_proven'}
+  native=observe.project_workstation(workstation)['openai']
+  self.assertEqual(native['models'],['gpt-6.2-astra']);self.assertIsNone(native['accountRef'])
+  self.assertEqual(native['modelsSource'],'runtime_native');self.assertTrue(native['modelsComplete'])
+  row['complete']=False;self.assertEqual(observe.project_workstation(workstation)['openai']['modelsStatus'],'unavailable')
+  row.update(visibility='fresh_local_model_cache',catalogSource='codex_local_cache',models=[{'model':'cached'}])
+  fallback=observe.project_workstation(workstation)['openai']
+  self.assertEqual(fallback['modelsSource'],'local_cache');self.assertIsNone(fallback['accountRef'])
+  row['visibility']='stale_or_client_mismatched_cache'
+  self.assertIsNone(observe.project_workstation(workstation)['openai']['models'])
  def test_noncanonical_board_and_wrong_ack(self):
   self.board.write_text(self.base.replace('## Done','## Wrong'))
   with self.assertRaises(ValueError):self.do(self.req('acquire'))

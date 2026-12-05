@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Durable Strongsidecar->Fedora agent board relay; no account credentials."""
-import argparse,datetime,fcntl,hashlib,json,os,re,sqlite3,stat,subprocess,tempfile,time,uuid
+import argparse,datetime,fcntl,hashlib,json,os,re,sqlite3,stat,subprocess,tempfile,time,uuid,selectors,signal
 from pathlib import Path
 UTC=datetime.timezone.utc
 ROOT=Path('/var/lib/topomare/rockingest/native-client-update/board-relay')
@@ -294,6 +294,106 @@ def client_version(home,provider,command):
         return {**result,'reportedVersion':matches[0],'executableBytes':s.st_size,'executableMtimeNs':s.st_mtime_ns,'installedLocation':'user' if path.is_relative_to(home) else 'system'}
     except (OSError,ValueError,subprocess.TimeoutExpired,UnicodeError):
         return {**result,'visibility':'version_probe_unavailable'}
+def codex_native(home,version,clock,*,seconds=12):
+    """Official local login metadata only; no thread, turn, tool or renewal request."""
+    unknown={'visibility':'model_catalog_unavailable','identityConfidence':'unknown','models':[]}
+    path=installed_client(home,'codex')
+    if not path:return unknown
+    process=None;selector=None;scratch=None
+    try:
+        executable=path.resolve(strict=True);before=executable.stat()
+        need(stat.S_ISREG(before.st_mode),'codex_metadata_client_not_regular')
+        # Use the normal existing local login, never copy/read the auth file
+        # ourselves and never inherit environment API-key credentials.
+        env={'HOME':str(home),'CODEX_HOME':str(home/'.codex'),
+             'PATH':str(home/'.local/bin')+':/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','TERM':'dumb'}
+        scratch=tempfile.TemporaryDirectory(prefix='native-codex-catalog-')
+        process=subprocess.Popen([str(path),'app-server','--listen','stdio://'],cwd=scratch.name,env=env,
+                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+        selector=selectors.DefaultSelector();selector.register(process.stdout,selectors.EVENT_READ)
+        deadline=time.monotonic()+seconds;buf=b'';seen_bytes=0
+        def send(message):
+            process.stdin.write(canonical(message));process.stdin.flush()
+        def rpc(identifier,method,params):
+            nonlocal buf,seen_bytes
+            send({'id':identifier,'method':method,'params':params})
+            while time.monotonic()<deadline:
+                while b'\n' in buf:
+                    line,buf=buf.split(b'\n',1)
+                    data=json.loads(line)
+                    need(isinstance(data,dict),'codex_metadata_message_invalid')
+                    if 'id' not in data:
+                        # Notifications may describe local configuration or account
+                        # visibility. They are never recorded or acted upon. No
+                        # task/turn/thread messages are allowed in this path.
+                        name=data.get('method')
+                        need(isinstance(name,str) and not any(word in name.lower() for word in ('turn','thread','item/','approval','tool/')),
+                             'codex_metadata_nonmetadata_notification')
+                        continue
+                    need(data['id']==identifier and 'method' not in data and 'error' not in data and isinstance(data.get('result'),dict),
+                         'codex_metadata_response_unmatched')
+                    return data['result']
+                for key,_ in selector.select(max(0,min(0.5,deadline-time.monotonic()))):
+                    part=os.read(key.fileobj.fileno(),65536)
+                    need(bool(part),'codex_metadata_stream_closed')
+                    seen_bytes+=len(part);need(seen_bytes<=2*1024*1024,'codex_metadata_response_too_large')
+                    buf+=part
+            raise ValueError('codex_metadata_timeout')
+        rpc(1,'initialize',{'clientInfo':{'name':'rockingest-native-catalog','title':'Rockingest Native Catalogue','version':'1.0'}})
+        send({'method':'initialized','params':{}})
+        account=rpc(2,'account/read',{'refreshToken':False}).get('account')
+        # A provider-reported current ChatGPT login is the only identity
+        # assertion. No email, plan, token, account ID, or raw reply leaves.
+        need(isinstance(account,dict) and account.get('type')=='chatgpt','codex_metadata_subscription_login_unconfirmed')
+        models=[];names=set();cursor=None;cursors=set()
+        for page in range(5):
+            result=rpc(3+page,'model/list',{'limit':100,'includeHidden':False,'cursor':cursor})
+            rows=result.get('data')
+            need('nextCursor' in result and isinstance(rows,list) and len(rows)<=100,'codex_metadata_model_page_invalid')
+            for row in rows:
+                need(isinstance(row,dict) and row.get('hidden') is not True,'codex_metadata_model_row_invalid')
+                name=row.get('model');efforts=row.get('supportedReasoningEfforts')
+                need(isinstance(name,str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,159}',name) and name not in names and isinstance(efforts,list) and len(efforts)<=12,'codex_metadata_model_invalid')
+                levels=[v['reasoningEffort'] for v in efforts]
+                need(len(set(levels))==len(levels) and all(isinstance(v,str) and re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',v) for v in levels),'codex_metadata_effort_invalid')
+                names.add(name);models.append({'model':name,'reasoningEfforts':levels})
+                need(len(models)<=128,'codex_metadata_model_roster_too_large')
+            cursor=result.get('nextCursor')
+            if cursor is None:break
+            need(isinstance(cursor,str) and 0<len(cursor)<=2048 and cursor not in cursors,
+                 'codex_metadata_pagination_invalid')
+            cursors.add(cursor)
+        need(cursor is None and bool(models),'codex_metadata_incomplete')
+        after=executable.stat()
+        need(path.resolve()==executable and (before.st_dev,before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns),'codex_metadata_client_changed')
+        return {'visibility':'fresh_local_authenticated_native_catalog','identityConfidence':'local_authenticated_native_same_cli',
+                'catalogSource':'codex_app_server_model_list','catalogSha256':sha(canonical(models)),'fetchedAt':iso(clock),
+                'catalogClientVersion':version,'models':models,'metadataOnly':True,'complete':True}
+    except (OSError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError,UnicodeError):
+        return unknown
+    finally:
+        if selector is not None:selector.close()
+        if process is not None:
+            # Reap only our own process group, including children. No search
+            # for unrelated Codex sessions on the workstation.
+            try:
+                if process.poll() is None:
+                    os.killpg(process.pid,signal.SIGTERM)
+                    try:process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid,signal.SIGKILL);process.wait(timeout=2)
+            except ProcessLookupError:pass
+            for stream in (process.stdin,process.stdout):
+                if stream is not None:stream.close()
+        if scratch is not None:scratch.cleanup()
+
+def codex_models(home,version,clock):
+    result=codex_native(home,version,clock)
+    if result.get('complete') is True:return result
+    # An explicit cache fallback is never a fresh authenticated provider
+    # observation; it retains its own original client version and timestamp.
+    return {**codex_cache(home,version,clock),'catalogSource':'codex_local_cache','nativeCatalogStatus':'unavailable'}
+
 def codex_cache(home,version,clock):
     p=home/'.codex/models_cache.json'
     try:
@@ -378,7 +478,7 @@ def observe_host(board_sha,count,clock=None):
     for provider,command in (('openai','codex'),('anthropic','claude'),('google','gemini'),('xai','grok')):
         info=client_version(home,provider,command)
         if provider=='openai' and info['reportedVersion']:
-            info.update(codex_cache(home,info['reportedVersion'],clock))
+            info.update(codex_models(home,info['reportedVersion'],clock))
         elif provider=='anthropic' and info['reportedVersion']:
             info.update(claude_control(home,info['reportedVersion'],clock))
         elif provider=='xai' and info['reportedVersion']:

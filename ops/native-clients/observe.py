@@ -97,6 +97,24 @@ def merge_pipeline_observations(observations,public,all_results):
              'source':r['source'],'checkedAt':r['checkedAt'],'models':sorted({m['model'] for m in r['models']}),
              'complete':True} for role in ('engine','auto_patch') for r in all_results[role]]}
 
+def project_workstation(workstation):
+    host={}
+    for provider,row in workstation['providers'].items():
+        v=row.get('reportedVersion');ok=isinstance(v,str) and drift.VERSION.fullmatch(v)
+        cached=row.get('visibility')=='fresh_local_model_cache'
+        codex=provider=='openai' and row.get('visibility')=='fresh_local_authenticated_native_catalog' and row.get('catalogSource')=='codex_app_server_model_list' and row.get('complete') is True and row.get('metadataOnly') is True
+        claude=row.get('visibility')=='fresh_local_authenticated_control'
+        grok=provider=='xai' and row.get('catalogSource')=='grok_models' and row.get('visibility')=='fresh_local_cli_models' and bool(row.get('models'))
+        concrete=[m['model'] for m in row['models'] if not claude or m.get('concrete') is True] if cached or codex or claude or grok else []
+        observed=bool(concrete);complete=cached or codex or grok or claude and len(concrete)==len(row['models'])
+        host[provider]={'versionStatus':'observed' if ok else 'not_installed' if row.get('installed') is False else 'unavailable',
+            'version':v if ok else None,'observedAt':workstation['observedAt'],'modelsStatus':'observed' if observed else 'unavailable',
+            'models':sorted(set(concrete)) if observed else None,
+            'modelsObservedAt':row.get('fetchedAt') if observed else None,'accountRef':None,
+            'modelsSource':'local_cache' if cached else 'runtime_native' if observed else None,'modelsComplete':bool(complete),
+            'modelsAccessType':'subscription' if observed else None}
+    return host
+
 def collect(root,current):
     pins,_=read(current/'ops/native-clients/pins.json')
     env=env_current();commit=env['ROCKINGEST_RELEASE_COMMIT']
@@ -104,26 +122,13 @@ def collect(root,current):
              '--pins',current/'ops/native-clients/pins.json','--latest-out',root/'official-latest.json',
              '--linux-out',root/'official-linux.json','--now',now()],timeout=240)
     # Real Fedora workstation relay is distinct from Strongsidecar. Its
-    # cached model visibility is displayed but NOT used as same-account
-    # authenticated catalogue until account identity is independently bound.
+    # fresh provider model list is preferred; explicitly labelled cache is
+    # fallback only. Neither establishes cross-host account equivalence.
     relay=json.loads(command([sys.executable,Path(__file__).with_name('board-relay.py'),'observe',
                               '--attempt',freeze.digest({'at':now(),'commit':commit})],timeout=660))
     need(relay['state']=='observed' and relay['observation']['host']=='fedora','native_client_workstation_observation_unavailable')
     workstation=relay['observation'];dump(root/'workstation.json',workstation,immutable=True)
-    host={}
-    for provider,row in workstation['providers'].items():
-        v=row.get('reportedVersion');ok=isinstance(v,str) and drift.VERSION.fullmatch(v)
-        cached=row.get('visibility')=='fresh_local_model_cache'
-        claude=row.get('visibility')=='fresh_local_authenticated_control'
-        grok=provider=='xai' and row.get('catalogSource')=='grok_models' and row.get('visibility')=='fresh_local_cli_models' and bool(row.get('models'))
-        concrete=[m['model'] for m in row['models'] if not claude or m.get('concrete') is True] if cached or claude or grok else []
-        observed=bool(concrete);complete=cached or grok or claude and len(concrete)==len(row['models'])
-        host[provider]={'versionStatus':'observed' if ok else 'not_installed' if row.get('installed') is False else 'unavailable',
-            'version':v if ok else None,'observedAt':workstation['observedAt'],'modelsStatus':'observed' if observed else 'unavailable',
-            'models':sorted(set(concrete)) if observed else None,
-            'modelsObservedAt':row.get('fetchedAt') if observed else None,'accountRef':None,
-            'modelsSource':'local_cache' if cached else 'runtime_native' if observed else None,'modelsComplete':bool(complete),
-            'modelsAccessType':'subscription' if observed else None}
+    host=project_workstation(workstation)
     observations={'contract':drift.OBS,'observedAt':now(),'host':{'providers':host},'images':{}}
     for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
         with work_lane.heavy_slot():
