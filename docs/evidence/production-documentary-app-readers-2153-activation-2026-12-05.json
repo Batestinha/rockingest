@@ -1,0 +1,119 @@
+{
+  "contract": "rockingest.production.official-2.15.3-reader-activation.v1",
+  "observedAt": "2026-12-05T14:48:52+00:00",
+  "activeSignedRelease": "0e73d5f22c32bc51390fc7c2c02de76fc959269965a408eb1826a92388ff425a",
+  "compatibleRollback": "9dbdbbd89345b3057fec4236463d82cdcd9abd20122aa26c1de23268a691c21d",
+  "previousSignedRelease": "3d5744315599c3362f24e59fe7016af3c0c966a63be5cdd48790b5e585431804",
+  "sourceMains": {
+    "rockdb": "4566830fd1f33f1ce406d18f5c4786904c4ad953",
+    "rockdev": "d3eea6d18773432016e27064207989654fa25829"
+  },
+  "planSha256": "8836a4ff6c88097adade3e7d724db76a4f42423bd137c3387633ed6ffa332b7b",
+  "phases": {
+    "bridge": "83cd0654c7096132687968dc110c1f594f36b19c1d3a73827161b47b5e8b884f",
+    "candidate": "56325114d9a15a37fdfd5490833324207c5d5804be4a0566445c488f334d8793",
+    "index": "3f22e4be0a9ee3f0adb9abac45b56880737d30f90f216c49004b31030fd81c38",
+    "migrate": "27da621d4d1deff98a83ca9f23d7c2bbb40c21e114006c231d8cc816746722ed",
+    "target": "d9dde26de9a3dada8d98bf895805c3a8ba93876ba8c4832ab43c7fe5c87e236b"
+  },
+  "operatorRecovery": {
+    "initialIndexPlan": "failed_before_ddl",
+    "reason": "compose required the heavy dependency profile to validate its operator configuration",
+    "adoptionSha256": "c2025cb437fec384c301d565092cbb0f59dd8977054661fe9c8d9bf5b1630dd1",
+    "stockExecution": "docker compose run --no-deps",
+    "oldReaderCompatibleWith421": true,
+    "pre421OriginalPermittedOn421": false
+  },
+  "database": {
+    "activeIndexSessions": 0,
+    "activeMigrationLocks": 0,
+    "index": {
+      "definition": "CREATE INDEX source_topo_imports_photo ON rockdev.source_topo_imports USING btree (photo_id) WHERE (photo_id IS NOT NULL)",
+      "live": true,
+      "ready": true,
+      "valid": true
+    },
+    "migration": "421_source_topo_import_photo_index.sql",
+    "migrationSha256": "661ae196939808f5087813fe40dc3b95548fd4660ca8974d0c829bac394f8e36"
+  },
+  "runningServicesHttp": {
+    "rockdb-api": 200,
+    "rockdb-web": 200,
+    "rockdev-api": 200,
+    "rockdev-drawpile-revision": 200,
+    "rockdev-web": 200
+  },
+  "publicAssetSizesAndHashes": {
+    "rockdb-web": {
+      "/assets/index-BcKUcM-f.js": {
+        "bytes": 3879426,
+        "http": 200,
+        "sha256": "608f587aa1ee4066deaf65766ad029ce992d0961800be92420fc992804906ac4"
+      },
+      "/assets/index-Cw3ZmzNf.css": {
+        "bytes": 131669,
+        "http": 200,
+        "sha256": "3b20e820ee189aa16b8e3378b482bf54d50f279d39f7382bbe336c9d9a616f74"
+      },
+      "/index.html": {
+        "bytes": 983,
+        "http": 200,
+        "sha256": "7104a1a4705a1ed938de07a97b7461533b6687c558966ba0ef9f263caee0bfd3"
+      }
+    },
+    "rockdev-web": {
+      "/assets/index-CCwasm6K.js": {
+        "bytes": 746,
+        "http": 200,
+        "sha256": "06fc830944dfdefc97eb4dca1835a52b0ba02cbc8664a215a37612bff8b5c0e8"
+      },
+      "/assets/rockdev-core-B7QTF3xs.js": {
+        "bytes": 6082240,
+        "http": 200,
+        "sha256": "a22adc6619e176c51d26fccce2a9d3cf7afe4b42a33b57a05637eebd69281c70"
+      },
+      "/assets/rockdev-core-BY76PVfD.css": {
+        "bytes": 207053,
+        "http": 200,
+        "sha256": "cf1b68b9d6f7f0939fc592cd3cd1a4c14756aa364b77f7b94a44a41a0ad06b6d"
+      },
+      "/index.html": {
+        "bytes": 1062,
+        "http": 200,
+        "sha256": "46c8a7f31eb6d19b550a55d3f4bfd8967795ab6b107c658e8f906ed80dc425b6"
+      }
+    }
+  },
+  "independentAssetReadbackSha256": "981868b77995862dd1117592d65a53a770d08e5d1a69cd3b51412d90d43f7274",
+  "hostedBrowserRun": "47520722328",
+  "preReleaseActualClimbComparisons": {
+    "climbs": 4,
+    "jpegPhotos": 7,
+    "capturedAppResponses": 8,
+    "payloadBytes": 382379,
+    "browsers": [
+      "chromium-rockdb-desktop",
+      "chromium-rockdev-desktop",
+      "chromium-rockdb-mobile",
+      "chromium-rockdev-mobile"
+    ]
+  },
+  "otherSuite": {
+    "candidateRun": 47520422189,
+    "priorCandidateRun": 47517853271,
+    "productionMainRun": 47507338818,
+    "status": "failed",
+    "matchingVitestFailuresPerRun": 113,
+    "candidateOnlyFailures": 0,
+    "comparisonSha256": "9941fd0d400a539a805fe3fe3c841b8f41fe0b121c01552afa9d9dc1532615ec"
+  },
+  "automaticUnits": {
+    "topomare-rockingest-engine-parser": "inactive",
+    "topomare-rockingest-topo-repair": "inactive",
+    "topomare-rockingest-v4c-qualification": "inactive",
+    "topomare-rockingest-workers": "inactive"
+  },
+  "guideWritesDuringRelease": 0,
+  "ownerFlagsChanged": false,
+  "qualificationWindowStarted": false
+}

@@ -17,6 +17,14 @@ its original `not_started` status.
 
 ## Engineering campaign
 
+RockDB and RockDev activated their 2.15.3 readers on 5 December. Independent
+HTTP reads matched all seven web assets to the hosted browser build. Both
+APIs and the drawing-revision service also passed their live checks.
+RockDev applied migration 421 with a rollback-compatible reader already
+serving traffic. The release issued zero guide deliveries. All four automatic
+Rockingest import units remained inactive.
+[Signed release, migration, rollback and live asset evidence](evidence/production-documentary-app-readers-2153-activation-2026-12-05.json).
+
 On 5 December the internal engineer ran three of the six frozen historical
 repairs against their pre-fix code and source evidence. It returned no patch
 for the Espinhaço grade systems or the Ravina legend cliff. Its Espinhaço
