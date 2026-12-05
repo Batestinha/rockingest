@@ -42,13 +42,13 @@ def reconcile(old,pins):
     for cid in closure['created'].values():
         require(isinstance(cid,str) and len(cid)==64 and all(c in '0123456789abcdef' for c in cid),'prior_peer_id_invalid')
         res=sp.run(['docker','inspect','--type','container',cid],capture_output=True,timeout=8)
-        require(res.returncode==1 and b'No such' in res.stderr or res.returncode==1 and b'no such' in res.stderr,'prior_peer_still_exists')
+        require(res.returncode==1 and cid.encode() in res.stderr and b'no such' in res.stderr.lower(),'prior_peer_still_exists')
     jj=old/'journal/history.sqlite'
     for p,h,n in [(jj,pins['journalSha256'],pins['journalBytes']),(Path(str(jj)+'-wal'),pins['walSha256'],0),(Path(str(jj)+'-shm'),pins['shmSha256'],32768)]:
         require(sha(p)==h and p.stat().st_size==n,'prior_journal_changed')
     with sqlite3.connect(jj.as_uri()+'?mode=ro&immutable=1',uri=True) as db:
-        counts={name:db.execute('SELECT count(*) FROM '+name).fetchone()[0] for name in ('jobs','calls','qual_reservations','work_claims')}
-    require(counts=={'jobs':0,'calls':0,'qual_reservations':0,'work_claims':0},'prior_dispatch_or_reservation_exists')
+        counts={name:db.execute('SELECT count(*) FROM '+name).fetchone()[0] for name in ('jobs','calls','qualification_reservations','qualification_work_claims')}
+    require(counts=={'jobs':0,'calls':0,'qualification_reservations':0,'qualification_work_claims':0},'prior_dispatch_or_reservation_exists')
     dispatch=read(old/'client/dispatch.json',pins['dispatchSha256']);uncertain=read(old/'client/native-uncertain.json',pins['uncertainSha256'])
     require(dispatch['requestKey']==uncertain['requestKey'] and dispatch['mayHaveDispatched'] is True and uncertain['replayForbiddenWithoutJournalResolution'] is True,
         'prior_native_dispatch_identity_changed')
