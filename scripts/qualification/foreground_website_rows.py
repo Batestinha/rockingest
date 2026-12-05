@@ -860,6 +860,7 @@ def run(args):
         evidence_by_slot = {}
         composite_pages = {}
         route_entities = {}
+        entries_by_subject = {}
         inventory_by_key = {(row["place"],row["number"],row["name"]):row for row in inventory
                             if not row.get("sourceRowKey")}
         for entry in checked:
@@ -870,6 +871,7 @@ def run(args):
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             route_entities[subject] = e
+            entries_by_subject[subject] = entry
             subjects.append(subject)
             key = (entry["place"],entry["label"],entry["name"])
             for view in inventory_by_key[key]['appearances']:
@@ -1104,6 +1106,16 @@ def run(args):
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
     approval = approve(version, counts)
+    if not approval.get('hold'):
+        from website_effective_grades import stage as stage_effective_grades
+        with connect() as db:
+            derived_scales = stage_effective_grades(db,version,entries_by_subject,route_entities,plates,counts,fields_for)
+        if derived_scales:
+            scale_approval = approve(version, counts)
+            approval = {**scale_approval,
+                        'autoEligible':approval['autoEligible']+scale_approval['autoEligible'],
+                        'nativeSystemRequests':approval['nativeSystemRequests']+scale_approval['nativeSystemRequests'],
+                        'derivedGradeScales':derived_scales}
     if printed_maps and context:
         with connect() as db:
             sector = context["sector"]
