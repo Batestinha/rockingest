@@ -84,6 +84,23 @@ class CheckpointTests(TestCase):
             (root/puts[0]).write_bytes(b'fault');self.assertIsNone(checkpoint.load(store,source))
             self.assertEqual(store.writes,writes)
         store.db.close()
+    def test_checkpoint_requires_the_stage_after_pending_projection_changes(self):
+        source=scope();store=Store(source);value=state()
+        try:
+            before=store.stage(value)
+            # Foreground can publish stage one before a marked relationship
+            # reopens it, then registers new scoped gallery occurrences.
+            value['inventory'][0]['appearances'][0]['galleryFrame']={'pageId':'page'}
+            with patch.object(checkpoint.blobs,'put') as put:
+                self.assertFalse(checkpoint.save(store,source,before,value))
+                put.assert_not_called()
+            store.db.execute('DELETE FROM source_import_sections')
+            after=store.stage(value,'source-stage-1-with-gallery-frame')
+            self.assertTrue(checkpoint.matches(value,checkpoint.stage_one(store,source,after)))
+            self.assertFalse(checkpoint.matches(value,checkpoint.stage_one(store,source,before)))
+        finally:
+            store.db.close()
+
     def test_no_marked_or_diagnostic_resume_and_scoped_frame_reopen(self):
         v={'id':'edition','source_id':'source','sha256':'a'*64}
         self.assertIsNone(checkpoint.basis(v,'sector','b'*64,'c'*64,[],marked=True));self.assertIsNone(checkpoint.basis(v,'sector','b'*64,'c'*64,[],diagnostics=True))
@@ -115,6 +132,7 @@ class CheckpointTests(TestCase):
         from unittest.mock import Mock
         from zipfile import ZipFile
         import foreground_website_rows as reader
+        import foreground_delivery as delivery
         import website_inventory_progress as progress
         import website_effective_grades as grades
         import website_linked_pitches as linked
@@ -136,7 +154,7 @@ class CheckpointTests(TestCase):
             sink={'pending':0,'posts':0,'receipts':[],'refusals':[],'rebuilt':[]}
             def p(obj,name,value):return stack.enter_context(patch.object(obj,name,return_value=value))
             p(reader,'version_record',{'id':'edition','source_id':'source','sha256':'a'*64,'capture_closed':True})
-            p(reader.blobs,'path',arc);p(reader,'connect',nullcontext(db));p(reader,'with_trusted_catalogue',doc)
+            p(reader.blobs,'path',arc);p(reader,'connect',nullcontext(db));p(delivery,'connect',nullcontext(db));p(reader,'with_trusted_catalogue',doc)
             stack.enter_context(patch.object(reader,'read_pages',side_effect=lambda archive,records,**kwargs: ([(1,doc)] if records else [],[])))
             p(reader,'read_sector',{'tableClimbs':[],'legendOnlyReadings':[],'unresolvedLegends':[]});p(linked,'read_linked_pitches',[])
             p(reader,'inventory_rows',[]);p(reader,'documentary_captions',([],[]));p(source_imports,'reader_revision','b'*64)
@@ -150,5 +168,6 @@ class CheckpointTests(TestCase):
             p(reader,'record_single_number_rock_holds',None);p(reader.climb_assembly,'reconcile_inventory',None)
             result=reader.run(args)
             self.assertTrue(result['sourceFactsResumed']);self.assertEqual(result['outbox']['posts'],0)
+            self.assertIn('climb_outbox', db.execute.call_args_list[0].args[0])
             optics.assert_not_called();facts.assert_not_called();approval.assert_called_once();grade.assert_called_once();media.assert_called_once();prepare.assert_called_once();assemble.assert_called_once();send.assert_called_once();self.assertEqual(snap.call_count,2)
             self.assertEqual([r.kwargs['stage'] for r in staged.call_args_list],[2,3]);self.assertEqual(result['nativeAssemblies'],[])
