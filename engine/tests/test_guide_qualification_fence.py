@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import UUID
-import json,time
+import json,time,threading
+from concurrent.futures import ThreadPoolExecutor
 from rockingest_engine import guide_proposal_broker as broker, guide_qualification_fence as fence
 from rockingest_guide_observer import proposal_protocol as p,anonymous_face,grade_conflict
 
@@ -65,3 +66,67 @@ class FiniteWindow(TestCase):
                 with db:db.execute('UPDATE calls SET receipt=? WHERE id=?',('{"edited":true}',uid(99)))
             broker.db_state(self.config)
         self.assertEqual(wrong.exception.reason,fence.MISMATCH)
+
+    def concurrent_last_slot(self,kind,*,total,canaries,daily,refusal):
+        self.window.update(maxAttempts=total,maxCanaries=canaries)
+        self.config['dailyAttempts']=daily
+        barrier=threading.Barrier(2)
+        before=threading.Barrier(2)
+        def attempt(n):
+            before.wait(timeout=5)
+            # Separate connections and start barrier; both independently
+            # initialize/reopen the same durable immutable window.
+            with closing(broker.db_state(self.config)) as db:
+                barrier.wait(timeout=5)
+                try:
+                    broker.call(db,self.config,'job-'+str(n),self.routes[n],'fixture',{},[],kind)
+                    return 'reserved'
+                except broker.Refusal as error:return error.reason
+        with patch.object(broker,'native',return_value=('{}',{})) as model:
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                outcomes=list(pool.map(attempt,(0,1)))
+            self.assertCountEqual(outcomes,['reserved',refusal])
+            self.assertEqual(model.call_count,1)
+        with closing(broker.db_state(self.config)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_windows').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_reservations').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM calls').fetchone()[0],2)
+
+    def test_concurrent_last_total_slot_is_atomic(self):
+        self.concurrent_last_slot('proposal',total=1,canaries=1,daily=20,refusal=fence.EXHAUSTED)
+
+    def test_concurrent_last_canary_slot_is_atomic(self):
+        self.concurrent_last_slot('website_assessment_canary',total=2,canaries=1,daily=20,refusal=fence.CANARIES)
+
+    def test_concurrent_daily_slot_is_atomic(self):
+        self.concurrent_last_slot('proposal',total=2,canaries=1,daily=2,refusal=p.BUDGET_REASON)
+
+    def test_open_caller_transaction_refuses_without_committing_its_work(self):
+        with closing(broker.db_state(self.config)) as db, patch.object(broker,'native') as model:
+            db.execute('BEGIN')
+            db.execute("INSERT INTO route_wait VALUES('test-open-transaction',1)")
+            with self.assertRaises(broker.Refusal) as error:
+                broker.call(db,self.config,'call',self.routes[0],'fixture',{},[],'proposal')
+            self.assertEqual(error.exception.reason,'proposal_native_reservation_transaction_open')
+            self.assertTrue(db.in_transaction)
+            with closing(broker.sqlite3.connect(self.config['state'])) as other:
+                self.assertIsNone(other.execute("SELECT 1 FROM route_wait WHERE route='test-open-transaction'").fetchone())
+            db.rollback()
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_reservations').fetchone()[0],0)
+            model.assert_not_called()
+
+    def test_two_different_job_aliases_cannot_claim_same_current_group(self):
+        barrier=threading.Barrier(2)
+        def claim(n):
+            with closing(broker.db_state(self.config)) as db:
+                barrier.wait(timeout=5)
+                try:
+                    with fence.write_transaction(db):
+                        fence.claim_work(db,self.window,'e'*64,str(n+1)*64)
+                    return 'claimed'
+                except fence.FenceError as error:return error.reason
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(list(pool.map(claim,(0,1))),['claimed','anonymous_face_equivalent_scope_inflight'])
+        with closing(broker.db_state(self.config)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_work_claims').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_reservations').fetchone()[0],0)

@@ -34,6 +34,7 @@ from rockingest_guide_observer import anonymous_face, grade_conflict, website_as
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from . import guide_qualification_fence as qualification
+from contextvars import ContextVar
 from .subscription_client import openai_subscription
 
 CONFIG = 'GUIDE_PROPOSAL_BROKER_CONFIG_FILE'
@@ -69,6 +70,7 @@ CREATE TABLE IF NOT EXISTS proposal_deferrals(job TEXT NOT NULL,sha256 TEXT NOT 
 """+qualification.SCHEMA
 app = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 _WORK = Lock()
+_NATIVE_FILE_LEASE=ContextVar("ordinary_native_file_lease",default=False)
 
 
 class Refusal(Exception):
@@ -323,26 +325,32 @@ def budget_full(db,config,now):
 
 
 def call(db,config,job,route,prompt,schema,images,kind):
-    now = int(time())
-    fence=config.get('qualificationWindow')
-    if blocked:=qualification.reason(db,fence,now):
-        raise Refusal(429,blocked)
-    if budget_full(db,config,now):
-        raise Refusal(429,protocol.BUDGET_REASON)
+    # API authority is absent regardless of local budgets.
     if route['access']=='api':
-        # A local daily counter cannot authorize spending on a shared monthly
-        # account. This broker has no authority to reserve that budget.
         raise Refusal(503,'proposal_shared_api_budget_unavailable')
     identifier = str(uuid4())
     meta = {key:route[key] for key in ('provider','model','access','route','connectionId','commissionedAt')}
-    meta.update(attemptId=identifier,kind=kind,startedAt=now)
-    with db:
-        try:
+    try:
+        with qualification.write_transaction(db):
+            now=int(time())
+            fence=qualification.verify_locked(db,config,now)
+            if blocked:=qualification.reason(db,fence,now):
+                raise Refusal(429,blocked)
+            if budget_full(db,config,now):
+                raise Refusal(429,protocol.BUDGET_REASON)
             qualification.reserve(db,fence,route,identifier,now,kind)
-        except qualification.FenceError as error:
-            raise Refusal(429,error.reason) from None
-        db.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES(?,?,?,?,?,?)',
-                   (identifier,job,route['route'],now,kind,0))
+            db.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES(?,?,?,?,?,?)',
+                       (identifier,job,route['route'],now,kind,0))
+    except qualification.FenceError as error:
+        raise Refusal(429 if error.reason in (qualification.EXHAUSTED,qualification.CANARIES,qualification.ROUTE,qualification.EXPIRED)
+                      else 409,error.reason) from None
+    except sqlite3.OperationalError as error:
+        if 'locked' in str(error).casefold() or 'busy' in str(error).casefold():
+            raise Refusal(429,'proposal_broker_busy') from None
+        raise
+    # The outer, now committed call row is authoritative even if the native
+    # client never returns. No provider operation starts inside a transaction.
+    meta.update(attemptId=identifier,kind=kind,startedAt=now)
     start = monotonic()
     try:
         answer,usage = native(route,prompt,schema,images,config,identifier)
@@ -355,7 +363,7 @@ def call(db,config,job,route,prompt,schema,images,kind):
             db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical({**meta,'outcome':code,
                        'dispatch':'not_dispatched' if not_dispatched else 'unconfirmed',
                        'elapsedSeconds':round(monotonic()-start,3),'deadlineSeconds':config['callSeconds']}).decode(),identifier))
-            db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
+            db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=max(route_wait.next_at,excluded.next_at)""",
                        (route['route'],now+min(3600,max(60,getattr(error,'retry_after_seconds',0) or 0))))
         raise NativeAttemptFailed(code,not_dispatched) from None
     meta.update(nativeResponseSha256=sha256(answer.encode()).hexdigest(),
@@ -715,7 +723,7 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
                 db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical({**receipt,'outcome':'canary_failed',
                            'validationReason':'grade_conflict_canary_mismatch','visionAndStructured':False}).decode(),
                            receipt['attemptId']))
-            db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
+            db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=max(route_wait.next_at,excluded.next_at)""",
                        (route['route'],now+3600))
         raise Refusal(503,'proposal_'+('website_assessment' if website_field else 'historical' if historical else 'line' if line else 'vision')+'_canary_failed')
     value = protocol.canonical({**receipt,'imageSha256':sha256(fixture).hexdigest(),'visionAndStructured':True,
@@ -964,7 +972,12 @@ def retained_face_group(db,config,case,key,manifest,records):
                 'checks':{'status':status,'ownerDisposition':'refused','ownerRefusal':'previous_same_scope_review_retained',
                           'physicalParentPending':True},'anonymousFaceStrategy':anonymous_face.STRATEGY,
                 'websiteAssessment':website.CONTRACT,'retainedScopeReview':detail}
-        with db:
+        with qualification.write_transaction(db):
+            current=db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+            if current:
+                shown=json.loads(current['receipt']) if current['receipt'] else None
+                if current['input_sha']==input_sha and shown==result:return shown
+                raise Refusal(409,protocol.UNCONFIRMED)
             db.execute('INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)',
                        (key,int(time()),input_sha,status,protocol.canonical(result).decode()))
         return result
@@ -992,6 +1005,15 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             except qualification.FenceError as error:
                 raise Refusal(403,error.reason) from None
             prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+            # Reclaim a killed-before-reservation intent only while the actual
+            # journal's exclusive native file lease is held. A reserved or
+            # ambiguous call can never be reclaimed this way.
+            abandoned_intent=None
+            if (config.get('qualificationWindow') and _NATIVE_FILE_LEASE.get() and prior
+                    and prior['status']=='running' and prior['receipt'] is None
+                    and not db.execute('SELECT 1 FROM calls WHERE job=? LIMIT 1',(key,)).fetchone()):
+                abandoned_intent=prior
+                prior=None
             physical_upgrade = None
             legacy = None
             if physical:
@@ -1145,6 +1167,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
             if resuming and input_sha!=prior['input_sha']:
                 raise Refusal(409,'proposal_deferred_evidence_changed')
+            if abandoned_intent is not None and abandoned_intent['input_sha']!=input_sha:
+                raise Refusal(409,'proposal_prior_unreserved_intent_evidence_changed')
             metadata = {'historicalStrategy':historical_native.CONTRACT} if numbered_visual else {}
             if upgrade:
                 metadata['historicalUpgrade'] = upgrade
@@ -1213,16 +1237,36 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 if receipt:=defer(protocol.BUDGET_REASON,protocol.budget_reset(now)):
                     return receipt
                 raise Refusal(429,protocol.BUDGET_REASON)
-            def begin_job():
-                with db:
-                    db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
-                                  ON CONFLICT(key) DO UPDATE SET status='running'""",(key,now,input_sha))
+            work_key=(protocol.digest(['anonymous-face-scope-roster-v1',
+                        {k:v for k,v in website_manifest['sourceProof'].items() if k!='targetSubjectId'}])
+                        if website_field==anonymous_face.FIELD else key)
 
-            if not numbered_visual and not physical_upgrade and website_field not in (anonymous_face.FIELD,grade_conflict.FIELD):
+            def begin_job():
+                expected=prior or abandoned_intent
+                try:
+                    with qualification.write_transaction(db):
+                        current=db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+                        if (dict(current) if current else None)!=(dict(expected) if expected else None):
+                            raise Refusal(409,protocol.UNCONFIRMED)
+                        fence=qualification.verify_locked(db,config,int(time()))
+                        qualification.claim_work(db,fence,work_key,key)
+                        if current:
+                            db.execute("UPDATE jobs SET status='running' WHERE key=?",(key,))
+                        else:
+                            db.execute("INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')",(key,now,input_sha))
+                except qualification.FenceError as error:
+                    raise Refusal(409,error.reason) from None
+
+            started=False
+            if config.get('qualificationWindow'):
+                # Claim the immutable job/group before any new canary or
+                # proposal reservation, so competing aliases cannot commission
+                # or dispatch the same source work concurrently.
+                begin_job();started=True
+            elif not numbered_visual and not physical_upgrade and website_field not in (anonymous_face.FIELD,grade_conflict.FIELD):
                 begin_job()
             failures,receipt = [],None
             reviewed=[]
-            started=False
             for route in available:
                 active=profile_route(route,line,numbered_visual,website_field)
                 try:
@@ -1367,10 +1411,11 @@ def evidence_identity(rows):
 @contextmanager
 def commissioned_operation(config, runtime):
     """Cover both the native call and its journal commit, independently of the caller."""
-    if not runtime:
+    if not runtime and not config.get('qualificationWindow'):
         yield
         return
-    with runtime.gate.permit() as admitted:
+    from contextlib import nullcontext
+    with (runtime.gate.permit() if runtime else nullcontext(True)) as admitted:
         if not admitted:
             raise Refusal(503,'proposal_broker_paused')
         path = Path(config['state'])
@@ -1379,7 +1424,11 @@ def commissioned_operation(config, runtime):
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Refusal(429,'proposal_broker_busy') from None
-            yield
+            token=_NATIVE_FILE_LEASE.set(True)
+            try:
+                yield
+            finally:
+                _NATIVE_FILE_LEASE.reset(token)
 
 
 def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade_of=None):

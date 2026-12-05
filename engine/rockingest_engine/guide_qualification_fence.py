@@ -1,5 +1,6 @@
 """Optional finite, journal-bound native reservation window for a private study."""
 from uuid import UUID
+from contextlib import contextmanager
 from rockingest_guide_observer import proposal_protocol as protocol
 
 CONTRACT='rockingest.guide-native-window.v1'
@@ -18,6 +19,9 @@ CREATE TABLE IF NOT EXISTS qualification_reservations(
  window TEXT NOT NULL, attempt_id TEXT NOT NULL PRIMARY KEY,
  FOREIGN KEY(window) REFERENCES qualification_windows(id));
 CREATE INDEX IF NOT EXISTS qualification_reservation_window ON qualification_reservations(window);
+CREATE TABLE IF NOT EXISTS qualification_work_claims(
+ window TEXT NOT NULL, work_key TEXT NOT NULL, job_key TEXT NOT NULL,
+ PRIMARY KEY(window,work_key));
 """
 
 class FenceError(ValueError):
@@ -71,7 +75,29 @@ def calls_digest(db,*,without_window=None):
     require(len(rows)<=20000)
     return protocol.digest([dict(r) for r in rows])
 
+@contextmanager
+def write_transaction(db):
+    # Provider invocation must occur only after its reservation transaction is
+    # committed. An outer caller-owned transaction cannot supply that guarantee.
+    if db.in_transaction:
+        raise FenceError('proposal_native_reservation_transaction_open')
+    db.execute('BEGIN IMMEDIATE')
+    try:
+        yield
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
+
+
 def admitted(db,config,now):
+    with write_transaction(db):
+        return verify_locked(db,config,now)
+
+
+def verify_locked(db,config,now):
+    require(db.in_transaction)
+
     fence=validate(config.get('qualificationWindow'))
     old=db.execute('SELECT * FROM qualification_windows ORDER BY first_started').fetchall()
     if fence is None:
@@ -87,9 +113,8 @@ def admitted(db,config,now):
     else:
         require(fence['notBefore']<=now<fence['expires'],EXPIRED)
         require(calls_digest(db)==fence['priorCallsSha256'])
-        with db:
-            db.execute('INSERT INTO qualification_windows VALUES(?,?,?,?,?,?)',
-                       (fence['id'],config_sha,fence['priorCallsSha256'],now,fence['expires'],fence['maxAttempts']))
+        db.execute('INSERT INTO qualification_windows VALUES(?,?,?,?,?,?)',
+                   (fence['id'],config_sha,fence['priorCallsSha256'],now,fence['expires'],fence['maxAttempts']))
     return fence
 
 def scope_check(fence,case):
@@ -105,6 +130,7 @@ def reason(db,fence,now):
 
 def reserve(db,fence,route,identifier,now,kind):
     if fence is None:return
+    require(db.in_transaction)
     require(route['access']=='subscription' and identity(route) in fence['routes'],ROUTE)
     blocked=reason(db,fence,now)
     require(not blocked,blocked)
@@ -113,3 +139,15 @@ def reserve(db,fence,route,identifier,now,kind):
                              WHERE q.window=? AND c.kind<>'proposal'""",(fence['id'],)).fetchone()[0]
         require(spent<fence['maxCanaries'],CANARIES)
     db.execute('INSERT INTO qualification_reservations VALUES(?,?)',(fence['id'],identifier))
+
+
+def claim_work(db,fence,work_key,job_key):
+    if fence is None:return
+    require(db.in_transaction)
+    require(protocol.checksum(work_key) and protocol.checksum(job_key))
+    existing=db.execute('SELECT job_key FROM qualification_work_claims WHERE window=? AND work_key=?',
+                        (fence['id'],work_key)).fetchone()
+    if existing:
+        require(existing['job_key']==job_key,'anonymous_face_equivalent_scope_inflight')
+    else:
+        db.execute('INSERT INTO qualification_work_claims VALUES(?,?,?)',(fence['id'],work_key,job_key))

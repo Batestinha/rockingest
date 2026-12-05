@@ -309,3 +309,15 @@ to the original immutable journal receipt (or explicit unknown attempt).
 It is not new evidence about the representative, a resolved physical
 parent, a mark or a publication. Missing or changed alias proof remains
 held. Existing generic broker behavior is unchanged outside the window.
+
+The finite reservation operation obtains an actual SQLite BEGIN IMMEDIATE
+write transaction before reading the window, daily or canary count. The
+reservation and call-intent rows commit together before the provider process
+can start. Concurrent startup and last-slot attempts therefore cannot spend
+two reservations on one slot, even on separate database connections. A
+caller-owned open transaction is refused without altering its work. Each
+finite source work key (including a shared anonymous-face roster) is also
+claimed atomically before any new canary or source attempt. An exact intent
+left by a process killed *before* the reservation is reclaimable only under
+the journal's exclusive native file lease and unchanged input digest;
+any retained reservation or uncertain attempt prevents this retry.

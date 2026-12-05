@@ -144,6 +144,44 @@ class ProposalBroker(unittest.TestCase):
                 thread.join(5)
                 self.assertFalse(thread.is_alive())
 
+    def test_finite_window_recovers_no_reservation_intent_but_not_possible_native_dispatch(self):
+        import time
+        from rockingest_engine import guide_qualification_fence as fence
+        with closing(broker.db_state(self.config)) as db:
+            prior=fence.calls_digest(db)
+        now=int(time.time())
+        choices=broker.commissioned(self.config,broker.time())
+        self.config['qualificationWindow']={'contract':fence.CONTRACT,'id':'9'*64,'notBefore':now-1,'expires':now+3600,
+            'maxAttempts':6,'maxCanaries':2,'scope':{k:SCOPE[k] for k in ('sourceId','editionId','editionSha256')},
+            'fields':[SCOPE['field']],'routes':[fence.identity(r) for r in choices],'priorCallsSha256':prior}
+        class SimulatedCrash(BaseException):pass
+        # This is an actual durable job intent, with the first process dying
+        # before the reservation write, not a fabricated receipt.
+        with patch.object(broker,'call',side_effect=SimulatedCrash):
+            with self.assertRaises(SimulatedCrash):
+                with broker.commissioned_operation(self.config,None):
+                    broker.run_proposal(self.config,SCOPE,[REF])
+        key=protocol.proposal_key(SCOPE,[REF])
+        with closing(broker.db_state(self.config)) as db:
+            self.assertEqual(db.execute('SELECT status FROM jobs WHERE key=?',(key,)).fetchone()[0],'running')
+            self.assertEqual(db.execute('SELECT count(*) FROM calls').fetchone()[0],0)
+        response=self.post()
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.calls,['canary','proposal'])
+        # A different scoped key is now killed AFTER a real reservation.
+        new={**SCOPE,'targetKey':'b'*64}
+        with patch.object(broker,'native',side_effect=SimulatedCrash):
+            with self.assertRaises(SimulatedCrash):
+                with broker.commissioned_operation(self.config,None):
+                    broker.run_proposal(self.config,new,[REF])
+        key2=protocol.proposal_key(new,[REF])
+        with closing(broker.db_state(self.config)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM calls WHERE job=? AND receipt IS NULL',(key2,)).fetchone()[0],1)
+        response=self.post({'contract':protocol.CONTRACT,'case':new,'evidence':[REF]})
+        self.assertEqual(response.status_code,409)
+        self.assertEqual(response.json()['error'],protocol.UNCONFIRMED)
+        self.assertEqual(self.calls,['canary','proposal'])
+
     def install_provider_target(self,worker,case,now):
         key = case['targetKey']
         scope = tuple(case[k] for k in ('sourceId','editionId','section'))
