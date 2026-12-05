@@ -1049,3 +1049,7 @@ Include the associated containers, access and original maps in the visual
 review. Report unresolved readings, missing prerequisites and display
 discrepancies with their source-entry IDs. Inventory count, successful provider
 calls and delivery attempts measure different stages.
+
+### Rockexplorer 2.15.1 reader release
+
+The producer bundle reads a source-cited pending assessment for a cliff position or a sector guide map. The record carries its original edition, scoped question and evidence. A pending position supplies no map pin. A pending map assessment keeps the guide’s map status open. Both apps must display these states and their source marks before the owner can accept them. Ordinary production imports remain retired pending unattended qualification and an authorized rollout.
