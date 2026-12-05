@@ -778,6 +778,36 @@ class ExpandedBrokerTests(unittest.TestCase):
         result=broker.propose(self.db,self.config,self.runtime,request,self.gate)
         return result,calls,request
 
+    def test_auth_runtime_dependency_refusal_is_precise_and_pre_dispatch(self):
+        from urllib.error import HTTPError
+        from io import BytesIO
+        token=b'fixture-authorization-token-credential'
+        headers={'X-Guide-Engineering-Token':token.decode()}
+        request=self.expanded()
+        token_file=self.root/'broker-token'
+        token_file.write_bytes(token);token_file.chmod(0o600)
+        consumer=worker.Broker('http://127.0.0.1:8123',token_file,20,self.gate)
+        before=self.db.execute('SELECT COUNT(*) FROM calls').fetchone()[0]
+        with patch.object(self.gate,'GIT','/nonexistent/immutable-git'):
+            app=broker.application(self.config,token,self.runtime,self.gate)
+            self.assertEqual(app.state.diagnostic_startup_issue,'reader_diagnostic_git_unavailable')
+            with TestClient(app) as client:
+                self.assertEqual(client.get(wire.ROUTING_PATH).status_code,403)
+                route=client.get(wire.ROUTING_PATH,headers=headers)
+                post=client.post(wire.PATH,headers=headers,json=request)
+            for response in (route,post):
+                self.assertEqual((response.status_code,response.json()),(503,{'error':'reader_diagnostic_git_unavailable'}))
+            for operation in (consumer.routes,lambda:consumer.propose(request)):
+                with patch.object(consumer.opener,'open',side_effect=HTTPError(consumer.url,503,'unavailable',{},BytesIO(route.content))):
+                    with self.assertRaisesRegex(worker.BrokerUnavailable,'reader_diagnostic_git_unavailable'):
+                        operation()
+        self.assertIsNone(broker.diagnostic_preflight(self.gate,self.config))
+        with patch.dict(self.config,readBaseline='a'*40):
+            self.assertEqual(broker.diagnostic_preflight(self.gate,self.config),'reader_diagnostic_baseline_unavailable')
+        with patch.dict(self.config,readRepository=str(self.root/'missing')):
+            self.assertEqual(broker.diagnostic_preflight(self.gate,self.config),'reader_diagnostic_repository_unavailable')
+        self.assertEqual(self.db.execute('SELECT COUNT(*) FROM calls').fetchone()[0],before)
+
     def test_real_broker_structured_code_read_then_final_or_budget_stop(self):
         result,calls,request=self.exercise()
         self.assertEqual(result['reason'],'outside_reader_scope')

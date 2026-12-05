@@ -95,7 +95,15 @@ class Broker:
                 result = wire.strict_json(raw)
         except (URLError,ValueError,OSError) as error:
             if isinstance(error,HTTPError):
-                error.close()
+                try:
+                    payload=wire.strict_json(error.read(4097))
+                    reason=payload.get('error')
+                    if error.code==503 and reason in wire.DIAGNOSTIC_PREREQUISITES:
+                        raise BrokerUnavailable(reason) from None
+                except (ValueError,TypeError,AttributeError,OSError):
+                    pass
+                finally:
+                    error.close()
             raise BrokerUnavailable('reader_engineering_route_status_unavailable') from None
         if not isinstance(result,dict):
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
@@ -146,6 +154,10 @@ class Broker:
                     reason = wire.strict_json(error.read(4097)).get('error')
                 except (ValueError,TypeError,AttributeError,OSError):
                     reason = None
+            if ((code==503 and reason in wire.DIAGNOSTIC_PREREQUISITES) or
+                    (code==409 and reason=='reader_diagnostic_baseline_binding_changed')):
+                self.route_snapshot=None
+                raise PreDispatchRefusal(reason) from None
             if (code,reason) in ((409,'reader_engineering_route_changed_before_dispatch'),
                                  (424,'reader_engineering_source_feed_temporarily_unavailable'),
                                  (409,wire.PIN_REQUIRED),(409,wire.PIN_MISMATCH),

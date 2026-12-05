@@ -47,6 +47,12 @@ PIN_UNAVAILABLE = 'reader_engineering_pinned_engineer_unavailable'
 PIN_CANARY_UNAVAILABLE = 'reader_engineering_pinned_engineer_canary_unavailable'
 POLICY_UNAVAILABLE = 'reader_engineering_policy_route_unavailable'
 PROVIDER_MISMATCH = 'reader_engineering_provider_identity_mismatch'
+# Authenticated broker-side prerequisite failures, before any inference reservation.
+DIAGNOSTIC_PREREQUISITES = frozenset((
+    'reader_diagnostic_git_unavailable',
+    'reader_diagnostic_repository_unavailable',
+    'reader_diagnostic_baseline_unavailable',
+))
 ROUTE_STATUS_BYTES = 80*1024
 ROUTE_RECEIPT_FIELDS = ('provider','model','access','connectionId','route','reasoningSettings','commissioningSha256')
 

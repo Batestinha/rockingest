@@ -499,6 +499,31 @@ def diagnostic_receipts(db,key):
         'SELECT summary FROM engineering_diagnostic_turns WHERE job=? ORDER BY ordinal',(key,))]
 
 
+def diagnostic_preflight(gate,config):
+    if config.get('accessProfile')!=wire.EXTENDED_PROFILE:
+        return None
+    if not os.path.isfile(gate.GIT) or not os.access(gate.GIT,os.X_OK):
+        return 'reader_diagnostic_git_unavailable'
+    try:
+        repo=Path(config['readRepository']).absolute()
+        if (repo!=repo.resolve(strict=True) or not repo.is_dir() or
+                gate.git(repo,'rev-parse','--is-bare-repository').strip()!=b'true' or gate.git(repo,'remote').strip()):
+            return 'reader_diagnostic_repository_unavailable'
+    except OSError as error:
+        if getattr(error,'filename',None)==gate.GIT:
+            return 'reader_diagnostic_git_unavailable'
+        return 'reader_diagnostic_repository_unavailable'
+    except (ValueError,TypeError,KeyError,gate.GateError):
+        return 'reader_diagnostic_repository_unavailable'
+    try:
+        tree=gate.git_commit(repo,config['readBaseline'])
+        if gate.git(repo,'cat-file','-t',tree).strip()!=b'tree':
+            return 'reader_diagnostic_baseline_unavailable'
+    except (OSError,ValueError,TypeError,KeyError,gate.GateError):
+        return 'reader_diagnostic_baseline_unavailable'
+    return None
+
+
 def read_repository(gate,config,request):
     repo=Path(config['readRepository']).absolute()
     if (repo!=repo.resolve(strict=True) or not repo.is_dir() or config['readBaseline']!=request['baseline'] or
@@ -702,6 +727,8 @@ def propose(db,config,runtime,request,gate=None):
     if request.get('accessProfile')==wire.EXTENDED_PROFILE:
         if gate is None or config.get('readBaseline')!=request['baseline']:
             raise runtime.Refusal(409,wire.PIN_MISMATCH)
+        if issue:=diagnostic_preflight(gate,config):
+            raise runtime.Refusal(503,issue)
         try:initial_baseline(gate,config,request)
         except (OSError,ValueError,TypeError,KeyError,gate.GateError):
             raise runtime.Refusal(409,'reader_diagnostic_baseline_binding_changed') from None
@@ -902,11 +929,16 @@ def application(config,token,runtime,gate):
     from fastapi.responses import JSONResponse
 
     app = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
+    # Retain exact startup dependency state; authenticated probes recheck so
+    # an operator can repair the mounted runtime without inventing a new job.
+    app.state.diagnostic_startup_issue = diagnostic_preflight(gate,config)
 
     @app.get(wire.ROUTING_PATH)
     async def routes(request: Request):
         if not hmac.compare_digest(token,request.headers.get('x-guide-engineering-token','').encode()):
             return JSONResponse({'error':'reader_engineering_broker_credential_required'},403)
+        if issue:=await anyio.to_thread.run_sync(diagnostic_preflight,gate,config):
+            return JSONResponse({'error':issue},503,headers={'Cache-Control':'private, no-store'})
         try:
             admitted,epoch = await anyio.to_thread.run_sync(configured_routes,config,runtime,'0'*64)
             result = {'routeEpoch':epoch,'routeCount':len(admitted)}
@@ -937,6 +969,8 @@ def application(config,token,runtime,gate):
             if len(raw)!=size:
                 raise ValueError('reader_engineering_request_incomplete')
             value = gate.json_bytes(raw)
+            if issue:=await anyio.to_thread.run_sync(diagnostic_preflight,gate,config):
+                raise runtime.Refusal(503,issue)
             result = await anyio.to_thread.run_sync(process,config,runtime,gate,value)
             return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
         except runtime.Refusal as error:

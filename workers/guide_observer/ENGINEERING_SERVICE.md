@@ -691,3 +691,13 @@ digest headers. It needs separately protected broker configuration
 `externalFindings:true`. The external observer adapter owns independent
 finding registration and grant validation; this transport does not issue
 findings or turn a retrospective claim into ordinary current source evidence.
+
+Expanded source-mapping broker startup checks the executable Git path, the exact
+bare no-remote read repository and the pinned original commit/tree before native
+admission. Authenticated route health and candidate submission return precise
+bounded `reader_diagnostic_{git,repository,baseline}_unavailable` conditions;
+an exact source catalogue mismatch returns
+`reader_diagnostic_baseline_binding_changed`. The worker retains the work as a
+prerequisite/backoff rather than a completed negative or uncertain paid call.
+These are dependency diagnostics, not evidence that a reader failed. No
+credentials, file paths or Git stderr are reported.
