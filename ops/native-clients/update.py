@@ -270,6 +270,8 @@ def model_only(config,active,commit,tree,pins,decision,path):
         stage(path,'catalog-refresh',lambda:refresh_current_catalogs(commit,path/'catalogs.json'))
         if discovery['decision']=='runner_unavailable':
             publish('blocked','clients_current_stronger_model_runner_unavailable',decision=decision)
+        elif discovery['decision']=='candidate_pending':
+            publish('blocked','clients_current_observed_model_comparison_pending',decision=decision)
         else:publish('no_change','native_clients_and_assigned_models_current',decision=decision)
         return
     # Durable identity excludes mutable inspection timestamp/revision but
@@ -333,9 +335,12 @@ def continue_model(config,attempt,context):
     terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha,'benchmarkStatus':bm['benchmarkStatus']}
     dump(attempt/'terminal.json',terminal,immutable=True)
     custody.unlink()
-    publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',
-            'stronger_model_assignment_verified' if bm['assignmentDecision']=='candidate_eligible' else 'stronger_model_comparison_not_accepted',
-            decision=decision,attempt=identity)
+    if bm['assignmentDecision']=='candidate_eligible' and bm.get('pendingOpportunityCount',0)>0:
+        publish('blocked','stronger_model_assignment_verified_other_comparisons_pending',decision=decision,attempt=identity)
+    else:
+        publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',
+                'stronger_model_assignment_verified' if bm['assignmentDecision']=='candidate_eligible' else 'stronger_model_comparison_not_accepted',
+                decision=decision,attempt=identity)
 
 
 def load_config(path):
@@ -778,7 +783,7 @@ def continue_release(config,attempt,context):
               '--activation-sha',sha256((attempt/'active.json').read_bytes()).hexdigest(),timeout=90))
     control_clear(control)
     stage(attempt,'settings',lambda:apply_settings(commit,approval_sha,routes,benchmark))
-    if bm.get('benchmarkStatus') not in ('qualified','no_stronger_candidate'):
+    if bm.get('benchmarkStatus') not in ('qualified','no_stronger_candidate') or bm.get('pendingOpportunityCount',0)>0:
         publish('blocked','client_release_verified_stronger_assignment_pending',decision=decision,attempt=identity)
     else:publish('current','candidate_release_verified',decision=decision,attempt=identity)
     custody.unlink()

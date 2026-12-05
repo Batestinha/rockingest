@@ -81,6 +81,23 @@ def compare(base,new,case,expected):
     return (new['score']>=base['score'] and sets[0][0]<=sets[1][0] and
             sets[1][1]<=sets[0][1] and sets[1][2]<=sets[0][2])
 
+def selection_visibility(value):
+    """Retain exact observed but not executable opportunities; no false pass."""
+    decision=value.get('decision')
+    need(decision in ('benchmark','no_stronger_candidate','candidate_pending'),'native_client_benchmark_selection_invalid')
+    details=value.get('opportunities',[])
+    coverage=value.get('accountCoverage',[])
+    count=value.get('pendingOpportunityCount',0)
+    need(isinstance(details,list) and len(details)<=4096 and isinstance(coverage,list) and len(coverage)<=32 and
+         all(isinstance(i,dict) and i.get('status') in ('eligible','pending','ineligible') and isinstance(i.get('reason'),str) for i in details)
+         and type(count) is int and count==sum(i['status']=='pending' for i in details),'native_client_model_visibility_invalid')
+    if decision=='candidate_pending':
+        need(count>0 and value.get('old') is None and value.get('new') is None,'native_client_pending_model_candidate_unbound')
+    elif decision=='no_stronger_candidate':
+        need(count==0 and value.get('old') is None and value.get('new') is None,'native_client_model_visibility_inconsistent')
+    return {'pendingOpportunityCount':count,'opportunities':details,'accountCoverage':coverage}
+
+
 def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=invoke,expected_selection=None):
     routes,raw=read(route_path)
     need(raw==route_sha and routes['planSha256']==plan_sha and routes['qualificationSha256']==pack_sha and
@@ -112,7 +129,12 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
         expected,_=read(expected_selection)
         need(selection['decision']==expected['decision'] and selection.get('old')==expected.get('old') and
              selection.get('new')==expected.get('new'),'native_client_model_discovery_changed')
+    visibility=selection_visibility(selection)
     selection_sha=dump(directory/'selection.json',selection,immutable=True)
+    common={**common,**visibility}
+    if selection.get('decision')=='candidate_pending':
+        return {**common,'benchmarkStatus':'candidate_pending','reason':'observed_model_comparison_not_commissionable',
+                'selectionSha256':selection_sha,'candidateAssignment':None}
     if selection.get('decision')=='no_stronger_candidate':
         return {**common,'benchmarkStatus':'no_stronger_candidate','selectionSha256':selection_sha}
     need(selection.get('decision')=='benchmark' and isinstance(selection.get('old'),dict) and
@@ -229,7 +251,8 @@ def discover(catalogs,manifest_path,*,execute=invoke):
                   '--catalogs',catalogs,'--catalogs-sha',catalog_sha,timeout=300)
     need(value['contract']=='rockingest.native-client-benchmark-discovery.v1' and value['catalogsSha256']==catalog_sha and
          value['assignmentSha256']==roster['assignmentSha256'] and value['providerCalls']==value['paidApiModelCalls']==0 and
-         value['decision'] in ('benchmark','no_stronger_candidate'),'native_client_model_discovery_invalid')
+         value['decision'] in ('benchmark','no_stronger_candidate','candidate_pending'),'native_client_model_discovery_invalid')
+    selection_visibility(value)
     return value
 
 

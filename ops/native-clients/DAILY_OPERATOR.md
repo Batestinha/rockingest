@@ -409,3 +409,24 @@ receipt remains a hold. Future independently reviewed corpus versions use
 the same index. A corpus without a full independently measured three-source
 physical replay registration cannot give candidates credit for unmeasured
 checks, and cannot authorize stronger assignment on missing/held evidence.
+
+### Pending provider comparison is not "no stronger model"
+
+Registered corpus selectors may return `candidate_pending` when a concrete
+observed candidate or assigned route cannot yet be compared using genuine
+account-bound entitlement, vision/effort evidence and a supported subscription
+quota/canary comparator. The selection/qualification receipt retains a typed
+opportunity list and per-enabled-account catalogue coverage. An enabled but
+unassigned account is informational catalogue coverage, not an invented
+incumbent or permanent blocked route. Neither pending nor a lower capability
+tier licenses a model change. The currently implemented controlled comparison
+uses the genuine OpenAI subscription route only. Other provider opportunities
+remain visible; no silent provider/API fallback or API spend occurs.
+
+A model-only pending discovery refreshes ordinary catalogues but returns a
+visible blocked state without commissioning or invoking the native benchmark.
+Client-only release remains eligible after its independent isolation/assigned
+route checks with the existing model assignments retained. If a genuinely
+measured model change qualifies while other observed opportunities remain
+pending, the accepted assignment is preserved and the visible status still
+reports pending comparisons. The exact independent six-case gate is unchanged.

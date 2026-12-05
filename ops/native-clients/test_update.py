@@ -554,3 +554,36 @@ class CheckerContinuationTests(unittest.TestCase):
             self.assertEqual(len(result['pendingIndependentChecks']),len(bench.CASES)-1)
             self.assertEqual(result['providerCalls'],0)
             self.assertEqual(result['assignmentDecision'],'preserve_current')
+
+class PendingProviderComparisonTests(unittest.TestCase):
+    def test_pending_selector_is_not_no_stronger_or_paid_work(self):
+        pending={'decision':'candidate_pending','old':None,'new':None,
+                 'opportunities':[{'provider':'anthropic','model':'claude-opus-4-7','status':'pending','reason':'subscription_quota_comparator_unavailable'}],
+                 'pendingOpportunityCount':1,'accountCoverage':[]}
+        self.assertEqual(bench.selection_visibility(pending)['pendingOpportunityCount'],1)
+        with self.assertRaises(ValueError):bench.selection_visibility({**pending,'decision':'no_stronger_candidate'})
+        with self.assertRaises(ValueError):bench.selection_visibility({**pending,'pendingOpportunityCount':0})
+        with TemporaryDirectory() as d:
+            root=Path(d);manifest=root/'manifest';manifest.touch();routefile=root/'routes.json';routefile.touch()
+            routes={'planSha256':S,'qualificationSha256':T,'passed':True,'paidApiModelCalls':0,
+                    'assignmentSha256':S,'assignedRoutes':[]}
+            result={**pending,'contract':'rockingest.native-client-benchmark-selection.v1','assignmentSha256':S,
+                    'routeEvidenceSha256':S,'providerCalls':0,'paidApiModelCalls':0}
+            with patch.object(bench,'read',side_effect=lambda p:(routes,S)),patch.object(bench,'load_manifest',return_value=({'runner':{},'maxCaseSeconds':3600},T)),patch.object(bench,'dump',return_value=T):
+                calls=[]
+                def select(*args,**kwargs):
+                    calls.append(args[1]);return result
+                q=bench.qualify(root,S,T,routefile,S,manifest,execute=select)
+                self.assertEqual(calls,['select'])
+                self.assertEqual((q['benchmarkStatus'],q['assignmentDecision'],q['providerCalls'],q['paidApiModelCalls']),('candidate_pending','preserve_current',0,0))
+                self.assertTrue(q['passed']) # verified client-only release may proceed
+                self.assertIsNone(q['candidateAssignment'])
+    def test_model_only_surfaces_pending_without_qualification_or_model_dispatch(self):
+        with TemporaryDirectory() as d:
+            root=Path(d);context={'controlDir':str(root),'benchmarkManifest':str(root/'manifest')}
+            value={'decision':'candidate_pending','pendingOpportunityCount':1}
+            with patch.object(update,'run',return_value=value) as run,patch.object(update,'stage') as stage,patch.object(update,'publish') as publish:
+                update.model_only(context,root,'a'*40,'b'*40,{}, {},root)
+                self.assertEqual(run.call_count,1)
+                publish.assert_called_once_with('blocked','clients_current_observed_model_comparison_pending',decision={})
+                self.assertEqual(stage.call_count,1)
