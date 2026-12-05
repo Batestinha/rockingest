@@ -169,3 +169,17 @@ ROCKINGEST_HISTORICAL_DEFERRED_RUNTIME, ROCKINGEST_HISTORICAL_DEFERRED_REPLY.
 It proves the real deferred path fails the old no-repo adapter and succeeds
 with the exact historical repo; actual full native receipt/static qualification
 are independently retained, not inferred from these tests.
+
+The shared journal is writable only because stock SQLite must durably create
+its WAL/SHM. Its independent-failures directory (checker-only historical
+regression) is masked by an exact task-owned empty readonly nested mount;
+campaign.json has a separate readonly bind; the parent operation lock is
+also masked by an empty readonly file. No unrelated meter artifact is
+permitted. Before any plan/permit, the host verifies actual container mount
+sources and read/write modes, plus in-container readonly statvfs, empty
+checker mask, exact campaign digest, writable stock journal and actual
+pauseFile=/journal/paused. The parent pause control is the shared meter
+root/paused, not a per-case shadow. Existing paid stages remain immutable;
+on an unstarted stage an independently pinned additive host-mask launcher
+can reuse the exact already packaged stock runtime without modifying it.
+Portable test_shared_mounts.py rejects missing, crossed or writable masks.

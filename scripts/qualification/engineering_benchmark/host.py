@@ -67,6 +67,43 @@ def verify(a):
   accounts.add(parent)
  r.need(0<len(accounts)<=5 and psha==a.policy_sha and 15<=a.call_seconds<=300 and 256<=a.output_tokens<=4096 and 90<=a.timeout<=1200 and (1 if a.shared_meter is not None else 2)<=a.max_attempts<=5 and 0<=a.diagnostic_turns<=a.max_attempts-2,'native_policy_or_attempt_bound')
  return runtime,prepared,row,policy,accounts
+def shared_journal_mounts(stage,root):
+ # Broker receives only stock journal state and read-only campaign authority.
+ # The protected independent failure report and parent operation lock are
+ # masked by task-owned empty, read-only nested mounts.
+ allowed={'history.sqlite','history.sqlite-wal','history.sqlite-shm','history.sqlite.lock','campaign.json','independent-failures','operation.lock','paused'}
+ r.need(set(x.name for x in root.iterdir())<=allowed,'shared_meter_unrelated_private_artifact')
+ for name in ('campaign.json','independent-failures','operation.lock'):
+  path=root/name;r.need(path.exists() and path.resolve(strict=True)==path,'shared_meter_protected_path_changed')
+ mask=stage/'checker-mask';mask.mkdir(mode=0o500);lock_mask=stage/'operation-lock-mask';r.save(lock_mask,b'',0o400)
+ r.need(not list(mask.iterdir()) and lock_mask.stat().st_size==0,'shared_meter_mask_not_empty')
+ return [*bind(root,'/journal',True),*bind(root/'campaign.json','/journal/campaign.json'),
+         *bind(mask,'/journal/independent-failures'),*bind(lock_mask,'/journal/operation.lock')]
+
+def verify_shared_mounts(peer,stage,root):
+ expected={'/journal':(str(root),True),'/journal/campaign.json':(str(root/'campaign.json'),False),
+           '/journal/independent-failures':(str(stage/'checker-mask'),False),
+           '/journal/operation.lock':(str(stage/'operation-lock-mask'),False)}
+ actual={m['Destination']:(m['Source'],m['RW']) for m in peer['Mounts'] if m['Destination']=='/journal' or m['Destination'].startswith('/journal/')}
+ r.need(actual==expected and all(m['Type']=='bind' for m in peer['Mounts'] if m['Destination'] in expected),'shared_meter_actual_mounts_changed')
+ return actual
+
+def verify_shared_inside(cid,stage,root,a):
+ peer,=inspect(cid);actual=verify_shared_mounts(peer,stage,root)
+ probe="""import hashlib,json,os,stat
+paths=['/journal/campaign.json','/journal/independent-failures','/journal/operation.lock']
+assert all(os.statvfs(p).f_flag & os.ST_RDONLY for p in paths)
+assert os.listdir(paths[1])==[] and os.stat(paths[2]).st_size==0
+assert not os.statvfs('/journal').f_flag & os.ST_RDONLY
+with open(paths[0],'rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+with open('/scope/engineering.json','rb') as f:config=json.load(f)
+assert config['pauseFile']=='/journal/paused' and config['state']=='/journal/history.sqlite'
+print(json.dumps({'campaignSha256':sha,'checkerMaskEmpty':True,'operationLockMasked':True,'protectedMountsReadOnly':True,'stockJournalWritable':True,'pauseFile':config['pauseFile']}))
+"""
+ result=json.loads(run('docker','exec',cid,'python','-B','-c',probe,seconds=18))
+ r.need(result['campaignSha256']==a.shared_campaign_sha,'shared_meter_inside_campaign_changed')
+ r.save(stage/'shared-meter-mount-proof.json',{'mounts':{key:{'readWrite':v[1]} for key,v in actual.items()},**result})
+
 def launch(stage,role,image,argv,created):
  guard();name=stage.name+'-'+role
  r.need(not run('docker','ps','-aq','--filter','name=^/'+name+'$'),'private_peer_name_in_use')
@@ -114,7 +151,7 @@ def operate(a):
   r.need(a.shared_meter.parent==HOST and a.shared_meter.resolve(strict=True)==a.shared_meter and a.shared_meter.name.startswith('rk-historical-bench-meter-') and
      a.shared_campaign_sha is not None,'shared_meter_scope_invalid')
   shared=meter.campaign(a.shared_meter,a.shared_campaign_sha)
-  r.need(shared['policySha256']==a.policy_sha,'shared_meter_policy_changed')
+  r.need(shared['policySha256']==a.policy_sha,'shared_meter_policy_changed');r.need(not (a.shared_meter/'paused').exists(),'shared_meter_paused')
  elif a.context_mode is not None:
   raise ValueError('changed_profile_requires_shared_meter')
  r.need(not (stage/'started.json').exists() and not (stage/'scope').exists(),'historical_case_already_attempted')
@@ -135,12 +172,13 @@ def operate(a):
  try:
   source=launch(stage,'source',IMAGE,['--network','none','--user','0:0','--cpus','.30','--memory','220m','--memory-swap','220m','--tmpfs','/tmp:rw,nosuid,nodev,size=24m',*bind(stage/'source','/case/source'),*bind(stage/'feed-token','/case/feed-token'),*bind(stage/'feed-socket','/feed',True)],created)
   socket_ready(stage/'feed-socket/feed.sock');phase='broker'
-  options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*bind(a.shared_meter if shared else stage/'journal','/journal',True)]
+  options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*(shared_journal_mounts(stage,a.shared_meter) if shared else bind(stage/'journal','/journal',True))]
   if shared:options+=['--env','GUIDE_HISTORICAL_SHARED_CAMPAIGN_SHA='+a.shared_campaign_sha,*bind(stage/'permit','/permit')]
   if a.profile:options+=bind(stage/'baseline-read.git','/baseline-read.git')
   if a.broker_git_file is not None:options+=bind(a.broker_git_file,'/usr/bin/git')
   for p in sorted(accounts):options+=bind(p,p,True)
   broker=launch(stage,'broker',a.broker_image,options,created);socket_ready(stage/'broker-socket/broker.sock')
+  if shared:verify_shared_inside(broker,stage,a.shared_meter,a)
   phase='client'
   client=launch(stage,'client',CLIENT,['--network','none','--user','0:0','--cpus','.30','--memory','260m','--memory-swap','260m','--tmpfs','/tmp:rw,nosuid,nodev,size=40m',*bind(stage/'client-scope','/scope'),*bind(stage/'broker-socket','/broker'),*bind(stage/'client','/client',True)],created)
   # Exact current historical feed read through stock broker's local source
@@ -171,6 +209,7 @@ for x in v['refs']:
    while not permit.is_file() and time.monotonic()<until:guard();time.sleep(2)
    p=r.json_read(permit);r.need(p['requestKey']==report['requestKey'] and p['planSha256']==r.sha(r.safe_file(stage/'client/plan.json')) and p['maxNativeAttempts']==a.max_attempts and p['expiresAt']>time.time()+a.timeout,'parent_permit_changed')
    if shared:
+    r.need(not (a.shared_meter/'paused').exists(),'shared_meter_paused')
     r.need(p.get('campaignSha256')==a.shared_campaign_sha and p['expiresAt']<=shared['expiresAt'],'shared_parent_permit_changed')
     authorization=meter.admit(a.shared_meter,shared,prepared,a.prepared_sha,row,report,a.max_attempts)
     shared_active=True;r.save(stage/'shared-meter-admission.json',authorization)
