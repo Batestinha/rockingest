@@ -1,0 +1,241 @@
+{
+  "date": "2026-12-05",
+  "scope": "Private Espinhaço URL trial and independently authenticated read-only application requests.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "archiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "inventoryId": "a08c774c-7b97-5b6d-b9a4-8d294a4e9354",
+  "sourceGuideClimbs": 102,
+  "distinctGuideClimbReceipts": 98,
+  "guideClimbsWithOwnerCompleteReceipt": 53,
+  "priorOwnerHistory": 909,
+  "currentOwnerHistory": 913,
+  "retainedPriorReceipts": 909,
+  "outstandingSealsBefore": 13,
+  "outstandingSealsAfter": 9,
+  "sourceAppearances": 210,
+  "traceRequirements": 201,
+  "repeatOwnerPosts": 0,
+  "photosCheckedAgainstFrozenOriginals": 7,
+  "currentAppPhotoReads": 14,
+  "currentAppDetailReads": 8,
+  "negativeMediaReads": 28,
+  "successfulCatalogAssetReceipts": 7,
+  "independentFindings": [
+    "All seven current Catalog JPEGs matched the accepted content hash in both applications. Each original matched independent publisher photo, caption, climb and size.",
+    "All eight current detail responses carried provenance in the complete record and RecordView. The eight short media summaries exposed the correct IDs, bytes and credit while omitting the documentary-photo citation.",
+    "The preceding public-read test correctly withheld its pass. The gate remains pending on a reader-first correction to the shared short projection."
+  ],
+  "modelCalls": 0,
+  "productionWrites": 0,
+  "frozenQualificationWindowOpened": false,
+  "rows": [
+    {
+      "name": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "revision": 4,
+      "idempotencyKey": "671d3033-ecd4-5580-8140-bd2996b028c9",
+      "receiptId": "bef8c8b5-0546-44d9-ab86-15e70aa4a8ac",
+      "payloadSha256": "4ae934dd881afedd75e4eab4270a7d5394e198221e13e0046a398a4357ec844e",
+      "ownerComplete": false,
+      "photos": [
+        {
+          "gallerySlot": 35,
+          "assetId": "b914708f-994a-5ab8-95dc-e73f78564930",
+          "originalSha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+          "projectedSha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+          "evidenceId": "672a44a7-d2ae-575e-892d-d40ec4e5eca8",
+          "projectedBytes": 21026,
+          "originalPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "gallerySlot": 37,
+          "assetId": "8637315a-3893-51be-a505-e9eb9b614d0d",
+          "originalSha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+          "projectedSha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+          "evidenceId": "5c35a230-e454-5baa-acd7-ee22a0beb1df",
+          "projectedBytes": 27898,
+          "originalPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "gallerySlot": 38,
+          "assetId": "639f3443-2b25-578c-ac5a-33930d786bff",
+          "originalSha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+          "projectedSha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+          "evidenceId": "39b816c0-3b96-5f9b-9aa3-51730775970d",
+          "projectedBytes": 28034,
+          "originalPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "gallerySlot": 39,
+          "assetId": "8c88648e-7af0-5468-b1f3-f1b7202313b8",
+          "originalSha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+          "projectedSha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+          "evidenceId": "f47ebe3b-df89-5da9-8ca5-5e987757154a",
+          "projectedBytes": 24382,
+          "originalPixels": [
+            240,
+            320
+          ]
+        }
+      ],
+      "appResponses": {
+        "catalog": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "42b6dc6933e4dc926ede5975455d80ac6d443fec974f83d5c2c793bf56879641",
+          "shortCitations": 0,
+          "recordViewCitations": 4,
+          "recordCitations": 4
+        },
+        "rockdev": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "47d23479bd77d60f12f577fd4d4c40238333a87715ff3c3d44c405e7adc3afb2",
+          "shortCitations": 0,
+          "recordViewCitations": 4,
+          "recordCitations": 4
+        }
+      }
+    },
+    {
+      "name": "Imaginária",
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "revision": 17,
+      "idempotencyKey": "35f424b9-9bcf-5b1d-bd04-8cfa11ec17a5",
+      "receiptId": "5d3f2549-3969-4bff-8727-a54e0c4863d0",
+      "payloadSha256": "1483e7817e892d67aa6056d2d0ae06acd06123999a1f1ad9fbec6a4392ee7279",
+      "ownerComplete": true,
+      "photos": [
+        {
+          "gallerySlot": 30,
+          "assetId": "b7d81ff6-4c60-5867-a745-b2e0e237817c",
+          "originalSha256": "5483d25d724252e2703bde00b87660b8d61784e99acd568ffa627f6abe7ce6f6",
+          "projectedSha256": "93946daf6664f56b8ebd669bce74dca6772c069e8822a9b16d0bf09dd3c3d71a",
+          "evidenceId": "cafd0aff-512c-53a4-b9a4-349f5d9024ae",
+          "projectedBytes": 82224,
+          "originalPixels": [
+            470,
+            418
+          ]
+        }
+      ],
+      "appResponses": {
+        "catalog": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "99cf1b712d36c99f9a959463f4d8927b15395a045f31d2c351d8184bd931810f",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        },
+        "rockdev": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "98493351710ecfe8a8c612c75ed95f266d6daece57098b6981b2cb00e7d615a1",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        }
+      }
+    },
+    {
+      "name": "Miradouro",
+      "climbId": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "revision": 17,
+      "idempotencyKey": "26c4d932-aaf5-57e5-a4ce-52a898949f60",
+      "receiptId": "2cf4a350-0182-4ca1-92d6-41a7f37a4f4a",
+      "payloadSha256": "3ea23c6b71fd0879aa2af578a95f239e339ba13233a89ad8838cf84d8ad7c091",
+      "ownerComplete": true,
+      "photos": [
+        {
+          "gallerySlot": 29,
+          "assetId": "8b0b89b5-b34e-5cf6-9278-74f2703fd6d3",
+          "originalSha256": "4a0a2073f874bb6df38c4e35d55c1a7635a4e93b5e6fd06cdb4c2cf80a016974",
+          "projectedSha256": "0308d0d872d53088c7c7743f156e4dce762db4363dc873c6416a6e0af49a223c",
+          "evidenceId": "21d3733e-affc-5d18-98c0-e6612c37634d",
+          "projectedBytes": 74000,
+          "originalPixels": [
+            472,
+            624
+          ]
+        }
+      ],
+      "appResponses": {
+        "catalog": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "49ec93c2c9bc1245e003f1661424811465e984711cff328303f547c887e25a68",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        },
+        "rockdev": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "51b2ae89f84481e64ede2a0e7a36825c6ad7de196bba47296fb0a66f4862fcf6",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        }
+      }
+    },
+    {
+      "name": "Via da direita",
+      "climbId": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "revision": 17,
+      "idempotencyKey": "ae163517-6367-59ff-8efd-75d9c6e691d9",
+      "receiptId": "11c82b76-b44e-4644-b10a-c9c9ea62a26a",
+      "payloadSha256": "c639ccd65971e232a4d078c8d947578e6d9f8bbd68868bae1e76bc92557f744d",
+      "ownerComplete": true,
+      "photos": [
+        {
+          "gallerySlot": 26,
+          "assetId": "6647ec99-8e71-5637-8e8f-8d072df00fc2",
+          "originalSha256": "9fc24616f3c7bfd1c51b66c52bfa28b3ab5e68b213ea6fcece3f4e25dbc7c002",
+          "projectedSha256": "5771238d8e7f7064c434d85c35ef19c12e2a07bd55b699f8923a27dff393a1bf",
+          "evidenceId": "910f59f8-d1b7-508a-bb92-ab06bb08a4ac",
+          "projectedBytes": 124815,
+          "originalPixels": [
+            476,
+            654
+          ]
+        }
+      ],
+      "appResponses": {
+        "catalog": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "9bf87b9c7d83c16807e7e62e0b1b66810ca1854ad915e73fbf854b3aad966bda",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        },
+        "rockdev": {
+          "httpStatus": 200,
+          "bodyWitnessSha256": "eb096a6733515d9880e6cb2203b8da72584c4704f68bd047d56cee7eb20971ab",
+          "shortCitations": 0,
+          "recordViewCitations": 1,
+          "recordCitations": 1
+        }
+      }
+    }
+  ],
+  "proofSha256": {
+    "W-documentary-post913-v1-core.json": "ec8ac1312e17ed4a62f169232772fa71a869e101cfa1ab53d50d42637bc74684",
+    "W39-current-post-v1-core.json": "30c43cc9e11d5689b01b7e0bdb9650055fd1b626aeb16c13555d647fecb7dd25",
+    "W39-current-post-v1-history.json": "826ac062b85d1bd875df7570e1ab4301923b6ddd4b5dc47a1afb41b84072b6bf",
+    "owner-after.json": "71f71f59e7d20c48a4d269a336bc793742ebf6a6dd818b57ce97866c8744726f",
+    "W-documentary-post913-v1-wires.json": "6ea6668b50737004dc6131e445ce72c23338bcfa2b61fc110a8c514843997aed",
+    "W39-current-post-v1-outbox.json": "793525a8f77c4f4a2bef5550cd1ee6edf6c050516cb46f9bf2f248703bf680a4",
+    "W-documentary-post913-v1-outbox.json": "ef3960d36728b39dfc3ce898916c3d07539ce295a669fb55454b7a4db7d2389e",
+    "repeat.json": "691e92f91474ab4811ed5eb0006e98b79b260c60b2349f65f97a4e9d1f22a3c8",
+    "source-before.json": "1c37239b63fcb942ae4bf0f8f0dd5a855dd8dd0c0af529d2dd8d3754c56bcc32",
+    "source-after.json": "1c37239b63fcb942ae4bf0f8f0dd5a855dd8dd0c0af529d2dd8d3754c56bcc32",
+    "reference.json": "ada322facf991234ee71c3d4e2655ef667b32c6b3655950aeca7b254bc6490b9",
+    "parent-raw-http-body-check.json": "8710f7ce83c9edd76ec5a536f5b1be01479c6cea5fb278e26e61fb1c8b7c3e6b",
+    "app-readback.json": "dd0ec593f723a7cbd56ab47ac6df5d4da44ac819d30f6921932f20867a63cc72"
+  }
+}
