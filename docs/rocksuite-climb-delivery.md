@@ -1114,3 +1114,18 @@ must agree; an already received or verified-rock row is not a new marked
 admission. The normal claim/inventory and approval checks are unchanged.
 Admission does not assert a position, mark or approval; the ordinary
 source stage and elected-fact checks reconstruct them independently.
+
+An acknowledged **pending** ordinary website climb can retain its exact
+owner head when the same source's accepted AREA/REGION contributions are
+subsequently used as pure context references. The producer must confirm
+the prior immutable envelope and incomplete receipt, same source edition,
+approvals, pending evidence and non-reference records, the exact current
+owner head and boundary revisions, and all active previously owned
+contributions against accepted local revision hashes. Mere assessment
+identifier churn is insufficient: any changed approach comparison must
+be an exact current calculation from the same independently retained
+proof, input and result; other assessment changes take the ordinary
+delivery path. Fresh, changed or missing content, released context,
+and stale or newly marked references do not qualify for this no-op.
+The existing owner history stays intact; the producer records an unchanged
+pending receipt rather than sending a second envelope.
