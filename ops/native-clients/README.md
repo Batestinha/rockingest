@@ -192,3 +192,15 @@ not called a concrete entitlement. The local authenticated account is not
 asserted identical to any Strongsidecar subscription. The current assigned
 candidate-image route canaries and actual six independent old/new check
 rosters still govern stronger-model eligibility.
+
+After a lost activation acknowledgement, the same approved transition may
+reconcile the exact current direct source, immutable role identities, stock
+active receipt and original private intent without issuing another deploy.
+A previously settled receipt is retained byte-for-byte. An earlier intent
+whose actual stock outcome remains the prior source is an explicit custody
+hold, not a second blind activation. Verified current readback classifies
+prior_active, candidate_active or rollback_active and includes the actual
+stock receipt digest when applicable. A healthy recreation of an unchanged
+signed reader container is an observation, not an app semantic revision;
+the current container must independently pass stock verification with exact
+same image/config service and its current identity remains in the witness.

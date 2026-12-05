@@ -121,7 +121,12 @@ def active(m,commit,tree,engine_ref,ident,automation,readers,initial=False):
     if initial:require(current==readers,'signed_plan_observation_changed')
     return {'live':snap,'automationReference':automation,'signedReaders':m.reader_health(current)}
 def relevant_readers(value):
-    x=dict(value);x.pop('observedSignedSetSha256',None);return x
+    x=dict(value);x.pop('observedSignedSetSha256',None)
+    # Container IDs witness what was observed, not the signed semantic role.
+    # reader_health already proves each current container healthy with exact
+    # image and stock config; an unrelated healthy recreation is not drift.
+    x['roles']={r:{k:v for k,v in role.items() if k!='containerId'} for r,role in x['roles'].items()}
+    return x
 def same_baseline(before,after):
     a=dict(before);b=dict(after)
     a['signedReaders']=relevant_readers(a['signedReaders']);b['signedReaders']=relevant_readers(b['signedReaders'])
@@ -540,16 +545,38 @@ def same_after(before,after):
     # and health is authoritative, not the incidental container ID.
     require(all(a['services'][r]['imageId']==b['services'][r]['imageId'] for r in a['services'] if r!='engine'),'unrelated_live_service_image_changed')
     require(all(a['services'][r]==b['services'][r] for r in ('database','archive','web','gateway')),'unrelated_non_api_role_recreated')
+def stock_active(commit,tree,refs):
+    path=Path('/var/lib/topomare/rockingest/direct-release')/commit/'active.json'
+    actual=json.loads(direct(path));require(actual=={'commit':commit,'tree':tree,'images':refs},'stock_active_release_receipt_mismatch')
+    return sha(direct(path))
+def read_intent(args,phase,required=False):
+    p=args.root/(phase+'-intent.json')
+    if not p.is_file():
+        require(not required,'release_intent_missing');return None
+    x=json.loads(direct(p));require(x['planSha256']==args.plan_sha and x['qualificationSha256']==args.qualify_sha and x['approvalSha256']==args.approval_sha,'release_activation_intent_binding_changed')
+    return x
+def write_transition(args,phase,old,after,stock_sha,reconciled):
+    result={'contract':'rockingest.native-client-direct-release.v1','planSha256':args.plan_sha,'qualificationSha256':args.qualify_sha,'approvalSha256':args.approval_sha,'before':old,'after':after,'stockActiveReceiptSha256':stock_sha,'schemaMigration':False,'automaticImportResumed':False,'automaticUnitsRemainRetired':True,'reconciledAfterInterruptedAcknowledgment':reconciled}
+    p=args.root/(phase+'.json')
+    if p.exists():
+        prior=json.loads(direct(p));require(prior['planSha256']==args.plan_sha and prior['qualificationSha256']==args.qualify_sha and prior['approvalSha256']==args.approval_sha and prior['stockActiveReceiptSha256']==stock_sha,'durable_release_receipt_changed')
+        # The actual stock receipt and verified runtime still identify this
+        # transition. Preserve independently retained bytes, not new claims.
+        same_after(prior['after'],after);result=prior;pin=sha(direct(p))
+    else:pin=write(p,result)
+    print(json.dumps({'releaseReceiptSha256':pin,**result},sort_keys=True))
 def activate(args,rollback=False):
     x,src=plan_open(args);q=pinned(args.root/'qualification.json',args.qualify_sha)
     require(q['planSha256']==args.plan_sha and q['contract']=='rockingest.native-client-packaging-qualification.v1','qualification_wrong_plan')
-    if rollback:
-        # Actual previous unchanged deployment authority is still recorded;
-        # rollback cannot become impossible because a canary ages.
-        intent=pinned(args.root/'active-intent.json',sha(direct(args.root/'active-intent.json')))
-        require(intent['planSha256']==args.plan_sha and intent['qualificationSha256']==args.qualify_sha and intent['approvalSha256']==args.approval_sha,'rollback_activation_custody_changed')
+    require(args.approval==args.root/'approval.json','release_approval_wrong_stage')
+    phase='rollback' if rollback else 'active'
+    intent=read_intent(args,phase)
+    if rollback or intent:
+        # Already reviewed intent permits exact readback/reconciliation or
+        # rollback, never a new activation or a new model turn after expiry.
+        read_intent(args,'active',required=True)
         supplied=pinned(args.approval,args.approval_sha)
-        require(supplied['planSha256']==args.plan_sha and supplied['qualificationSha256']==args.qualify_sha,'rollback_wrong_prior_approval')
+        require(supplied['planSha256']==args.plan_sha and supplied['qualificationSha256']==args.qualify_sha,'release_wrong_prior_approval')
     else:approve(args,x,q)
     m=module()
     with open('/run/topomare/heavy-work.lock','a') as lock:
@@ -557,20 +584,28 @@ def activate(args,rollback=False):
         m.pressure()
         new=x['source'];e=q['roles']['engine'];aut=q['roles']['automation'];reader=x['readersSha256']
         if rollback:
-            old=active(m,new['commit'],new['tree'],e['reference'],e['imageId'],aut['reference'],reader)
-            if not (args.root/'active.json').is_file():
-                stock_receipt=Path('/var/lib/topomare/rockingest/direct-release')/new['commit']/'active.json'
-                d=json.loads(direct(stock_receipt));require(d=={'commit':new['commit'],'tree':new['tree'],'images':{r:q['roles'][r]['reference'] for r in q['roles']}},'no_actual_stock_activation_for_rollback')
             dest=Path(x['priorSourcePath']);source_identity(dest,OLD,OLD_TREE,origin=False)
             info={'commit':OLD,'tree':OLD_TREE,'stockDeploySha256':new['stockDeploySha256']}
             refs,auto=rollback_refs(x,q['roles']);oldcommit=new['commit'];destref=BASE_REF;destid=BASE_ID
-            expect=q['stockRollbackPlan'];phase='rollback'
+            expect=q['stockRollbackPlan']
+        else:
+            dest=src;info=new;refs={r:q['roles'][r]['reference'] for r in q['roles']};auto=aut['reference'];oldcommit=OLD
+            destref=e['reference'];destid=e['imageId'];expect=q['stockPromotionPlan']
+        actual=(m.BASE/'direct-current').resolve().name
+        if actual==info['commit']:
+            require(intent is not None and intent['stockPlan']==expect,'unattributed_existing_source_transition')
+            after=active(m,info['commit'],info['tree'],destref,destid,auto,reader)
+            same_after(intent['before'],after)
+            write_transition(args,phase,intent['before'],after,stock_active(info['commit'],info['tree'],refs),True)
+            return
+        require(actual==oldcommit and intent is None,'prior_activation_outcome_unsettled_or_intervening_release')
+        if rollback:
+            old=active(m,new['commit'],new['tree'],e['reference'],e['imageId'],aut['reference'],reader)
+            stock_active(new['commit'],new['tree'],{r:q['roles'][r]['reference'] for r in q['roles']})
         else:
             old=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,reader)
             require(same_baseline(old,q['before']),'live_state_changed_after_review')
-            dest=src;info=new;refs={r:q['roles'][r]['reference'] for r in q['roles']};auto=aut['reference'];oldcommit=OLD
-            destref=e['reference'];destid=e['imageId'];expect=q['stockPromotionPlan'];phase='active'
-        if not rollback:source_identity(dest,info['commit'],info['tree'],origin=True)
+            source_identity(dest,info['commit'],info['tree'],origin=True)
         require(stock_plan(dest,info,refs)==expect,'reviewed_stock_plan_changed')
         write(args.root/(phase+'-intent.json'),{'planSha256':args.plan_sha,'qualificationSha256':args.qualify_sha,'approvalSha256':args.approval_sha,'before':old,'stockPlan':expect,'startedAt':datetime.datetime.now(datetime.timezone.utc).isoformat()})
         cli=['python3','-B',dest/'ops/direct-release/deploy.py','deploy','--source',dest,'--expected-current',oldcommit]
@@ -580,19 +615,24 @@ def activate(args,rollback=False):
             sp.run(list(map(str,cli)),stdout=f,stderr=sp.STDOUT,check=True,timeout=960)
         after=active(m,info['commit'],info['tree'],destref,destid,auto,reader)
         same_after(old,after)
-        result={'contract':'rockingest.native-client-direct-release.v1','planSha256':args.plan_sha,'qualificationSha256':args.qualify_sha,'approvalSha256':args.approval_sha,'before':old,'after':after,'schemaMigration':False,'automaticImportResumed':False,'automaticUnitsRemainRetired':True}
-        pin=write(args.root/(phase+'.json'),result);print(json.dumps({'releaseReceiptSha256':pin,**result},sort_keys=True))
+        write_transition(args,phase,old,after,stock_active(info['commit'],info['tree'],refs),False)
 def verify(args):
     x,src=plan_open(args);q=pinned(args.root/'qualification.json',args.qualify_sha);m=module()
     source=(m.BASE/'direct-current').resolve().name
     e=q['roles']['engine'];a=q['roles']['automation'];reader=x['readersSha256']
     require(source in (OLD,x['source']['commit']),'intervening_release')
+    stock_sha=None;state='prior_active'
     if source==OLD:
-        rollback=(args.root/'rollback.json').exists();auto=q['rollbackAutomationReferenceAfterRollback'] if rollback else OLD_AUTOMATION
+        rollback=(args.root/'rollback-intent.json').exists();auto=q['rollbackAutomationReferenceAfterRollback'] if rollback else OLD_AUTOMATION
         d=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,auto,reader)
-    else:d=active(m,x['source']['commit'],x['source']['tree'],e['reference'],e['imageId'],a['reference'],reader)
+        if rollback:
+            refs,_=rollback_refs(x,q['roles']);stock_sha=stock_active(OLD,OLD_TREE,refs);state='rollback_active'
+    else:
+        d=active(m,x['source']['commit'],x['source']['tree'],e['reference'],e['imageId'],a['reference'],reader)
+        require((args.root/'active-intent.json').is_file(),'unattributed_candidate_activation')
+        stock_sha=stock_active(x['source']['commit'],x['source']['tree'],{r:q['roles'][r]['reference'] for r in q['roles']});state='candidate_active'
     same_after(q['before'],d)
-    print(json.dumps({'contract':'rockingest.native-client-current-readback.v1','current':d},sort_keys=True))
+    print(json.dumps({'contract':'rockingest.native-client-current-readback.v1','current':d,'activationState':state,'stockActiveReceiptSha256':stock_sha},sort_keys=True))
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('phase',choices=('plan','build','qualify','promote','rollback','verify'));p.add_argument('--plan',type=Path,required=True);p.add_argument('--sha256',required=True)
     p.add_argument('--role',choices=('engine','automation'));p.add_argument('--reconcile');p.add_argument('--qualification',type=Path);p.add_argument('--qualification-sha',dest='qualify_sha');p.add_argument('--approval',type=Path);p.add_argument('--approval-sha')
