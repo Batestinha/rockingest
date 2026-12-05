@@ -87,6 +87,11 @@ class NativeReleaseTest(unittest.TestCase):
    if mut==3:b['paidApiModelCalls']=1
    if mut==4:b['roles']['automation']['routes'][0]['attemptId']=b['roles']['engine']['routes'][0]['attemptId']
    with self.assertRaises(ValueError):m.validate_route_evidence(b,'p','q',q,now)
+ def test_stronger_scope_is_same_actual_account_provider_and_reasoning(self):
+  a={'accountRef':'a','provider':'openai','reasoningSettings':{'effort':'high'},'model':'old'}
+  self.assertTrue(m.same_model_route_scope(a,{**a,'model':'new'}))
+  for change in ({'accountRef':'b'},{'provider':'anthropic'},{'reasoningSettings':{'effort':'low'}},{'model':'old'}):
+   self.assertFalse(m.same_model_route_scope(a,{**a,'model':'new',**change}))
  def test_preserving_current_does_not_require_or_claim_benchmark(self):
   b={'contract':'rockingest.native-client-benchmark-qualification.v1','planSha256':'p','qualificationSha256':'q','routeEvidenceSha256':'r','passed':True,'assignmentDecision':'preserve_current'}
   m.validate_benchmark_evidence(b,'r','p','q',{})

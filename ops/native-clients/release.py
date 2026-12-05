@@ -916,6 +916,9 @@ def checked_pair(record):
         arms.append(roster)
     old,new=record['old'],record['new']
     require(all(old[k]==new[k] for k in ('inputSha256','scopeSha256','checkerSha256','maximum')) and old['replaySha256']!=new['replaySha256'] and set.union(*arms[0])==set.union(*arms[1]) and old['score']<=new['score'] and arms[0][0]<=arms[1][0] and arms[1][1]<=arms[0][1] and arms[1][2]<=arms[0][2],'stronger_benchmark_regressed_or_crossed_replay')
+def same_model_route_scope(old,new):
+    return all(new[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and new['model']!=old['model']
+
 def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
     require(bench['contract']=='rockingest.native-client-benchmark-qualification.v1' and bench['planSha256']==plan_sha and bench['qualificationSha256']==qualify_sha and bench['routeEvidenceSha256']==route_sha and bench['passed'] is True and bench.get('paidApiModelCalls',0)==0,'native_benchmark_wrong_subject_or_not_accepted')
     require(bench['assignmentDecision'] in ('preserve_current','candidate_eligible'),'native_assignment_change_not_evidenced')
@@ -931,7 +934,7 @@ def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
     commission=bench['candidateCommissioning'];selected=bench['candidateAssignment']
     require(commission['contract']=='rockingest.native-client-stronger-route-commissioning.v1' and commission['assignmentSha256']==route['assignmentSha256'] and commission['passed'] is True and commission['paidApiModelCalls']==0 and commission['oldRouteKey']==selected['oldRouteKey'] and HEX.fullmatch(bench['candidateCommissioningSha256']),'stronger_candidate_commission_missing')
     new=commission['newRoute'];old=next((r for r in route['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']),None)
-    require(old and new['tasks']==old['tasks']==selected['tasks'] and all(new[k]==selected['new'][k] for k in ('accountRef','provider','model','reasoningSettings')) and route_key(new)!=route_key(old),'stronger_candidate_route_binding_changed')
+    require(old and new['tasks']==old['tasks']==selected['tasks'] and all(new[k]==selected['new'][k] for k in ('accountRef','provider','model','reasoningSettings')) and route_key(new)!=route_key(old) and same_model_route_scope(old,new),'stronger_candidate_route_binding_changed')
     require(set(commission['roles'])==set(new['roles']) and 'engine' in new['roles'] and (new['provider']!='xai' or new['roles']==['engine']),'stronger_candidate_roles_invalid')
     total=0;attempts=set()
     for role,x in commission['roles'].items():

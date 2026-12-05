@@ -722,3 +722,9 @@ Portable controls: python3 -B -m unittest test_daily_package
 test_daily_engine_stream test_release test_native_layer from this
 directory, plus normal updater tests in its existing Python environment.
 They do not install native packages or exercise production host/inference.
+
+The independent release verifier also requires a changed model comparison
+to preserve the exact incumbent provider, opaque account and reasoning
+settings. A new provider/account/effort is not measured as a same-scope
+stronger model merely by giving it a different route key. This does not
+alter the ordinary client-only update or commission an unassigned route.
