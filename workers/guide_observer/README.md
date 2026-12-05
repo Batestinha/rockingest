@@ -272,3 +272,52 @@ existing API's database role must have the same seven read columns used by
 registration: `climb_media_assets(asset_id,sha256,image_blob,width,height,mime_type,receipt)`.
 A role without them never receives a cached media conclusion. No asset
 bytes are read by the cache itself.
+
+### Finite ordinary native qualification window
+
+A private broker may set `qualificationWindow` to
+`rockingest.guide-native-window.v1`: a unique SHA-256 `id`, Unix
+`notBefore` and `expires` (maximum 48h), `maxAttempts`,
+`maxCanaries`, exact `scope` (source ID, edition ID, edition SHA-256),
+a list `fields` of allowed native schema profiles, exact approved
+subscription `routes` (connectionId, provider, model, settingsSha256,
+base route digest), and `priorCallsSha256` of the existing journal
+rows sorted by immutable attempt ID. This is opt-in. Every new native
+reservation, including any failed or unknown outcome, is journaled
+atomically against this one finite cap. The daily limit still applies.
+Neither a changed config nor a removed window can resume native work
+in that journal; expiry never authorizes more calls. Prior results can
+still be reopened and reconciled. An explicitly approved finite window
+can commission an otherwise missing field's genuine vision/schema canary
+within its separate cap; current route and relevant earlier cooldowns
+must first clear across the approved peers. No substitute provider/model,
+paid/API call or scope extension.
+
+Use `proposals --plan-only` to collect the unfiltered ordinary source
+coverage and its complete admission roster without any native endpoint.
+The optional global `--native-field FIELD` can bound the next reviewed
+native worker epoch; it never removes other source holds from accounting.
+No subject-specific selector is introduced. `--retain-marked-offers`
+stores sealed offers locally from the broker without delivery credentials;
+a delivery remains impossible unless a separate producer origin/token is
+explicitly configured as before.
+
+The finite window also reopens the current signed source's anonymous-face
+member roster. A previously studied different member of the exact same
+photo/printed-row roster resolves to a no-call shared-scope review link
+to the original immutable journal receipt (or explicit unknown attempt).
+It is not new evidence about the representative, a resolved physical
+parent, a mark or a publication. Missing or changed alias proof remains
+held. Existing generic broker behavior is unchanged outside the window.
+
+The finite reservation operation obtains an actual SQLite BEGIN IMMEDIATE
+write transaction before reading the window, daily or canary count. The
+reservation and call-intent rows commit together before the provider process
+can start. Concurrent startup and last-slot attempts therefore cannot spend
+two reservations on one slot, even on separate database connections. A
+caller-owned open transaction is refused without altering its work. Each
+finite source work key (including a shared anonymous-face roster) is also
+claimed atomically before any new canary or source attempt. An exact intent
+left by a process killed *before* the reservation is reclaimable only under
+the journal's exclusive native file lease and unchanged input digest;
+any retained reservation or uncertain attempt prevents this retry.

@@ -800,6 +800,31 @@ def anonymous_face_study(request: Request, source: UUID, edition: UUID, inventor
         return {'snapshot':item['scopeSha256'],'item':signed_item(request,row,inventory,item['scopeSha256'],item,expires=expires)}
 
 
+@router.get(ITEMS + '/anonymous-face-equivalents/{item_key}')
+def anonymous_face_equivalents(request: Request, source: UUID, edition: UUID, inventory: UUID,
+                               item_key: str):
+    """Current exact same-roster job aliases, not reusable evidence handles."""
+    from .guide_anonymous_face import ordinary_enabled,ordinary_equivalents
+    from .guide_capture_coverage import website
+    if not ordinary_enabled() or not sha(item_key):
+        raise HTTPException(404,'anonymous_face_scope_unavailable')
+    with reading() as db:
+        row=current(db,request,source,edition)
+        bound=bound_inventory(db,edition,inventory)
+        if row['media_type']!='application/zip':
+            raise HTTPException(409,'anonymous_face_scope_unavailable')
+        from . import website_inventory_continuity as continuity
+        if (continuity.summary(db,edition,bound['section']) or {}).get('state')=='refresh_pending':
+            raise HTTPException(409,'website_inventory_refresh_pending')
+        found=website(row,bound['section'],db)
+        entries=db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
+                           (inventory,edition)).fetchone()['entries']
+        group=ordinary_equivalents(row,inventory,bound['section'],found,entries,item_key)
+        if not group:
+            raise HTTPException(409,'anonymous_face_scope_stale')
+        return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),**group}
+
+
 @router.get(ITEMS + '/evidence/{evidence_id}')
 def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evidence_id: str,
              item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
