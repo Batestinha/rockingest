@@ -925,7 +925,8 @@ def transport_deferral(error,now,interval):
         return None
     if error.status==429 and error.reason==protocol.BUDGET_REASON:
         return protocol.budget_reset(now)
-    if (error.status,error.reason) in ((429,'proposal_broker_busy'),(503,'proposal_broker_paused')):
+    if (error.status,error.reason) in ((429,'proposal_broker_busy'),(503,'proposal_broker_paused'),
+                                      (503,'proposal_pdf_name_vision_uncommissioned')):
         return now+max(60,interval)
     return None
 

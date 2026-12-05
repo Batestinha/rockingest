@@ -128,6 +128,18 @@ class PDFNameVision(unittest.TestCase):
         self.assertEqual(self.post().json()['error'],'proposal_broker_paused')
         self.assertEqual(self.calls,['canary_propose','canary_abstain'])
 
+    def test_worker_defers_uncommissioned_route_without_consuming_an_attempt(self):
+        with self.broker.loopback_worker_broker() as http:
+            self.assertEqual(proposals.run_one(self.db,http,104,30,pdf_edition=self.case['editionId']),
+                             'proposal_pdf_name_vision_uncommissioned')
+            self.assertEqual(self.db.execute('SELECT runs,next_at FROM proposal_targets').fetchone()[:],(0,164))
+            self.assertEqual(self.calls,[])
+            self.commission()
+            self.assertEqual(proposals.run_one(self.db,http,165,30,pdf_edition=self.case['editionId']),vision.PENDING)
+        receipts=[json.loads(row[0]) for row in self.db.execute('SELECT record FROM proposal_results ORDER BY rowid')]
+        self.assertEqual([receipt['status'] for receipt in receipts],[protocol.DEFERRED,vision.PENDING])
+        self.assertEqual(self.calls,['canary_propose','canary_abstain','proposal'])
+
     def test_mispaired_box_and_mixed_snapshot_fail_before_native(self):
         self.commission()
         shifted={**self.case,'sourceLocation':{**self.case['sourceLocation']}}

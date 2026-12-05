@@ -2,13 +2,23 @@
 
 This read-only operator path uses the normal scoped observer API and the native proposal broker. Provision a private observer grant for the edition, a separate broker token and journal, and a commissioned subscription route for the existing `topo_verification` task. The broker reads that route’s provider, model, reasoning settings and credential generation from the existing projection. API billing routes stay outside this broker’s spending authority. Set `dailyAttempts` in the operator’s normal broker configuration. The route canary uses two native attempts, and each dispatched name proposal uses one.
 
-Use a current private observer state populated by the deterministic PDF table-name audit. Both the ordinary items and capture scans must be complete at their current inventory. The bounded PDF-name operator can prepare that state before this step. Its source-only mode leaves the results in its own receipt and does not populate the ordinary audit journal needed here. Start with an edition-scoped state so unrelated sections take no part in the blind selection. Keep the independent answer files outside the broker and worker mounts.
+Use a current private observer state populated by the deterministic PDF table-name audit. Both the ordinary items and capture scans must be complete at their current inventory. Start with an edition-scoped state so unrelated sections take no part in the blind selection. Keep the independent answer files outside the broker and worker mounts. The normal worker’s `--review-only` mode can prepare this state. A standalone evidence-only report does not populate the audit journal needed here.
 
-From the integrated checkout, use the normal Python paths for `engine` and `workers/guide_observer/src`, local Pillow, and the provisioned native subscription client. The deterministic audit requires Tesseract and its configured languages. The vision-only worker consumes that completed audit and uses the existing pause directory.
+From the integrated checkout, use the normal Python paths for `engine` and `workers/guide_observer/src`, Uvicorn, Pillow, and the provisioned native subscription client. The deterministic audit requires Tesseract and its configured languages. The vision-only worker consumes that completed audit and uses the existing pause directory.
 
 ```sh
 python -m rockingest_guide_observer.supervision init --control "$CONTROL"
+```
 
+If the audit journal is missing, run the following in a separate read-only process until the selected scope has completed its audit, then stop that process before starting the vision worker. Each review poll audits at most one PDF cell per cycle.
+
+```sh
+python -m rockingest_guide_observer.proposals --review-only \
+  --state "$OBSERVER_STATE" --control "$CONTROL" \
+  --feed-origin "$SCOPED_FEED" --feed-token-file "$FEED_TOKEN_FILE"
+```
+
+```sh
 GUIDE_PROPOSAL_BROKER_CONFIG_FILE="$BROKER_CONFIG" \
   python -m rockingest_engine.guide_proposal_broker canary \
   --pdf-name-vision --control "$CONTROL"
