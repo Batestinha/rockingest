@@ -21,6 +21,8 @@ import time
 from uuid import UUID,uuid4
 
 import freeze as f
+import native_comparison as comparison
+import native_quota_live as native_quota_live
 
 ACCOUNT_ROOT=Path('/etc/topomare/rockingest/secrets/agent-connections')
 SCHEMA={'type':'object','additionalProperties':False,'properties':{'code':{'type':'string'}},'required':['code']}
@@ -145,23 +147,8 @@ def guard(peer=False):
                  not raw['containerEngine']['stalled'],'native_client_guard_deferred')
         else:need(not raw['starving'] and not raw['throttled'],'native_client_guard_deferred')
 
-def quota(account):
-    need(account['provider']=='openai','native_client_quota_adapter_unavailable')
-    from climbing_ingest_worker.agent_catalog import openai_subscription_rate_limits
-    raw=openai_subscription_rate_limits(account['credential_file'])
-    buckets=raw.get('rateLimitsByLimitId') or {'default':raw.get('rateLimits')}
-    now=int(time.time());out=[]
-    for bucket in buckets.values():
-        if not isinstance(bucket,dict):continue
-        for k in ('primary','secondary'):
-            w=bucket.get(k)
-            if w is None:continue
-            used=w['usedPercent'];reset=w['resetsAt']
-            need(type(used) in (float,int) and 0<=used<70 and type(reset) in (float,int) and reset>now,
-                 'native_client_subscription_quota_unavailable')
-            out.append({'usedPercent':used,'resetsAt':reset,'windowDurationMins':w.get('windowDurationMins')})
-    need(bool(out),'native_client_subscription_quota_unavailable')
-    return {'observedAt':now,'windows':out,'resetRedeemed':False}
+def quota(account,route,role,*,require_reserve=True,expected_profile=None):
+    return native_quota_live.read_bound_quota(account,route,role,require_reserve=require_reserve,expected_profile=expected_profile)
 
 def parse_claude_initialize(raw,request,identity=None):
     lines=[json.loads(line) for line in raw.splitlines() if line.strip()]
@@ -381,15 +368,23 @@ def catalog(account,role,metadata_only=False):
     from climbing_ingest_worker.agent_catalog import openai_subscription_catalog
     metadata_evidence=None
     if account['access_type']=='subscription' and account['provider']=='openai':
-        entries=openai_subscription_catalog(account['credential_file']);source='subscription_client'
-    elif account['access_type']=='subscription' and account['provider']=='anthropic' and metadata_only:
-        observed=claude_alias_catalog(account);aliases=observed['aliases']
-        concrete=[{'model':r['resolvedModel'],'reasoningEfforts':r['reasoningEfforts']} for r in aliases if r['resolvedModel']]
-        complete=observed['accountBound'] and len(concrete)==len(aliases) and len({r['model'] for r in concrete})==len(concrete)
+        entries,read_mode,profile_sha=native_quota_live.openai_catalogue(account);source='subscription_client'
+    elif account['access_type']=='subscription' and account['provider']=='anthropic':
+        concrete,aliases,bound,complete,profile_sha=native_quota_live.claude_catalogue(account)
+        if not metadata_only:need(bound and bool(concrete),'native_client_claude_account_unconfirmed')
         return concrete,{'accountRef':account['accountRef'],'provider':'anthropic','accessType':'subscription',
             'source':'claude_control_initialize','checkedAt':datetime.now(timezone.utc).isoformat(),
-            'catalogSha256':f.digest(aliases),'models':concrete,'aliases':aliases,'complete':complete,
-            'accountBinding':'registered_credential_login_confirmed' if observed['accountBound'] else 'registered_login_native_control_unmatched'}
+            'credentialGenerationSha256':f.digest(generation(account)),'profileAccountSha256':profile_sha,
+            'catalogSha256':f.digest(concrete),'aliasesSha256':f.digest(aliases),'models':concrete,'aliases':aliases,
+            'complete':bound and complete,'concreteIdsAccountBound':bound,
+            'accountBinding':'registered_credential_login_confirmed' if bound else 'registered_login_native_control_unmatched'}
+    elif account['access_type']=='subscription' and account['provider']=='google' and metadata_only:
+        observed=native_quota_live.gemini_catalogue(account);models=observed['models']
+        return models,{'accountRef':account['accountRef'],'provider':'google','accessType':'subscription',
+                       'source':'gemini_models_list','checkedAt':datetime.now(timezone.utc).isoformat(),
+                       'credentialGenerationSha256':f.digest(generation(account)),
+                       'catalogSha256':f.digest(models),'models':models,'aliases':observed['aliases'],
+                       'metadataEvidence':observed,'complete':False,'accountBinding':observed['accountBinding']}
     elif account['access_type']=='subscription' and account['provider']=='xai' and metadata_only and role=='engine':
         ids=grok_profile_catalog(account);models=[{'model':x} for x in ids]
         return models,{'accountRef':account['accountRef'],'provider':'xai','accessType':'subscription','models':models,
@@ -408,15 +403,20 @@ def catalog(account,role,metadata_only=False):
     models=[{k:e[k] for k in fields if k in e} for e in entries]
     return entries,{'accountRef':account['accountRef'],'provider':account['provider'],'accessType':account['access_type'],
         'source':source,'checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),'models':models,
+        **({'accountBinding':'registered_credential_login_confirmed','credentialGenerationSha256':f.digest(generation(account)),
+            'complete':True,'catalogReadMode':read_mode,'profileAccountSha256':profile_sha} if source=='subscription_client' else {}),
         **({'metadataEvidence':metadata_evidence,'complete':metadata_evidence['complete']} if metadata_evidence else {})}
 
-def native_canary(account,route,role,entries,path):
+def native_canary(account,route,role,entries,path,quota_before):
     from climbing_ingest_worker.agent_runtime import AgentRequest,subscription,strict_json
     from climbing_ingest_worker.codex_environment import disposable_codex_directory,prepare_codex_workspace,codex_child_process_config
     from climbing_ingest_worker.native_reasoning import settings_error
     from PIL import Image,ImageDraw
     actual=next((e for e in entries if e['model']==route['model']),None)
-    need(actual and 'image' in actual.get('inputModalities',[]) and not settings_error(
+    modalities=actual.get('inputModalities') if actual else None
+    # A real resolved Claude ID plus actual supported effort may be probed
+    # by the source-free vision canary; no positive modality is fabricated.
+    need(actual and ('image' in (modalities or []) or modalities is None and account['provider']=='anthropic') and not settings_error(
         account['provider'],route['model'],'subscription',actual,route['reasoningSettings']),
         'native_client_candidate_model_or_effort_unavailable')
     # Fresh exact model metadata is used for provider-native settings validation,
@@ -429,30 +429,68 @@ def native_canary(account,route,role,entries,path):
             ImageDraw.Draw(canvas).text((48,50),code,fill='black',font_size=46);canvas.save(image)
         image_sha=sha256(image.read_bytes()).hexdigest()
         prepare_codex_workspace(directory,codex_child_process_config(),writable=False)
+        metadata=[]
         request=AgentRequest(task='runtime_review',prompt='Read the six-digit code in the attached image. Return only the requested JSON.',
             job_id=attempt,cwd=directory,timeout_seconds=300,max_output_tokens=1024,images=(image,),
-            reasoning_settings=route['reasoningSettings'],output_schema=SCHEMA,require_image_inspection=True)
+            reasoning_settings=route['reasoningSettings'],output_schema=SCHEMA,require_image_inspection=True,client_metadata_observer=metadata.append)
         if role=='engine':
             from rockingest_engine.subscription_client import openai_subscription
             executor=openai_subscription
         else:
             # Actual ordinary automation image's native worker adapter.
             executor=None
+        binding=comparison.route_binding(account,route,role,quota_before['profileAccountSha256'])
+        _,private_identity=native_quota_live.actual_account(account)
+        need(native_quota_live.profile_hash(account['provider'],private_identity)==binding['profileAccountSha256'],
+             'native_quota_profile_identity_changed')
+        comparison.verify_quota(quota_before,binding,int(time.time()))
+        started=datetime.now(timezone.utc).isoformat();quota_sha=f.digest(quota_before)
         save(path/'intent.json',{'routeKey':route['routeKey'],'attemptId':attempt,'imageSha256':image_sha,
-                                 'schemaSha256':f.digest(SCHEMA),'checkedAt':datetime.now(timezone.utc).isoformat()})
+                                 'schemaSha256':f.digest(SCHEMA),'checkedAt':started,'quotaBeforeSha256':quota_sha})
         answer,usage=subscription(local,route['model'],request,executor)
         # The native answer returned to the controller is a settled call
         # even if structured/schema matching rejects its contents.
         try:passed=strict_json(answer)=={'code':code};reason=None if passed else 'vision_code_mismatch'
         except Exception:passed=False;reason='invalid_structured_response'
-        result={**route,'attemptId':attempt,'nativeRequestBinding':{
+        try:
+            _,after_identity=native_quota_live.actual_account(account)
+            need(native_quota_live.profile_hash(account['provider'],after_identity)==binding['profileAccountSha256'],
+                 'native_quota_profile_identity_changed')
+        except (ValueError,RuntimeError,OSError):
+            passed=False;reason='native_profile_identity_unconfirmed_after_response'
+        model_echo='not_reported_by_stock_exec'
+        if account['provider']!='openai':
+            actual_models=set(metadata[0].get('modelUsage',{})) if len(metadata)==1 else set()
+            if actual_models=={route['model']}:model_echo='exact_model_reported'
+            else:passed=False;reason='native_model_identity_unconfirmed'
+        result={**route,'attemptId':attempt,'attemptStartedAt':started,'quotaBefore':quota_before,'quotaBeforeSha256':quota_sha,
+                'nativeRequestBinding':{
                 'provider':account['provider'],'accessType':'subscription','accountRef':route['accountRef'],
                 'model':route['model'],'reasoningSettings':route['reasoningSettings'],'fallbacks':[],
-                'stockAdapter':role,'providerModelEcho':'not_reported_by_stock_exec'},
+                'stockAdapter':role,'providerModelEcho':model_echo},
                 'nativeResponseSha256':sha256(answer.encode()).hexdigest(),
                 'imageSha256':image_sha,'schemaSha256':f.digest(SCHEMA),'checkedAt':datetime.now(timezone.utc).isoformat(),
                 'passed':passed,'reason':reason}
         save(path/'receipt.json',result);need(passed,'native_client_vision_schema_canary_failed')
+        return result
+
+def canary_observation(account,route,role,entries,path,catalogue):
+    from climbing_ingest_worker.agent_runtime import credential_lock
+    # The separate qualification lock covers quota+native reservation in
+    # this role; the ordinary stock renewal/native locks still apply.
+    account_ref=comparison.account_binding(account)
+    comparison.shortlist_catalogue(catalogue,account_ref,int(time.time()),model=route['model'])
+    expected=catalogue['profileAccountSha256']
+    with credential_lock(account['credential_file'],'native-qualification-quota',timeout=5):
+        before=quota(account,route,role,require_reserve=False,expected_profile=expected);save(path/'quota.json',before)
+        comparison.verify_quota(before,comparison.route_binding(account,route,role,expected),int(time.time()))
+        result=native_canary(account,route,role,entries,path,before)
+        # Retain post-call measured evidence independently; depletion is a
+        # future deferral, never a second call or erased result.
+        try:
+            after=quota(account,route,role,require_reserve=False,expected_profile=expected);save(path/'quota-after.json',after)
+        except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
+            save(path/'quota-after-unavailable.json',{'reason':'native_quota_post_response_unavailable','attemptId':result['attemptId']})
         return result
 
 def peer(scope_path,out,role,metadata_only=False):
@@ -465,7 +503,7 @@ def peer(scope_path,out,role,metadata_only=False):
     for a in all_accounts:
         guard(peer=True)
         try:
-            value,receipt=(catalog(a,role,True) if metadata_only else catalog(a,role));entries[a['accountRef']]=(a,value);catalogs.append(receipt)
+            value,receipt=(catalog(a,role,True) if metadata_only else catalog(a,role));entries[a['accountRef']]=(a,value,receipt);catalogs.append(receipt)
         except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired) as error:
             if not metadata_only:raise
             reason=str(error) if isinstance(error,ValueError) and str(error) in ('native_client_api_catalog_too_large','native_client_api_catalog_incomplete','native_client_api_catalog_page_unavailable','native_client_api_catalog_page_invalid','native_client_api_catalog_pagination_unknown','native_client_api_catalog_cursor_missing','native_client_api_catalog_pagination_repeated','native_client_api_catalog_pagination_limit') else None
@@ -473,8 +511,9 @@ def peer(scope_path,out,role,metadata_only=False):
                                         'reason':'account_catalog_unavailable',**({'diagnostic':reason} if reason else {})})
     if metadata_only:return {'scopeSha256':scope_sha,'routes':[],'unavailableRoutes':[],'catalogs':catalogs,'catalogsUnavailable':catalog_unavailable,'providerCalls':0}
     for route in expected:
-        guard(peer=True);a,values=entries[route['accountRef']]
+        guard(peer=True);a,values,cat=entries[route['accountRef']]
         if not any(e['model']==route['model'] for e in values):
+            need(cat.get('complete',True) is True,'native_client_incomplete_catalogue_cannot_prove_model_absence')
             unavailable.append({**route,'reason':'model_not_offered'})
             continue
         path=out/route['routeKey']
@@ -482,11 +521,13 @@ def peer(scope_path,out,role,metadata_only=False):
             need((path/'intent.json').is_file() and (path/'receipt.json').is_file(),'native_client_canary_dispatch_unconfirmed')
             prior,_=read(path/'receipt.json')
             need(prior.get('passed') is True and all(prior.get(k)==v for k,v in route.items()),'native_client_canary_previous_refused')
+            if 'quotaBefore' in prior:
+                q,_=read(path/'quota.json');intent,_=read(path/'intent.json')
+                need(q==prior['quotaBefore'] and f.digest(q)==prior['quotaBeforeSha256']==intent['quotaBeforeSha256'],
+                     'native_client_previous_quota_receipt_changed')
             routes.append(prior);continue
         path.mkdir(mode=0o700)
-        save(path/'quota.json',quota(a))
-        routes.append(native_canary(a,route,role,values,path))
-        save(path/'quota-after.json',quota(a))
+        routes.append(canary_observation(a,route,role,values,path,cat))
     def group(r):return (r['provider'],r['model'],f.digest(r['reasoningSettings']),tuple(r['tasks']))
     need({group(r) for r in expected}=={group(r) for r in routes},
          'native_client_assigned_model_without_candidate_canary')
@@ -572,7 +613,8 @@ def run_role(root,role,image,scope_path,scope,metadata_only=False):
           '--memory','864m','--memory-swap','864m','--pids-limit','120','--user','0:0',
           '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777','--env','HOME=/tmp/controller','--env','CODEX_CHILD_UID=62010','--env','CODEX_CHILD_GID=62010','--env','PYTHONDONTWRITEBYTECODE=1',
           '--env','PYTHONPATH=/app/engine:/app/adapters:/operator',
-          *stock_mount(script,'/operator/route-qualify.py'),*stock_mount(Path(f.__file__).resolve(),'/operator/freeze.py'),*stock_mount(scope_path,'/scope.json'),*stock_mount(result,'/out',rw=True),
+          *stock_mount(script,'/operator/route-qualify.py'),*stock_mount(Path(f.__file__).resolve(),'/operator/freeze.py'),
+          *[v for helper in ('native_comparison.py','native_quota.py','native_quota_pty.py','native_quota_live.py','gemini_models.py') for v in stock_mount(script.with_name(helper),'/operator/'+helper)],*stock_mount(scope_path,'/scope.json'),*stock_mount(result,'/out',rw=True),
           *stock_mount(Path('/run/topomare/workload-summary'),'/run/topomare/workload-summary')]
     for directory,writable in sorted(directories.items()):args+=stock_mount(directory,str(directory),rw=writable)
     args+=['--entrypoint',py,image,'-B','/operator/route-qualify.py','peer','--scope','/scope.json','--out','/out','--role',role]
@@ -615,11 +657,13 @@ def qualify(root,plan_sha,qualification_sha,roles):
         scoped=root/(role+'-inference-private.json');save(scoped,inference)
         readback=run_role(root,role,value['imageId'],scoped,inference)
         enabled={a['accountRef'] for a in public['enabledAccounts'] if role=='engine' or a['accountRef'] in selected}
-        merged={r['accountRef']:r for r in metadata_result['catalogs'] if r['accountRef'] in enabled and r.get('complete',True)}
+        merged={r['accountRef']:r for r in metadata_result['catalogs'] if r['accountRef'] in enabled}
         merged.update({r['accountRef']:r for r in readback['catalogs']})
-        need(set(merged)==enabled,'native_client_candidate_account_catalog_incomplete')
+        need(selected<=set(merged)<=enabled,'native_client_candidate_assigned_account_catalog_incomplete')
+        missing=[r for r in metadata_result.get('catalogsUnavailable',[]) if r['accountRef'] in enabled-set(merged)]
+        need({r['accountRef'] for r in missing}==enabled-set(merged),'native_client_candidate_metadata_scope_changed')
         result[role]={'imageId':value['imageId'],'reference':value['reference'],**readback,
-                      'catalogs':sorted(merged.values(),key=lambda r:r['accountRef'])}
+                      'catalogs':sorted(merged.values(),key=lambda r:r['accountRef']),'catalogsUnavailable':missing}
     save(root/'candidate-registered-metadata.json',metadata)
     latest,_=assigned(registry());need(latest==public,'native_client_assignment_changed_before_promotion')
     return {'contract':CONTRACT,'planSha256':plan_sha,'qualificationSha256':qualification_sha,
@@ -632,19 +676,10 @@ def stronger_candidate(root,base,selected):
     """Canary one NEW exact candidate route before benchmarking it."""
     public,private=assigned(registry())
     need(public['assignmentSha256']==base['assignmentSha256'],'native_client_assignment_changed_before_benchmark')
-    old=next((r for r in public['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']),None)
-    new=selected['new'];need(old is not None and set(new)=={'accountRef','provider','model','reasoningSettings'} and
-                           selected['tasks']==old['tasks'],'native_client_candidate_selection_unbound')
-    account=next((x for x in public['enabledAccounts'] if x['accountRef']==new['accountRef']),None)
-    need(account is not None and account['provider']==new['provider'] and account['accessType']=='subscription' and
-         new['provider'] in ('openai','anthropic','google','xai'),'native_client_candidate_account_unbound')
-    if new['provider']=='xai':
-        need(not any(r['provider'] in ('openai','anthropic') for r in public['assignedRoutes']),
-             'native_client_grok_last_resort_only')
-    catalog_entry=next((x for x in base['roles']['engine']['catalogs'] if x['accountRef']==new['accountRef']),None)
-    need(catalog_entry and any(x['model']==new['model'] and 'image' in x.get('inputModalities',[]) for x in catalog_entry['models']),
-         'native_client_candidate_not_offered')
-    route={**new,'roles':['engine'] if new['provider']=='xai' else ['engine','automation']}
+    old,account=comparison.validate_selection(base,selected,int(time.time()))
+    need(old in public['assignedRoutes'] and account in public['enabledAccounts'],'native_client_candidate_selection_unbound')
+    new=selected['new']
+    route={**new,'roles':old['roles']}
     route={**route,'routeKey':f.digest(route),'tasks':old['tasks']}
     need(base.get('isolation',{}).get('passed') is True,'native_client_candidate_isolation_unproven')
     scope={**public,'assignedRoutes':[route],'accounts':[a for a in private['accounts'] if a['accountRef']==new['accountRef']],

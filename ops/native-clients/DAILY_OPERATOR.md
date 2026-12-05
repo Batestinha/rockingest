@@ -568,3 +568,37 @@ package/runtime receipt uses `auto_patch` with UID 62010. Role indexing
 checks that actual package role name and retains the previously admitted
 `automation` alias only with the same immutable image, UID and three-client
 roster (also on inherited verification). It never rewrites the original receipt or treats it as an engine receipt.
+
+### Account-bound native comparison evidence
+
+The daily qualification reader verifies each incumbent and proposed model against
+the same enabled subscription, credential generation, authenticated native profile
+and exact provider-specific settings. It records the concrete catalog separately
+from aliases or workstation metadata. OpenAI uses complete native app-server
+pagination and every explicit account quota bucket/window (including secondary
+limits); no missing window or rollover is invented. An older role lacking the
+strict-pagination helper uses an independently bounded stock app-server traversal
+with the same credential scope, not a claim that the older role has been updated.
+Before a source-free canary, a fresh scoped quota observation must establish
+strictly more than 30% remaining for every presented account window; unknown
+identity, conflicting/missing quota, expired observations or reset times defer.
+The before observation, native response identity and post-observation remain
+separate evidence. A settled optional candidate refusal does not invalidate an
+otherwise qualified incumbent; an ambiguous admitted call cannot be retried.
+
+Claude can be compared only with an actual same-account OAuth control catalog
+(concrete model IDs, deduplicated aliases), matching native model echo, and a
+complete stock Usage screen containing the current-session and all-model weekly
+windows plus visible model-specific limits. A workstation alias or statusline
+that appears only after a model turn cannot authorize a new turn. No such
+production Claude route is presently commissioned; synthetic parser controls are
+not entitlement or canary receipts. Gemini native model options are metadata,
+not account-bound entitlements; its tier summary does not expose all underlying
+windows and the registered engineering wire has not commissioned its native
+thinking settings. Grok historical turn token usage is not a plan quota and an
+unbound model roster is not an entitlement. Both remain observable but cannot
+authorize stronger assignment until those independent proofs exist. See the
+[Claude statusline](https://code.claude.com/docs/en/statusline),
+[Gemini quota guide](https://geminicli.com/docs/resources/quota-and-pricing/) and
+[Grok native sessions documentation](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md).
+No new account is enabled, no API inference fallback or quota reset is permitted.

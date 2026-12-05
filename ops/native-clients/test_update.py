@@ -118,7 +118,7 @@ class RouteTests(unittest.TestCase):
             calls.append(a['accountRef']);return {**r,'passed':True}
         with TemporaryDirectory() as tmp:
             p=Path(tmp);scope=p/'scope.json';route.save(scope,private)
-            with patch.object(route,'guard'),patch.object(route,'catalog',catalog),patch.object(route,'quota',lambda _:{}),patch.object(route,'native_canary',canary):
+            with patch.object(route,'guard'),patch.object(route,'catalog',catalog),patch.object(route,'canary_observation',canary):
                 value=route.peer(scope,p,'automation')
             self.assertEqual(calls,[first])
             self.assertEqual(len(value['unavailableRoutes']),1)

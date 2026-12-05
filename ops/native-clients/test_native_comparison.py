@@ -1,0 +1,127 @@
+"""Local controls: no actual auth, provider dispatch, registry, owner or host."""
+import copy,importlib.util,json,time,unittest
+from contextlib import nullcontext
+from datetime import datetime,timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import native_comparison as c
+import native_quota_live as live
+from native_quota import project
+HERE=Path(__file__).resolve().parent
+spec=importlib.util.spec_from_file_location('native_test_routes',HERE/'route-qualify.py');route=importlib.util.module_from_spec(spec);spec.loader.exec_module(route)
+FIX=json.loads((HERE/'test-fixtures/native-provider-quota-and-aliases.json').read_bytes())
+S='a'*64;T='b'*64;NOW=1796486400
+UID='11111111-2222-4333-8444-555555555555'
+
+def account(provider='openai'):
+    a={'id':UID,'provider':provider,'access_type':'subscription','enabled':True,'credential_file':'/private/not-used','capabilities':{'credentialGeneration':'real-fixture-generation'}}
+    a['accountRef']=c.account_binding(a)['accountRef'];return a
+
+def native_route(a,model='gpt-6.1-sol',settings=None):
+    r={'accountRef':a['accountRef'],'provider':a['provider'],'model':model,'reasoningSettings':settings or {'reasoning.effort':'ultra'},'roles':['engine','automation']}
+    return {**r,'routeKey':c.digest(r),'tasks':['parser_repair']}
+
+def bound_quota(a,r,role,now=NOW,profile=S,percent=30):
+    return c.normalized_receipt(c.route_binding(a,r,role,profile),'official-account-rateLimits-read' if a['provider']=='openai' else 'native-claude-usage',
+        [{'bucket':'codex' if a['provider']=='openai' else 'claude-plan','window':window,'usedPercent':percent,'resetsAt':now+3600,'windowDurationMins':None} for window in (['primary'] if a['provider']=='openai' else ['five_hour','weekly:all_models'])],now)
+
+class QuotaComparison(unittest.TestCase):
+    def test_actual_openai_sanitized_two_keyed_primary_rosters(self):
+        numbers=[]
+        for raw in FIX['openai']['observations']:
+            now=int(datetime.fromisoformat(raw['observedAt']).timestamp())
+            windows=c.normalize_openai(raw,now);self.assertEqual(len(windows),1)
+            self.assertEqual(windows[0]['bucket'],'codex');numbers.append((windows[0]['usedPercent'],windows[0]['windowDurationMins']))
+            bad=copy.deepcopy(raw);bad['rateLimitsByLimitId']['foreign']={'primary':'not an actual window'}
+            with self.assertRaises(ValueError):c.normalize_openai(bad,now)
+        self.assertEqual(numbers,[(0,43200),(45,10080)])
+    def test_all_openai_limit_windows_and_conflicts(self):
+        raw={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':25,'resetsAt':NOW+60,'windowDurationMins':60},'secondary':{'usedPercent':80,'resetsAt':NOW+3600,'windowDurationMins':1440}}}}
+        raw['rateLimits']={**raw['rateLimitsByLimitId']['codex'],'limitId':'codex'}
+        self.assertEqual(len(c.normalize_openai(raw,NOW)),2)
+        a=account();r=native_route(a);b=c.route_binding(a,r,'engine',S)
+        q=c.normalized_receipt(b,'official-account-rateLimits-read',c.normalize_openai(raw,NOW),NOW)
+        self.assertFalse(q['reserveSatisfied'])
+        with self.assertRaisesRegex(ValueError,'reserve'):c.verify_quota(q,b,NOW)
+        for key in ('missing','conflict','bool'):
+            bad=copy.deepcopy(raw)
+            if key=='missing':bad['rateLimitsByLimitId']['codex']['primary']=None
+            elif key=='conflict':bad['rateLimits']['primary']={'usedPercent':29,'resetsAt':NOW+60,'windowDurationMins':60}
+            else:bad['rateLimits']['primary']={'usedPercent':True,'resetsAt':NOW+60}
+            with self.assertRaises(ValueError):c.normalize_openai(bad,NOW)
+    def test_live_adapter_is_scope_bound_and_no_api_or_unknown_provider(self):
+        a=account();r=native_route(a)
+        raw={'rateLimits':{'primary':{'usedPercent':24,'resetsAt':NOW+3600,'windowDurationMins':10080}}}
+        with patch.object(live,'openai_observe',return_value=(raw,S)):
+            q=live.read_bound_quota(a,r,'engine',expected_profile=S,now=lambda:NOW)
+            self.assertEqual(q['profileAccountSha256'],S);self.assertTrue(q['reserveSatisfied'])
+            with self.assertRaisesRegex(ValueError,'profile_identity_changed'):live.read_bound_quota(a,r,'engine',expected_profile=T,now=lambda:NOW)
+        for p in ('google','xai'):
+            a=account(p);r=native_route(a,model='known-model')
+            with self.assertRaisesRegex(ValueError,'unqualified'):live.read_bound_quota(a,r,'engine',now=lambda:NOW)
+        a=account();a['access_type']='api'
+        with self.assertRaisesRegex(ValueError,'uncommissioned'):live.read_bound_quota(a,native_route(a),'engine')
+    def test_actual_claude_aliases_dedupe_exact_ids_without_modality_claim(self):
+        rows=FIX['claude']['models'];models,aliases,conflicts=live.claude_concrete(rows)
+        self.assertEqual(len(aliases),14);self.assertEqual(len({x['model'] for x in models}),len(models))
+        self.assertTrue(all('inputModalities' not in m for m in models))
+        # Actual Fedora result has repeated labels resolving to same model;
+        # an inconsistent duplicate is not promoted into a selectable ID.
+        duplicated=next(r for r in rows if r['resolvedModel'] and sum(x['resolvedModel']==r['resolvedModel'] for x in rows)>1)
+        bad=copy.deepcopy(rows);bad[bad.index(duplicated)]['supportedEffortLevels']=['different']
+        models,aliases,conflicts=live.claude_concrete(bad)
+        self.assertIn(duplicated['resolvedModel'],conflicts);self.assertFalse(any(x['model']==duplicated['resolvedModel'] for x in models))
+    def test_claude_requires_actual_complete_account_scope_and_not_alias(self):
+        a=account('anthropic');r=native_route(a,'claude-opus-5-5',{'effort':'high'})
+        profile={'executable':'/fixture/claude','version':'2.1.337','workspace':'/fixture','environment':{},'kwargs':{}}
+        screen='Usage\nCurrent session: 25% used · resets Dec 6, 1:00am (UTC)\nCurrent week (all models): 40% used · resets Dec 10, 8:00pm (UTC)\nPress Esc to close'
+        now=int(datetime(2026,12,5,22,tzinfo=timezone.utc).timestamp())
+        observation={**project('anthropic',screen,now),'modelPromptSubmitted':False}
+        stable='private-fixture-id';wanted=live.profile_hash('anthropic',stable)
+        with patch.object(live,'stock_profile',side_effect=lambda _:nullcontext((profile,{},stable))),patch.object(live,'claude_control',return_value=([],True)),patch.object(live,'launch_in_stock_profile',return_value=observation):
+            q=live.read_bound_quota(a,r,'engine',expected_profile=wanted,now=lambda:now)
+            self.assertEqual(q['source'],'native-claude-usage');self.assertTrue(q['completeAccountQuotaProven'])
+        with patch.object(live,'stock_profile',side_effect=lambda _:nullcontext((profile,{},stable))),patch.object(live,'claude_control',return_value=([],False)),patch.object(live,'launch_in_stock_profile') as cli:
+            with self.assertRaisesRegex(ValueError,'account_unconfirmed'):live.read_bound_quota(a,r,'engine',expected_profile=wanted,now=lambda:now)
+            cli.assert_not_called()
+        with patch.object(live,'stock_profile',side_effect=lambda _:nullcontext((profile,{},stable))),patch.object(live,'claude_control',return_value=([],True)),patch.object(live,'launch_in_stock_profile',return_value={**observation,'completeVisibleUsageTab':False}):
+            with self.assertRaisesRegex(ValueError,'coverage_unproven'):live.read_bound_quota(a,r,'engine',expected_profile=wanted,now=lambda:now)
+
+class Selection(unittest.TestCase):
+    def fixture(self,provider='openai'):
+        a=account(provider)
+        old=native_route(a,'gpt-6.1-sol' if provider=='openai' else 'claude-opus-5-4',
+            {'reasoning.effort':'ultra'} if provider=='openai' else {'effort':'high'})
+        candidate='gpt-6.2-astra' if provider=='openai' else 'claude-opus-5-5'
+        models=[{'model':m,'inputModalities':['image'],'reasoningEfforts':[next(iter(old['reasoningSettings'].values()))]} for m in (old['model'],candidate)]
+        binding=c.account_binding(a)
+        cat={**binding,'source':'subscription_client' if provider=='openai' else 'claude_control_initialize',
+             'checkedAt':datetime.fromtimestamp(NOW,timezone.utc).isoformat(),'accountBinding':'registered_credential_login_confirmed',
+             'concreteIdsAccountBound':True,'profileAccountSha256':S,'catalogSha256':c.digest(models),'models':models,'complete':True}
+        roles={}
+        for role in old['roles']:
+            q=bound_quota(a,old,role)
+            roles[role]={'catalogs':[copy.deepcopy(cat)],'routes':[{**old,'passed':True,'attemptStartedAt':datetime.fromtimestamp(NOW,timezone.utc).isoformat(),'quotaBefore':q,'quotaBeforeSha256':c.digest(q)}]}
+        base={'assignedRoutes':[old],'enabledAccounts':[binding],'roles':roles}
+        choice={'oldRouteKey':old['routeKey'],'new':{k:old[k] for k in ('accountRef','provider','reasoningSettings')}|{'model':candidate},'tasks':old['tasks']}
+        return base,choice
+    def test_same_scope_current_openai_and_claude_positive_and_adverse(self):
+        for provider in ('openai','anthropic'):
+            base,choice=self.fixture(provider);self.assertEqual(c.validate_selection(base,choice,NOW)[0],base['assignedRoutes'][0])
+            for mode in ('other-account','other-provider','effort','profile','generation','quota','old-route','stale'):
+                b,v=copy.deepcopy(base),copy.deepcopy(choice)
+                if mode=='other-account':v['new']['accountRef']='f'*12
+                if mode=='other-provider':v['new']['provider']='google'
+                if mode=='effort':v['new']['reasoningSettings']={'effort':'low'}
+                if mode=='profile':b['roles']['automation']['catalogs'][0]['profileAccountSha256']=T
+                if mode=='generation':b['roles']['engine']['catalogs'][0]['credentialGenerationSha256']=T
+                if mode=='quota':b['roles']['engine']['routes'][0]['quotaBefore']['windows'][0]['usedPercent']=99
+                if mode=='old-route':b['roles']['automation']['routes']=[]
+                if mode=='stale':b['roles']['engine']['catalogs'][0]['checkedAt']='2020-01-01T00:00:00Z'
+                with self.subTest(provider=provider,mode=mode),self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
+    def test_legacy_incomplete_evidence_never_switches_model(self):
+        b,v=self.fixture();b['roles']['engine']['routes'][0].pop('quotaBefore')
+        with self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
+
+if __name__=='__main__':unittest.main()

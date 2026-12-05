@@ -10,6 +10,7 @@ import argparse
 from hashlib import sha256
 import json
 import os
+import re
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -18,6 +19,7 @@ from datetime import datetime,timezone
 
 from update import need,read,dump,now
 import freeze
+import native_comparison as comparison
 
 CASES=('catalog-photo','source-number','grade-systems','approach-proof','legend-cliff','historical-sheet')
 CONTRACT='rockingest.native-client-benchmark-qualification.v1'
@@ -149,11 +151,34 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     need(old_row and old=={k:old_row[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')},
          'native_client_benchmark_incumbent_unbound')
     need(set(chosen)=={'oldRouteKey','new','tasks'},'native_client_benchmark_selection_invalid')
+    # The independently registered runner proposes, but cannot authorize
+    # a different account/provider/settings or an unqualified incumbent.
+    try:comparison.validate_selection(routes,chosen,int(time.time()))
+    except (ValueError,KeyError,TypeError) as error:
+        code=str(error)
+        return {**common,'benchmarkStatus':'candidate_pending','reason':'candidate_exact_route_or_quota_not_proven',
+                'candidateBlocker':code if isinstance(error,ValueError) and re.fullmatch(r'native_[a-z0-9_]{1,120}',code) else 'native_comparison_receipt_unbound',
+                'selectionSha256':selection_sha,'candidateAssignment':None}
+    commissioning_count=len(routes['roles']) # at most one source-free canary per carried role
+    if commissioning_count+2*len(CASES)*manifest['budget']['maxCallsPerCase']>manifest['budget']['maxProviderCalls']:
+        return {**common,'benchmarkStatus':'candidate_pending','reason':'candidate_global_benchmark_budget_insufficient',
+                'selectionSha256':selection_sha,'candidateAssignment':None}
     module_path=Path(__file__).with_name('route-qualify.py')
     spec=importlib.util.spec_from_file_location('native_benchmark_canary',module_path)
     canary=importlib.util.module_from_spec(spec);spec.loader.exec_module(canary)
     commission_dir=directory/'commission';commission_dir.mkdir(mode=0o700)
-    commissioned=canary.stronger_candidate(commission_dir,routes,chosen)
+    try:commissioned=canary.stronger_candidate(commission_dir,routes,chosen)
+    except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
+        # Optional stronger-model failure need not invalidate the already
+        # qualified current assignments, but *only* when the exact native
+        # attempt(s) are provably settled or none was admitted. Never
+        # recycle ambiguous paid work as 'not attempted'.
+        refusal=canary.settled_refusal(commission_dir,plan_sha,pack_sha)
+        need(refusal is not None and refusal['allNativeDispatchSettled'] is True,
+             'native_comparison_candidate_dispatch_unconfirmed')
+        return {**common,'benchmarkStatus':'candidate_pending','reason':'candidate_canary_not_qualified',
+                'selectionSha256':selection_sha,'candidateAssignment':None,'providerCalls':refusal['providerCalls'],
+                'candidateRefusalSha256':sha256((commission_dir/'route-refusal.json').read_bytes()).hexdigest()}
     commission_sha=sha256((commission_dir/'new-route-commissioning.json').read_bytes()).hexdigest()
     # Each arm must use the very same assigned task/route opportunity and
     # independently pinned resource budget. The registered runner must own
