@@ -617,6 +617,38 @@ class GuideObserverAPI(unittest.TestCase):
             row['assemblyErrors']=[]
             self.assertEqual(self.evidence(target,scope,item['key'],snapshot).status_code,409)
 
+    def test_unnamed_pair_current_scope_and_singleton_abstention(self):
+        from rockingest_guide_observer import anonymous_face as face
+        archive=os.environ.get('ROCKINGEST_MOEDINHAS_FACE_SOURCE_REPLAY')
+        ledger=os.environ.get('ROCKINGEST_MOEDINHAS_FACE_LEDGER')
+        if not archive or not ledger:
+            self.skipTest('optional exact member replay from retained source')
+        archive=Path(archive)
+        self.website_sha=sha256(archive.read_bytes()).hexdigest()
+        self.website_section='https://www.cabodaroca.pt/sectores/espinhaco'
+        self.physical_entries=json.loads(Path(ledger).read_bytes())['ledger']['entries']
+        four={r['number']:r for r in self.physical_entries if r['place']=='Moedinhas' and r['number'] in ('10','11','12','13')}
+        root=self.section+f'/{INVENTORY}'
+        with patch('rockingest_engine.blobs.path',return_value=archive):
+            endpoints={n:root+'/anonymous-face-study/'+r['subjectId'] for n,r in four.items()}
+            self.assertEqual(self.client.get(endpoints['13']).status_code,403)
+            for n in ('10','11'):
+                denied=self.get(endpoints[n])
+                self.assertEqual(denied.status_code,409)
+                self.assertEqual(denied.json()['error'],'anonymous_face_single_number_existing_identity_unresolved')
+            result=self.get(endpoints['13'])
+            self.assertEqual(result.status_code,200,result.text)
+            item=result.json()['item'];snapshot=result.json()['snapshot']
+            self.assertIsNone(item['name'])
+            name_row=next(ref for ref in item['evidence'] if ref['role']==face.OMISSION_ROW)
+            target=root+'/evidence/'+name_row['id']
+            source=self.evidence(target,name_row,item['key'],snapshot)
+            self.assertEqual(source.status_code,200,source.text)
+            self.assertEqual(source.json()['name'],'?')
+            self.assertEqual(self.evidence(target,name_row,item['key'],'0'*64).status_code,404)
+            four['13']['assemblyErrors']=[]
+            self.assertEqual(self.evidence(target,name_row,item['key'],snapshot).status_code,409)
+
     def test_physical_rock_packet_attests_native_row_and_exact_numbered_panel(self):
         from rockingest_engine import guide_physical_rock as physical
 
