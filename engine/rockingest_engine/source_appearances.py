@@ -80,6 +80,8 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
         receipt->>'revisionId' AS revision_id,receipt->>'operation' AS operation
         FROM climb_outbox WHERE version_id=%s AND state='delivered' AND receipt->>'payloadSha256'=payload_sha256
         ORDER BY climb_id,revision DESC''',(version,))}
+    from .owner_delivery_refusal import current_entries
+    current_entries(db,source,version,edition.get('sha256'),rows,deliveries)
     checks={(r['resource_key'],r['input']['preparation'],r['input']['payloadSha256']):r['receipt']
             for r in db.execute("""SELECT resource_key,input,receipt FROM climb_requirements
                 WHERE version_id=%s AND kind='source_appearance_publication' AND state='verified'
@@ -126,7 +128,7 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
         omission=observed.get('verifiedOmissions',{}).get(row.get('climbId'),{})
         if row.get('namedVariant') and not views and omission.get('element')=='line':
             row['verifiedLineOmission']=omission
-        row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and not row.get('appearanceHolds') and
+        row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and not row.get('appearanceHolds') and not row.get('ownerDeliveryRefusals') and
             (row.get('verifiedLineOmission') or (any(v['publicationCheck'] for v in views) and
                 all(v['publicationCheck'] or v.get('absenceChecked') for v in views))))
         groups.setdefault(row.get('subjectId') or row.get('sourceRowKey') or (row['section'],row['place'],row['number'],row['name']),[]).append(row)

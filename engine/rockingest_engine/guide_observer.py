@@ -439,6 +439,13 @@ def entry_item(row, scope):
             add_hold(holds,code,'assembly',anchor,{},fallback=fallback)
     for field in ('sourceHolds','appearanceHolds','linkedPitchHolds'):
         holds_for(row.get(field),holds,field,anchor,fallback)
+    for refusal in row.get('ownerDeliveryRefusals',[]):
+        # Stable work identity for the same physical refusing record/chunk:
+        # revision/delivery identity is current evidence, not a new hold key.
+        if found:=hold(refusal.get('code'),'ownerDelivery',
+                       [anchor,refusal.get('recordId'),refusal.get('chunkId')],{},fallback=fallback):
+            found['detail']=limited(refusal)
+            holds.setdefault(found['key'],found)
     for review in row.get('reviewHolds',[]):
         add_hold(holds,review['code'],'reviewHolds',[anchor,review['engineeringItemId']],review,fallback=fallback)
     for photo in row.get('documentaryPhotos',[]):

@@ -341,6 +341,7 @@ def assemble(source, version, owner, readings, observations, verified_appearance
         own=next((record for record in item["records"] if record["id"]==item["id"]),None)
         holds.append({"subjectId":item["subjectId"], "climbId":item["id"],
                       "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
+                      **({"ownerDeliveryRefusals":item["ownerDeliveryRefusals"]} if item.get("ownerDeliveryRefusals") else {}),
                       "parentRecordId":own["fields"].get("parentId") if own else None,
                       "errors":item["errors"], "missing":item["missing"],
                       **({"sourceOmissions":own["fields"]["climb"]["omissions"]}
@@ -600,7 +601,7 @@ def run(args):
         if resumed:
             report["delivery"]["pending"] += resumed["pending"]
             report["delivery"]["receipts"] = resumed["receipts"] + report["delivery"]["receipts"]
-        register_inventory(version,observations,checked,media_checks,holds,stage=3)
+        register_inventory(version,observations,checked,media_checks,holds,stage=3,delivery_refusals=report["delivery"]["refusals"])
         if scope:=report["context"].get("letteredTextOnly"):
             locations={hold["subjectId"] for hold in holds if any(
                 item["element"]=="location" for item in hold.get("sourceOmissions",()))}

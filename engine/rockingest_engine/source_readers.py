@@ -377,12 +377,14 @@ def run(job):
         incomplete_pages = result.get('sectorCapture', {}).get('unreadablePages', [])
         refusals=result['outbox']['refusals']
         transient=any(f.get('retryOn')=='service_recovery' for f in refusals)
+        owner_refusals=[r['ownerRefusal'] for r in refusals if r.get('ownerRefusal')]
         with connect() as db:
             progress=source_appearances.report(db,row['source_id'],row['id'],section=data['section'],limit=0)
             if incomplete_pages:
                 return 'blocked',{'reason':'sector_capture_page_evidence_incomplete','unreadablePages':incomplete_pages,
                                   'identified':progress['identified'],'received':progress['received'],
                                   'observedCatalogueRows':result['observedCatalogueRows'],**capture_progress,
+                                  **({'ownerDeliveryRefusals':owner_refusals} if owner_refusals else {}),
                                   'retryOn':'source_or_reader_change'}
             if (not holds and not refusals and progress['identified'] and progress['identified']==progress['received']
                     and not progress['unresolvedSourceReadings']):
@@ -394,6 +396,7 @@ def run(job):
                 (map_hold['code'] if map_hold else 'source_requirements_outstanding'),
                 'identified':progress['identified'],'received':progress['received'],
                 'heldAssemblies':len(holds),'refusals':refusals,**overview,**capture_progress,
+                **({'ownerDeliveryRefusals':owner_refusals} if owner_refusals else {}),
                 **({'linkedMapHold':map_hold} if map_hold else {}),
                 **({'disconnectedPeer':disconnected} if disconnected else {}),
                 'retryOn':'service_recovery' if transient else 'source_or_reader_change'}

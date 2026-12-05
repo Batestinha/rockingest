@@ -189,3 +189,26 @@ Use `--export --findings-after CURSOR` for the paged
 `independentReview.events` feed. The ordinary observer's `--status` includes
 `independentReviewAlarm`, and `--evidence HOLD_KEY EVIDENCE_ID` reopens
 evidence for a current finding through the existing read grant.
+
+### Exact owner delivery refusals
+
+A source inventory can expose a downstream `ownerDelivery` hold for an
+actually refused sealed RockSuite Climb. The currently supported typed
+owner response is HTTP 409 `approach_valhalla_verification_required`. Its
+detail is a bounded `rockingest.owner-approach-refusal.v1` witness, not an
+arbitrary response body: it binds the source and edition digest, sealed
+delivery/idempotency identity, payload SHA, revision and assembly, the exact
+owned PATH_SEGMENT record, optional existing comparison chunk and proof
+digests, and one enumerated owner reason. Its locator remains the actual
+source row. The exact audited seal and current assembly are required for
+projection. An older acknowledged revision remains visible but is not
+evidence of acceptance of the refused update; receipt recovery suppresses
+the hold only for the same or later receipt. Changed owner observations keep
+the same physical hold age where the record/chunk remains the same; history
+is retained in the producer's exact delivery audit.
+
+These are owner verification prerequisites, not source-reading errors.
+The engineering intake does not open a reader-ready job or infer missing
+geometry from the refusal, and the observer has no retry, refresh or
+publication authority. Unknown/malformed/foreign/over-limit response detail
+is never exposed as a scoped typed witness.
