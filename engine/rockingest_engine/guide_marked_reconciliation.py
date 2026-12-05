@@ -104,7 +104,7 @@ def decorate(db,report,*,include_age=False):
     if not enabled() or not report['entries']:
         return report
     version=report['versionId']
-    subjects=sorted({entry['subjectId'] for entry in report['entries'] if entry.get('subjectId')})
+    subjects=sorted({entry['subjectId'] for entry in report['entries'] if entry.get('subjectId') and not entry.get('inventoryState')})
     active=pairs(db,version,subjects)
     if len(active)>MAX_HOLDS:
         raise ValueError('guide_marked_reader_review_limit')
@@ -121,6 +121,6 @@ def decorate(db,report,*,include_age=False):
             hold['ageSeconds']=max(0,int((now-datetime.fromisoformat(item['firstSeen'])).total_seconds()))
         grouped.setdefault(item['subjectId'],[]).append(hold)
     for entry in report['entries']:
-        if holds:=grouped.get(entry.get('subjectId')):
+        if not entry.get('inventoryState') and (holds:=grouped.get(entry.get('subjectId'))):
             entry['reviewHolds']=holds
     return report

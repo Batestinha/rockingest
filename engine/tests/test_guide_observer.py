@@ -87,6 +87,10 @@ class Q:
             rows = [row] if row else []
         elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
             rows = [{'section':self.test.website_section,'inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
+        elif 'AS evidence' in sql and 'FROM units WHERE id=(' in sql:
+            rows=[{'id':INVENTORY,'ordinal':2,'basis':'f'*64,'evidence':None,'stage':3,'entries':2}]
+        elif 'AS evidence' in sql and 'AND ordinal<' in sql:
+            rows=[]
         elif 'octet_length(u.input' in sql:
             rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000,
                      'website_scope_ready':bool(self.test.assessment)}] if str(params[1])==INVENTORY else []

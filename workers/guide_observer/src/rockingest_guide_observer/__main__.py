@@ -182,7 +182,8 @@ def observation_fields(value):
 def due(db,table,now):
     if table not in ('sections','discovery'):
         raise ValueError('invalid_poll_scope')
-    return db.execute(f"""SELECT * FROM {table} WHERE status='active' AND next_at<=?
+    status = "status IN ('active','refresh_pending')" if table=='sections' else "status='active'"
+    return db.execute(f"""SELECT * FROM {table} WHERE {status} AND next_at<=?
         ORDER BY last_scan,next_at,{('source,edition,section' if table=='sections' else 'key')} LIMIT 1""",(now,)).fetchone()
 
 
@@ -236,26 +237,28 @@ def resolve_view_holds(view,context):
     return {h['key'] for h in proven}
 
 
-def observe_holds(db,scope_key,basis,known,now):
+def observe_holds(db,scope_key,basis,known,now,*,refresh=False):
     for key,observation in known.items():
         previous = db.execute('SELECT * FROM holds WHERE key=?',(key,)).fetchone()
         if previous is not None and scope(previous)!=scope_key:
             raise FeedError(422,'feed_hold_scope_conflict')
         disposition = None
         current=json.loads(observation)
-        desired='resolved' if current.get('resolutionState')=='verified_source_trace' else 'open'
+        desired='refresh_pending' if refresh else 'resolved' if current.get('resolutionState')=='verified_source_trace' else 'open'
         if previous is None:
             db.execute("""INSERT INTO holds(key,source,edition,section,first_seen,last_progress,next_eligible,
                 state,observation,seen_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                 (key,*scope_key,now,now,now,desired,observation,basis))
-            disposition = 'resolved_by_verified_source_trace' if desired=='resolved' else 'observed'
+            disposition = 'inventory_refresh_pending' if refresh else 'resolved_by_verified_source_trace' if desired=='resolved' else 'observed'
         elif previous['state']!=desired or previous['observation']!=observation:
             prior = json.loads(previous['observation'])
             current = json.loads(observation)
             unchanged = observation_fields(prior)==observation_fields(current)
             db.execute("""UPDATE holds SET state=?,observation=?,seen_snapshot=?,last_progress=? WHERE key=?""",
-                       (desired,observation,basis,previous['last_progress'] if unchanged and previous['state']==desired else now,key))
-            if desired=='resolved' and (previous['state']!='resolved' or not unchanged):
+                       (desired,observation,basis,previous['last_progress'] if refresh or unchanged and previous['state']==desired else now,key))
+            if refresh and previous['state']!=desired:
+                disposition = 'inventory_refresh_pending'
+            elif desired=='resolved' and (previous['state']!='resolved' or not unchanged):
                 disposition = 'resolved_by_verified_source_trace'
             elif previous['state']!=desired:
                 disposition = 'reopened'
@@ -270,12 +273,32 @@ def observe_holds(db,scope_key,basis,known,now):
                        (key,now,disposition,observation))
 
 
+def inventory_refresh_pending(value,inventory,stage=None):
+    continuity=value.get('inventoryContinuity')
+    if continuity is None:
+        return False
+    current=continuity['current']
+    if current['inventoryId']!=inventory or stage is not None and current['stage']!=stage:
+        raise FeedError(422,'feed_inventory_continuity_changed')
+    if continuity.get('state')!='refresh_pending':
+        return False
+    prior=continuity['retainedOptical']
+    if (current['stage']!=0 or prior['inventoryId']==inventory or
+            str(UUID(prior['inventoryId']))!=prior['inventoryId'] or prior['stage'] not in (1,2,3) or
+            prior['binding']!='historical_not_current'):
+        raise FeedError(422,'feed_inventory_continuity_invalid')
+    return True
+
+
 def section_updates(db,row,page,now):
     from . import review
 
     if (str(UUID(page['sourceId'])),str(UUID(page['editionId'])),page['section'],str(UUID(page['inventoryId'])))!=(
             *scope(row),row['inventory']) or not SHA.fullmatch(page['originalSha256']):
         raise FeedError(422,'feed_section_identity_changed')
+    refresh=inventory_refresh_pending(page,row['inventory'],page['stage'] if 'stage' in page else None)
+    if refresh != (row['status']=='refresh_pending'):
+        raise FeedError(409,'feed_inventory_continuity_changed')
     basis = page['snapshot']
     known = {}
     for item in page['items']:
@@ -309,18 +332,28 @@ def section_updates(db,row,page,now):
                     raise FeedError(422,'feed_hold_identity_conflict')
                 known[key] = record
     order = (*scope(row),basis)
-    observe_holds(db,scope(row),basis,known,now)
+    observe_holds(db,scope(row),basis,known,now,refresh=refresh)
     if page['nextOffset'] is None:
         # Positive observations are durable page by page. Absence is recorded
         # only after the next stable, complete inventory has been traversed.
-        disappeared = db.execute("""SELECT key,observation FROM holds
-            WHERE (source,edition,section)=(?,?,?) AND state='open' AND seen_snapshot<>?
-                AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=holds.key)""",order).fetchall()
-        db.executemany("UPDATE holds SET state='not_reported',last_progress=? WHERE key=?",
-                       ((now,h['key']) for h in disappeared))
-        db.executemany("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'not_reported',?)",
-                       ((h['key'],now,h['observation']) for h in disappeared))
-        review.record_scan(db,row,page)
+        if refresh:
+            vanished=db.execute("""SELECT key,observation FROM holds
+                WHERE (source,edition,section)=(?,?,?) AND state IN ('open','resolved') AND seen_snapshot<>?
+                    AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=holds.key)""",order).fetchall()
+            # No clock reset, no false resolution, no new snapshot for a
+            # historical observation. Its original evidence identity persists.
+            target,disposition='refresh_pending','inventory_refresh_pending'
+            db.executemany("UPDATE holds SET state=? WHERE key=?",((target,h['key']) for h in vanished))
+        else:
+            vanished = db.execute("""SELECT key,observation FROM holds
+                WHERE (source,edition,section)=(?,?,?) AND state IN ('open','refresh_pending') AND seen_snapshot<>?
+                    AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=holds.key)""",order).fetchall()
+            disposition='not_reported'
+            db.executemany("UPDATE holds SET state='not_reported',last_progress=? WHERE key=?",((now,h['key']) for h in vanished))
+        db.executemany("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,?,?)",
+                       ((h['key'],now,disposition,h['observation']) for h in vanished))
+        if not refresh:
+            review.record_scan(db,row,page)
 
 
 def discover_editions(db,results,now):
@@ -349,7 +382,7 @@ def discover_editions(db,results,now):
     if results['nextOffset'] is None:
         db.execute("""UPDATE discovery SET status='scope_unavailable'
             WHERE source IS NOT NULL AND catalog_seen IS NOT ? AND status='active'""",(results['snapshot'],))
-        db.execute("""UPDATE sections SET status='scope_unavailable' WHERE status='active' AND EXISTS(
+        db.execute("""UPDATE sections SET status='scope_unavailable' WHERE status IN ('active','refresh_pending') AND EXISTS(
           SELECT 1 FROM discovery d WHERE d.source=sections.source AND d.edition=sections.edition AND d.status='scope_unavailable')""")
 
 
@@ -360,18 +393,19 @@ def discover_sections(db,row,results):
         name, inventory = section['section'],str(UUID(section['inventoryId']))
         if not isinstance(name,str) or not 1<=len(name)<=2048:
             raise FeedError(422,'feed_section_identity_invalid')
-        db.execute("""INSERT INTO sections(source,edition,section,inventory,catalog_seen)
-          VALUES(?,?,?,?,?) ON CONFLICT(source,edition,section) DO UPDATE SET
-          inventory=excluded.inventory,catalog_seen=excluded.catalog_seen,status='active',
+        status='refresh_pending' if inventory_refresh_pending(section,inventory) else 'active'
+        db.execute("""INSERT INTO sections(source,edition,section,inventory,catalog_seen,status)
+          VALUES(?,?,?,?,?,?) ON CONFLICT(source,edition,section) DO UPDATE SET
+          inventory=excluded.inventory,catalog_seen=excluded.catalog_seen,status=excluded.status,
           cursor=CASE WHEN sections.inventory=excluded.inventory THEN sections.cursor ELSE 0 END,
           snapshot=CASE WHEN sections.inventory=excluded.inventory THEN sections.snapshot END,
-          next_at=CASE WHEN sections.inventory=excluded.inventory AND sections.status='active' THEN sections.next_at ELSE 0 END
-          WHERE sections.inventory<>excluded.inventory OR sections.status<>'active'
+          next_at=CASE WHEN sections.inventory=excluded.inventory AND sections.status=excluded.status THEN sections.next_at ELSE 0 END
+          WHERE sections.inventory<>excluded.inventory OR sections.status<>excluded.status
                 OR sections.catalog_seen IS NOT excluded.catalog_seen""",
-          (row['source'],row['edition'],name,inventory,results['snapshot']))
+          (row['source'],row['edition'],name,inventory,results['snapshot'],status))
     if results['nextOffset'] is None:
         db.execute("""UPDATE sections SET status='section_unavailable' WHERE source=? AND edition=? AND catalog_seen IS NOT ?
-            AND status='active'""",(row['source'],row['edition'],results['snapshot']))
+            AND status IN ('active','refresh_pending')""",(row['source'],row['edition'],results['snapshot']))
 
 
 def observe_reader_status(db,row,page,now):
@@ -478,7 +512,7 @@ def section_step(db,feed,row,now,interval):
             section_updates(db,row,page,now)
             db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,last_success=?,failures=0,error=NULL
                 WHERE (source,edition,section)=(?,?,?)""",(*cursor_after(page,now,interval),now,now,source,edition,section))
-            if page['nextOffset'] is None:
+            if page['nextOffset'] is None and row['status']=='active':
                 db.execute("""UPDATE sections SET last_complete=?,item_count=? WHERE (source,edition,section)=(?,?,?)""",
                            (now,page['total'],source,edition,section))
         return 'section_observed'
