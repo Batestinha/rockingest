@@ -972,7 +972,19 @@ def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
     commission=bench['candidateCommissioning'];selected=bench['candidateAssignment']
     require(commission['contract']=='rockingest.native-client-stronger-route-commissioning.v1' and commission['assignmentSha256']==route['assignmentSha256'] and commission['passed'] is True and commission['paidApiModelCalls']==0 and commission['oldRouteKey']==selected['oldRouteKey'] and HEX.fullmatch(bench['candidateCommissioningSha256']),'stronger_candidate_commission_missing')
     new=commission['newRoute'];old=next((r for r in route['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']),None)
-    require(old and new['tasks']==old['tasks']==selected['tasks'] and all(new[k]==selected['new'][k] for k in ('accountRef','provider','model','reasoningSettings')) and route_key(new)!=route_key(old) and same_model_route_scope(old,new),'stronger_candidate_route_binding_changed')
+    require(old and new['tasks']==old['tasks']==selected['tasks'] and all(new[k]==selected['new'][k] for k in ('accountRef','provider','model','reasoningSettings')) and route_key(new)!=route_key(old),'stronger_candidate_route_binding_changed')
+    cross=selected.get('comparisonKind')=='cross_provider_existing_routes'
+    if cross:
+        # The independent release gate reopens the exact registry order,
+        # both prior role canaries, fresh candidate canaries and scope.
+        # Equal scores are not proof of cross-family superiority.
+        import native_comparison as comparison
+        require(bench.get('crossProviderComparisonEligible') is True and bench.get('crossProviderSelection')==selected and
+                any(c['new']['score']>c['old']['score'] for c in checks),'stronger_cross_provider_improvement_unproven')
+        try:comparison.validate_cross_commission(route,selected,commission,int(time.time()))
+        except (ValueError,KeyError,TypeError,StopIteration):raise ValueError('stronger_cross_provider_scope_or_quota_unproven') from None
+    else:
+        require(selected.get('comparisonKind') is None and same_model_route_scope(old,new),'stronger_candidate_route_binding_changed')
     require(set(commission['roles'])==set(new['roles']) and 'engine' in new['roles'] and (new['provider']!='xai' or new['roles']==['engine']),'stronger_candidate_roles_invalid')
     total=0;attempts=set()
     for role,x in commission['roles'].items():
