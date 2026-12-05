@@ -144,6 +144,82 @@ class ProposalBroker(unittest.TestCase):
                 thread.join(5)
                 self.assertFalse(thread.is_alive())
 
+    def aggregate_window(self,cases,max_attempts=3,max_canaries=1):
+        from rockingest_engine import guide_qualification_fence as fence
+        with closing(broker.db_state(self.config)) as db:prior=fence.calls_digest(db)
+        now=int(broker.time());routes=[fence.identity(r) for r in broker.commissioned(self.config,broker.time())]
+        window={'contract':fence.MULTI,'id':'9'*64,'notBefore':now-1,'expires':now+3600,
+                'maxAttempts':max_attempts,'maxCanaries':max_canaries,'routes':routes,'priorCallsSha256':prior,
+                'scopes':[{**{k:case[k] for k in ('sourceId','editionId','editionSha256')},'fields':[case['field']],
+                            'routes':[r['route'] for r in routes]} for case in cases]}
+        self.config['qualificationWindow']=window
+        self.headers['X-Guide-Qualification-Window']=protocol.digest(window)
+        return window
+
+    def test_aggregate_three_source_normal_http_cap_and_scope_binding(self):
+        from rockingest_engine import guide_qualification_fence as fence
+        cases=[SCOPE,{**SCOPE,'sourceId':uid(201),'editionId':uid(202),'editionSha256':'a'*64,'targetKey':'a'*64},
+               {**SCOPE,'sourceId':uid(301),'editionId':uid(302),'editionSha256':'d'*64,'targetKey':'b'*64}]
+        window=self.aggregate_window(cases)
+        by_source={case['sourceId']:case['editionSha256'] for case in cases}
+        old_evidence=self.evidence
+        def exact_evidence(source,*args):
+            data,headers=old_evidence(source,*args)
+            return data,Headers({**headers,'X-Evidence-Source-Sha256':by_source[source],'X-Evidence-Edition-Sha256':by_source[source]})
+        body=lambda case:{'contract':protocol.CONTRACT,'case':case,'evidence':[REF]}
+        with patch.object(self,'evidence',side_effect=exact_evidence):
+            wrong=self.client.post(protocol.BROKER_PATH,headers={'X-Guide-Proposal-Token':TOKEN},json=body(cases[0]))
+            self.assertEqual((wrong.status_code,wrong.json()['error']),(409,fence.MISMATCH))
+            crossed=self.post(body({**cases[0],'editionSha256':cases[1]['editionSha256']}))
+            self.assertEqual((crossed.status_code,crossed.json()['error']),(403,fence.SCOPE))
+            blocked_field=self.post(body({**cases[0],'field':'name'}))
+            self.assertEqual((blocked_field.status_code,blocked_field.json()['error']),(403,fence.FIELD))
+            first=self.post(body(cases[0]));second=self.post(body(cases[1]))
+            self.assertEqual((first.status_code,second.status_code),(200,200),(first.text,second.text))
+            self.assertEqual(self.calls,['canary','proposal','proposal'])
+            third=self.post(body(cases[2]));self.assertEqual((third.status_code,third.json()['error']),(429,fence.EXHAUSTED))
+            again=self.post(body(cases[0]));self.assertEqual(again.json(),first.json())
+            status=self.client.get('/guide-proposals/v1/qualification-window',headers=self.headers).json()
+            self.assertEqual((status['attempts'],status['canaries'],status['nativeBlocked'],status['scopes']),(3,1,fence.EXHAUSTED,3))
+            # Neither adding a source nor widening a cap can reopen this shared historical journal.
+            expanded={**window,'maxAttempts':4};self.config['qualificationWindow']=expanded
+            changed=self.client.post(protocol.BROKER_PATH,headers={**self.headers,'X-Guide-Qualification-Window':protocol.digest(expanded)},json=body(cases[2]))
+            self.assertEqual(changed.status_code,409)
+            self.assertEqual(len(self.calls),3)
+
+    def test_aggregate_atomic_cap_across_two_sqlite_connections(self):
+        from threading import Barrier
+        from rockingest_engine import guide_qualification_fence as fence
+        cases=[SCOPE,{**SCOPE,'sourceId':uid(901),'editionId':uid(902),'editionSha256':'c'*64}]
+        self.aggregate_window(cases,max_attempts=1,max_canaries=0)
+        route=broker.commissioned(self.config,broker.time())[0]
+        barrier=Barrier(2)
+        def contend(n):
+            with closing(broker.db_state(self.config)) as db:
+                barrier.wait(5)
+                try:broker.call(db,self.config,'job-'+str(n),route,'fixture',{},[],'proposal');return 'settled'
+                except broker.Refusal as e:return e.reason
+        with patch.object(broker,'native',return_value=('{}',{})) as native:
+            with ThreadPoolExecutor(max_workers=2) as executor:results=list(executor.map(contend,(1,2)))
+        self.assertCountEqual(results,['settled',fence.EXHAUSTED]);self.assertEqual(native.call_count,1)
+        with closing(broker.db_state(self.config)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM calls').fetchone()[0],1)
+            self.assertEqual(db.execute('SELECT count(*) FROM qualification_reservations').fetchone()[0],1)
+
+    def test_aggregate_zero_routes_and_per_source_no_native_are_explicit(self):
+        from rockingest_engine import guide_qualification_fence as fence
+        cases=[SCOPE,{**SCOPE,'sourceId':uid(911),'editionId':uid(912),'editionSha256':'c'*64}]
+        window=self.aggregate_window(cases)
+        window['scopes'][1]['routes']=[]
+        self.headers['X-Guide-Qualification-Window']=protocol.digest(window)
+        status=self.client.get('/guide-proposals/v1/qualification-window',headers=self.headers).json()
+        self.assertEqual((status['eligibleScopes'],status['scopes'],status['attempts']),(1,2,0))
+        # A distinct read-only contract with no routes is valid and has no canary authority.
+        none={**window,'routes':[],'maxAttempts':0,'maxCanaries':0,'scopes':[{**x,'routes':[]} for x in window['scopes']]}
+        self.assertEqual(fence.validate(none),none)
+        self.assertEqual(fence.scope_routes(none,cases[0]),set())
+        self.assertEqual(len(self.calls),0)
+
     def test_finite_window_recovers_no_reservation_intent_but_not_possible_native_dispatch(self):
         import time
         from rockingest_engine import guide_qualification_fence as fence

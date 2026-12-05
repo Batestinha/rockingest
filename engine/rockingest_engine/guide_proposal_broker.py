@@ -29,7 +29,7 @@ from climbing_ingest_worker.codex_environment import (
 )
 from rockingest_guide_observer.__main__ import Feed, FeedError, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT
 from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck, physical_rock
-from rockingest_guide_observer import proposal_protocol as protocol, supervision
+from rockingest_guide_observer import proposal_protocol as protocol, qualification_scope, supervision
 from rockingest_guide_observer import anonymous_face, anonymous_face_optical, grade_conflict, website_assessment as website
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
@@ -413,7 +413,11 @@ def grade_conflict_route_wait(db,route,now):
 
 def qualification_cooldown(db,config,choices,now,*,line=False,historical=False,website_field=None):
     """An approved finite study cannot rotate a peer to evade a provider cooldown."""
-    if not config.get('qualificationWindow'):return None
+    if not (fence:=config.get('qualificationWindow')):return None
+    # The aggregate study shares one journal. Scope-specific admission must
+    # not rotate away from an existing cooldown on another reviewed peer.
+    if fence['contract']==qualification.MULTI:
+        choices=fence['routes']
     deadlines=[]
     for route in choices:
         current=profile_route(route,line,historical,website_field)['route']
@@ -1268,8 +1272,12 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 return save_deferral(db,key,now,input_sha,records,reason,next_at,{**metadata,**scope})
 
             available = routing(commissioned(config,time()),key)
-            if config.get('qualificationWindow') and len(available)!=len(config['qualificationWindow']['routes']):
-                raise Refusal(503,'proposal_qualification_commissioned_routes_changed')
+            if fence:=config.get('qualificationWindow'):
+                required=qualification.scope_routes(fence,case)
+                if not required:raise Refusal(503,'proposal_qualification_source_read_only')
+                available=[r for r in available if r['route'] in required]
+                if {r['route'] for r in available}!=required:
+                    raise Refusal(503,'proposal_qualification_commissioned_routes_changed')
             if until:=qualification_cooldown(db,config,available,now,line=line,historical=numbered_visual,website_field=website_field):
                 if receipt:=defer(protocol.ROUTE_WAIT_REASON,until):return receipt
                 raise Refusal(503,'proposal_qualification_route_cooldown')
@@ -1535,6 +1543,46 @@ def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade
                 runtime.update('listening',completed='proposing',result=status)
 
 
+def check_window_header(config,request):
+    fence=config.get('qualificationWindow')
+    supplied=request.headers.get(qualification_scope.HEADER)
+    if (fence and fence['contract']==qualification.MULTI) or supplied is not None:
+        if not fence or not hmac.compare_digest(supplied or '',protocol.digest(fence)):
+            return JSONResponse({'error':qualification.MISMATCH},409)
+    return None
+
+
+def window_status(config,now):
+    fence=config['qualificationWindow']
+    with closing(db_state(config)) as db:
+        attempts=db.execute('SELECT count(*) FROM qualification_reservations WHERE window=?',(fence['id'],)).fetchone()[0]
+        canaries=db.execute("""SELECT count(*) FROM qualification_reservations q JOIN calls c ON q.attempt_id=c.id
+            WHERE q.window=? AND c.kind<>'proposal'""",(fence['id'],)).fetchone()[0]
+        reason=qualification.reason(db,fence,now)
+        deadline=None
+        if not reason and budget_full(db,config,now):reason=protocol.BUDGET_REASON;deadline=protocol.budget_reset(now)
+        choices=commissioned(config,time()) if fence['routes'] else []
+        available={r['route'] for r in choices}
+        scopes=qualification.scope_rows(fence)
+        eligible=[s for s in scopes if s['routes'] and set(s['routes'])<=available]
+        if not reason and not eligible:reason='proposal_qualification_commissioned_route_unavailable'
+        return {'windowSha256':protocol.digest(fence),'expires':fence['expires'],'attempts':attempts,'canaries':canaries,
+                'maxAttempts':fence['maxAttempts'],'maxCanaries':fence['maxCanaries'],'nativeBlocked':reason,
+                'nextBudgetAt':deadline,'eligibleScopes':len(eligible),'scopes':len(scopes)}
+
+
+@app.get(qualification_scope.STATUS_PATH)
+def qualification_window_status(request: Request):
+    try:config=configuration()
+    except (ValueError,TypeError,OSError,KeyError):return JSONResponse({'error':'proposal_broker_unavailable'},503)
+    if not hmac.compare_digest(config['token'].encode(),request.headers.get('x-guide-proposal-token','').encode()):
+        return JSONResponse({'error':'proposal_broker_credential_required'},403)
+    if response:=check_window_header(config,request):return response
+    if not config.get('qualificationWindow'):return JSONResponse({'error':qualification.MISMATCH},409)
+    try:return JSONResponse(window_status(config,int(time())))
+    except (Refusal,ValueError,TypeError,OSError,KeyError,sqlite3.Error):return JSONResponse({'error':'proposal_qualification_window_status_unavailable'},503)
+
+
 @app.post(protocol.BROKER_PATH)
 async def propose(request: Request):
     try:
@@ -1543,6 +1591,7 @@ async def propose(request: Request):
         return JSONResponse({'error':'proposal_broker_unavailable'},503)
     if not hmac.compare_digest(config['token'].encode(),request.headers.get('x-guide-proposal-token','').encode()):
         return JSONResponse({'error':'proposal_broker_credential_required'},403)
+    if response:=check_window_header(config,request):return response
     body = bytearray()
     try:
         length = int(request.headers.get('content-length','0'))
@@ -1642,11 +1691,14 @@ def run_canary_cli(config,options):
         if fence:=config.get('qualificationWindow'):
             required={field} if field else ({line_protocol.FIELD} if options.line else set(historical_protocol.FIELDS) if options.historical
                                              else set(protocol.FIELDS)-set(website.FIELDS)-set(historical_protocol.FIELDS)-{line_protocol.FIELD})
-            if not required.intersection(fence['fields']):
-                return [{'reason':qualification.FIELD}]
+            try:allowed=qualification.field_routes(fence,required)
+            except qualification.FenceError as error:return [{'reason':error.reason}]
+            if not allowed:return [{'reason':'proposal_qualification_source_read_only'}]
         choices=routing(commissioned(config,time()),'0'*64)
-        if config.get('qualificationWindow') and len(choices)!=len(config['qualificationWindow']['routes']):
-            return [{'reason':'proposal_qualification_commissioned_routes_changed'}]
+        if config.get('qualificationWindow'):
+            choices=[r for r in choices if r['route'] in allowed]
+            if {r['route'] for r in choices}!=allowed:
+                return [{'reason':'proposal_qualification_commissioned_routes_changed'}]
         if until:=qualification_cooldown(db,config,choices,int(time()),line=options.line,historical=options.historical,website_field=field):
             return [{'reason':'proposal_qualification_route_cooldown','nextEligibleAt':until}]
         if field==grade_conflict.FIELD:
