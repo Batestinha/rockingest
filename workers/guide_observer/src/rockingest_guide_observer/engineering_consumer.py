@@ -18,6 +18,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from . import engineering as state, engineering_native_protocol as wire
 from .__main__ import NAME, SHA, NoRedirect, bounded, packed
+from .proposal_protocol import BUDGET_REASON
 
 REFERENCES = ('source-preview','page-image','captured-dom','page-text','source-crop','source-image')
 WORK_FIELDS = ('contract','workId','claimant','generation','offerSha256')
@@ -50,7 +51,7 @@ class PreDispatchRefusal(BrokerUnavailable):
 
 
 class Broker:
-    def __init__(self,origin,token_file,timeout,gate,engineer=None):
+    def __init__(self,origin,token_file,timeout,gate,engineer=None,*,policy_sha256=None):
         url = urlsplit(origin)
         if (url.scheme not in ('http','https') or not url.hostname or url.username is not None or url.password is not None or
                 url.path not in ('','/') or url.query or url.fragment):
@@ -66,6 +67,7 @@ class Broker:
         self.headers = {'X-Guide-Engineering-Token':token.decode('ascii'),'Content-Type':'application/json'}
         self.timeout,self.gate = timeout,gate
         self.engineer = engineer
+        self.policy_sha256 = policy_sha256
         self.route_checked_at,self.route_snapshot = 0,None
 
     def routes(self):
@@ -74,7 +76,11 @@ class Broker:
             return self.route_snapshot
         try:
             with self.opener.open(Request(self.routing_url,headers=self.headers),timeout=8) as response:
-                result = wire.strict_json(response.read(4097))
+                limit = wire.ROUTE_STATUS_BYTES if self.policy_sha256 else 4096
+                raw = response.read(limit+1)
+                if len(raw)>limit:
+                    raise ValueError
+                result = wire.strict_json(raw)
         except (URLError,ValueError,OSError) as error:
             if isinstance(error,HTTPError):
                 error.close()
@@ -83,17 +89,28 @@ class Broker:
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
         if result.get('engineer')!=self.engineer:
             raise BrokerUnavailable(wire.PIN_REQUIRED if self.engineer is None else wire.PIN_MISMATCH)
+        if result.get('policySha256')!=self.policy_sha256:
+            raise BrokerUnavailable(wire.PIN_MISMATCH)
         expected = 'routeEpoch routeCount'+(' engineer reason' if self.engineer else '')
+        if self.policy_sha256:
+            expected += ' policySha256 routes reason apiAuthorization'
         if (not state.fields(result,expected) or not state.matches(SHA,result['routeEpoch']) or
                 type(result['routeCount']) is not int or not 0<=result['routeCount']<=64):
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
         if self.engineer and result['reason']!=(None if result['routeCount'] else wire.PIN_UNAVAILABLE):
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
+        if self.policy_sha256 and (
+                not isinstance(result['routes'],list) or len(result['routes'])!=result['routeCount'] or
+                not all(wire.valid_route_receipt(route) for route in result['routes']) or
+                len({route['route'] for route in result['routes']})!=result['routeCount'] or
+                result['reason']!=(None if result['routes'] else wire.POLICY_UNAVAILABLE) or
+                result['apiAuthorization']!='shared_budget_unavailable'):
+            raise BrokerUnavailable('reader_engineering_route_status_invalid')
         self.route_checked_at,self.route_snapshot = now,result
         return result
 
     def propose(self,value):
-        if value.get('engineer')!=self.engineer:
+        if value.get('engineer')!=self.engineer or value.get('policySha256')!=self.policy_sha256:
             raise WorkBlocked(wire.PIN_MISMATCH)
         body = packed(value).encode()
         if len(body)>wire.MAX_BODY:
@@ -120,8 +137,9 @@ class Broker:
             if (code,reason) in ((409,'reader_engineering_route_changed_before_dispatch'),
                                  (424,'reader_engineering_source_feed_temporarily_unavailable'),
                                  (409,wire.PIN_REQUIRED),(409,wire.PIN_MISMATCH),
-                                 (503,wire.PIN_UNAVAILABLE),(503,wire.PIN_CANARY_UNAVAILABLE)):
-                if code!=424:
+                                 (503,wire.PIN_UNAVAILABLE),(503,wire.PIN_CANARY_UNAVAILABLE),
+                                 (503,wire.POLICY_UNAVAILABLE),(429,BUDGET_REASON)):
+                if code in (409,503):
                     self.route_snapshot = None
                 raise PreDispatchRefusal(reason) from None
             if code in (400,409,413,422):
@@ -312,7 +330,7 @@ def evidence_refs(ledger, seen):
     return refs
 
 
-def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None):
+def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,policy_sha256=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
     known, options = [],[]
@@ -347,6 +365,8 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None):
         request['routeEpoch'] = route_epoch
     if engineer is not None:
         request['engineer'] = engineer
+    if policy_sha256 is not None:
+        request['policySha256'] = policy_sha256
     request['key'] = wire.request_key(request)
     try:
         return wire.parse_request(gate,request)
@@ -477,14 +497,25 @@ def declaration(request,answer,candidate):
     return changes,affected
 
 
-def confirmed_reply(reply,request):
+def confirmed_reply(reply,request,*,policy_routes=()):
     engineer = request.get('engineer')
+    policy = request.get('policySha256')
     expected = 'contract key inputSha256 status reason output evidence provider'+(' engineer routeEpoch' if engineer else '')
+    if policy:
+        expected += ' policySha256 routeEpoch'
     if (not state.fields(reply,expected) or
             reply['contract']!=wire.CONTRACT or reply['key']!=request['key'] or
             not state.matches(SHA,reply['inputSha256']) or reply['status'] not in ('candidate','no_code')):
         raise WorkBlocked('reader_native_receipt_invalid')
     provider = reply['provider']
+    if policy and ((reply['policySha256'],reply['routeEpoch'])!=(policy,request['routeEpoch']) or
+                   (provider is not None or reply['status']=='candidate') and
+                   (not isinstance(provider,dict) or wire.route_receipt(provider) not in policy_routes or
+                    provider.get('kind')!='reader_engineering' or
+                    not all(wire.valid_uuid(provider.get(key)) for key in ('attemptId','canaryId')) or
+                    provider['attemptId']==provider['canaryId'] or
+                    not state.matches(SHA,provider.get('nativeResponseSha256')))):
+        raise WorkBlocked(wire.PROVIDER_MISMATCH)
     if engineer and ((reply['engineer'],reply['routeEpoch'])!=(engineer,request['routeEpoch']) or
                       (provider is not None or reply['status']=='candidate') and
                       (not wire.provider_matches(provider,engineer) or
@@ -527,7 +558,7 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
             if found['phase']==phase or phase=='prepared' and found['phase']!='not_dispatched':
                 return
         if phase=='prepared' and db.execute("""SELECT 1 FROM native_runs WHERE work_id=? AND key<>?
-                AND phase IN ('prepared','staged') LIMIT 1""",(offer['workId'],request['key'])).fetchone():
+                AND phase IN ('prepared','staged','uncertain') LIMIT 1""",(offer['workId'],request['key'])).fetchone():
             # A different proof/route produces a new key. The earlier request
             # has no recorded outcome, so a new provider call is unsafe.
             raise WorkBlocked('native_attempt_unconfirmed')
@@ -541,6 +572,12 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
         if 'engineer' in request:
             details.update(engineer=request['engineer'],routeEpoch=request['routeEpoch'],
                            canaryId=provider.get('canaryId') if isinstance(provider,dict) else None)
+        if 'policySha256' in request:
+            details.update(policySha256=request['policySha256'],routeEpoch=request['routeEpoch'],
+                           route=wire.route_receipt(provider) if isinstance(provider,dict) and
+                           wire.valid_route_receipt(wire.route_receipt(provider)) else None,
+                           canaryId=provider.get('canaryId') if isinstance(provider,dict) and
+                           wire.valid_uuid(provider.get('canaryId')) else None)
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
@@ -556,7 +593,8 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
     return state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
 
 
-def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True,engineer=None):
+def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True,engineer=None,
+            policy_sha256=None,policy_routes=()):
     if paused():
         return None
     now = int(time.time())
@@ -571,15 +609,15 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
     work = {key:offer[key] for key in WORK_FIELDS}
     request, reply = None,None
     try:
-        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer)
+        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer,policy_sha256=policy_sha256)
         record_native(db,offer,request,int(time.time()),'prepared')
         if paused():
             return None
         reply = broker.propose(request)
         try:
-            answer = confirmed_reply(reply,request)
+            answer = confirmed_reply(reply,request,policy_routes=policy_routes)
         except WorkBlocked:
-            if engineer:
+            if engineer or policy_sha256:
                 record_native(db,offer,request,int(time.time()),'invalid_receipt',reply=reply)
             raise
         if paused():
@@ -613,15 +651,18 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
         return finish_no_code(db,ledger,repo,offer,work,str(error),route_epoch)
 
 
-def read_engineer_pin(gate,path):
+def read_engineer_pin(gate,path,*,policy=False):
     try:
         pin = path.absolute()
         info = pin.lstat()
         if pin!=pin.resolve(strict=True) or info.st_uid not in (0,os.geteuid()) or info.st_mode & 0o022:
             raise ValueError
-        engineer = gate.json_bytes(gate.file_bytes(pin,4096))
-        if wire.valid_engineer(engineer):
-            return engineer
+        value = gate.json_bytes(gate.file_bytes(pin,4096))
+        if policy:
+            if state.fields(value,'policySha256') and state.matches(SHA,value['policySha256']):
+                return value['policySha256']
+        elif wire.valid_engineer(value):
+            return value
     except (OSError,ValueError,TypeError,gate.GateError):
         pass
     raise WorkBlocked('reader_engineering_campaign_pin_invalid')
@@ -642,6 +683,7 @@ def main():
     parser.add_argument('--broker-token-file',type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--engineer-pin',type=Path)
+    mode.add_argument('--policy-pin',type=Path)
     mode.add_argument('--generic-routing',action='store_true')
     parser.add_argument('--worker',default='native-reader-engineer')
     parser.add_argument('--lease-seconds',type=bounded(120,3600),default=2400)
@@ -652,8 +694,8 @@ def main():
     if not args.enable or args.pause_file is None:
         print(packed({'status':'reader_engineering_consumer_disabled'}))
         return
-    if args.engineer_pin is None and not args.generic_routing:
-        parser.error('select an exact --engineer-pin or explicitly enable --generic-routing')
+    if args.engineer_pin is None and args.policy_pin is None and not args.generic_routing:
+        parser.error('select --engineer-pin, --policy-pin or --generic-routing')
     if not all((args.state,args.ledger,args.scope_file,args.git_dir,args.baseline,args.gate,args.gate_sha256,
                 args.broker_origin,args.broker_token_file)) or args.state.resolve()==args.ledger.resolve() or (
                 args.request_seconds>=args.lease_seconds-60) or not state.matches(state.WORKER,args.worker):
@@ -665,9 +707,11 @@ def main():
     try:
         gate = wire.gate_module(args.gate,args.gate_sha256)
         engineer = read_engineer_pin(gate,args.engineer_pin) if args.engineer_pin is not None else None
+        policy_sha256 = read_engineer_pin(gate,args.policy_pin,policy=True) if args.policy_pin is not None else None
         scopes = ScopeSource(args.scope_file,gate)
         repo = CandidateRepo(args.git_dir,args.baseline,gate,args.state.absolute().parent)
-        broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate,engineer)
+        broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate,engineer,
+                        policy_sha256=policy_sha256)
         with args.state.with_name(args.state.name+'.native.lock').open('ab') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             with closing(state.writable(args.state)) as db, closing(state.readonly(args.ledger)) as ledger:
@@ -681,7 +725,8 @@ def main():
                             recover_scope(db,current_scopes,int(time.time()))
                         current_routes = {'routeEpoch':None,'routeCount':0} if paused() else broker.routes()
                         result = consume(db,ledger,repo,current_scopes,broker,args.worker,args.lease_seconds,paused,
-                            route_epoch=current_routes['routeEpoch'],route_ready=bool(current_routes['routeCount']),engineer=engineer)
+                            route_epoch=current_routes['routeEpoch'],route_ready=bool(current_routes['routeCount']),
+                            engineer=engineer,policy_sha256=policy_sha256,policy_routes=current_routes.get('routes',()))
                         status = {'status':'reader_engineering_consumer_paused' if paused() else 'idle'}
                         if not paused() and not current_routes['routeCount']:
                             status = {'status':current_routes.get('reason') or 'reader_engineering_commissioned_route_unavailable'}
@@ -693,6 +738,8 @@ def main():
                         delay = max(args.poll_seconds,min(delay*2,600))
                     if engineer:
                         status['engineer'] = engineer
+                    if policy_sha256:
+                        status['policySha256'] = policy_sha256
                     if args.once or packed(status)!=previous:
                         previous = packed(status)
                         print(previous,flush=True)

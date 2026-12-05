@@ -95,8 +95,10 @@ operator-owned pin file and repeat that object as `engineer` in the private
 broker configuration. For example, the named Sol engineer uses
 `{"provider":"openai","model":"gpt-6.2-sol","effort":"high"}`.
 Use `--generic-routing` and omit the broker's `engineer` field for work
-that permits any commissioned reader engineer. Starting the consumer
-requires an explicit choice of these modes.
+that permits legacy generic routing. For an explicitly commissioned fallback
+campaign, use `--policy-pin /private/engineering/parser-repair-policy.json`
+instead of `--engineer-pin` or `--generic-routing`. Starting the consumer
+requires an explicit choice of mode.
 
 Run `python -B -m rockingest_engine.guide_engineering_broker` in the same
 isolated native-client image used for guide proposals, with the observer
@@ -111,6 +113,7 @@ private JSON file with these keys.
 | `gateFile`, `gateSha256` | The trusted gate file shared with the consumer and its exact SHA-256. |
 | `callSeconds`, `outputTokens`, `dailyAttempts` | Explicit per-call deadline, per-call output cap, and daily attempt cap. |
 | `engineer` | The campaign's exact provider, model and native effort. |
+| `policySha256` | The commissioned fallback campaign's exact `routing.tasks.parser_repair` policy digest. Mutually exclusive with `engineer`. |
 
 Use the commissioned `routing.tasks.parser_repair` configuration. The broker
 preserves the native proposal broker's OpenAI and Claude peer ordering for
@@ -128,6 +131,48 @@ Shared paid API budget reservation is unavailable to this adapter. The
 provider sees only the allowlisted base readers, the target descriptions,
 and bounded source readbacks. The broker reopens scoped originals before and
 after inference. Raw prompts and evidence bytes live only for the request.
+
+Generate the fallback campaign pin inside the trusted commissioning
+environment from the existing policy projection. The command prints only the
+pin, with no account contents or credential paths. Give the worker this JSON
+and put the same `policySha256` in the private broker configuration.
+
+```sh
+python - /private/engineering/commissioned.json <<'PY'
+import hashlib
+import json
+import sys
+
+with open(sys.argv[1], encoding='utf-8') as stream:
+    policy = json.load(stream)['routing']['tasks']['parser_repair']
+encoded = json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+print(json.dumps({'policySha256': hashlib.sha256(encoded.encode()).hexdigest()}))
+PY
+```
+
+In this mode the authenticated route status lists the admissible model,
+connection and native settings for the pinned policy. It also reports
+`apiAuthorization: "shared_budget_unavailable"`. Mount only the enabled
+commissioned subscriptions that the campaign may use. Eligible OpenAI and
+Claude subscriptions are peers, with Grok last. Each exact route needs its own
+current engineering vision and structured-output canary. A definitively
+failed canary or a journaled refusal before dispatch can move work to another
+commissioned route. An uncertain invocation or interrupted reservation stops
+the job and preserves its journal for review. An authenticated result carries
+the actual route, attempt and canary identifiers through private staging.
+
+To qualify fallback, keep the same scope, base readers and gate for both arms.
+Check the authenticated routing status using the engineering broker token.
+An exact unavailable pin should report zero routes. Under the policy pin,
+an enabled alternative that has exact vision commissioning should appear in
+the route list. Use a fresh private journal for the separate policy arm and
+the normal consumer command above with `--policy-pin`. Inspect the broker's
+canary and call journals and the consumer's `native_staged` event for matching
+route, connection, settings, attempt and canary. Replaying a settled exact
+request should leave the call count unchanged. A shared monthly budget and
+an authenticated reservation and settlement path are prerequisites for future
+API fallback. An API account listed by the policy does not supply that
+authority to this isolated process.
 
 An operator with Configure access can reopen the already connected subscription
 under Settings, Accounts, Manage account, then select **Refresh

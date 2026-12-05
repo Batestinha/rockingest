@@ -105,11 +105,13 @@ def configuration():
     return config
 
 
-def commissioned(config,now,*,task='topo_verification'):
+def commissioned(config,now,*,task='topo_verification',policy_sha256=None):
     result = []
     cfg = bounded_json(config['commissionedFile'],256*1024)
     roots = Path(config['credentialDirectory']).resolve(strict=True)
     policy = cfg['routing']['tasks'][task]
+    if policy_sha256 is not None and protocol.digest(policy)!=policy_sha256:
+        raise ValueError('reader_engineering_commissioned_policy_changed')
     order = (task_routing.configurations(policy) if task=='topo_verification' else
              task_routing.ordered_choices(policy,None))
     accounts = cfg['connections']

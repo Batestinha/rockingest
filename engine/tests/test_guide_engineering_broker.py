@@ -13,10 +13,13 @@ from unittest.mock import patch
 from urllib.parse import parse_qs,urlsplit
 from uuid import UUID,uuid4
 
+from fastapi.testclient import TestClient
 from PIL import Image
 
 from rockingest_engine import guide_engineering_broker as broker
+from rockingest_engine import guide_proposal_broker as native
 from rockingest_guide_observer import engineering_native_protocol as wire
+from rockingest_guide_observer import engineering_consumer as worker
 
 read_scoped_evidence = broker.evidence_rows
 ENGINEER = {'provider':'openai','model':'gpt-6.2-sol','effort':'high'}
@@ -39,7 +42,7 @@ class FakeRuntime:
         self.admitted = None
         self.on_call = None
 
-    def commissioned(self,config,now,*,task):
+    def commissioned(self,config,now,*,task,policy_sha256=None):
         if task!='parser_repair':
             raise AssertionError('engineering must use commissioned parser repair routing')
         if self.admitted is not None:
@@ -59,20 +62,26 @@ class FakeRuntime:
         self.calls.append((route['provider'],kind))
         identifier = str(uuid4())
         with db:
-            db.execute('INSERT INTO calls VALUES(?,?,?)',(identifier,key,kind))
-        receipt = {key:route[key] for key in ('provider','model','access','route','connectionId') if key in route}
+            db.execute('INSERT INTO calls VALUES(?,?,?,NULL)',(identifier,key,kind))
+        receipt = {key:route[key] for key in ('provider','model','access','route','connectionId','commissionedAt') if key in route}
         receipt.update(attemptId=identifier,kind=kind)
         if self.on_call:
             self.on_call(kind,receipt)
         if kind=='engineering_canary':
             assert images[0][0]=='image/png' and images[0][1].startswith(b'\x89PNG')
-            return json.dumps({'decision':'canary','reason':'100042','targets':[],'edits':[]}),receipt
-        if self.failure:
-            raise self.Refusal(503,self.failure)
-        context = json.loads(prompt.split('\n',1)[1])
-        assert 'fixture-capability' not in prompt
-        assert all('capability' not in item for item in context['evidence'])
-        return json.dumps({'decision':'no_code','reason':'no_general_reader_change','targets':[],'edits':[]}),receipt
+            answer = {'decision':'canary','reason':'100042','targets':[],'edits':[]}
+        else:
+            if self.failure:
+                raise self.Refusal(503,self.failure)
+            context = json.loads(prompt.split('\n',1)[1])
+            assert 'fixture-capability' not in prompt
+            assert all('capability' not in item for item in context['evidence'])
+            answer = {'decision':'no_code','reason':'no_general_reader_change','targets':[],'edits':[]}
+        raw = json.dumps(answer)
+        receipt['nativeResponseSha256'] = wire.hexsum(raw.encode())
+        with db:
+            db.execute('UPDATE calls SET receipt=? WHERE id=?',(json.dumps(receipt),identifier))
+        return raw,receipt
 
 
 def commissioned_engineer(*,model=None,effort='high',access='subscription',catalogued=True):
@@ -93,7 +102,7 @@ class EngineeringBrokerTests(unittest.TestCase):
         self.db = self.enterContext(closing(sqlite3.connect(root/'state.sqlite')))
         self.db.row_factory = sqlite3.Row
         self.db.executescript('''CREATE TABLE jobs(key TEXT PRIMARY KEY,started INTEGER,input_sha TEXT,status TEXT,receipt TEXT);
-            CREATE TABLE calls(id TEXT PRIMARY KEY,job TEXT,kind TEXT);
+            CREATE TABLE calls(id TEXT PRIMARY KEY,job TEXT,kind TEXT,receipt TEXT);
             CREATE TABLE canaries(route TEXT PRIMARY KEY,expires INTEGER,id TEXT,receipt TEXT);
             CREATE TABLE route_wait(route TEXT PRIMARY KEY,next_at INTEGER);''')
         self.enterContext(patch.object(broker.secrets,'randbelow',return_value=42))
@@ -102,7 +111,7 @@ class EngineeringBrokerTests(unittest.TestCase):
         self.evidence = self.enterContext(patch.object(broker,'evidence_rows',side_effect=self.readback))
         self.availability = 'available'
 
-    def request(self,n=1):
+    def request(self,n=1,*,runtime=None):
         reader = 'threshold = 2\n'
         source,edition,inventory = (str(UUID(int=n+value)) for value in (10,20,30))
         hold = {'workId':wire.digest(['work',n]),'scope':'independent-sector','sourceId':source,'editionId':edition,
@@ -113,9 +122,11 @@ class EngineeringBrokerTests(unittest.TestCase):
                                'content':reader}],
                    'refs':[{'workId':hold['workId'],'itemKey':hold['itemKey'],'evidenceId':'d'*64,'snapshot':'c'*64,
                             'capability':'fixture-capability'}],
-                    'routeEpoch':broker.configured_routes(self.config,self.runtime,'0'*64)[1]}
+                    'routeEpoch':broker.configured_routes(self.config,runtime or self.runtime,'0'*64)[1]}
         if 'engineer' in self.config:
             request['engineer'] = self.config['engineer']
+        if 'policySha256' in self.config:
+            request['policySha256'] = self.config['policySha256']
         request['key'] = wire.request_key(request)
         return wire.parse_request(self.gate,request)
 
@@ -129,6 +140,191 @@ class EngineeringBrokerTests(unittest.TestCase):
 
     def run_request(self,request):
         return broker.propose(self.db,self.config,self.runtime,request)
+
+    def commissioned_policy(self):
+        routes,accounts = [],[]
+        for i,(provider,model,access,settings,enabled) in enumerate((
+                ('openai','gpt-6.1-sol','subscription',{'reasoning.effort':'high'},True),
+                ('anthropic','claude-sonnet-4-6','subscription',{'effort':'medium'},True),
+                ('openai','gpt-5.2','api',{'reasoning.effort':'low'},True),
+                ('xai','grok-4','subscription',{},True),
+                ('anthropic','claude-opus-4-6','subscription',{},False)),1):
+            route = {'provider':provider,'model':model,'accessType':access,'reasoningSettings':settings}
+            routes.append(route)
+            path = self.root/f'account-{i}'
+            path.touch()
+            accounts.append({'id':str(UUID(int=i)),'provider':provider,'access_type':access,'enabled':enabled,
+                             'credential_file':str(path),'capabilities':{'verifiedConfigurations':[
+                                 {'model':model,'reasoningSettings':settings,'vision':True,'nativeContract':native.WIRE,
+                                  'verifiedAt':'2026-01-01T00:00:00Z'}]}})
+        policy = {'primary':routes[0],'fallbacks':routes[1:]}
+        cfg = {'connections':accounts,'routing':{'tasks':{'parser_repair':policy}}}
+        path = self.root/'commissioned.json'
+        path.write_text(json.dumps(cfg))
+        self.config.update(policySha256=wire.digest(policy),credentialDirectory=str(self.root),
+                           commissionedFile=str(path),state=str(self.root/'native.sqlite'),dailyAttempts=15,
+                           outputTokens=1000,callSeconds=20)
+        return path,cfg
+
+    def test_policy_fallback_uses_stock_journal_and_authenticates_the_actual_alternate_receipt(self):
+        self.commissioned_policy()
+        request = self.request(runtime=native)
+        routes,epoch = broker.configured_routes(self.config,native,request['key'])
+        self.assertEqual(routes[-1]['provider'],'xai')
+        self.assertEqual({route['provider'] for route in routes},{'anthropic','openai','xai'})
+        self.assertTrue(all(route['access']=='subscription' for route in routes))
+        self.assertEqual(broker.configured_routes(self.config,native,'0'*64)[0][0]['provider'],'anthropic')
+        self.assertEqual(broker.configured_routes(self.config,native,'1'*64)[0][0]['provider'],'openai')
+        seen = []
+
+        def inference(route,prompt,schema,images,config,attempt):
+            is_canary = images[0][1].startswith(b'\x89PNG')
+            seen.append((route['route'],is_canary,attempt))
+            if is_canary:
+                # First choice definitively fails its optical/schema canary.
+                digits = '100043' if route['route']==routes[0]['route'] else '100042'
+                result = {'decision':'canary','reason':digits,'targets':[],'edits':[]}
+            else:
+                hold = request['holds'][0]
+                result = {'decision':'candidate','reason':'',
+                          'targets':[{'workId':hold['workId'],'namedVariant':False,'evidenceIds':['d'*64]}],
+                          'edits':[{'path':request['readers'][0]['path'],'baseSha256':request['readers'][0]['sha256'],
+                                    'before':'threshold = 2','after':'threshold = 3'}]}
+            return json.dumps(result),{}
+
+        with patch.object(native,'native',side_effect=inference):
+            result = broker.process(self.config,native,self.gate,request)
+            self.assertEqual(broker.process(self.config,native,self.gate,request),result)
+        self.assertEqual([(route,canary) for route,canary,_ in seen],
+                         [(routes[0]['route'],True),(routes[1]['route'],True),(routes[1]['route'],False)])
+        self.assertEqual(result['routeEpoch'],epoch)
+        self.assertEqual(result['provider']['canaryId'],seen[1][2])
+        self.assertEqual(wire.route_receipt(result['provider']),broker.public_route(routes[1]))
+        authorized = [broker.public_route(route) for route in routes]
+        self.assertEqual(worker.confirmed_reply(result,request,policy_routes=authorized)['decision'],'candidate')
+        for changed in ({'connectionId':str(UUID(int=999))},{'reasoningSettings':{'effort':'low'}},
+                        {'canaryId':result['provider']['attemptId']},{'access':'api'}):
+            bad = {**result,'provider':{**result['provider'],**changed}}
+            with self.assertRaisesRegex(worker.WorkBlocked,wire.PROVIDER_MISMATCH):
+                worker.confirmed_reply(bad,request,policy_routes=authorized)
+
+    def test_policy_fallback_stops_on_uncertain_dispatch_even_with_previously_allowlisted_reason(self):
+        self.commissioned_policy()
+        for i,uncertain in enumerate(('canary','reader','restart'),1):
+            request = self.request(i,runtime=native)
+            error = native.AgentError('agent_account_busy')
+            observed = []
+
+            def inference(route,prompt,schema,images,config,attempt):
+                observed.append(route['route'])
+                if uncertain=='reader' and len(observed)==1:
+                    return json.dumps({'decision':'canary','reason':'100042','targets':[],'edits':[]}),{}
+                if uncertain=='restart':
+                    raise SystemExit(137)
+                raise error
+
+            with patch.object(native,'native',side_effect=inference):
+                if uncertain=='restart':
+                    with self.assertRaises(SystemExit):
+                        broker.process(self.config,native,self.gate,request)
+                result = broker.process(self.config,native,self.gate,request)
+                self.assertEqual(result['reason'],'native_attempt_unconfirmed')
+                self.assertEqual(broker.process(self.config,native,self.gate,request),result)
+                self.assertEqual(len(set(observed)),1)
+            with closing(native.db_state(self.config)) as db, db:
+                db.execute('DELETE FROM route_wait')
+                db.execute('DELETE FROM canaries')
+
+    def test_confirmed_predispatch_refusal_can_fall_back_after_restart(self):
+        self.commissioned_policy()
+        request = self.request(runtime=native)
+        routes,_ = broker.configured_routes(self.config,native,request['key'])
+        first,second,*_ = routes
+        entered = []
+
+        def inference(route,prompt,schema,images,config,attempt):
+            is_canary = images[0][1].startswith(b'\x89PNG')
+            entered.append((route['route'],is_canary))
+            if is_canary:
+                return json.dumps({'decision':'canary','reason':'100042','targets':[],'edits':[]}),{}
+            if route==first:
+                raise native.AgentNotDispatched('agent_account_busy')
+            return json.dumps({'decision':'no_code','reason':'no_general_reader_change','targets':[],'edits':[]}),{}
+
+        ensure = broker.ensure_current_route
+        def stop_before_next_route(config,runtime,key,epoch,route):
+            if route==second:
+                raise SystemExit(137)
+            ensure(config,runtime,key,epoch,route)
+
+        with patch.object(native,'native',side_effect=inference):
+            with patch.object(broker,'ensure_current_route',side_effect=stop_before_next_route):
+                with self.assertRaises(SystemExit):
+                    broker.process(self.config,native,self.gate,request)
+            result = broker.process(self.config,native,self.gate,request)
+            self.assertEqual(broker.process(self.config,native,self.gate,request),result)
+        self.assertEqual(entered,[(first['route'],True),(first['route'],False),
+                                  (second['route'],True),(second['route'],False)])
+        self.assertEqual(result['reason'],'no_general_reader_change')
+        self.assertEqual(result['provider']['route'],second['route'])
+        with closing(native.db_state(self.config)) as db:
+            readers = db.execute('SELECT receipt FROM calls WHERE kind=? ORDER BY rowid',(broker.JOB_KIND,)).fetchall()
+            self.assertEqual(json.loads(readers[0]['receipt'])['dispatch'],'not_dispatched')
+            self.assertEqual(json.loads(readers[1]['receipt'])['attemptId'],result['provider']['attemptId'])
+
+    def test_policy_refuses_changed_policy_and_unfunded_api_without_native_calls(self):
+        path,config = self.commissioned_policy()
+        request = self.request(runtime=native)
+        policy = config['routing']['tasks']['parser_repair']
+        policy['fallbacks'].reverse()
+        path.write_text(json.dumps(config))
+        with patch.object(native,'native') as inference:
+            with self.assertRaisesRegex(native.Refusal,'reader_engineering_route_changed_before_dispatch'):
+                broker.process(self.config,native,self.gate,request)
+            config['connections'] = [account for account in config['connections'] if account['access_type']=='api']
+            path.write_text(json.dumps(config))
+            self.config['policySha256'] = wire.digest(policy)
+            api_request = self.request(runtime=native)
+            with self.assertRaisesRegex(native.Refusal,wire.POLICY_UNAVAILABLE):
+                broker.process(self.config,native,self.gate,api_request)
+            inference.assert_not_called()
+
+    def test_authenticated_route_status_matches_policy_and_blocks_generic_candidate(self):
+        self.commissioned_policy()
+        token = b'fixture-authorization-token-credential'
+        request = self.request(runtime=native)
+        with TestClient(broker.application(self.config,token,native,self.gate)) as client, \
+                patch.object(native,'native') as inference:
+            response = client.get(wire.ROUTING_PATH)
+            self.assertEqual(response.status_code,403)
+            headers = {'X-Guide-Engineering-Token':token.decode()}
+            response = client.get(wire.ROUTING_PATH,headers=headers)
+            self.assertEqual(response.status_code,200)
+            self.assertEqual(response.headers['cache-control'],'private, no-store')
+            routing = response.json()
+            self.assertEqual(routing['policySha256'],self.config['policySha256'])
+            self.assertEqual(routing['routeEpoch'],request['routeEpoch'])
+            self.assertEqual(routing['apiAuthorization'],'shared_budget_unavailable')
+            self.assertEqual(routing['routeCount'],3)
+            self.assertTrue(all(wire.valid_route_receipt(route) for route in routing['routes']))
+            self.assertNotIn(str(self.root),response.text)
+            generic = {key:value for key,value in request.items() if key!='policySha256'}
+            generic['key'] = wire.request_key(generic)
+            reply = client.post(wire.PATH,headers=headers,json=generic)
+            self.assertEqual((reply.status_code,reply.json()),(409,{'error':wire.PIN_MISMATCH}))
+            inference.assert_not_called()
+        token_file = self.root/'broker-token'
+        token_file.write_bytes(token)
+        token_file.chmod(0o600)
+        consumer = worker.Broker('http://127.0.0.1:8123',token_file,20,self.gate,
+                                 policy_sha256=self.config['policySha256'])
+        with patch.object(consumer.opener,'open') as http:
+            model = http.return_value.__enter__.return_value
+            model.read.return_value = json.dumps({**routing,'routes':[routing['routes'][0]]*3}).encode()
+            with self.assertRaisesRegex(worker.BrokerUnavailable,'reader_engineering_route_status_invalid'):
+                consumer.routes()
+            model.read.return_value = json.dumps(routing).encode()
+            self.assertEqual(consumer.routes(),routing)
 
     def test_exact_vision_canary_and_routing_epoch_are_bound_to_admitted_policy(self):
         case = self.request()
@@ -270,7 +466,7 @@ class EngineeringBrokerTests(unittest.TestCase):
         case = self.request()
         with self.db:
             self.db.execute("INSERT INTO jobs VALUES(?,0,?,'running',NULL)",(case['key'],'e'*64))
-            self.db.execute('INSERT INTO calls VALUES(?,?,?)',(str(uuid4()),case['key'],broker.JOB_KIND))
+            self.db.execute('INSERT INTO calls VALUES(?,?,?,NULL)',(str(uuid4()),case['key'],broker.JOB_KIND))
         self.assertEqual(self.run_request(case)['reason'],'native_attempt_unconfirmed')
         self.assertEqual(self.runtime.calls,[])
         self.evidence.assert_not_called()

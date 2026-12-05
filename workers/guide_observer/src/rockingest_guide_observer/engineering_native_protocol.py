@@ -26,12 +26,16 @@ BOOLEAN = {'type':'boolean'}
 NO_CODE = frozenset(('insufficient_source_evidence','outside_reader_scope','no_general_reader_change'))
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}\Z')
 EFFORT = re.compile(r'[A-Za-z0-9_.-]{1,80}\Z')
+NATIVE_SETTING = re.compile(r'[a-zA-Z0-9_.-]{1,80}\Z')
 SUBSCRIPTION_EFFORT = {'openai':'reasoning.effort','anthropic':'effort','xai':'reasoning_effort'}
 PIN_REQUIRED = 'reader_engineering_campaign_pin_required'
 PIN_MISMATCH = 'reader_engineering_campaign_pin_mismatch'
 PIN_UNAVAILABLE = 'reader_engineering_pinned_engineer_unavailable'
 PIN_CANARY_UNAVAILABLE = 'reader_engineering_pinned_engineer_canary_unavailable'
+POLICY_UNAVAILABLE = 'reader_engineering_policy_route_unavailable'
 PROVIDER_MISMATCH = 'reader_engineering_provider_identity_mismatch'
+ROUTE_STATUS_BYTES = 80*1024
+ROUTE_RECEIPT_FIELDS = ('provider','model','access','connectionId','route','reasoningSettings','commissioningSha256')
 
 
 def schema_object(properties):
@@ -121,6 +125,23 @@ def provider_matches(receipt,engineer):
             (engineer['provider'],engineer['model'],'subscription',engineer_settings(engineer)))
 
 
+def route_receipt(value):
+    return {field:value.get(field) for field in ROUTE_RECEIPT_FIELDS}
+
+
+def valid_route_receipt(value):
+    if not (fields(value,' '.join(ROUTE_RECEIPT_FIELDS)) and
+            isinstance(value['provider'],str) and value['provider'] in SUBSCRIPTION_EFFORT and
+            matches(MODEL,value['model']) and value['access']=='subscription' and valid_uuid(value['connectionId']) and
+            all(matches(SHA,value[key]) for key in ('route','commissioningSha256'))):
+        return False
+    settings = value['reasoningSettings']
+    return (isinstance(settings,dict) and len(settings)<=16 and
+            all(matches(NATIVE_SETTING,key) and (type(setting) is bool or
+                type(setting) is int and -2**31<=setting<2**31 or matches(EFFORT,setting))
+                for key,setting in settings.items()) and len(packed(settings).encode())<=512)
+
+
 def request_key(value):
     core = [CONTRACT,value['baseline'],value['format'],value['primaryWorkId'],value['holds'],
         [(item['path'],item['sha256']) for item in value['readers']],[reference_id(ref) for ref in value['refs']]]
@@ -128,6 +149,8 @@ def request_key(value):
         core += [value['routeEpoch'],[hexsum(ref['capability'].encode()) for ref in value['refs']]]
     if 'engineer' in value:
         core.append(value['engineer'])
+    if 'policySha256' in value:
+        core.append({'policySha256':value['policySha256']})
     return digest(core)
 
 
@@ -148,6 +171,10 @@ def parse_request(gate,value):
         if not valid_engineer(value['engineer']) or 'routeEpoch' not in value:
             raise ValueError('reader_model_engineer_pin_invalid')
         keys += ' engineer'
+    if isinstance(value,dict) and 'policySha256' in value:
+        if not matches(SHA,value['policySha256']) or 'routeEpoch' not in value or 'engineer' in value:
+            raise ValueError('reader_model_policy_pin_invalid')
+        keys += ' policySha256'
     if (not fields(value,keys) or
             value['contract']!=CONTRACT or not matches(OID,value['baseline']) or
             not matches(SHA,value['primaryWorkId']) or not matches(SHA,value['key'])):
