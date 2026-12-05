@@ -1,0 +1,244 @@
+{
+  "schema": "rockingest.independent.reader-source-and-receipt-checks.v1",
+  "date": "2026-12-05",
+  "integratedEngineeringCommit": "a8bd03c67059c5d88d378f1b23b27a2cb275c8e6",
+  "topics": {
+    "canonicalCatalogFrame": "96535a5785ffbbb9bde31aa04988c5f0eeb966a7",
+    "ravinaTitledCliffAndGrade": "6ead49f49b5273f2c894266cfdf7fc605ce8acda",
+    "sourceReceiptCursor": "6399797601e7783ed1987e233d817694053282eb"
+  },
+  "espinhacoPhotos": {
+    "schema": "rockingest.independent-espinhaco-catalog-photo-registration.v1",
+    "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "subsetManifestSha256": "e727e53bae81db54e32d79432d7d6f01925b435e9bd9c76904cda07a6a9e70d5",
+    "readbackSha256": "02b68203dfae63349c32d615647ca86c301c1e5cb90dff3b94f2c09f07fd3af7",
+    "originalOwnerRevision": {
+      "receipt": "a34753dd-fe42-400b-9417-7b66e62258f7",
+      "revision": 5,
+      "payloadSha256": "e885b43c84e5486c60845220d224202d696a385f3e2c39501e13e31068110a7a",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071"
+    },
+    "photos": [
+      {
+        "archiveRegistration": "0e6f90ed0e050c2d3179fb25e4b57bafa18a5712e39a2b92a346b15faeee9e75",
+        "catalogAssetId": "bbd4b0c1-835b-5e59-8dc0-749118763fb4",
+        "catalogProjection": "794363e574d8b7c3d60b48f4585f561e7bc7aafdbc6ef242d8aef3488a9b686f",
+        "catalogReceiptSha256": "9a56674b31b0ec8a1921f8a1accca62d1d01b86ddb9e2743873ab583edc830a3",
+        "raw": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "slot": 9,
+        "dimensions": [
+          2303,
+          1709
+        ],
+        "byteSize": 1277630,
+        "cleanedAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "cleanedSha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "ownerDrawingsOnThisPhoto": 1
+      },
+      {
+        "archiveRegistration": "422859aa8a90314ad9fc9c6942048e1879c8adddf4830691c0057cced9ef7121",
+        "catalogAssetId": "fd662939-290b-5cf3-9a18-f227f56cf832",
+        "catalogProjection": "06709867ae7a8900495c5984a09d599d5596a4117062f363b8b74dab72fc9657",
+        "catalogReceiptSha256": "b871880e4adc11b45b68ca5958f17f6fc1cd2440c28cc5aff8a639eeb24ec4a4",
+        "raw": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "slot": 10,
+        "dimensions": [
+          2263,
+          1697
+        ],
+        "byteSize": 1307785,
+        "cleanedAssetId": "846b196a-666d-5d24-a8ab-f43b76e87dbe",
+        "cleanedSha256": "7e041bf38d2a29403c927e984c35e8da8344b23476db38dc6e6150b97246dae0",
+        "ownerDrawingsOnThisPhoto": 0
+      },
+      {
+        "archiveRegistration": "fc8747f20d51513c5d0df7206ed88b060024c14b2e908955d3c2af523548d2ce",
+        "catalogAssetId": "a70e72ba-509c-51c4-bc4f-95a4f3deb4cb",
+        "catalogProjection": "150e60798f934fc899d9b812b7cccfd18db833380b7101ac6c20f6efdbcca200",
+        "catalogReceiptSha256": "fd2dad737828d67cffb6e26d08faf248c4dc2fb83e23918af00ad18eb74ef389",
+        "raw": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "slot": 11,
+        "dimensions": [
+          2274,
+          1708
+        ],
+        "byteSize": 1032414,
+        "cleanedAssetId": "e02b4397-62fd-5a07-9954-c7aad8332cd5",
+        "cleanedSha256": "20521642986e377d8fa0e8836d8727a03668818620e8f8093e228ca645ff044c",
+        "ownerDrawingsOnThisPhoto": 0
+      }
+    ]
+  },
+  "privateEspinhacoOwner": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "sourceEditionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "checkpointDistinctGuideReceipts": 88,
+    "preservedOwnerEnvelopes": 862,
+    "addedOwnerEnvelopes": 0,
+    "readerExit": {
+      "reason": "operator_stop",
+      "returnCode": -15,
+      "token": "m41-v4-reader-d0b103a35a7042c9a1951a612eae9872"
+    },
+    "forcedAckEventRecorded": false,
+    "automaticRecoveryPassedInThisTrial": false,
+    "pausedPrivateRoles": 15,
+    "guardReadbackSha256": "630bb0c68d07c81cd091f75e2c83801cdf2cb89d9c3eea90558bf2b41977b8e7",
+    "recoverySha256": "d1a70f4b7791fcbfe0d4ea351e090aec5dc0a1d42797c91b8acdbb412c55b979",
+    "openOutboxStateAtPark": "unmeasured; the optional diagnostic selected an incorrect private database name"
+  },
+  "restartedRegisteredWorker": {
+    "contract": "rockingest.independent.isolated-postgres-receipt-restart.v1",
+    "commit": "a8bd03c67059c5d88d378f1b23b27a2cb275c8e6",
+    "privatePostgres": true,
+    "normalRegisteredWorkerProcesses": 2,
+    "earlierAmbiguousClimbs": 4,
+    "earlierAbsentReceipts": 4,
+    "durableJobAndCursorPreservedOnSubmit": true,
+    "ownerGetCount": 5,
+    "fixtureOwnerPosts": 0,
+    "historicalReceiptPreserved": true,
+    "receiptId": "c6e4a644-b53b-4dd2-b239-6cd385de734e",
+    "bodySha256": "6ba08a7d6a9ec2051b1729c6ad86b6652d7e3cc92ae1a43a30e2f1023d6c3419",
+    "originalCompletionFlag": false,
+    "workState": "pending",
+    "repeatOwnerCalls": 0,
+    "productionWrites": 0,
+    "scope": "Loopback owner replay of one actual historical response. Unrelated archive-copy check substituted and reader stopped before photo work."
+  },
+  "ravinaOrdinaryUpload": {
+    "sourceId": "56da3987-21fc-4bbc-af97-8474e48f0984",
+    "editionId": "e6a04f9f-b7d7-4539-96a0-fa384dce65d5",
+    "sourceSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "scopeSha256": "73cbaec6bcfacc198fba54ecdcce7a69fd5786fc9529aa2ba3567476a73d6d0a",
+    "sectorLanguages": [
+      "en",
+      "pt"
+    ],
+    "distinctImages": 6,
+    "identified": 16,
+    "ownerReceipts": 0,
+    "runtimeModelAttempts": 0,
+    "registerReplay": {
+      "entities": true,
+      "spatialFacts": true,
+      "requirements": true,
+      "assemblies": true,
+      "outbox": true,
+      "factRevisions": true
+    },
+    "observedRoutes": [
+      {
+        "number": "13",
+        "name": "Sultão do swing",
+        "climbId": "fa594b33-f46b-50d1-a454-925a839a1684",
+        "cliffId": "3b908a34-e8c5-5a50-a114-36662748eaf9",
+        "cliffName": "Sultão",
+        "cliffPoint": null,
+        "sourceTraceStatesByGallerySlot": {
+          "1": "blocked",
+          "2": "blocked"
+        },
+        "ownerReceipt": null,
+        "rootDrawingCount": 0,
+        "tableGrade": "6c+?, [pêndulo 35m], 6b+",
+        "tableSources": [
+          {
+            "language": "en",
+            "stateRow": 2,
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/ravina-do-abrigo",
+            "stateSha256": "2168d3235b09dded7fbc4e49d9fda7e8557163fa069b451a5b5b873dfab54bb7",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5"
+          },
+          {
+            "language": "pt",
+            "stateRow": 2,
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+            "stateSha256": "2168d3235b09dded7fbc4e49d9fda7e8557163fa069b451a5b5b873dfab54bb7",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c"
+          }
+        ],
+        "photoLabel": "13 - Sultão do Swing, 25m+45m, L1: 6c?, L2: 6b?;",
+        "publishedGrade": null,
+        "originalPhotoSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+        "openAssemblyReasons": [
+          "approach_routing_pending",
+          "awaiting_unverified_marking",
+          "container_map_assessment_pending",
+          "pending_work",
+          "unfinished_subject"
+        ]
+      },
+      {
+        "number": "14",
+        "name": "Revelação",
+        "climbId": "9a44473d-92e5-5cd9-a040-65830b6908e1",
+        "cliffId": "3b908a34-e8c5-5a50-a114-36662748eaf9",
+        "cliffName": "Sultão",
+        "cliffPoint": null,
+        "sourceTraceStatesByGallerySlot": {
+          "1": "blocked",
+          "2": "verified"
+        },
+        "ownerReceipt": null,
+        "rootDrawingCount": 0
+      },
+      {
+        "number": "15",
+        "name": "Gendarme",
+        "climbId": "330c8af7-b7d0-5566-ae2e-7a61e8551077",
+        "cliffId": "3b908a34-e8c5-5a50-a114-36662748eaf9",
+        "cliffName": "Sultão",
+        "cliffPoint": null,
+        "sourceTraceStatesByGallerySlot": {
+          "1": "blocked",
+          "2": "verified"
+        },
+        "ownerReceipt": null,
+        "rootDrawingCount": 0
+      }
+    ],
+    "preregisteredFrozenEditionCheck": {
+      "schema": "rockingest.independent.ravina-legend-reader-check.v1",
+      "preregistrationSha256": "9ce3c9080fd9ade38e3a5478978d7e5c2c3b2a7d7ae5f7004c345ae509b42a04",
+      "editionId": "dac19430-6f9c-4c4b-8ec2-a17199e55f19",
+      "eligibleSubject": "8bd32343-5a71-5e25-ad29-b40f74bfb126",
+      "observedOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "physicalCliffId": "024e187f-b182-5c39-a81b-10bde6aaeb5d",
+      "sourceRowId": "71ddee56-f4cd-4d29-a355-74f7bff08bac",
+      "eligibleCount": 1,
+      "heldLine": "5e12fa7c-d930-5d77-8aa6-8f4d76ee4936",
+      "unmodifiedReadbackRows": 16,
+      "negativeProbes": {
+        "missing_source_type_column": "held",
+        "unknown_source_type_column": "held",
+        "mismatched_table_name": "held",
+        "wrong_publisher_sector": "held",
+        "changed_local_legend": "held",
+        "cliff_under_different_sector": "held",
+        "missing_expected_original_gallery_slot": "held"
+      },
+      "additionalOwnerReceipts": 0
+    },
+    "receiptAuthority": "loopback Catalog using the published receipt schema; zero owner climb deliveries",
+    "inputFileSha256": {
+      "progress": "493ab31ac0f83c0925c1beb57f89a0c63f2e6b98b5e4526cce486f951dda893c",
+      "scopes": "b899d3e0f86431c1c88372c244038db354b5cddc5ebb1e4d870641df8af09383",
+      "assembly-source": "91e26e462592ccc69f576981f408d951d2bc6976164dfff43dfe595d08b343ea",
+      "projection": "a133fb30ea1c35608394e254fb92423ab4426b24e08c20e562f06533246adbf9",
+      "replay": "d24b50ffafc925bf4ee8d05761ef6ffe052ceca0bb70f89213082e24b6d1c7ba"
+    }
+  },
+  "integrationTests": {
+    "discovered": 76,
+    "passed": 72,
+    "optionalSkipped": 4,
+    "standalonePostgresPreparationRetentionPassed": 2
+  },
+  "qualification": {
+    "windowStarted": false,
+    "promotionAuthorized": false,
+    "productionAutomaticImports": "retired",
+    "highestDistinctGuideReceiptsInEarlierPrivateEspinhacoTrial": 89
+  }
+}
