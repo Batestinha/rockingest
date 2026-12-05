@@ -275,3 +275,16 @@ issues even when pages themselves closed. If there is no usable observed
 page, the catalogue remains unavailable with bounded diagnostic. Neither
 partial metadata nor the raw non-agent list is a model entitlement for an
 engineer or an authorization to replace a commissioned route.
+
+A real unattended 48-hour (or manual fixed 48-hour) DB freeze is checked
+before daily recovery, active-release inspection, official/client observation
+or account metadata processes. A frozen tick publishes the authoritative
+window identity and preserves previous visible catalogue/drift signals; it
+does not open a new observation directory, renew account tokens, or run
+metadata/canaries. The existing formal freeze admission and bounded
+observation share the ordinary freeze host lock so a new formal interval
+cannot start midway through a client observation. This lock is separate
+from the heavy-work and agent-board lanes. The updater's own daily
+qualification window remains distinct; exact interrupted activation
+readback/recovery uses the existing custody and stock verification rules.
+The DB deadline/authoritative closure automatically resumes normal ticks.

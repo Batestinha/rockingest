@@ -350,8 +350,26 @@ def stage(attempt,key,fn):
     dump(result,value,immutable=True)
     return value
 
+def formal_window_frozen():
+    """Authoritative read before any updater observation or recovery.
+
+    The daily updater's own temporary preparation window is not this
+    formal unattended/manual 48h qualification. Its exact interrupted
+    transition still needs the established recovery path.
+    """
+    fence=freeze.status()
+    if fence['state']=='frozen' and fence['fence']['manifest']['purpose'] in ('unattended_48h_qualification','manual_48h'):
+        publish('frozen','formal_48h_qualification_active',window=fence['fence']['manifest']['windowId'])
+        return True
+    return False
+
+
 def recover_transition(config):
     """Reconcile an exact previously approved activation, never redo native calls."""
+    # A formal interval can have opened since update's first admission.
+    # Do not reconcile or touch an existing pending activation in that case.
+    with freeze.host_lock():
+        if formal_window_frozen():return True
     custody=ROOT/'active-attempt.json'
     if not custody.is_file():return False
     pending,_=read(custody);identity=pending['attemptId'];attempt=Path(pending['root'])
@@ -371,6 +389,8 @@ def recover_transition(config):
     observed=adapter('verify')
     stamp=attempt/f'recovery-readback-{time.time_ns()}.json';dump(stamp,observed,immutable=True)
     state=observed.get('activationState');stock=observed.get('stockActiveReceiptSha256')
+    with freeze.host_lock():
+        if formal_window_frozen():return True
     if state=='rollback_active' and freeze.SHA.fullmatch(stock or ''):
         freeze.reconcile_activation(stock)
         dump(attempt/'terminal.json',{'state':'rolled_back','approvalSha256':a_sha},immutable=True)
@@ -410,17 +430,27 @@ def recover_transition(config):
 
 
 def update(config):
+    # Earliest possible admission: no active identity/source checkout,
+    # recovery operation, native executable, or credential catalogue access
+    # during an actual formal frozen interval.
+    with freeze.host_lock():
+        if formal_window_frozen():return
     if recover_transition(config):return
     active=CURRENT.resolve(strict=True)
     prior_commit,prior_tree=active_identity(active)
     source=Path(config['sourceCheckout'])
     control=Path(config['controlDir'])
-    root=ROOT/'observations';root.mkdir(mode=0o700,exist_ok=True)
-    path=root/f'{int(time.time())}-{os.getpid()}';path.mkdir(mode=0o700)
-    # Official latest and live probes are fixed trusted scripts, not supplied
-    # arbitrary executable arguments or manually added metadata.
-    observe=run('observe.py','--root',path,'--current',active,timeout=1500)
-    need(observe.get('contract')=='rockingest.native-client-observation-receipt.v1','native_client_update_observation_invalid')
+    # Close the observe-vs-window-start race using the same ordinary freeze
+    # host lock as formal admission. A new formal DB window starts only
+    # after already-admitted bounded observation settles. No heavy/board
+    # slot is held while waiting to acquire the fence.
+    with freeze.host_lock():
+        if formal_window_frozen():return
+        root=ROOT/'observations';root.mkdir(mode=0o700,exist_ok=True)
+        path=root/f'{int(time.time())}-{os.getpid()}';path.mkdir(mode=0o700)
+        # Fixed trusted scripts only, no raw provider/account data.
+        observe=run('observe.py','--root',path,'--current',active,timeout=1500)
+        need(observe.get('contract')=='rockingest.native-client-observation-receipt.v1','native_client_update_observation_invalid')
     registered,_=read(path/'registered-catalogs.json')
     workstation,_=read(path/'workstation.json')
     dispositions={}

@@ -406,3 +406,25 @@ class RawApiModelRosterTests(unittest.TestCase):
         proof=route.api_roster_evidence('openai',items,[],[],{'complete':True,'rawItemCount':1})
         self.assertTrue(proof['complete']);self.assertEqual(proof['rawModelIds'],['text-embedding-3-large'])
         self.assertEqual(proof['eligibleItemCount'],0);self.assertEqual(proof['eligibleModelIds'],[])
+
+class FormalWindowEarlyAdmissionTests(unittest.TestCase):
+    def fence(self,purpose,state='frozen'):
+        return {'state':state,'fence':{'manifest':{'purpose':purpose,'windowId':S}}}
+    def test_actual_formal_window_reads_no_active_state_or_account_before_return(self):
+        for purpose in ('unattended_48h_qualification','manual_48h'):
+            with TemporaryDirectory() as tmp,patch.object(update,'ROOT',Path(tmp)),patch.object(update.freeze,'host_lock',return_value=nullcontext()),patch.object(update.freeze,'status',return_value=self.fence(purpose)),patch.object(update,'publish') as publish,patch.object(update,'recover_transition') as recover,patch.object(update,'active_identity') as active,patch.object(update,'run') as run:
+                update.update({})
+                publish.assert_called_once_with('frozen','formal_48h_qualification_active',window=S)
+                recover.assert_not_called();active.assert_not_called();run.assert_not_called()
+                self.assertFalse((Path(tmp)/'observations').exists())
+    def test_daily_own_window_preserves_exact_recovery_before_observe(self):
+        with patch.object(update.freeze,'host_lock',return_value=nullcontext()),patch.object(update.freeze,'status',return_value=self.fence('daily_native_client_qualification')),patch.object(update,'recover_transition',return_value=True) as recover,patch.object(update,'run') as run,patch.object(update,'publish') as publish:
+            update.update({})
+            recover.assert_called_once_with({});run.assert_not_called();publish.assert_not_called()
+    def test_formal_window_opens_between_initial_check_and_observation(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(update,'ROOT',root),patch.object(update,'CURRENT',root),patch.object(update.freeze,'host_lock',side_effect=lambda:nullcontext()),patch.object(update.freeze,'status',side_effect=[self.fence('daily_native_client_qualification','clear'),self.fence('unattended_48h_qualification')]),patch.object(update,'recover_transition',return_value=False),patch.object(update,'active_identity',return_value=('a'*40,'b'*40)),patch.object(update,'run') as run,patch.object(update,'publish') as publish:
+                update.update({'sourceCheckout':str(root),'controlDir':str(root)})
+                run.assert_not_called();publish.assert_called_once_with('frozen','formal_48h_qualification_active',window=S)
+                self.assertFalse((root/'observations').exists())
