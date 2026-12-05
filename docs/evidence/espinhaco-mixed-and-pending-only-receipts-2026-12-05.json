@@ -65,7 +65,7 @@
     }
   },
   "pendingOnly": {
-    "name": "Moedinhas 4.1",
+    "name": "Tornado",
     "authenticatedReceipt": {
       "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
       "complete": false,
@@ -92,7 +92,10 @@
       "revision": 1,
       "state": "public_application_projection_read",
       "verifiedFrames": []
-    }
+    },
+    "printedNumber": "3.1",
+    "subsector": "Moedinhas",
+    "publisherRow": "9779e0b6-3473-4620-b091-76e214e1c134"
   },
   "audienceControl": {
     "reason": "private_catalog_audience_control_unavailable",
@@ -154,5 +157,94 @@
   "parkedRecovery": {
     "path": "recovery-1796447417351234602.json",
     "sha256": "1d38c8916787e7adcd96839fe5bd1753f7847c0553fb495b8a5b0eb307cf8e0c"
-  }
+  },
+  "independentSourceRoster": {
+    "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "priorSourceAndReferenceComparisonSha256": "53b59a0138d6713bb2d2b68c97c4da1026a27953e2f3481c5a0400006d8223d8",
+    "privateOwnerHistorySha256": "13fc9afd363d69834af9b22b705113c3781f4c1cddd09f63e06f50a2903bf487",
+    "identified": 102,
+    "received": 89,
+    "missing": [
+      {
+        "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+        "subsector": "Espinhaço",
+        "printedNumber": "1",
+        "sourceName": "Cavalgar o tigre"
+      },
+      {
+        "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+        "subsector": "Espinhaço",
+        "printedNumber": "2",
+        "sourceName": "Já não há heróis"
+      },
+      {
+        "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+        "subsector": "Espinhaço",
+        "printedNumber": "3",
+        "sourceName": "Kamikaze"
+      },
+      {
+        "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+        "subsector": "Espinhaço",
+        "printedNumber": "6",
+        "sourceName": "Tás-me cegando"
+      },
+      {
+        "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+        "subsector": "Espinhaço",
+        "printedNumber": "15",
+        "sourceName": "Cuba livre"
+      },
+      {
+        "climbId": "c3fb4885-1270-503d-a550-c9661eab9a3b",
+        "subsector": "Moedinhas",
+        "printedNumber": "2.1",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "33dc5e69-bae2-531e-abbd-88c5fe68d760",
+        "subsector": "Moedinhas",
+        "printedNumber": "3.2",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1",
+        "subsector": "Moedinhas",
+        "printedNumber": "6",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+        "subsector": "Moedinhas",
+        "printedNumber": "10",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+        "subsector": "Moedinhas",
+        "printedNumber": "11",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+        "subsector": "Moedinhas",
+        "printedNumber": "12",
+        "sourceName": "Aresta do cão"
+      },
+      {
+        "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+        "subsector": "Moedinhas",
+        "printedNumber": "13",
+        "sourceName": "?"
+      },
+      {
+        "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+        "subsector": "Moedinhas",
+        "printedNumber": "4.1",
+        "sourceName": null
+      }
+    ],
+    "fullPerIdComparisonSha256": "2723812b65af5739b38b03a4cdc7a61ecdfd959ea39930055617e261dec400b6"
+  },
+  "identityCorrection": "The trial runbook labeled the pending-only target Moedinhas 4.1. Both publisher tables identify the received ID as Tornado, Moedinhas 3.1. Photograph-only 4.1 has ID d55970f9-68c7-5e90-a254-8b29cf2657fd. It had a receipt on an earlier private fork and has none on this cut."
 }
