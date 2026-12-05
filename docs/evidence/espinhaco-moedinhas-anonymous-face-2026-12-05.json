@@ -1,0 +1,226 @@
+{
+  "checker": {
+    "allProposedStrokePointsWithinTolerance": 6,
+    "assertedPhysicalParent": null,
+    "bothVerifiedNumerals": 2,
+    "fullLinesIndependentlyVerifiedByThisStudy": 0,
+    "goldPaths": {
+      "path": "scripts/qualification/gold/cabo-espinhaco-rocks-and-sheets-v1.json",
+      "sha256": "1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14",
+      "tolerance": 9,
+      "width": 1000
+    },
+    "identityConditionByRow": [
+      "Positive evidence identifying the boulder supporting this photographed edge.",
+      "Positive evidence identifying the boulder supporting the same photographed edge as number 12."
+    ],
+    "members": [
+      {
+        "distancesToFrozenPathAtWidth1000": [
+          1.6,
+          1.3,
+          0.0
+        ],
+        "number": "12",
+        "numeralCenterErrorAtWidth1000": 1.31,
+        "proposedNumberBoxInNormalizedFrame": [
+          380,
+          554,
+          398,
+          576
+        ],
+        "proposedStrokeInNormalizedFrame": [
+          [
+            392,
+            585
+          ],
+          [
+            395,
+            605
+          ],
+          [
+            397,
+            625
+          ]
+        ],
+        "sourceNumberAtWidth1000": [
+          389,
+          422
+        ],
+        "sourceNumberDistanceToProposedBoxAtWidth1000": 0.0,
+        "withinFrozenTolerance": true
+      },
+      {
+        "distancesToFrozenPathAtWidth1000": [
+          2.1,
+          1.7,
+          1.0
+        ],
+        "number": "13",
+        "numeralCenterErrorAtWidth1000": 0.5,
+        "proposedNumberBoxInNormalizedFrame": [
+          647,
+          490,
+          664,
+          511
+        ],
+        "proposedStrokeInNormalizedFrame": [
+          [
+            661,
+            518
+          ],
+          [
+            666,
+            538
+          ],
+          [
+            668,
+            558
+          ]
+        ],
+        "sourceNumberAtWidth1000": [
+          656,
+          375
+        ],
+        "sourceNumberDistanceToProposedBoxAtWidth1000": 0.0,
+        "withinFrozenTolerance": true
+      }
+    ],
+    "modelCoordinateConvention": "Each axis independently spans 0 through 1000 on the whole attached frame. The y axis is scaled by the signed preview height / width to compare against the independently measured 1000-pixel-wide reference.",
+    "nativeDimensions": [
+      2268,
+      1699
+    ],
+    "nativeSourceSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+    "ownerDecision": "refused",
+    "ownerReason": "independent_anonymous_physical_identity_required",
+    "previewFrame": {
+      "height": 959,
+      "width": 1280
+    },
+    "previewSha256": "065c2e96063db7a5ea7d54d0f3a6aae49d6667f5cf1e1a449cb5d4f6fffb8f28",
+    "previouslyVerifiedGeometryRequirements": [
+      "10",
+      "11",
+      "12",
+      "13"
+    ],
+    "referenceIdentity": {
+      "path": "scripts/qualification/gold/cabo-moedinhas-four-physical-identities-v1.json",
+      "sha256": "cdee867cc44ea258dfcc74f2418788445eade576d66e4c5de7d0cd442f0f30c7"
+    },
+    "reviewCorrection": "The first observer report interpreted model coordinates as preview pixels. The unit contract and a byte-identical preview settled the correction. The recorded scores apply the declared coordinate convention.",
+    "sameFaceMembershipMatchesReference": true
+  },
+  "editionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "kind": "Espinhaço read-only native study on the four pending Moedinhas physical assignments",
+  "priorAndCurrentOwnerHistory": {
+    "distinctGuideEntries": 98,
+    "distinctOwnerComplete": 53,
+    "newReceipts": 0,
+    "sha256": "6ada753c6a41212d41cfb1baec6b528eb8cc24d3a2279da920fad5eba04d2fa4",
+    "total": 874,
+    "totalGuideEntries": 102
+  },
+  "qualifiesCompleteSource": false,
+  "study": {
+    "calls": 2,
+    "chargedApiCalls": 0,
+    "evidence": [
+      {
+        "readSha256": "df533ce4f8f91b8f8526e17f17f1b89b1c838004d4343dd44401e3b8db4d2160",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "websiteRole": "anonymousFaceRow"
+      },
+      {
+        "readSha256": "dfad7dc35c105f881bff52c3323e1b857f457031e34dd9a297cc815f1b102375",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "websiteRole": "anonymousFaceRow"
+      },
+      {
+        "readSha256": "478863511f4138e9139f347b3fb85ee8c82f3663f578a8681c7837b8397c65c2",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "websiteRole": "anonymousFaceOmissionRow"
+      },
+      {
+        "readSha256": "065c2e96063db7a5ea7d54d0f3a6aae49d6667f5cf1e1a449cb5d4f6fffb8f28",
+        "sourceSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+        "websiteRole": "anonymousFacePrimary"
+      },
+      {
+        "readSha256": "2966ca2c5e57eb572249b24fbed29825bfa34ede56d194c312db7f9d6fc016f1",
+        "sourceSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "websiteRole": "anonymousFaceContext"
+      },
+      {
+        "readSha256": "9593a096cc1679451bc7fe378a3f7039120cd4590689ce5886df187e2ea1f824",
+        "sourceSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+        "websiteRole": "anonymousFaceContext"
+      },
+      {
+        "readSha256": "63ff602258085cd1a57e1f9e65815c7af2e156f6fbc8fa8d6832fa5951e5514f",
+        "sourceSha256": "7bda734b1eb29f7e5d3cc7c3c0374dce832be29130d501133d12e125a74f70e3",
+        "websiteRole": "inspectionScope"
+      }
+    ],
+    "field": "websiteAnonymousFace",
+    "ownerPosts": 0,
+    "priorAttempts": [
+      {
+        "providerCalls": 0,
+        "status": "insufficient_source_role_grants",
+        "version": "v1"
+      },
+      {
+        "providerCalls": 0,
+        "status": "feed_transport_error",
+        "version": "v2"
+      }
+    ],
+    "provider": {
+      "access": "subscription",
+      "attemptId": "2c94b816-e30e-494c-a9d0-d89aa860ed29",
+      "canaryId": "be563eaf-ed59-4de1-9430-41c5646638fe",
+      "costBasis": "subscription_no_api_charge",
+      "elapsedSeconds": 34.808,
+      "model": "gpt-6.1-sol",
+      "nativeResponseSha256": "b1c0a673b47080d2b9e25a35541b601ad36bb3c661e7503b593e9a5de08d5437",
+      "provider": "openai",
+      "usage": {
+        "cached_input_tokens": 0,
+        "input_tokens": 21562,
+        "output_tokens": 950
+      }
+    },
+    "questionKey": "f0e9e399da085bbb9877fa302dc7349899261187149dda575ac657bbca367278",
+    "removedPrivateServices": [
+      "broker",
+      "client",
+      "source"
+    ],
+    "requestsByHoldKind": {
+      "shared_candidate_questions": 1,
+      "shared_candidate_subjects": 2,
+      "single_number_physical_identity_unresolved": 2
+    },
+    "sameJobReplay": true,
+    "sharedFaceCandidates": [
+      "12",
+      "13"
+    ],
+    "singleNumberCandidates": [
+      "10",
+      "11"
+    ],
+    "sourceWrites": 0
+  },
+  "witnesses": {
+    "closure.json": "38bdd4a1e3e2d90a82cc8fc7a8bb950f9a7688fcdbfa7cf1630cab503cf48089",
+    "journal-retained.json": "2da56b3853718f82b9ccbe34b783257a1957df3a6dbe06baccf8ea5a55ea646c",
+    "native-outcome.json": "0f3aecacec0a6df84bdaf66fdb4558983826bf0ccdb974695e6148827010c661",
+    "parent-approved-native.json": "6e7d64b826ca00f916556127e98dd2c05905eb702c534566c123fcbcf45c8cf1",
+    "plan.json": "1c15f208c21c1761c913db3c4f7de0e450aaa6f4d2a31c151cddb5bee376dd3c",
+    "source-after.json": "0ea91cda9c3f9d1aea665920b2c7d16e9f486b5fb955707569f35256ad15f2e6",
+    "source-before.json": "0ea91cda9c3f9d1aea665920b2c7d16e9f486b5fb955707569f35256ad15f2e6"
+  }
+}

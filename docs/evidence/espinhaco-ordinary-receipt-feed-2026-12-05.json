@@ -1,0 +1,102 @@
+{
+  "evidenceSha256": "1a1c43ad02129cf0e7e5a3e98a9758125c82b7c5309b7589daf69a63224b7aed",
+  "frozenSourceReceipts": {
+    "compressedBytes": 2358107,
+    "count": 98,
+    "sha256": "fd0989158893a48e5d42d10324b51ec22e218c1a0efa9d0047dc39ecf76fd3f4"
+  },
+  "measurements": {
+    "actualMediaBodies": 4,
+    "actualReceiptSummaries": 98,
+    "actualReceiptedFullBodies": 98,
+    "afterWithdrawalSeconds": [
+      0.0927,
+      0.0984,
+      0.0979,
+      0.0892,
+      0.0877,
+      0.091,
+      0.0879,
+      0.0838,
+      0.0971,
+      0.1137,
+      0.1113,
+      0.0979,
+      0.0753
+    ],
+    "coldAndSubsequentPageSeconds": [
+      0.9832,
+      0.0883,
+      0.0902,
+      0.095,
+      0.092,
+      0.0885,
+      0.0868,
+      0.0817,
+      0.0912,
+      0.086,
+      0.1021,
+      0.1013,
+      0.0721
+    ],
+    "exactRows": 102,
+    "items": 122,
+    "ledgerCalls": 5,
+    "mediaAfter": 14,
+    "mediaBefore": 0,
+    "mediaReadRoleIndexPlan": {
+      "assets": [
+        "Limit",
+        "Sort",
+        "Bitmap Heap Scan",
+        "Bitmap Index Scan"
+      ],
+      "units": [
+        "Limit",
+        "Index Scan"
+      ]
+    },
+    "oldSnapshotAfterWithdrawal": 409,
+    "ownerPosts": 0,
+    "pages": 13,
+    "providerCalls": 0,
+    "realMediaRows": 2,
+    "restoredExactSnapshot": true,
+    "scope": "actual 98 historical archive wire/receipt pairs and full inventory replayed into disposable PG",
+    "unchangedReplaySeconds": [
+      0.0936,
+      0.0896,
+      0.0859,
+      0.0881,
+      0.0903,
+      0.1019,
+      0.0957,
+      0.0826,
+      0.0898,
+      0.0862,
+      0.0898,
+      0.0827,
+      0.0765
+    ],
+    "verifiedReceiptBoundViewsLostOnDelete": 6
+  },
+  "publicAudienceTest": false,
+  "readerQualification": false,
+  "runtime": "6e6214bf",
+  "scope": "Original Espinhaço receipt bodies replayed in disposable PostgreSQL through the normal signed observer endpoints. Simulated mutations applied only to the local replay.",
+  "states": {
+    "acceptedOutputCountAfterWithdrawingOneReceipt": 97,
+    "afterRegisteredAssetChanges": {
+      "bodyFiles": 4,
+      "exactSnapshotRestoredWhenFileRestored": true,
+      "matches": 14,
+      "matchesLostWhenOneFileRemoved": 6,
+      "registeredFrameRows": 2
+    },
+    "ledgerBuildsForFirstTwoTraversals": 1,
+    "oldSnapshotAfterWithdrawal": 409,
+    "ordinaryUnchangedPageSequence": 26,
+    "requestsPerTraversal": 13
+  },
+  "study": "Independent read-only source API paging and current media regression"
+}

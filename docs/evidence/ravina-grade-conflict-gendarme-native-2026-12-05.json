@@ -1,0 +1,112 @@
+{
+  "archiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "coverageSnapshot": "1aa6d093098478b089021e6e997b7e34fca992bf30b02166e20896ac50086f2a",
+  "cumulativeLedger": {
+    "newCanary": "a58f61b4-24a1-435a-b778-ad1cfa46935b",
+    "newProposal": "3c9e801d-5a98-4302-8ba6-356398fcfc23",
+    "ordinarySourceProposals": 1,
+    "originalCooldownUnix": 1796466626,
+    "originalFailedCanary": "7884e2b9-df24-432a-91dd-e083ef242b76"
+  },
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "eligibleQuestions": 2,
+  "observations": [
+    {
+      "evidenceId": "f3ff04a3d57c9867dcc6d330f2fa0e49948ea1370540da80eb47900c9e6eb5e0",
+      "literal": "6b, V+.",
+      "readBytesSha256": "bbafa1192253ba65e2068a5616a5f5adec02ad59266c8c79d310798072f15656",
+      "role": "gradeTableRow"
+    },
+    {
+      "evidenceId": "40dc037294f00c706c097f8ad39c4c77ba3267482072abb6aace3445cf0cbfea",
+      "literal": "6b, V+.",
+      "readBytesSha256": "d420a0e54a429656216854684a63e2b7276556b618870d03f45c087e8f2517ac",
+      "role": "gradeTableRow"
+    },
+    {
+      "evidenceId": "75e04915ae521edd2dda18f220ef5364599db5c391341568201484a9fac65e5b",
+      "literal": "6b, V+.",
+      "readBytesSha256": "0df962bb0bfd74de16a6a84e90733701b7e5970a5d7132ad47acac4c05df2501",
+      "role": "gradeModernCaption"
+    },
+    {
+      "evidenceId": "a957df0f9f34078b00f3e7a4fbc45bd48207c81ec842b569c2121353b5ee7d58",
+      "literal": "6b, V+.",
+      "readBytesSha256": "f12916e6aed63ed42999e752f4d1f7b16e7a15111d95602793223d39184e143f",
+      "role": "gradeModernCaption"
+    },
+    {
+      "evidenceId": "c2c69ee2cdfbb0ce3be0128f086090237dcd2325655d650f51e9b1be98813fbf",
+      "literal": "6b?",
+      "readBytesSha256": "5fd19074afb4ff0f46f9dc6cbd48d12f0c40655814b80538e3657585409c0edd",
+      "role": "gradeHistoricalRowCrop"
+    }
+  ],
+  "owner": {
+    "ownerPosts": 0,
+    "priorAndCurrentDistinctClimbs": 4,
+    "priorAndCurrentReceiptCount": 5,
+    "sourceWrites": 0,
+    "verifiedHistorySha256": "e44e28acb0a7284f57a833d86be90de071c54d4c78caf472ee0f4be4aea79205"
+  },
+  "provider": {
+    "access": "subscription",
+    "attemptId": "3c9e801d-5a98-4302-8ba6-356398fcfc23",
+    "canaryId": "a58f61b4-24a1-435a-b778-ad1cfa46935b",
+    "costBasis": "subscription_no_api_charge",
+    "elapsedSeconds": 24.003,
+    "model": "gpt-6.1-sol",
+    "nativeResponseSha256": "ed1f58fb4a2b719c9eced87c714d2b28e44e9d533443b6e19df4af8ce6234aab",
+    "provider": "openai",
+    "usage": {
+      "cached_input_tokens": 21248,
+      "input_tokens": 42476,
+      "output_tokens": 793
+    }
+  },
+  "qualifiesCompleteSource": false,
+  "scope": "One private signed-source sidecar question about conflicting printed grades, after the genuine failed commissioning test and its cooldown.",
+  "score": {
+    "citedReadings": 5,
+    "decision": "abstain",
+    "distinctSourceAlternatives": 2,
+    "gradeConflictPending": true,
+    "holdKind": "source_grade_conflict",
+    "independentDisposition": "Both source forms appear in the frozen guide. No source establishes which takes precedence. All five cited literals match the source, including punctuation. There is one scored guide question.",
+    "newEffectiveGrade": null,
+    "pitchOrderPending": true,
+    "transcribed": 5
+  },
+  "signedEvidenceRead": {
+    "roles": {
+      "gradeHistoricalCaption": 2,
+      "gradeHistoricalRowCrop": 1,
+      "gradeHistoricalSheet": 1,
+      "gradeModernCaption": 2,
+      "gradeModernPhoto": 1,
+      "gradeTableRow": 2,
+      "inspectionScope": 1
+    },
+    "skipped": [],
+    "total": 10
+  },
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "sourceQuestionsScored": 1,
+  "subject": {
+    "climbId": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+    "name": "Gendarme",
+    "printedNumber": "15",
+    "priorRevision": "78f30395-1fa0-5102-9005-908850864695",
+    "questionKey": "76538dd12937cb99b9b1d6d116303bbf6af21f9beb4f7a34ac44238d8ad91952"
+  },
+  "witnesses": {
+    "closure.json": "e19b6247b1a857de232ce17c0997f4eb90293d5a6464ae2de89ac0e4dbffa7f5",
+    "journal-retained.json": "08679d6109369156d0e0b1e83475f307841cd9e0374c8fc0bb1c1d040fd046a0",
+    "native-outcome.json": "c98d6b230e53990949079450f42cf00717973ac69e00fcc24e1dbcede88c2af4",
+    "parent-approved-native.json": "3eea8fabd3beffcb32456264ed47427b0df3ab6430b04fae601c16a5a2aab392",
+    "parent-prior-cooldown.json": "3fbeb28a9070538382674f4bfc5e52c852dae3467e04a5f0c9aa9a02c57a2a0c",
+    "plan.json": "f48676cfe9dfcc77df43577d1375c5235384f31df8f0fa2a788f1c2fdb7b487c",
+    "source-after.json": "4aea78b55f3a09881a05e2630504ef8580de2e3225a938edef286b6ab2f2d389",
+    "source-before.json": "4aea78b55f3a09881a05e2630504ef8580de2e3225a938edef286b6ab2f2d389"
+  }
+}
