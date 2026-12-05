@@ -1,7 +1,7 @@
 FROM node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef AS clients
 COPY ops/native-clients/pins.json /tmp/native-client-pins.json
 COPY ops/native-clients/install.mjs /tmp/native-client-install.mjs
-RUN node /tmp/native-client-install.mjs engine /usr/local /tmp/native-client-pins.json
+RUN NODE_OPTIONS=--max-old-space-size=1024 node /tmp/native-client-install.mjs engine /usr/local /tmp/native-client-pins.json
 FROM clients AS climb-assembly
 WORKDIR /assembly-input/packages/climb-assembly
 COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer

@@ -62,3 +62,15 @@ test('direct extraction writes exact bytes and Grok portable postinstall has no 
   assert.deepEqual(readFileSync(join(own,'bin','grok-native')),bytes);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
+
+test('automation CLI refresh is downstream of independent heavyweight layers',()=>{
+  const raw=readFileSync(new URL('../../workers/auto_patch/Dockerfile',import.meta.url),'utf8');
+  const install=raw.indexOf('COPY ops/native-clients/pins.json');
+  assert.ok(install>raw.indexOf('RUN npm ci'));
+  assert.ok(install>raw.indexOf('RUN python3 -m venv'));
+  assert.ok(install>raw.indexOf('PYTHON_PIP_VERSION'));
+  assert.ok(install>raw.indexOf('RUN apt-get purge'));
+  assert.ok(raw.slice(install).includes('NODE_OPTIONS=--max-old-space-size=1024 node /app/native-client-install.mjs auto_patch'));
+  assert.ok(raw.indexOf('COPY --from=rockingest-source /source.bundle')>install);
+  assert.ok(raw.indexOf('os.setuid(62010); os.execv')>install);
+});

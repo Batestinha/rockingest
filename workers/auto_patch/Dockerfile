@@ -91,9 +91,6 @@ COPY workers/ingestion/pyproject.toml workers/ingestion/pyproject.toml
 COPY workers/ingestion/requirements-torch-cpu.txt workers/ingestion/requirements-torch-cpu.txt
 
 RUN npm ci
-COPY ops/native-clients/pins.json /app/native-client-pins.json
-COPY ops/native-clients/install.mjs /app/native-client-install.mjs
-RUN node /app/native-client-install.mjs auto_patch /usr/local /app/native-client-pins.json
 
 # Dependency installation is cached independently from candidate source.
 RUN python3 -m venv .venv \
@@ -135,6 +132,12 @@ RUN apt-get purge -y --auto-remove python3-venv \
 
 # Execute candidate application imports without network access.
 RUN --network=none .venv/bin/python -c "import climbing_ingest_worker.auto_patch"
+
+# Native client releases change independently of the heavyweight Python and
+# application dependency/build layers. Keep those layers reusable.
+COPY ops/native-clients/pins.json /app/native-client-pins.json
+COPY ops/native-clients/install.mjs /app/native-client-install.mjs
+RUN NODE_OPTIONS=--max-old-space-size=1024 node /app/native-client-install.mjs auto_patch /usr/local /app/native-client-pins.json
 
 # The direct release supplies the exact canonical source history. Runtime only
 # imports this immutable bundle into the named metadata volume; it has no remote.
