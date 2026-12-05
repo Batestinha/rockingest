@@ -148,61 +148,159 @@ def filter_rootfs(stream,dest,files,pins,expected_receipt,*,pace=True,abort=lamb
     verified={'compressedBytes':compressed.count,'uncompressedBytes':plain.count,'members':selected_members,'executables':{p['command']:p['executableSha256'] for p in stock['providers']},'buildReceiptSha256':metadata[N.RECEIPT]['sha256']}
     return {'rootfsInputSha256':reader.address(),'rootfsInputBytes':reader.count,'rootfsMembers':total_members,'filteredLayerSha256':compressed.address(),'filteredLayerDiffId':plain.address(),'filteredLayerBytes':compressed.count,'verifiedLayer':verified}
 
+def run_identity(dockerfile_bytes):
+    """Exact stock two-stage-vertex recipe, derived from authenticated input bytes.
+
+    The optional daily ARG scopes that solve's native cache seed. The actual
+    BuildKit operation digests are per-solve (local context session identity
+    can change), not stable content identities.
+    """
+    lines=dockerfile_bytes.decode('utf-8').splitlines()
+    require(len(lines) in (2,3),'native_run_dockerfile_roster')
+    base=re.fullmatch(r'FROM node@(sha256:[0-9a-f]{64}) AS clients',lines[0])
+    require(base is not None,'native_run_dockerfile_base')
+    if len(lines)==3:
+        scope=re.fullmatch(r'ARG ROCKINGEST_NATIVE_PAYLOAD_SCOPE=([0-9a-f]{64})',lines[1])
+        require(scope is not None and ('test "$ROCKINGEST_NATIVE_PAYLOAD_SCOPE" = '+scope[1]+' && ') in lines[-1],
+                'native_run_dockerfile_scope')
+    run=lines[-1]
+    require(run.startswith('RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly ') and
+            '/native-install/install.mjs engine /'+N.PREFIX+' /native-install/pins.json' in run,
+            'native_run_dockerfile_command')
+    return {'baseReference':'docker.io/library/node@'+base[1], 'runName':run,'runNameSha256':sha(run.encode())}
+
+def match_run_identity(expected,observed):
+    require(isinstance(observed,dict) and set(observed)=={'runVertex','runNameSha256','baseReference','baseVertex','contextVertex'} and
+            observed['baseReference']==expected['baseReference'] and observed['runNameSha256']==expected['runNameSha256'] and
+            all(isinstance(observed[k],str) and DIGEST.fullmatch(observed[k]) for k in ('runVertex','baseVertex','contextVertex')) and
+            len({observed[k] for k in ('runVertex','baseVertex','contextVertex')})==3,'native_run_graph_binding_changed')
+    return observed
+
 class Progress:
-    """v0.33.1 raw SolveStatus.vertexes/cached, no heuristic CACHED text."""
-    def __init__(self):
-        self.vertex=None;self.started=None;self.done=None;self.miss=False;self.error=None
+    """BuildKit raw SolveStatus graph, not log-text or per-solve digest equality."""
+    def __init__(self,expected):
+        self.expected=expected;self.vertex=None;self.started=None;self.done=None;self.miss=False;self.error=None
+        self.vertices={};self.logged=set()
     def feed(self,line):
         try:x=json.loads(line)
         except (ValueError,UnicodeError):return
         if not isinstance(x,dict):return
+        require(isinstance(x.get('vertexes',[]),list) and isinstance(x.get('logs',[]),list),'native_run_progress_record_invalid')
         for v in x.get('vertexes',[]):
-            name=v.get('name','')
-            if not (name.startswith('RUN ') or ' RUN ' in name) or '/native-install/install.mjs engine /'+N.PREFIX not in name:continue
-            ident=v.get('digest');require(isinstance(ident,str) and DIGEST.fullmatch(ident),'cache_run_vertex_identity')
-            require(self.vertex in (None,ident),'multiple_native_run_vertices');self.vertex=ident
-            if v.get('started') and self.started is None:self.started=time.monotonic()
-            if v.get('error'):self.error='cached_run_vertex_error'
+            require(isinstance(v,dict),'native_run_graph_vertex_invalid')
+            ident=v.get('digest');name=v.get('name','')
+            require(isinstance(ident,str) and DIGEST.fullmatch(ident) and isinstance(name,str),'native_run_graph_vertex_invalid')
+            row=self.vertices.setdefault(ident,{})
+            require(len(self.vertices)<=2048,'native_run_graph_vertex_cap')
+            if 'inputs' in v:
+                require(isinstance(v['inputs'],list) and all(isinstance(i,str) and DIGEST.fullmatch(i) for i in v['inputs']),
+                        'native_run_graph_inputs_invalid')
+            for k in ('started','completed'):
+                if k in v:require(isinstance(v[k],str) and 0<len(v[k])<=64,'native_run_graph_timestamp_invalid')
+            for k in ('name','inputs'):
+                if k in v:
+                    require(k not in row or row[k]==v[k],'native_run_graph_vertex_changed')
+                    row[k]=v[k]
+            if v.get('started') and v['started']!=row.get('started'):
+                require(ident!=self.vertex or not row.get('completed'),'native_run_terminal_restarted')
+                row.pop('completed',None);row.pop('cached',None);row['started']=v['started']
             if v.get('completed'):
-                if v.get('cached') is True and not self.miss:
-                    if self.done is None:self.done=time.monotonic()
-                else:self.miss=True
-        if self.vertex and self.done is None:
-            for v in x.get('logs',[]):
-                if v.get('vertex')==self.vertex and v.get('data'):self.miss=True
-    def confirmed(self):return self.vertex is not None and self.done is not None and not self.miss and self.error is None
+                require(ident!=self.vertex or 'cached' not in row or row['cached']==(v.get('cached') is True),'native_run_graph_terminal_changed')
+                row['completed']=v['completed'];row['cached']=v.get('cached') is True
+            if v.get('error'):row['error']=True
+            if name.startswith('RUN ') or ' RUN ' in name:
+                match=re.fullmatch(r'\[clients [1-9][0-9]*/[1-9][0-9]*\] (RUN .+)',name)
+                require(match is not None and match[1]==self.expected['runName'],'native_run_command_changed')
+                require(self.vertex in (None,ident),'multiple_native_run_vertices')
+                self.vertex=ident
+        for v in x.get('logs',[]):
+            require(isinstance(v,dict),'native_run_log_record_invalid')
+            if v.get('data'):
+                ident=v.get('vertex');require(isinstance(ident,str) and DIGEST.fullmatch(ident),'native_run_log_vertex_invalid')
+                self.logged.add(ident);require(len(self.logged)<=2048,'native_run_log_vertex_cap')
+        if self.vertex:
+            row=self.vertices[self.vertex]
+            if row.get('started') and self.started is None:self.started=time.monotonic()
+            if row.get('error'):self.error='native_run_vertex_error'
+            # Current export must not execute the installer, even before
+            # the RUN arrives in the progress stream.
+            if self.vertex in self.logged or (row.get('completed') and not row.get('cached')):self.miss=True
+            if row.get('completed') and row.get('cached'):
+                if self.graph() is None:self.done=None
+                elif not self.miss and self.done is None:self.done=time.monotonic()
+    def graph(self):
+        if self.vertex is None:return None
+        row=self.vertices[self.vertex]
+        inputs=row.get('inputs')
+        if inputs is None:return None
+        require(isinstance(inputs,list) and len(inputs)==2 and len(set(inputs))==2 and self.vertex not in inputs and
+                all(isinstance(v,str) and DIGEST.fullmatch(v) for v in inputs),'native_run_parent_roster')
+        if any(v not in self.vertices for v in inputs):return None
+        base,context=(self.vertices[v] for v in inputs)
+        require(re.fullmatch(r'\[clients [1-9][0-9]*/[1-9][0-9]*\] FROM '+re.escape(self.expected['baseReference']),base.get('name','')) and
+                context.get('name')=='[internal] load build context' and not base.get('inputs') and not context.get('inputs'),
+                'native_run_parent_roles_changed')
+        # A different second definition/context vertex is normal; a second
+        # independent RUN or parent roster is not.
+        require(sum(v.get('name')=='[internal] load build context' for v in self.vertices.values())==1,'native_run_context_ambiguous')
+        require(sum(bool(re.fullmatch(r'\[clients [1-9][0-9]*/[1-9][0-9]*\] FROM .+',v.get('name',''))) for v in self.vertices.values())==1,
+                'native_run_base_ambiguous')
+        require(not any(v.get('error') for v in (row,base,context)),'native_run_graph_failed')
+        if not all(v.get('started') and v.get('completed') for v in (row,base,context)):return None
+        return match_run_identity(self.expected,{'runVertex':self.vertex,'runNameSha256':self.expected['runNameSha256'],
+            'baseReference':self.expected['baseReference'],'baseVertex':inputs[0],'contextVertex':inputs[1]})
+    def identity(self):
+        result=self.graph()
+        require(result is not None,'native_run_graph_completion_unproven')
+        return result
+    def confirmed(self):
+        return self.vertex is not None and self.done is not None and not self.miss and self.error is None
 
-def decode_installer_run_logs(lines,expected_pin):
-    """Generic cacheonly seed: recover only one actual stock RUN stdout JSON.
-
-    This does not authorize a cache-only seed or turn a cached run without
-    a previous durable receipt into a new authenticated provider install.
-    """
-    vertex=None;chunks=[];size=0;completed=False;cached=False
+def decode_installer_run_logs(lines,expected_pin,identity):
+    """Recover exactly one authenticated cold stock RUN stdout JSON."""
+    progress=Progress(identity);chunks={};size=0
     for line in lines:
+        progress.feed(line)
         try:x=json.loads(line)
         except (ValueError,UnicodeError):continue
         if not isinstance(x,dict):continue
-        for v in x.get('vertexes',[]):
-            name=v.get('name','')
-            if not (name.startswith('RUN ') or ' RUN ' in name) or '/native-install/install.mjs engine /'+N.PREFIX not in name:continue
-            ident=v.get('digest');require(isinstance(ident,str) and DIGEST.fullmatch(ident) and vertex in (None,ident),'seed_native_run_identity')
-            vertex=ident;require(not v.get('error'),'seed_native_run_failed')
-            if v.get('completed'):completed=True;cached=v.get('cached') is True
         for v in x.get('logs',[]):
-            if vertex and v.get('vertex')==vertex and v.get('stream')==1:
-                b=base64.b64decode(v['data'],validate=True);size+=len(b);require(size<=512*1024,'seed_installer_stdout_cap');chunks.append(b)
-    require(vertex is not None and completed,'seed_native_run_completion_unproven')
+            if v.get('stream')==1 and v.get('data'):
+                ident=v.get('vertex');b=base64.b64decode(v['data'],validate=True)
+                size+=len(b);require(size<=512*1024,'seed_installer_stdout_cap')
+                chunks.setdefault(ident,[]).append(b)
+    graph=progress.identity();vertex=graph['runVertex']
+    require(not progress.error,'seed_native_run_failed')
+    cached=progress.vertices[vertex]['cached'];stdout=chunks.get(vertex,[])
     if cached:
-        require(not chunks,'cached_seed_unexpected_new_stdout')
-        return {'cacheVertex':vertex,'cached':True,'receipt':None,'receiptLineSha256':None}
+        require(not progress.miss and not stdout,'cached_seed_unexpected_new_stdout')
+        return {'cacheVertex':vertex,'nativeRunIdentity':graph,'cached':True,'receipt':None,'receiptLineSha256':None}
     hits=[]
-    for line in b''.join(chunks).splitlines():
+    for line in b''.join(stdout).splitlines():
         try:x=json.loads(line)
         except (ValueError,UnicodeError):continue
         if isinstance(x,dict) and x.get('contract')=='rockingest.native-client-build.v1':hits.append((line,x))
     require(len(hits)==1 and hits[0][1]['role']=='engine' and hits[0][1]['pinSha256']==expected_pin,'seed_native_installer_stdout_unproven')
-    return {'cacheVertex':vertex,'cached':False,'receipt':hits[0][1],'receiptLineSha256':sha(hits[0][0])}
+    return {'cacheVertex':vertex,'nativeRunIdentity':graph,'cached':False,'receipt':hits[0][1],'receiptLineSha256':sha(hits[0][0])}
+
+def validate_stream_context(context,spec):
+    require(context.resolve()==context and context.is_dir(),'native_stream_context_path_changed')
+    expected={'Dockerfile':spec['contextDockerfileSha256'],'ops/native-clients/install.mjs':spec['installerSha256'],
+              'ops/native-clients/pins.json':spec['pinsSha256']}
+    for directory in (context,context/'ops',context/'ops/native-clients'):
+        st=directory.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022,'native_stream_context_directory_unsafe')
+    entries=list(context.rglob('*'))
+    require({str(p.relative_to(context)) for p in entries}==set(expected)|{'ops','ops/native-clients'} and
+            all(not p.is_symlink() for p in entries) and all((context/n).is_dir() for n in ('ops','ops/native-clients')),
+            'native_stream_context_roster_changed')
+    files={name:pinned(context/name,digest) for name,digest in expected.items()}
+    return run_identity(files['Dockerfile'])
+
+def verify_cached_progress(lines,expected):
+    progress=Progress(expected)
+    for line in lines:progress.feed(line)
+    require(progress.confirmed(),'cached_native_run_graph_unproven')
+    return progress.identity()
 
 def build_argv(context,tag,labels,output='tar'):
     require(output in ('tar','cacheonly'),'stream_exporter_mode_invalid')
@@ -242,7 +340,9 @@ def exact_plugin(p,started,argv):
 def stream_run(root,spec,context,pins,stock,src_label,tag,*,admit_module='legacy-live-invariants'):
     require(admit_module in ('legacy-live-invariants','release_runtime'),'stream_guard_module_invalid')
     live=load(admit_module);live.pressure()
-    argv=build_argv(context,tag,src_label);progress=Progress();end=threading.Event();cancel=threading.Event();state={'reason':None,'peak':0.0,'signalled':False,'signalledAt':None,'pluginSignalled':False}
+    expected=validate_stream_context(context,spec);prior=match_run_identity(expected,spec['priorNativeRunIdentity'])
+    require(prior['runVertex']==spec['priorNativeRunVertex'],'prior_native_run_vertex_binding')
+    argv=build_argv(context,tag,src_label);progress=Progress(expected);end=threading.Event();cancel=threading.Event();state={'reason':None,'peak':0.0,'signalled':False,'signalledAt':None,'pluginSignalled':False}
     log=root/'engine-stream-progress.jsonl';part=root/'native-layer.tar.gz.part';final=root/'native-layer.tar.gz'
     require(not log.exists() and not part.exists() and not final.exists(),'cached_stream_attempt_already_present')
     launched=time.monotonic()
@@ -267,6 +367,8 @@ def stream_run(root,spec,context,pins,stock,src_label,tag,*,admit_module='legacy
                         line,_,rest=pending.partition(b'\n');pending=bytearray(rest);progress.feed(line)
                     require(len(pending)<=PROGRESS_CAP,'cache_progress_line_cap')
                 if pending:progress.feed(pending)
+            except ValueError as e:
+                reason=str(e);stop(reason if reason.startswith(('native_run_','multiple_native_run_','cache_progress_')) else 'cached_progress_unavailable')
             except Exception:
                 stop('cached_progress_unavailable')
         def watchdog():
@@ -289,11 +391,13 @@ def stream_run(root,spec,context,pins,stock,src_label,tag,*,admit_module='legacy
             while not progress.confirmed():
                 require(not cancel.is_set() and p.poll() is None,'cached_run_not_proven')
                 time.sleep(.05)
-            require(progress.vertex==spec['priorNativeRunVertex'],'cached_native_run_vertex_not_prior_exact')
+            require(progress.identity()['baseVertex']==prior['baseVertex'],'cached_native_base_vertex_changed')
+            require(validate_stream_context(context,spec)==expected,'native_stream_context_changed_before_export')
             files={'app/native-client-pins.json':spec['pinsSha256'],'app/native-client-install.mjs':spec['installerSha256']}
             data=filter_rootfs(p.stdout,out,files,pins,stock,pace=True,abort=cancel.is_set,pipe=True,disk=True)
         except BaseException as e:
-            stop(state['reason'] or 'cached_stream_filter_refused');failure=type(e).__name__
+            reason=str(e) if isinstance(e,ValueError) else ''
+            stop(state['reason'] or (reason if reason.startswith(('native_run_','native_stream_context_','cached_native_','prior_native_run_','stream_input_pin_changed:')) else 'cached_stream_filter_refused'));failure=type(e).__name__
         else:failure=None
         # Closing only the exact caller pipe can unblock a canceled exporter;
         # never target unrelated processes or let an active child outlive
@@ -304,8 +408,16 @@ def stream_run(root,spec,context,pins,stock,src_label,tag,*,admit_module='legacy
             time.sleep(.2)
         t.join(5);os.fsync(plog.fileno());out.flush();os.fsync(out.fileno())
         end.set();w.join(2)
+    graph=None
+    if failure is None and not cancel.is_set():
+        try:
+            require(validate_stream_context(context,spec)==expected,'native_stream_context_changed_after_export')
+            graph=verify_cached_progress(raw(log).splitlines(),expected)
+            require(graph==progress.identity() and graph['baseVertex']==prior['baseVertex'],'cached_native_run_progress_changed')
+        except (ValueError,OSError) as e:
+            state['reason']=str(e) if isinstance(e,ValueError) else 'cached_native_run_evidence_unavailable';failure=type(e).__name__
     good=p.returncode==0 and failure is None and not cancel.is_set() and progress.confirmed() and data is not None and state['peak']<=8
-    receipt={'contract':'rockingest.native-client-cache-stream-exit.v1','returncode':p.returncode,'cacheVertex':progress.vertex,'cachedRunObserved':progress.confirmed(),'cacheMiss':progress.miss,'reason':state['reason'],'signalledExactPid':state['signalled'] or state['pluginSignalled'],'maxKernelIoFullAvg10':state['peak'],'filterFailure':failure}
+    receipt={'contract':'rockingest.native-client-cache-stream-exit.v1','returncode':p.returncode,'cacheVertex':progress.vertex,'priorNativeRunVertex':prior['runVertex'],'cachedNativeRunIdentity':graph,'cachedRunObserved':progress.confirmed(),'cacheMiss':progress.miss,'reason':state['reason'],'signalledExactPid':state['signalled'] or state['pluginSignalled'],'maxKernelIoFullAvg10':state['peak'],'filterFailure':failure}
     write(root/'engine-stream-exit.json',receipt)
     if not good:
         part.unlink();fsync_dir(root);raise ValueError(state['reason'] or 'cached_stream_incomplete')
@@ -313,7 +425,7 @@ def stream_run(root,spec,context,pins,stock,src_label,tag,*,admit_module='legacy
     # guard refusal reuses this path without repeating the cached export.
     final_receipt={**spec,**data,'contract':'rockingest.native-client-cache-stream.v1',
                    'cachedRunObserved':True,'cacheMiss':False,'buildExit':0,'guardPeakKernelFull':state['peak'],
-                   'cacheVertex':progress.vertex,'cacheResolutionSeconds':max(0,(progress.done-(progress.started or progress.done))),
+                   'cacheVertex':progress.vertex,'cachedNativeRunIdentity':graph,'cacheResolutionSeconds':max(0,(progress.done-(progress.started or progress.done))),
                    'buildProgressSha256':sha(raw(log)),'inputAndOutputRateBytesPerSecond':RATE}
     pin=write(root/'engine-stream-receipt.json',final_receipt);fsync_dir(root)
     os.rename(part,final);fsync_dir(root)

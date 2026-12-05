@@ -400,8 +400,7 @@ def engine_build(args,x,src):
         write(seed,stock)
         if seed_interrupted:
             raise EngineCheckpointDeferred('guarded_engine_build_pressure_refused',{'path':str(seed),'sha256':sha(direct(seed))})
-    stock=daily.seed_receipt(root,spec,stream)
-    require(direct(seed)==canonical(stock),'native_cache_seed_receipt_changed')
+    stock=daily.reopen_seed(root,spec,stream)
     checkpoint=root/'native-layer-checkpoint.json'
     if not checkpoint.exists():
         engine_stream_pressure(args,seed)

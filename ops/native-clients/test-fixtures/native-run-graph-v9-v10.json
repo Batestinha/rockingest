@@ -1,0 +1,150 @@
+{
+  "prior": {
+    "sourceSha256": "b5beb6a4721fab7a09c0a8117f757187a2c2899b00b71e12c3854f9a99df9d33",
+    "events": [
+      {
+        "vertexes": [
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de"
+          },
+          {
+            "name": "[clients 2/2] RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR=/opt/rockingest-native-clients NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /opt/rockingest-native-clients /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && ln -s /opt/rockingest-native-clients/bin/codex /usr/local/bin/codex && ln -s /opt/rockingest-native-clients/bin/claude /usr/local/bin/claude && ln -s /opt/rockingest-native-clients/bin/gemini /usr/local/bin/gemini && ln -s /opt/rockingest-native-clients/bin/grok /usr/local/bin/grok && ln -s /opt/rockingest-native-clients/lib/node_modules/@openai /usr/local/lib/node_modules/@openai && ln -s /opt/rockingest-native-clients/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai && ln -s /opt/rockingest-native-clients/lib/node_modules/@google /usr/local/lib/node_modules/@google && ln -s /opt/rockingest-native-clients/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official",
+            "digest": "sha256:713c8e6c1f78acbed70d1670b6308beeb9717d39408cc6cae3db8225378f12f2",
+            "inputs": [
+              "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+              "sha256:f7448da4fa89afe7acd87119b52219f5d4f59c4812ee919bc05c685cb915835a"
+            ]
+          },
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:f7448da4fa89afe7acd87119b52219f5d4f59c4812ee919bc05c685cb915835a"
+          },
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:f7448da4fa89afe7acd87119b52219f5d4f59c4812ee919bc05c685cb915835a",
+            "started": "t0",
+            "completed": "t2"
+          },
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+            "started": "t1",
+            "completed": "t4"
+          },
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:f7448da4fa89afe7acd87119b52219f5d4f59c4812ee919bc05c685cb915835a",
+            "started": "t3",
+            "completed": "t7"
+          },
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+            "started": "t5",
+            "completed": "t6",
+            "cached": true
+          },
+          {
+            "name": "[clients 2/2] RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR=/opt/rockingest-native-clients NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /opt/rockingest-native-clients /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && ln -s /opt/rockingest-native-clients/bin/codex /usr/local/bin/codex && ln -s /opt/rockingest-native-clients/bin/claude /usr/local/bin/claude && ln -s /opt/rockingest-native-clients/bin/gemini /usr/local/bin/gemini && ln -s /opt/rockingest-native-clients/bin/grok /usr/local/bin/grok && ln -s /opt/rockingest-native-clients/lib/node_modules/@openai /usr/local/lib/node_modules/@openai && ln -s /opt/rockingest-native-clients/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai && ln -s /opt/rockingest-native-clients/lib/node_modules/@google /usr/local/lib/node_modules/@google && ln -s /opt/rockingest-native-clients/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official",
+            "digest": "sha256:713c8e6c1f78acbed70d1670b6308beeb9717d39408cc6cae3db8225378f12f2",
+            "inputs": [
+              "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+              "sha256:f7448da4fa89afe7acd87119b52219f5d4f59c4812ee919bc05c685cb915835a"
+            ],
+            "started": "t8",
+            "completed": "t9"
+          }
+        ]
+      }
+    ]
+  },
+  "cached": {
+    "sourceSha256": "a404ad1d19045eeb850cc226bf644201fc9cd13318896f3feaef6289d704a00f",
+    "events": [
+      {
+        "vertexes": [
+          {
+            "name": "[clients 2/2] RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR=/opt/rockingest-native-clients NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /opt/rockingest-native-clients /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && ln -s /opt/rockingest-native-clients/bin/codex /usr/local/bin/codex && ln -s /opt/rockingest-native-clients/bin/claude /usr/local/bin/claude && ln -s /opt/rockingest-native-clients/bin/gemini /usr/local/bin/gemini && ln -s /opt/rockingest-native-clients/bin/grok /usr/local/bin/grok && ln -s /opt/rockingest-native-clients/lib/node_modules/@openai /usr/local/lib/node_modules/@openai && ln -s /opt/rockingest-native-clients/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai && ln -s /opt/rockingest-native-clients/lib/node_modules/@google /usr/local/lib/node_modules/@google && ln -s /opt/rockingest-native-clients/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official",
+            "digest": "sha256:e2728daf1e7199c88ca5084b7eb19984b7e95f7c4c44a68f862592721323e4aa",
+            "inputs": [
+              "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+              "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897"
+            ]
+          },
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897"
+          },
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+            "started": "t0"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897",
+            "started": "t1",
+            "completed": "t2"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897",
+            "started": "t3"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[clients 1/2] FROM docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef",
+            "digest": "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+            "started": "t0",
+            "completed": "t4"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[internal] load build context",
+            "digest": "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897",
+            "started": "t3",
+            "completed": "t5"
+          }
+        ]
+      },
+      {
+        "vertexes": [
+          {
+            "name": "[clients 2/2] RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR=/opt/rockingest-native-clients NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /opt/rockingest-native-clients /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && ln -s /opt/rockingest-native-clients/bin/codex /usr/local/bin/codex && ln -s /opt/rockingest-native-clients/bin/claude /usr/local/bin/claude && ln -s /opt/rockingest-native-clients/bin/gemini /usr/local/bin/gemini && ln -s /opt/rockingest-native-clients/bin/grok /usr/local/bin/grok && ln -s /opt/rockingest-native-clients/lib/node_modules/@openai /usr/local/lib/node_modules/@openai && ln -s /opt/rockingest-native-clients/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai && ln -s /opt/rockingest-native-clients/lib/node_modules/@google /usr/local/lib/node_modules/@google && ln -s /opt/rockingest-native-clients/lib/node_modules/@xai-official /usr/local/lib/node_modules/@xai-official",
+            "digest": "sha256:e2728daf1e7199c88ca5084b7eb19984b7e95f7c4c44a68f862592721323e4aa",
+            "inputs": [
+              "sha256:f97e25ed4526a6fc186122d97d2eeed03bc6fe5c7722a3396ff745d5cba289de",
+              "sha256:86bdfde5f5fcbe2953a0b3bc5133533a7190d97336557028fa711086c9604897"
+            ],
+            "started": "t6",
+            "completed": "t7",
+            "cached": true
+          }
+        ]
+      }
+    ]
+  }
+}

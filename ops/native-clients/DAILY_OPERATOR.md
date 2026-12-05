@@ -462,13 +462,30 @@ installer). The installed normal guarded builder first executes the stock
 installer using `type=cacheonly`, with the ordinary heavy-work lease,
 stock storage admission, pressure and bounded build watchdog. An existing
 unattributed cache hit does not constitute a completed stock install.
-Only an exact completed RUN vertex and one actual rawjson stdout installer
-receipt, independently linked to the settled guard log/exit and exact
-candidate pins, can create `engine-cache-seed.json`. No registry image or
+Only an exact completed RUN and its ordered two completed input roles
+(pinned immutable Node FROM, solve-local no-input context) and one actual
+rawjson stdout installer receipt, independently linked to the settled guard
+log/exit and exact candidate pins, can create `engine-cache-seed.json`. No registry image or
 native qualification is inferred at this point.
 
 Under a separate stock guarded operation, the shared streamed exporter
-requires that same exact cached RUN vertex before reading any rootfs tar.
+requires an independently completed, explicitly cached RUN before reading
+any rootfs tar. The native RUN's complete command must equal the verified
+Dockerfile (including the daily plan-bound scope ARG/test); its exact FROM
+and ordered context parent must each be independently completed. BuildKit
+uses a local-context session identity in its solve graph, so the RUN and
+context vertex digests can legitimately differ between the original cold
+seed and later export. They are **not** compared for equality. The actual
+base operation/immutable reference, complete RUN command, and all three
+root-owned context leaves must match; context roster and input bytes are
+reopened before and after export. No additional RUN or ambiguous parent,
+incomplete dependency, changed command, uncached terminal or installer log
+on the cached RUN is admitted. The prior and current vertex/graph
+identities are retained independently in `nativeRunIdentity`,
+`priorNativeRunIdentity` and `cachedNativeRunIdentity`; the raw stock
+logs remain pinned, and the current `cacheVertex` is not relabeled as the
+prior RUN.
+
 It uses the same signed context and pinned Node base, bounded paced
 filesystem stream and deterministic native-only compression. No rootfs
 unpack, complete Node-image export or second cold installer is authorized.
@@ -481,7 +498,9 @@ guard closure. The stock guard and 4 MiB/s aggregate pacing are retained.
 
 A third guarded operation independently reopens the same exact gzip on a
 protected file description, verifies all actual native input hashes, paths,
-receipt and digest, then uses the shared mTLS registry publisher to append
+receipt and digest (including the exact pretty stock receipt file hash
+independently bound to the compact cold stdout object and all its actual
+executable hashes), then uses the shared mTLS registry publisher to append
 one verified OCI layer to the exact currently retained engine base. It uses
 the actual base config/diff-ID lineage and all retained descriptor HEADs,
 never fetches inherited base layer bodies. It publishes only exact immutable
@@ -490,7 +509,11 @@ upload abort is not resumable. Equal retained bytes can be reconciled
 without re-installation or a second image exporter. Its real
 `engine-stream-publication.json` provenance is
 `verified_streamed_oci_package`, **not** a BuildKit image result.
-An authentic legacy `engine-payload-buildkit.json` may still be reopened
+Older completed cache-seed/stream checkpoints can be reopened without
+rewriting their bytes only if the original raw logs independently re-prove
+these graph and stock-install bindings (older stream receipts also retain
+their original same-vertex requirement). An authentic legacy
+`engine-payload-buildkit.json` may still be reopened
 with the exact prior registry proof; it never starts the old exporter for
 a new generation and cannot coexist with the new cache seed.
 
@@ -519,7 +542,9 @@ Focused portable regression:
 `python3 -m unittest -q test_daily_engine_stream test_release test_update
 test_native_layer` from ops/native-clients with the ordinary engine and
 worker PYTHONPATH. The controls exercise actual stock rawjson seed parsing,
-legacy/new stream scope, cold source-context construction and three guarded
+legacy/new stream scope, actual V9/V10 parent graph projections with two
+different RUN/context digests, changed command/parent/terminal/log negatives,
+cold source-context construction and three guarded
 phases, exact checkpoint reuse without replay, independent tar verification
 and checkpointed pressure deferrals. These are local tests; actual future
 cold-cache host qualification is distinct from V10's real retained cache.

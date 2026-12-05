@@ -35,6 +35,8 @@ def validate_context(root,spec):
     p=Path(spec['context']);require(p==root/'engine-context' and p.resolve()==p and p.is_dir(),'daily_stream_context_changed')
     # Three exact leaves, no arbitrary source or alternative symlink.
     expected={'Dockerfile':spec['contextDockerfileSha256'],R.INSTALLER:spec['installerSha256'],R.PINS:spec['pinsSha256']}
+    for directory in (p,p/'ops',p/'ops/native-clients'):
+        st=directory.lstat();require(stat.S_ISDIR(st.st_mode) and st.st_uid==os.geteuid() and not st.st_mode&0o022,'daily_stream_context_directory_unsafe')
     entries=list(p.rglob('*'))
     require({str(f.relative_to(p)) for f in entries}==set(expected)|{'ops','ops/native-clients'} and
             all(not f.is_symlink() for f in entries) and all((p/n).is_dir() for n in ('ops','ops/native-clients')),'daily_stream_context_roster_changed')
@@ -47,7 +49,9 @@ def seed_receipt(root,spec,stream):
     require(type(result['returncode']) is int and type(result['cancelledByGuard']) is bool and
             (result['returncode']==0 and not result['cancelledByGuard'] or result['returncode']!=0 and result['cancelledByGuard']) and
             type(result['maxKernelIoFullAvg10']) in (int,float) and math.isfinite(result['maxKernelIoFullAvg10']),'daily_cache_seed_exit_unconfirmed')
-    stock=stream.decode_installer_run_logs(log.splitlines(),spec['pinsSha256'])
+    context=validate_context(root,spec)
+    expected=stream.run_identity(R.direct(context/'Dockerfile'))
+    stock=stream.decode_installer_run_logs(log.splitlines(),spec['pinsSha256'],expected)
     # A cache hit without an exact previously retained successful seed is
     # never a newly authenticated installer receipt. The plan-specific ARG
     # normally makes the initial cold seed unique.
@@ -55,12 +59,35 @@ def seed_receipt(root,spec,stream):
     return {'contract':'rockingest.native-client-daily-cache-seed.v1','planSha256':spec['planSha256'],
             'contextDockerfileSha256':spec['contextDockerfileSha256'],'pinsSha256':spec['pinsSha256'],'installerSha256':spec['installerSha256'],
             'buildLogSha256':R.sha(log),'buildExitSha256':R.sha(R.direct(result_path)),
-            'cacheVertex':stock['cacheVertex'],'receiptLineSha256':stock['receiptLineSha256'],'buildReceipt':stock['receipt']}
+            'cacheVertex':stock['cacheVertex'],'nativeRunIdentity':stock['nativeRunIdentity'],'receiptLineSha256':stock['receiptLineSha256'],'buildReceipt':stock['receipt']}
+
+def reopen_seed(root,spec,stream):
+    """Revalidate the genuine cold seed; never overwrite an older receipt."""
+    seed=seed_receipt(root,spec,stream);saved=R.direct(root/'engine-cache-seed.json')
+    legacy={k:v for k,v in seed.items() if k!='nativeRunIdentity'}
+    require(saved in (R.canonical(seed),R.canonical(legacy)),'native_cache_seed_receipt_changed')
+    return seed
 
 def stream_receipt_spec(root,spec,seed):
     return {**spec,'cacheSeedSha256':R.sha(R.direct(root/'engine-cache-seed.json')),
             'cacheSeedBuildLogSha256':seed['buildLogSha256'],'stockInstallerReceiptSha256':seed['receiptLineSha256'],
-            'priorNativeRunVertex':seed['cacheVertex']}
+            'priorNativeRunVertex':seed['cacheVertex'],'priorNativeRunIdentity':seed['nativeRunIdentity']}
+
+def verify_seed_layer(seed,verified):
+    # Exact stdout object from the original rawjson log preserves key
+    # order. Stock installer writes the same object in JSON.stringify
+    # two-space format + LF. Independent layer measurement must match both
+    # that file's digest and the original executable hashes.
+    receipt=seed['buildReceipt'];providers=receipt.get('providers')
+    require(isinstance(providers,list) and len(providers)==4 and
+            all(isinstance(p,dict) and isinstance(p.get('command'),str) and
+                isinstance(p.get('executableSha256'),str) and HEX.fullmatch(p['executableSha256']) for p in providers) and
+            {p['command'] for p in providers}=={'codex','claude','gemini','grok'} and isinstance(verified,dict),
+            'daily_stream_stock_installer_layer_changed')
+    pretty=(json.dumps(receipt,ensure_ascii=False,indent=2,allow_nan=False)+'\n').encode()
+    require(verified.get('buildReceiptSha256')==R.sha(pretty) and
+            verified.get('executables')=={p['command']:p['executableSha256'] for p in providers},
+            'daily_stream_stock_installer_layer_changed')
 
 def validate_checkpoint(root,spec,seed):
     cp=root/'native-layer-checkpoint.json';c=json.loads(R.direct(cp));cp_sha=R.sha(R.direct(cp))
@@ -69,13 +96,25 @@ def validate_checkpoint(root,spec,seed):
     path=Path(c['gzipPath']);require(path==root/'native-layer.tar.gz' and path.resolve()==path and path.is_file() and path.stat().st_size==c['size'],'daily_stream_checkpoint_file_changed')
     rr=R.pinned(root/'engine-stream-receipt.json',c['buildStreamReceiptSha256'])
     expect=stream_receipt_spec(root,spec,seed)
-    require(all(rr.get(k)==v for k,v in expect.items()) and rr['contract']=='rockingest.native-client-cache-stream.v1'
+    stream=load('stream-export.py');stream.N.set_prefix(spec['prefix'],spec['pinsSha256'])
+    context=validate_context(root,spec);expected=stream.run_identity(R.direct(context/'Dockerfile'))
+    progress=R.direct(root/'engine-stream-progress.jsonl',limit=stream.PROGRESS_CAP)
+    graph=stream.verify_cached_progress(progress.splitlines(),expected)
+    require(graph['baseVertex']==seed['nativeRunIdentity']['baseVertex'],'daily_stream_base_graph_changed')
+    legacy='priorNativeRunIdentity' not in rr and 'cachedNativeRunIdentity' not in rr
+    # An older successful stream receipt had to bind the same solve vertex.
+    # Reopen the original raw graph and keep immutable receipt bytes, never
+    # upgrade a failed/ambiguous stream or waive a missing new graph field.
+    old_same_vertex=legacy and graph['runVertex']==seed['cacheVertex']
+    require((old_same_vertex or rr.get('cachedNativeRunIdentity')==graph) and
+            all(rr.get(k)==v for k,v in expect.items() if not (old_same_vertex and k=='priorNativeRunIdentity')) and rr['contract']=='rockingest.native-client-cache-stream.v1'
             and rr['cachedRunObserved'] is True and rr['cacheMiss'] is False and rr['buildExit']==0
-            and rr['cacheVertex']==seed['cacheVertex'] and (rr['filteredLayerSha256'],rr['filteredLayerDiffId'],rr['filteredLayerBytes'])==(c['compressedSha256'],c['diffId'],c['size'])
+            and rr['cacheVertex']==graph['runVertex'] and (rr['filteredLayerSha256'],rr['filteredLayerDiffId'],rr['filteredLayerBytes'])==(c['compressedSha256'],c['diffId'],c['size'])
             and type(rr['guardPeakKernelFull']) in (int,float) and 0<=rr['guardPeakKernelFull']<=8
-            and rr['buildProgressSha256']==R.sha(R.direct(root/'engine-stream-progress.jsonl',limit=8*1024**2)),'daily_stream_checkpoint_receipt_changed')
+            and rr['buildProgressSha256']==R.sha(progress),'daily_stream_checkpoint_receipt_changed')
     exit=json.loads(R.direct(root/'engine-stream-exit.json'))
-    require(exit['contract']=='rockingest.native-client-cache-stream-exit.v1' and exit['returncode']==0 and exit['cachedRunObserved'] is True and exit['cacheMiss'] is False and exit['cacheVertex']==seed['cacheVertex'] and exit['reason'] is None,'daily_stream_exit_unconfirmed')
+    require(exit['contract']=='rockingest.native-client-cache-stream-exit.v1' and exit['returncode']==0 and exit['cachedRunObserved'] is True and exit['cacheMiss'] is False and exit['cacheVertex']==graph['runVertex'] and (old_same_vertex and 'priorNativeRunVertex' not in exit and 'cachedNativeRunIdentity' not in exit or exit.get('priorNativeRunVertex')==seed['cacheVertex'] and exit.get('cachedNativeRunIdentity')==graph) and exit['reason'] is None,'daily_stream_exit_unconfirmed')
+    verify_seed_layer(seed,rr['verifiedLayer'])
     return {'checkpoint':c,'checkpointSha256':cp_sha,'receipt':rr,'path':path}
 
 def validate_publication(value,spec,checked):
@@ -99,7 +138,7 @@ def main():
     validate_context(root,spec)
     stream=load('stream-export.py');stream.N.set_prefix(spec['prefix'],spec['pinsSha256'])
     pins=R.parse_pins(R.direct(context/R.PINS))
-    seed=seed_receipt(root,spec,stream);require(R.direct(root/'engine-cache-seed.json')==R.canonical(seed),'daily_cache_seed_changed')
+    seed=reopen_seed(root,spec,stream)
     if a.action=='stream':
         try:value=stream.stream_run(root,stream_receipt_spec(root,spec,seed),context,pins,seed['buildReceipt'],spec['payloadLabels'],spec['payloadTag'],admit_module='release_runtime')
         except ValueError as error:
