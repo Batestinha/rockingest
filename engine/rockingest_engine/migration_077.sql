@@ -10,6 +10,6 @@ CREATE INDEX IF NOT EXISTS units_inventory_settled_history
 -- not a guessed name/number relation with a catalog-only new preview.
 CREATE INDEX IF NOT EXISTS climb_assemblies_history_subject
  ON climb_assemblies(version_id,subject_id,id);
-CREATE INDEX IF NOT EXISTS climb_outbox_history_assembly
- ON climb_outbox(assembly_id,source_id,version_id,revision DESC) WHERE state='delivered';
+CREATE INDEX IF NOT EXISTS climb_outbox_history_climb
+ ON climb_outbox(source_id,version_id,climb_id,revision DESC) WHERE state='delivered';
 INSERT INTO engine_schema(version) VALUES(77) ON CONFLICT DO NOTHING;

@@ -57,12 +57,13 @@ class TestInventoryContinuity(TestCase):
         prior_subject=str(uuid4())
         assembly=uuid4()
         self.db.execute('INSERT INTO climb_assemblies VALUES(%s,%s,%s,%s)',(assembly,self.edition,self.subject,prior_subject))
-        payload={'sourceDocumentId':str(self.edition),'sourceId':str(self.source),'sourceSha256':'c'*64,
+        seal=uuid4()
+        payload={'idempotencyKey':str(seal),'sourceDocumentId':str(self.edition),'sourceId':str(self.source),'sourceSha256':'c'*64,
                  'assembly':{'id':str(assembly)},'revisionId':'revision1','operation':'UPSERT',
-                 'records':[{'id':prior_subject,'sources':[{'sourceId':str(self.source),'subjectId':str(self.subject)}]}]}
-        receipt={'payloadSha256':'a'*64,'operation':'UPSERT','climbId':prior_subject,'revision':1,'revisionId':'revision1'}
+                 'records':[{'id':prior_subject,'fields':{'sources':[{'sourceId':str(self.source),'subjectId':str(self.subject)}]}}]}
+        receipt={'idempotencyKey':str(seal),'payloadSha256':'a'*64,'operation':'UPSERT','climbId':prior_subject,'revision':1,'revisionId':'revision1'}
         self.db.execute("INSERT INTO climb_outbox VALUES(%s,%s,%s,%s,%s,%s,1,%s,'delivered',%s)",
-                        (uuid4(),assembly,self.source,self.edition,prior_subject,'a'*64,Jsonb(receipt),Jsonb(payload)))
+                        (seal,assembly,self.source,self.edition,prior_subject,'a'*64,Jsonb(receipt),Jsonb(payload)))
         preview=self.write('fresh',0,'b'*64)
         state=self.read()
         self.assertEqual((state['current']['inventoryId'],state['state']),(preview,'refresh_pending'))
@@ -108,6 +109,58 @@ class TestInventoryContinuity(TestCase):
         self.assertEqual(self.read()['state'],'refresh_pending')
         self.assertEqual(self.read()['retainedSettled']['sourceEvidenceRelation'],'different')
         self.assertEqual(self.read()['current']['inventoryId'],replacement)
+
+    def test_actual_g2_five_sealed_envelopes_four_heads(self):
+        path=os.environ.get('TEST_WEBSITE_CONTINUITY_G2_CUT')
+        if not path:
+            self.skipTest('optional exact genuine G2 owner-acknowledged source cut')
+        raw=Path(path).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),'f24be0a6966bdbc317ea33aecd122139f73417ebb33c37ed62860069402b2c14')
+        producer=json.loads(raw)['producer']
+        roster={entry['climbId']:entry['subjectId'] for entry in producer['entries'] if entry.get('climbId')}
+        received=producer['outbox']
+        self.assertEqual(len(received),5)
+        first=received[0]['payload']
+        source,version,sha=first['sourceId'],first['sourceDocumentId'],first['sourceSha256']
+        self.db.execute("INSERT INTO versions VALUES(%s,%s,%s,'application/zip',true)",(version,source,sha))
+        for unit in received:
+            p,receipt=unit['payload'],unit['receipt']
+            climb=unit['climb_id']
+            root,=[r for r in p['records'] if r['id']==climb]
+            subject,=[ref['subjectId'] for ref in root['fields']['sources'] if ref['sourceId']==source]
+            self.assertEqual(subject,roster[climb])
+            self.assertEqual(p['idempotencyKey'],unit['id'])
+            self.assertEqual(receipt['payloadSha256'],unit['payload_sha256'])
+            assembly=p['assembly']['id']
+            self.db.execute("INSERT INTO climb_assemblies VALUES(%s,%s,%s,%s)",(assembly,version,subject,climb))
+            self.db.execute("INSERT INTO climb_outbox VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            (unit['id'],assembly,source,version,climb,unit['payload_sha256'],unit['revision'],
+                             Jsonb(receipt),unit['state'],Jsonb(p)))
+        heads=continuity.acknowledged_subjects(self.db,source,version,roster.values())
+        self.assertEqual(len(heads),4)
+        self.assertEqual(sorted(v['revision'] for v in heads.values()),[1,1,1,2])
+        self.assertEqual({v['climbId'] for v in heads.values()},{unit['climb_id'] for unit in received})
+        # Temporary DB negative controls use a genuine payload as their starting point.
+        target=received[-1]
+        subject=roster[target['climb_id']]
+        p=target['payload']
+        altered=json.loads(json.dumps(p))
+        next(r for r in altered['records'] if r['id']==target['climb_id'])['fields']['sources'].append(
+            {'sourceId':source,'subjectId':str(uuid4())})
+        self.db.execute("UPDATE climb_outbox SET payload=%s WHERE id=%s",(Jsonb(altered),target['id']))
+        self.assertNotIn(subject,continuity.acknowledged_subjects(self.db,source,version,roster.values()))
+        self.db.execute("UPDATE climb_outbox SET payload=%s WHERE id=%s",(Jsonb(p),target['id']))
+        # A delivered withdrawal and two equal maximum revisions both fail closed.
+        sealed=self.db.execute("SELECT * FROM climb_outbox WHERE id=%s",(target['id'],)).fetchone()
+        for duplicate in (True,False):
+            extra=uuid4()
+            p2={**p,'idempotencyKey':str(extra),'revisionId':'new-revision','operation':'UPSERT' if duplicate else 'WITHDRAW'}
+            rev=sealed['revision'] if duplicate else sealed['revision']+1
+            ack={**sealed['receipt'],'idempotencyKey':str(extra),'revisionId':'new-revision','operation':p2['operation'],'revision':rev}
+            self.db.execute("INSERT INTO climb_outbox VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'delivered',%s)",
+                            (extra,sealed['assembly_id'],source,version,target['climb_id'],sealed['payload_sha256'],rev,Jsonb(ack),Jsonb(p2)))
+            self.assertNotIn(subject,continuity.acknowledged_subjects(self.db,source,version,roster.values()))
+            self.db.execute("DELETE FROM climb_outbox WHERE id=%s",(extra,))
 
     def test_actual_retained_cut_legacy_readback(self):
         paths=os.environ.get('TEST_WEBSITE_CONTINUITY_ACTUAL_CUTS','').split(':')
