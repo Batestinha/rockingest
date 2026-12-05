@@ -34,6 +34,63 @@ def current_inventory(db, version, section, subject):
     return found[0] if len(found)==1 else None
 
 
+def repeated_presence(view, row):
+    """An independently read numbered ink attachment is not geometry.
+
+    This additive admission is only for a still-missing line. Do not revise
+    already drawn roots merely because a new membership observation exists.
+    """
+    proof = view.get('pendingLinePresence')
+    if not isinstance(proof,dict) or any(view.get(k) for k in
+            ('panel','embeddedKey','overlaidKey','sideLegend','unregisteredPanorama','crossViewWall')):
+        return False
+    if (proof.get('recipe')!='repeated-caption-number-attached-ink-v1' or
+            proof.get('originalSha256')!=view.get('originalSha256') or
+            proof.get('number')!=view.get('number') or proof.get('number')!=row.get('number') or
+            not row.get('name') or proof.get('caption')!=view.get('quote') or
+            proof.get('captionSource')!=view.get('source')):
+        return False
+    markers,attachments=proof.get('verifiedMarkers'),proof.get('attachments')
+    if not (isinstance(markers,list) and 2<=len(markers)<=12 and isinstance(attachments,list) and
+            1<=len(attachments)<=len(markers) and all(isinstance(m,dict) and m.get('label')==view.get('number') for m in markers)):
+        return False
+    positions=[(m.get('x'),m.get('y')) for m in markers]
+    if (not all(all(type(v) in (int,float) and 0<v<1 for v in pt) for pt in positions) or
+            len(set(positions))!=len(markers)):
+        return False
+    issues=view.get('issues',())
+    return (any(i.get('code')=='disconnected_numbered_markers' for i in issues) and
+            all(isinstance(a,dict) and a.get('marker') in markers and isinstance(a.get('crop'),dict) and
+                a['crop'].get('sourceOriginalSha256')==view.get('originalSha256') and
+                isinstance(a['crop'].get('sha256'),str) and HEX.fullmatch(a['crop']['sha256']) and
+                any(i.get('code')=='captioned_repeated_number_ink_present_full_trace_unverified' and
+                    i.get('crop')==a['crop'] and i.get('label')==view.get('number') for i in issues)
+                for a in attachments))
+
+
+
+def reopen_presence(view):
+    proof=view.get('pendingLinePresence')
+    if not proof:
+        return True
+    if not isinstance(proof,dict) or not isinstance(proof.get('attachments'),list) or not 1<=len(proof['attachments'])<=12:
+        return False
+    from hashlib import sha256
+    import struct
+    from . import blobs
+    for attachment in proof['attachments']:
+        try:
+            crop=attachment['crop']
+            with blobs.path(crop['sha256']).open('rb') as stream:
+                raw=stream.read(512*1024+1)
+            if (len(raw)>512*1024 or len(raw)<24 or raw[:8]!=b'\x89PNG\r\n\x1a\n' or raw[12:16]!=b'IHDR' or
+                    list(struct.unpack('>II',raw[16:24]))!=crop['pixels'] or sha256(raw).hexdigest()!=crop['sha256']):
+                return False
+        except (OSError,KeyError,TypeError):
+            return False
+    return True
+
+
 def pending_panel_cleanup(view):
     hold=view.get('photoHold') or {}; panel=view.get('panel') or {}
     return bool(view.get('trace')=='verified' and view.get('visibility')=='visible' and
@@ -57,6 +114,8 @@ def pending_gallery_views(row,*,db=None,version=None,section=None):
 
     def held_extent(view):
         if view.get('extent')=='partial' and not view.get('panel'):
+            return True
+        if repeated_presence(view,row) and not any(peer.get('trace')=='verified' for peer in views):
             return True
         panel = view.get('panel') or {}
         return bool(original and original['trace']=='blocked' and view.get('originalSha256')==original['originalSha256'] and
@@ -90,6 +149,8 @@ def blocked_appearances(db,version,row,section):
             AND kind='source_appearance_trace' ''',(version['id'],view['traceRequirementId'])).fetchone()
         expected = {**{k:view[k] for k in ('originalSha256','slot','number','source','issues')},
                     'subjectId':row['subjectId'],'geometrySha256':None}
+        if view.get('pendingLinePresence'):
+            expected['pendingLinePresence']=view['pendingLinePresence']
         cleanup=pending_panel_cleanup(view)
         if cleanup:
             from .reader_local_cliff_pending import verified_trace
@@ -97,9 +158,11 @@ def blocked_appearances(db,version,row,section):
         else:
             held=(req and req['state']=='blocked' and req['receipt'] is None and
                   all(req['input'].get(k)==v for k,v in expected.items()))
-        if not held or not view.get('galleryFrame') or not (frame:=registered_frame(db,version,section,gallery_projection(view))):
+        if not held or not reopen_presence(view) or not view.get('galleryFrame') or not (frame:=registered_frame(db,version,section,gallery_projection(view))):
             return []
         witness={k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}
+        if 'pendingLinePresence' in view:
+            witness['pendingLinePresence']=view['pendingLinePresence']
         if cleanup:
             witness.update(trace='verified',panelId=view['panel']['panelId'],photoHold=view['photoHold'],
                            geometrySha256=req['receipt']['geometrySha256'])

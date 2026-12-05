@@ -466,6 +466,11 @@ def entry_item(row, scope):
         issues = {}
         view_source = locator(view.get('source')) or locator(view)
         holds_for(view.get('issues'),issues,'appearance',view_anchor,view_source)
+        for field in ('photoHold','pendingPhotoProjectionHold'):
+            if isinstance(problem:=view.get(field),dict):
+                add_hold(issues,problem.get('code') or problem.get('reason'),field,view_anchor,
+                         {'slot':view.get('slot'),'source':view.get('source'),
+                          'originalSha256':view.get('originalSha256'),**problem},fallback=view_source)
         if not issues and view.get('trace') in ('blocked','awaiting_reader'):
             add_hold(issues,'appearance_trace_'+view['trace'],'appearance',view_anchor,{},fallback=view_source)
         if (row.get('ownerReceipt') and view.get('trace')=='verified' and not view.get('publicationCheck')
@@ -511,13 +516,42 @@ def overlaps(left,right):
 
 def section_issues(issues,scope,kind):
     grouped = {}
+    overlaid = {}
     for issue in issues:
         if not isinstance(issue,dict) or not issue.get('code'):
             continue
+        # Overlaid key cells use labels (including letters), a namespace, and
+        # native distinct row/column bounds, not composite panel number fields.
+        # Never collapse a whole unread column with a separately observed row.
+        if issue.get('code','').startswith('overlaid_photo_key_') and issue.get('namespace') in ('letter','number'):
+            printed=issue.get('printedKeyRow') or {}
+            native=printed.get('nativeRowBox') or issue.get('columnBox')
+            pixels=issue.get('pixels')
+            if (isinstance(native,list) and len(native)==4 and all(type(v) is int for v in native) and
+                    isinstance(pixels,list) and len(pixels)==2 and all(type(v) is int and v>0 for v in pixels) and
+                    0<=native[0]<native[2]<=pixels[0] and 0<=native[1]<native[3]<=pixels[1]):
+                label=printed.get('label')
+                anchor=['overlaid_key',issue['namespace'],label,native]
+                item,evidence=section_issue(issue,scope,kind,anchor)
+                area=[native[i]/pixels[i%2] for i in range(4)]
+                item['holds'][0]['locator'].update(keyNamespace=issue['namespace'],columnBox=issue.get('columnBox'),
+                                                   sourcePixelBox=native,box=area)
+                if isinstance(label,str) and label:
+                    item['printedLegendNumber']=label
+                    item['holds'][0]['locator']['printedLegendRows']=[{'number':label,'box':area,
+                        'name':str(printed.get('name') or '')[:240],'text':''}]
+                # exact duplicates can share one occurrence; divergent rows
+                # and namespaces must keep distinct independent observations.
+                overlaid.setdefault(item['key'],(item,evidence,{}))[2][digest(issue)]=limited(issue)
+                continue
         printed = legend_witness(issue)
         row = printed.get('number') if isinstance(printed,dict) else None
         item,_ = section_issue(issue,scope,kind,row)
         grouped.setdefault(item['key'],[]).append((issue,row))
+    for item,evidence,diagnostics in overlaid.values():
+        if len(diagnostics)>1:
+            item['holds'][0]['diagnostics']=[diagnostics[k] for k in sorted(diagnostics)][:16]
+        yield item,evidence
     for records in grouped.values():
         groups = []
         for issue,row in sorted(records,key=lambda entry:(legend_box(entry[0]) or [],digest(entry[0]))):

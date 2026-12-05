@@ -422,3 +422,52 @@ configuration and credential mount. Its config uses the same contract with
 and `apiTokenFile`. Start it explicitly with `publish --enable --config …`.
 It processes only a passed checker receipt through `engineering_publish.py`.
 Use `publication-status` to replay the resulting draft or reconciliation state.
+
+### Repeated local numeral and attached ink while the line is unresolved
+
+A repeated-number panorama can establish a route's sourced photograph
+membership even if no complete path, pitch chain or end can be followed.
+The deterministic website inventory now retains a distinct
+`repeated-caption-number-attached-ink-v1` observation: at least two checked
+same-colour, same-number local markers, matching the exact unique authored
+numbered caption and current catalogue row, and a native attached chromatic
+component at one or more of those numerals. The component is measured in
+the actual original, without filling gaps or following a competing branch.
+Known foreign-wall markers are never used. The original, caption locator,
+marker and exact native crop digest are bound in the blocked trace
+requirement. This is a membership proof, not a trace, and neither promotes
+geometry nor says which endpoints are correct.
+
+The optional existing pending-source-line owner capability may scope a
+missing line to those authenticated original/photo projections. Ordinary
+Catalog preparation, current source-fact/requirement recheck, proof crop
+integrity, seals, and receipt checks still apply. This new membership
+admission does not revive a completed drawing or alter an already verified
+sibling's trace. Other missing elements, in particular photographs,
+remain ordinary publication blockers; a prepared shared background or
+unattributed plate is not an approved route photograph.
+
+Separately, unbound embedded key rows and unread key columns are source
+coverage holds, not catalogue membership. An overlaid key's letter and
+numeric namespaces and individually observed native row/column boxes
+remain distinct on the read-only observer ledger; only exact duplicates
+share an observation. These holds can issue ordinary bounded printed-key
+questions against that original, even when no subject has safely been
+assigned. Photo preparation and pending Catalog projection holds are
+visible per appearance. A result cannot create an automatic route or
+approve an unprepared annotated photo.
+
+A newly identified route photograph is separate from drawing completion.
+If no ordinary photo association exists for a named route, two distinct
+original panoramas can corroborate its photo-only membership with the
+existing native swatch-numeral reader: at least two unambiguous same-colour
+numbers per view, original frame locations, rim/attached pigment, multiple
+independent OCR/glyph votes, exact unique authored number/name/grade rows
+and their matching language citations. Only this positive membership
+enters the existing `rock_photo` source fact path. The ordinary registered
+frame and Catalog asset/preparation receipt are still required; no false
+photograph omission, raw-annotated image relabel, full line, or pitch
+sequence is synthesized. This fallback neither adds incidental media to
+an already photo-attributed route nor identifies a differently numbered
+historical plate. Unknown artwork and other per-view requirements remain
+independently visible to the observer.

@@ -102,7 +102,7 @@ class ForegroundWebsiteTests(unittest.TestCase):
         self.assertEqual((hold['code'],hold['candidate'],hold['supportingOriginalSha256']),('unregistered_pitch_photographs',local,'detail'))
 
     def test_completed_photo_survives_an_interruption_before_the_next_photo(self):
-        import website_photo_sources as pictures
+        import website_gallery_cache as pictures
         from rockingest_engine.db import digest
         completed={}
         def remember(version,kind,basis,reading):
