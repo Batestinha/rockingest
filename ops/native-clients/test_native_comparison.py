@@ -84,6 +84,8 @@ class QuotaComparison(unittest.TestCase):
         raw={'rateLimitsByLimitId':{'codex':{'primary':{'usedPercent':25,'resetsAt':NOW+60,'windowDurationMins':60},'secondary':{'usedPercent':80,'resetsAt':NOW+3600,'windowDurationMins':1440}}}}
         raw['rateLimits']={**raw['rateLimitsByLimitId']['codex'],'limitId':'codex'}
         self.assertEqual(len(c.normalize_openai(raw,NOW)),2)
+        distinct=copy.deepcopy(raw);distinct['rateLimits']['limitId']='another-explicit-bucket'
+        self.assertEqual({w['bucket'] for w in c.normalize_openai(distinct,NOW)},{'codex','another-explicit-bucket'})
         a=account();r=native_route(a);b=c.route_binding(a,r,'engine',S)
         q=c.normalized_receipt(b,'official-account-rateLimits-read',c.normalize_openai(raw,NOW),NOW)
         self.assertFalse(q['reserveSatisfied'])
@@ -131,6 +133,50 @@ class QuotaComparison(unittest.TestCase):
             cli.assert_not_called()
         with patch.object(live,'stock_profile',side_effect=lambda _:nullcontext((profile,{},stable))),patch.object(live,'claude_control',return_value=([],True)),patch.object(live,'launch_in_stock_profile',return_value={**observation,'completeVisibleUsageTab':False}):
             with self.assertRaisesRegex(ValueError,'coverage_unproven'):live.read_bound_quota(a,r,'engine',expected_profile=wanted,now=lambda:now)
+
+class OldStockPagination(unittest.TestCase):
+    def test_old_stock_fallback_opens_all_pages_and_fails_closed(self):
+        import sys,subprocess,types,os
+        from climbing_ingest_worker import agent_catalog,agent_runtime,codex_environment
+        fixture_program="""import json,sys
+mode=sys.argv[1]
+for line in sys.stdin:
+    req=json.loads(line)
+    if 'id' not in req:continue
+    m=req['method'];rid=req['id']
+    if m=='initialize':res={}
+    elif m=='model/list':
+      assert req['params']['limit']==100 and req['params']['includeHidden'] is False
+      cursor=req['params']['cursor']
+      if cursor is None:res={'data':[{'model':'gpt-6.1-sol'}],'nextCursor':'page2'}
+      else:res={'data':[{'model':'gpt-6.1-sol' if mode=='duplicate' else 'gpt-6.2-astra'}],'nextCursor':'page2' if mode=='cycle' else None}
+    else:raise AssertionError(m)
+    print(json.dumps({'id':rid,'result':res}),flush=True)
+"""
+        real_popen=subprocess.Popen
+        child=types.SimpleNamespace()
+        for mode in ('good','duplicate','cycle'):
+            a=account()
+            with TemporaryDirectory() as folder, patch.object(live,'credential_scope'), \
+                patch.object(live,'actual_account',return_value=({},'stable-self')), \
+                patch.object(agent_catalog,'openai_subscription_catalog',lambda path:[]), \
+                patch.object(agent_runtime,'openai_renewal_lease',side_effect=lambda *_:nullcontext()), \
+                patch.object(agent_runtime,'native_client_slot',side_effect=lambda:nullcontext()), \
+                patch.object(codex_environment,'disposable_codex_directory',side_effect=lambda **_:nullcontext(Path(folder))), \
+                patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                patch.object(codex_environment,'stage_codex_home',return_value={'PATH':os.environ['PATH']}), \
+                patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                patch.object(codex_environment,'require_child_uid_reaped') as reaped, \
+                patch.object(codex_environment,'synchronize_refreshed_codex_auth') as sync, \
+                patch.object(live.subprocess,'Popen',side_effect=lambda argv,**kw:real_popen([sys.executable,'-u','-c',fixture_program,mode],**kw)):
+                if mode=='good':
+                    models,basis,profile=live.openai_catalogue(a)
+                    self.assertEqual([x['model'] for x in models],['gpt-6.1-sol','gpt-6.2-astra'])
+                    self.assertEqual(basis,'isolated_native_complete_model_list')
+                    self.assertEqual(profile,live.profile_hash('openai','stable-self'))
+                else:
+                    with self.assertRaises(ValueError):live.openai_catalogue(a)
+                reaped.assert_called_once_with(child);sync.assert_called_once()
 
 class Selection(unittest.TestCase):
     def fixture(self,provider='openai'):

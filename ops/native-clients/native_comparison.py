@@ -81,7 +81,7 @@ def normalize_openai(raw,now):
         if ident is not None:
             need(isinstance(ident,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',ident),'native_client_subscription_quota_bucket_invalid')
             if ident in parsed:need(parsed[ident]==candidate,'native_client_subscription_quota_conflicting_bucket')
-            elif not matches:parsed[ident]=candidate
+            else:parsed[ident]=candidate
         elif not matches:
             need('default' not in parsed,'native_client_subscription_quota_conflicting_bucket')
             parsed['default']=candidate
