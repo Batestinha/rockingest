@@ -70,6 +70,31 @@ failure and investigate the underlying record or storage; do not erase a
 record merely to make the backup pass. Migration dumps are separate from the
 full evidence backup.
 
+The native engine's separate daily backup timer
+(`topomare-rockingest-engine-backup`) preserves its existing encrypted snapshot
+scope: PostgreSQL dump, counts and checksum, the complete immutable evidence tree,
+and the four commissioned recovery credential paths. Its Restic parent family is
+the exact source-path set plus the `rockingest-engine-v1` tag
+(`--group-by paths,tags`), independent of a disposable container's random hostname.
+A stable snapshot hostname is additionally recorded for future diagnostics.
+Restic's tag filter also matches snapshots with additional tags, so the service
+selects the exact tag/path group from the latest candidate groups and passes the
+full parent ID explicitly. When the exact family does not exist it uses a
+truthful first full backup with no parent. Older same-scope/tag snapshots can be
+selected immediately; a snapshot with a different tag set or source-path set is
+never the parent of this workflow. This changes incremental reading, not what
+is backed up, and does not run forget,
+prune, rewrite old snapshots, or alter existing retention/recovery policies.
+
+Every successful native backup reads back the exact saved snapshot ID (never
+"latest") and records its parent ID, new/changed/unmodified file counts,
+processed bytes and newly-added bytes in the existing private service and
+database receipt. A missing parent is explicit for a new family. Failed metadata
+readback retains any reported snapshot address as unconfirmed, not a completed
+backup; the normal timer failure remains visible. After deployment, monitor the
+next naturally scheduled backup's parent and count totals rather than initiating
+a second production run merely to demonstrate the incremental fix.
+
 The local Restic repository shares the evidence disk's fault domain. Maintain
 separate encrypted off-host recovery coverage and test retrieval under the
 infrastructure owner's policy. Never restore into the production database as
