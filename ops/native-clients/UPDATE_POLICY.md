@@ -105,12 +105,19 @@ for the actual commissioned accounts/configurations. Every changed role
 requires its genuine fresh canary(s), not a static catalog or invented grant.
 
 The qualification envelope `rockingest.native-client-candidate-qualification.v1`
-binds baselinePinSha256, candidatePinSha256, authoritySha256, baselineRuntime,
+binds assignmentDecision (`preserve_current` for a client-only update, or
+explicit `compare_model` for fixed model comparison), baselinePinSha256, candidatePinSha256, authoritySha256, baselineRuntime,
 candidateRuntime, candidateCommit, plan (exact prior candidate-required
-decision descriptor), candidateObservations, benchmark, isolation (map role
+decision descriptor), candidateObservations, benchmark (required only for compare_model), isolation (map role
 to descriptor) and canaries (map routeId to descriptor). Runtime maps are
 the exact actual image identity projections from plan/observe. No unrelated
 role can be rebuilt or replaced by this decision.
+
+A client-only update with the exact existing commissioned assignments
+requires the real fresh image isolation/canary checks below, not a six-case
+model benchmark. The result explicitly preserves the current assignment and
+cannot authorize a model change. An independently registered stronger-model
+comparison uses the common exact `compare_check_states` no-regression rule.
 
 The fixed comparative report `rockingest.native-client-fixed-benchmark.v1`
 binds generationSha256, policySha256, checkerSha256, runnerSha256,
@@ -149,9 +156,12 @@ canary request witness binds inputSha256 and schemaSha256. A real stock native
 call through the authorized unchanged account is required, not an offline
 startup or a synthetic provider. No attempt can be shared across routes.
 
-Qualification returns qualified only after all this evidence, same fixed
-comparison no regressions, actual fresh image identity, isolation and
-same-account schema+vision canaries; otherwise blocked/frozen. The normal
+Qualification returns qualified only after the applicable evidence, actual
+fresh image identity, isolation and same-account schema+vision canaries;
+for explicit model comparison the same fixed no-regression comparison is
+additionally required. Otherwise blocked/frozen. The package gate still
+returns preserve_current; normal independently qualified model routing owns
+any separately authorized assignment change. The normal
 guarded release and rollback still own actual activation. A build/test/CLI
 version alone never qualifies a runtime.
 

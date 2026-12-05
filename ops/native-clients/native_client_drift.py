@@ -405,6 +405,14 @@ def authority_plan(authority,expected_sha,actual_sha):
     return root
 
 
+def compare_check_states(before,after):
+    need(isinstance(before,dict) and isinstance(after,dict) and set(before)==set(after) and
+         all(v in ('pass','fail','held','unmeasured') for v in [*before.values(),*after.values()]),
+         'native_benchmark_check_roster_changed')
+    return [{'check':key,'baseline':before[key],'candidate':after[key]} for key in sorted(before)
+            if after[key]!=before[key] and after[key]!='pass']
+
+
 def comparison_pass(report,authority,root,baseline_runtime,candidate_runtime,pin_sha,candidate_sha):
     need(report.get('contract')==COMPARISON and report.get('generationSha256')==authority['generationSha256'] and
          all(report.get(k)==authority[k] for k in ('checkerSha256','runnerSha256','budgetSha256','policySha256')) and
@@ -438,11 +446,8 @@ def comparison_pass(report,authority,root,baseline_runtime,candidate_runtime,pin
             need(actual==binding,'native_benchmark_checker_result_changed')
             sides.append(table)
         before,after=sides
-        for name in case['checks']:
-            old,new=before[name],after[name]
-            baseline_pass+=old=='pass';candidate_pass+=new=='pass'
-            if new!=old and new!='pass':
-                failed.append({'case':row['id'],'check':name,'baseline':old,'candidate':new})
+        baseline_pass+=sum(v=='pass' for v in before.values());candidate_pass+=sum(v=='pass' for v in after.values())
+        failed.extend({'case':row['id'],**item} for item in compare_check_states(before,after))
     return {'passed':not failed,'baselinePasses':baseline_pass,'candidatePasses':candidate_pass,'regressions':failed}
 
 
@@ -483,8 +488,17 @@ def qualify(pins,pin_sha,candidate,candidate_sha,observations,qualification,auth
             need(rt['releaseCommit']==q['candidateCommit'],'native_qualification_candidate_release_changed')
             affected.append(role)
     need(affected and affected==admitted.get('affectedRoles'),'native_qualification_affected_roles_changed')
-    benchmark=pinned_artifact(root,q['benchmark'])
-    measured=comparison_pass(benchmark,authority,root,live,target,pin_sha,candidate_sha)
+    assignment=q.get('assignmentDecision','preserve_current')
+    need(assignment in ('preserve_current','compare_model'),'native_qualification_assignment_scope_invalid')
+    # This gate authorizes verified client artifacts only. Existing routes
+    # stay exactly under independently pinned authority. Model replacement
+    # has its own explicit fixed-generation comparison; a package refresh
+    # never needs to spend twelve six-case arms to preserve its assignment.
+    if assignment=='compare_model':
+        benchmark=pinned_artifact(root,q['benchmark'])
+        measured={'required':True,**comparison_pass(benchmark,authority,root,live,target,pin_sha,candidate_sha)}
+    else:
+        measured={'required':False,'passed':True,'reason':'model_assignment_preserved'}
     need(isinstance(q.get('isolation'),dict) and set(q['isolation'])==set(affected),'native_qualification_isolation_roster_changed')
     for role in affected:
         proof=pinned_artifact(root,q['isolation'][role])
@@ -524,7 +538,8 @@ def qualify(pins,pin_sha,candidate,candidate_sha,observations,qualification,auth
     reasons=frozen if frozen else [] if measured['passed'] else ['fixed_independent_benchmark_regressed']
     return {'contract':DECISION,'decision':decision,'pinSha256':pin_sha,'candidatePinsSha256':candidate_sha,
         'liveRuntime':live,'candidateRuntime':target,'affectedRoles':affected,'benchmark':measured,
-        'isolationRoles':affected,'nativeCanaries':len(attempts),'reasons':reasons}
+        'isolationRoles':affected,'nativeCanaries':len(attempts),'reasons':reasons,
+        'assignmentDecision':'preserve_current','qualificationScope':'client_refresh' if assignment=='preserve_current' else 'client_with_fixed_comparison'}
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

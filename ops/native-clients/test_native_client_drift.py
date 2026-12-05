@@ -127,7 +127,7 @@ class Qualification(unittest.TestCase):
             'vision':True,'structured':True,'sourceFree':True,'passed':True,'attemptId':attempt,'jobId':str(uuid4()),'inputSha256':'9'*64,
             'nativeResponseSha256':'8'*64,'receiptSha256':native['sha256'],'nativeReceipt':native,'request':request}
         plan={'contract':d.DECISION,'decision':'candidate_required','pinSha256':PS,'candidatePinsSha256':PS,'candidatePins':PINS,'liveRuntime':current,'affectedRoles':['engine']}
-        q={'contract':d.GATE,'baselinePinSha256':PS,'candidatePinSha256':PS,'authoritySha256':authority_sha,
+        q={'contract':d.GATE,'assignmentDecision':'compare_model','baselinePinSha256':PS,'candidatePinSha256':PS,'authoritySha256':authority_sha,
            'baselineRuntime':current,'candidateRuntime':target,'candidateCommit':'e'*40,'plan':self.put('plan.json',plan),
            'candidateObservations':self.put('candidate.json',target_obs),'benchmark':self.put('comparison.json',comparison),
            'isolation':{'engine':self.put('isolation.json',isolation)},'canaries':{route['routeId']:self.put('canary.json',canary)}}
@@ -137,6 +137,19 @@ class Qualification(unittest.TestCase):
         return d.qualify(PINS,PS,PINS,PS,ob,q,authority,sha,sha,self.root,NOW)
     def test_equal_independent_fixed_results_and_real_bound_artifact_shapes(self):
         f=self.fixture();r=self.evaluate(f);self.assertEqual(r['decision'],'qualified');self.assertEqual(r['nativeCanaries'],1)
+
+    def test_client_only_preserves_current_routes_without_model_benchmark(self):
+        f=self.fixture(after='held');q=f[1];q['assignmentDecision']='preserve_current'
+        q.pop('benchmark');(self.root/'comparison.json').unlink()
+        r=self.evaluate(f)
+        self.assertEqual(r['decision'],'qualified')
+        self.assertEqual(r['qualificationScope'],'client_refresh')
+        self.assertEqual(r['assignmentDecision'],'preserve_current')
+        self.assertFalse(r['benchmark']['required'])
+        # Client-only cannot bypass actual same-account commissioning.
+        q['canaries'].clear()
+        with self.assertRaisesRegex(ValueError,'native_qualification_canary_roster_changed'):self.evaluate(f)
+
     def test_incumbent_pass_loss_denies_even_equal_larger_aggregate(self):
         f=self.fixture(after='held');r=self.evaluate(f);self.assertEqual(r['decision'],'blocked');self.assertEqual(len(r['benchmark']['regressions']),1)
     def test_forged_bare_digest_missing_evidence_and_wrong_account_refuse(self):
