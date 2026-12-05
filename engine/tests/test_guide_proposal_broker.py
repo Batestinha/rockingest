@@ -1081,6 +1081,9 @@ class ProposalBroker(unittest.TestCase):
             return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
         with (patch.object(self,'evidence',side_effect=reopen),patch.object(broker,'native',side_effect=native),
               patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('owner mark path entered'))):
+            # An explicitly retained audit on a missing journal must
+            # never fall through to a new native charge.
+            self.assertEqual(self.post({**request,'recheckOf':uid(999)}).status_code,409)
             refusal=self.post(request)
             self.assertEqual(refusal.status_code,503)
             self.assertEqual(calls,[])
@@ -1093,8 +1096,29 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(receipt['status'],'website_assessment_observed')
             self.assertEqual(receipt['checks']['ownerRefusal'],face.REASON)
             self.assertNotIn('markedOffer',receipt)
+            self.assertIn('opticalReview',receipt['checks'])
+            self.assertTrue(receipt['checks']['opticalReview']['physicalParentPending'])
             self.assertEqual(self.post(request).json(),receipt)
+            # Model the exact pre-optical software journal. This is a private
+            # test migration fixture, not a modification of a real receipt.
+            legacy={**receipt,'checks':{k:v for k,v in receipt['checks'].items() if k!='opticalReview'}}
+            legacy['checks']['opticalValidation']='not_performed'
+            with closing(broker.db_state(self.config)) as db,db:
+                db.execute('UPDATE jobs SET receipt=? WHERE key=?',(protocol.canonical(legacy).decode(),legacy['key']))
+            with patch.object(broker.anonymous_face_optical,'review',return_value=broker.anonymous_face_optical.unavailable('optical_test_control')) as checked:
+                self.assertEqual(self.post({**request,'recheckOf':uid(999)}).status_code,409)
+                first=self.post({**request,'recheckOf':legacy['provider']['attemptId']}).json()
+                self.assertEqual(first['checks'],legacy['checks'])
+                self.assertEqual(first['output'],legacy['output'])
+                self.assertEqual(first['anonymousFaceOpticalRecheck']['priorReceiptSha256'],protocol.digest(legacy))
+                self.assertEqual(first['anonymousFaceOpticalRecheck']['nativeAttemptId'],legacy['provider']['attemptId'])
+                self.assertNotIn('markedOffer',first)
+                self.assertEqual(self.post(request).json(),first)
+                self.assertEqual(checked.call_count,1)
+                with closing(broker.db_state(self.config)) as db:
+                    self.assertEqual(json.loads(db.execute('SELECT receipt FROM jobs WHERE key=?',(legacy['key'],)).fetchone()['receipt']),legacy)
             changed=True
+            self.assertEqual(self.post({**request,'recheckOf':legacy['provider']['attemptId']}).status_code,409)
             self.assertEqual(self.post(request).json()['status'],'evidence_changed_before_replay')
             self.assertEqual(calls,['canary','proposal'])
 

@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, anonymous_face, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, anonymous_face, anonymous_face_optical, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import (Feed, FeedError, bounded, cursor_after, database, packed, scope,
                        record_feed_diagnostic, feed_diagnostics, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT)
@@ -971,9 +971,65 @@ def retained_cliff_offer(db,broker,now):
     return reason
 
 
+def anonymous_face_recheck_one(db,broker,now,interval):
+    """One current retained anonymous-face attempt; no fresh native operation."""
+    policy=anonymous_face_optical.POLICY
+    row=db.execute("""SELECT p.*,a.case_json AS current_case,s.inventory AS active_inventory,c.complete_snapshot,
+        r.record,r.key AS previous_key,x.attempts AS rechecks
+        FROM proposal_results r JOIN proposal_targets p ON p.key=r.target_key AND p.result_key=r.key
+        JOIN sections s USING(source,edition,section) JOIN capture_scans c USING(source,edition,section)
+        JOIN proposal_admission a ON a.target_key=p.key AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+        LEFT JOIN proposal_source_rechecks x ON x.result_key=r.key AND x.policy=?
+        WHERE json_extract(r.record,'$.case.field')=? AND json_extract(r.record,'$.status')='website_assessment_observed'
+          AND json_extract(r.record,'$.checks.opticalValidation')='not_performed'
+          AND json_extract(r.record,'$.output.decision')='propose'
+          AND json_type(r.record,'$.anonymousFaceOpticalRecheck') IS NULL
+          AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
+          AND a.state IN ('eligible','completed')
+          AND (x.state IS NULL OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+        ORDER BY p.first_seen,p.key LIMIT 1""",(policy,anonymous_face.FIELD,anonymous_face_optical.MAX_RECHECKS,now)).fetchone()
+    if not row:return None
+    prior=json.loads(row['record']);old_case=prior.pop('case');case=json.loads(row['current_case'])
+    identity=(row['previous_key'],policy,row['key']);attempts=row['rechecks'] or 0
+    def save(state,reason=None,next_at=None):
+        db.execute("""INSERT INTO proposal_source_rechecks(result_key,policy,target_key,attempts,next_at,state,reason)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(result_key,policy) DO UPDATE SET attempts=excluded.attempts,
+            next_at=excluded.next_at,state=excluded.state,reason=excluded.reason""",(*identity,attempts,next_at,state,reason))
+    attempt=(prior.get('provider') or {}).get('attemptId')
+    if (old_case!=case or case['inventoryId']!=row['active_inventory'] or not attempt or
+            prior.get('anonymousFaceStrategy')!=anonymous_face.STRATEGY):
+        with db:save('held','anonymous_face_retained_scope_changed')
+        return 'anonymous_face_retained_scope_changed'
+    refs,reason=selection(db,row,case)
+    if reason or protocol.proposal_key(case,refs)!=prior['key']:
+        with db:save('held',reason or 'anonymous_face_retained_evidence_changed')
+        return reason or 'anonymous_face_retained_evidence_changed'
+    attempts+=1;next_at=now+min(600,max(60,interval)*2**(attempts-1))
+    with db:save('retrying',next_at=next_at)
+    try:
+        receipt=broker.propose(case,refs,recheck_of=attempt)
+        reading=anonymous_face_optical.retained_review(receipt,prior)
+    except (FeedError,KeyError,TypeError,ValueError,AttributeError) as exc:
+        reason=exc.reason if isinstance(exc,FeedError) else 'anonymous_face_retained_receipt_invalid'
+        retry=isinstance(exc,FeedError) and exc.status in marked_delivery.TRANSIENT and attempts<anonymous_face_optical.MAX_RECHECKS
+        with db:save('retrying' if retry else 'held',reason,next_at if retry else None)
+        return reason
+    if not reading:
+        with db:save('held','anonymous_face_retained_optical_review_unverified')
+        return 'anonymous_face_retained_optical_review_unverified'
+    key=protocol.digest([row['previous_key'],policy])
+    with db:
+        db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',(key,row['key'],now,packed({**receipt,'case':case})))
+        db.execute("UPDATE proposal_targets SET result_key=? WHERE key=? AND result_key=?",(key,row['key'],row['previous_key']))
+        save('complete',reading['status'])
+    return 'anonymous_face_retained_optical_rechecked'
+
+
 def run_one(db,broker,now,interval,*,retain_marked=False):
     if recheck_one(db,broker,now,interval,retain_marked):
         return 'retained_attempt_rechecked'
+    if retained_face:=anonymous_face_recheck_one(db,broker,now,interval):
+        return retained_face
     if result:=historical_upgrade_one(db,broker,now,interval):
         return result
     physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked)

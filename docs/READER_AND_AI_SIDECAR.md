@@ -159,9 +159,9 @@ five such rows and three distinct full-frame publisher originals are retained.
 An additional same-sector original is **context**, not a route appearance or a
 second independently attributed view. Both source and publisher-object
 identities must remain distinct; translations, renditions, or crops are not
-additional originals. The explicit study is not enumerated in the background
-proposal worker, has a distinct immutable strategy/question, and has no
-owner-attestation path. The source evidence endpoint rechecks the exact
+additional originals. The explicit study is separately callable; its immutable strategy/question
+is also used by the separately opt-in ordinary observer described below. It
+has no owner-attestation path. The source evidence endpoint rechecks the exact
 inventory and question and reopens archived bytes under its existing
 short-lived capability.
 
@@ -206,6 +206,50 @@ candidate. Every result preserves the physical-parent and line holds, and a
 valid proposed rock has explicit unknown name and unresolved location.
 Independent source/optical review and the existing owner evidence contract
 remain necessary; this study does not define a new acceptance rule.
+
+The read-only optical audit of a valid anonymous-face proposal uses the exact
+signed whole-frame **JPEG rendition** that reached the native model, with
+its source and read SHA-256 and actual dimensions re-opened. Model coordinates
+0–1000 are normalized separately on each axis: for a frame of width W and
+height H, a point (x,y) maps to (xW/1000,yH/1000), not to raw image pixels.
+The unchanged optical reader independently locates and corroborates the
+printed number. Exactly one verified number must be in the submitted box.
+Each interpolated fragment sample must lie on the same connected source
+colour component as that number, not on a different number or unrelated
+ink, and the cross-section to the independently decoded route must stay
+in that paint without crossing bare rock. An independently unresolved
+route or shared component remains held.
+The original submitted values and measured misses are visible. A successful
+fragment is not a verified full-length line or a replacement for any native
+source trace that was already checked.
+
+A same-photographed-surface diagnostic may use independently decoded
+complete paths and the stock natural-rock texture test on the rendition.
+The proposed region's full boundary is not independently measured. Existing
+named comparison frames are tested only where there is independently
+resolved route-bearing context and the stock source-feature registration
+can operate on those natural pixels. Every unselected or unmeasured
+comparison remains explicit; a missing overlap does not establish a
+different or unique rock. Both the physical identity and the proposal's
+full line remain pending. No interpretation from this audit forms an owner
+offer. The ordinary signed packet and native response schema are unchanged.
+
+The trusted broker bounds this new deterministic child to the existing
+three full-frame JPEGs, original preview byte/dimension limits, at most
+64 candidate discs per frame, and 30 seconds, with only bounded evidence
+bytes and no provider/owner credentials. Fresh responses retain the
+diagnostic in their checks. An already settled, structurally valid result
+can append a separate optical review from its exact immutable native
+receipt, call and reopened source evidence. No new native attempt is allowed
+on this recheck, including if the old journal is absent. The original result
+remains unmodified. The normal observer rechecks a current eligible retained
+result once (bounded transient retries only), appends the read-only
+observation to ordinary exported records, and preserves every hold age and
+native attempt count. The explicit study CLI accepts
+--recheck-attempt with the exact prior native attempt ID, existing expected
+key and normal scoped broker credentials instead of --dispatch. It refuses
+a changed scope or missing attempt and cannot create a new charge.
+
 
 Operator (scoped observer credentials and separate normal commissioned broker,
 private study budget only; no direct database access by the client):

@@ -48,24 +48,29 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('feed-origin','feed-token-file','source','edition','inventory','subject'):
         parser.add_argument('--'+name,required=True)
-    parser.add_argument('--dispatch',action='store_true')
+    operation=parser.add_mutually_exclusive_group()
+    operation.add_argument('--dispatch',action='store_true')
+    operation.add_argument('--recheck-attempt',help='Exact prior native attempt; read-only optical replay, never a native dispatch')
     parser.add_argument('--expected-key')
     parser.add_argument('--broker-origin')
     parser.add_argument('--broker-token-file')
     parser.add_argument('--timeout',type=int,default=90)
     args=parser.parse_args()
-    if not 10<=args.timeout<=900 or args.dispatch and not all((args.broker_origin,args.broker_token_file,args.expected_key)):
-        parser.error('dispatch requires explicit broker, token and previously witnessed exact key')
+    if not 10<=args.timeout<=900 or (args.dispatch or args.recheck_attempt) and not all((args.broker_origin,args.broker_token_file,args.expected_key)):
+        parser.error('dispatch or retained replay requires explicit broker, token and previously witnessed exact key')
     try:
         feed=Feed(args.feed_origin,Path(args.feed_token_file),min(15,args.timeout))
         case,refs,plan=request(feed,args.source,args.edition,args.inventory,args.subject)
         print(json.dumps(plan,ensure_ascii=False),flush=True)
-        if args.dispatch:
+        if args.dispatch or args.recheck_attempt:
             if args.expected_key!=plan['key']:
                 raise FeedError(409,'anonymous_face_witness_changed')
             broker=Broker(args.broker_origin,Path(args.broker_token_file),args.timeout)
-            receipt=broker.propose(case,refs)
-            print(json.dumps({'dispatchRequested':True,'receipt':receipt},ensure_ascii=False),flush=True)
+            retained=str(UUID(args.recheck_attempt)) if args.recheck_attempt else None
+            receipt=broker.propose(case,refs,recheck_of=retained) if retained else broker.propose(case,refs)
+            output={'dispatchRequested':args.dispatch,'receipt':receipt}
+            if retained:output['retainedOpticalReplayRequested']=True
+            print(json.dumps(output,ensure_ascii=False),flush=True)
     except (FeedError,ValueError,KeyError,TypeError,OSError) as error:
         print(json.dumps({'status':'anonymous_face_study_refused',
                           'reason':error.reason if isinstance(error,FeedError) else type(error).__name__}),flush=True)
