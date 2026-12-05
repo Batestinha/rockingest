@@ -188,18 +188,22 @@ LEGACY_CURRENT_PINS = (('foreground_website_rows', 'a24fabab434f4cd06d0d33b5d21d
  ('shared_route_sections', 'e2014845ccfbffa34f1092282906c4ac79233de62635671e010fe6ca58a58f93'),
  ('source_route_graph', '51f4bb3b1586df39ce18f967f7d9fb6413e9ec823d84cea79b8d042a5c9558d4'),
  ('website_entry_inventory', 'bce5bfbbf4aed561e1c102a2515407430ac2e5b1f479aba9063ca4c8e738bf3f'),
- ('website_gallery_cache', 'b3ebbba5f913afa937aa7e8338be73a18cf85d93f0c85af8076b2416e6154bc9'),
+ ('website_gallery_cache', '3f01d81a0c4f8f0a62b6d4523b8e5ceb4c9bb53030c62e9388e55761a4aff5fb'),
  ('website_photo_sources', '3c7a327e713867782d746593b7ccf600153ba8684500ba299af8fd1e046b1f34'))
 
 def core_revision():
     return module_revision(CORE_MODULES)
 
 
+def incompatible_predecessor_modules():
+    return [name for name,wanted in LEGACY_CURRENT_PINS
+            if sha256(Path(find_spec(name).origin).read_bytes()).hexdigest()!=wanted]
+
+
 def legacy_gallery_revision():
     # Complete old generation additionally included the same compiler bytes.
     # Confirm reviewed compatibility *at the installed paths*, not a git label.
-    if any(sha256(Path(find_spec(name).origin).read_bytes()).hexdigest()!=wanted
-           for name,wanted in LEGACY_CURRENT_PINS):
+    if incompatible_predecessor_modules():
         return None
     from rockingest_engine.climb_assembly import BUNDLE
     if not BUNDLE.is_file():

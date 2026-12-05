@@ -65,6 +65,13 @@ def pending_panorama_observations(reading, raw, save_crop):
         return observations(image,reading,save_crop)
 
 
+def gallery_basis(manifest_sha, document, source_sha, supplement_sha, entries):
+    from website_gallery_generation import core_revision
+    return {"reader":core_revision(),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
+            "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
+            "entries":digest(entries)}
+
+
 def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
                    audit_directory=None, entries=(), version=None, documentary_errors=None):
     manifest_sha, records = manifest
@@ -84,7 +91,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 single_by_slot.setdefault(link["slot"],set()).add(link["label"])
     if audit_directory:
         (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
-    from website_gallery_generation import core_revision, legacy_gallery_revision
+    from website_gallery_generation import legacy_gallery_revision
     started=time.monotonic()
     stats={'sourceSlots':0,'aggregate':'cold','photoCacheHits':0,'photoReads':0}
     def profile(phase):
@@ -104,9 +111,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
     origin=None
     if version:
         # Full source placement/roster stays in both old and new basis.
-        basis={"reader":core_revision(),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
-               "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
-               "entries":digest(entries)}
+        basis=gallery_basis(manifest_sha,document,source_sha,supplement_sha,entries)
         def complete(value):
             return (isinstance(value,dict) and set(value)==expected and
                     all(isinstance(v,dict) and 'pendingRepeatedInk' not in v and str(v.get('slot'))==k
