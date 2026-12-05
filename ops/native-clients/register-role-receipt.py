@@ -82,6 +82,77 @@ def inspect(kind,value):
     need(result.returncode==0 and 0<len(result.stdout)<=1024*1024,'native_role_index_runtime_unavailable')
     return json.loads(result.stdout)
 
+# The first package release alternatively accepts the actual independently
+# verified hosted artifact when local cached export was stopped by pressure.
+HOSTED_PIN='b9c4a834f717540c96bd94656a5ce17354a976ea315f20181f63df2935363431'
+HOSTED_WORKFLOW_REF='Batestinha/rockingest/.github/workflows/native-client-hosted-payload.yml@refs/heads/qualification/native-client-hosted-payload-bba46bfd'
+HOSTED_SOURCE='579756f596207b1816e81c950b16b6c37e0f5891'
+HOSTED_TREE='2ec86948c6a0d14e98f03abe95f43bc74ab00c02'
+HOSTED_INSTALLER='3cd2120c442e46e9675ca5b4f6ce9de6e6f08fe9b5337f2eefed1b39fdf4f9a2'
+HOSTED_ORIGIN='bd1e85cfaf6f68da34af3d5b3a5cf208db3f0f5365e8bff936dd1a3a91c00771'
+HOSTED_STOCK_STDOUT='8e4cb6fe7992fd03a4d492a1bb89474817a319cbb1fd803f52328998dd94391a'
+HOSTED_FAILED={'engine-stream-exit.json':'8b5e046e8579ab4eec2ec78f372d919a9c49b23ef831e88a457c364ef1f43860',
+               'engine-stream-progress.jsonl':'6562a6f6f3add4af2bcfeb69fde102efa479cfef9e0aabd977c38a501adb0e23',
+               'parent-v10b-stream.log':'b75013ad3bc53f64a4f9068771ae8ce6c8131300cbe18fccc2adba5be8e47301'}
+def hosted_publication(stage,roles,*,uid=0,expected=None,engine_image=None,source_commit=FIRST_COMMIT):
+    need(stage.name==FIRST_STAGE.name and source_commit==FIRST_COMMIT,'native_role_index_hosted_stage_scope')
+    scope=stage/'hosted-native-package';private_dir(scope,uid)
+    role=roles['engine'];build=role['buildReceipt']
+    pub,praw=json_file(stage/'engine-hosted-publication.json',role['hostedPublicationSha256'],uid=uid)
+    manifest,mraw=json_file(scope/'native-client-payload.json',pub['hostedManifestSha256'],uid=uid)
+    authority,araw=json_file(scope/'artifact-admission.json',pub['artifactAdmissionSha256'],uid=uid)
+    verification,vraw=json_file(scope/'independent-verification.json',pub['independentVerificationSha256'],uid=uid)
+    layer=manifest['layer'];r=manifest['runner'];s=manifest['source'];n=manifest['node']
+    need(role['provenance']=='hosted_stock_package' and 'cacheVertex' not in role and 'cacheGraphBinding' not in role and
+         role['commit']==source_commit and build['pinSha256']==HOSTED_PIN and manifest['contract']=='rockingest.hosted-native-client-payload.v1' and manifest['role']=='engine' and
+         s=={'repository':'Batestinha/rockingest','commit':HOSTED_SOURCE,'tree':HOSTED_TREE,'installerSha256':HOSTED_INSTALLER,'pinsSha256':build['pinSha256']} and
+         n=={'reference':'docker.io/library/node@sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef',
+             'imageId':'sha256:37d261af2f28c985300159907b3575517a8d9f1f2f59a64d9c35d61dab65d030','platform':'linux/amd64'} and
+         set(authority)=={'contract','repository','headSha','runId','runAttempt','workflow','workflowRef','job','artifactId','artifactName','artifactDigest','manifestSha256','status'} and
+         authority['contract']=='rockingest.hosted-native-client-artifact-admission.v1' and authority['status']=='success' and
+         r['job']=='engine-payload' and r['workflow']=='Native client hosted payload (engine)' and r['workflowRef']==HOSTED_WORKFLOW_REF and
+         r['runnerOS']=='Linux' and r['runnerArch']=='X64' and
+         all(type(v) is int and v>0 for v in (r['runId'],r['runAttempt'],authority['artifactId'])) and
+         authority['repository']==s['repository'] and authority['headSha']==s['commit'] and
+         all(authority[k]==r[k] for k in ('runId','runAttempt','job','workflow','workflowRef')) and
+         authority['manifestSha256']==digest(mraw) and IMAGE.fullmatch(authority['artifactDigest']) and
+         authority['artifactName']==f"native-client-engine-payload-{r['runId']}-{r['runAttempt']}" and
+         manifest['stock']['stdoutSha256']==HOSTED_STOCK_STDOUT,'native_role_index_hosted_artifact_changed')
+    need(layer['mediaType']=='application/vnd.oci.image.layer.v1.tar+gzip' and
+         type(layer['size']) is int and 0<layer['size']<=3*1024**3 and type(layer['uncompressedBytes']) is int and 0<layer['uncompressedBytes']<=7*1024**3 and
+         layer['verifiedLayer']['compressedBytes']==layer['size'] and layer['verifiedLayer']['uncompressedBytes']==layer['uncompressedBytes'] and
+         type(layer['verifiedLayer']['members']) is int and 0<layer['verifiedLayer']['members']<=75000 and
+         HEX.fullmatch(layer['memberSha256']) and HEX.fullmatch(manifest['stock']['receiptFileSha256']) and HEX.fullmatch(manifest['stock']['runtimeSha256']) and
+         layer['verifiedLayer']['buildReceiptSha256']==manifest['stock']['receiptFileSha256'],'native_role_index_hosted_layer_shape_changed')
+    need(verification['contract']=='rockingest.hosted-native-independent-verification.v1' and verification['provenance']=='hosted_stock_package' and
+         verification['manifestSha256']==digest(mraw) and verification['artifactAdmissionSha256']==digest(araw) and
+         verification['descriptor']=={k:layer[k] for k in ('mediaType','digest','size')} and verification['diffId']==layer['diffId'] and
+         verification['verifiedLayer']==layer['verifiedLayer'] and verification['stockStdoutSha256']==HOSTED_STOCK_STDOUT and
+         verification['stockReceiptSha256']==manifest['stock']['receiptFileSha256'] and verification['stockRuntimeSha256']==manifest['stock']['runtimeSha256'] and
+         verification['stockVerifierSha256']=='44c6228003e408b4ccda7f3e23cfeb26bedb7bad541707b0a510d1dcfd3412aa' and
+         verification['memberRosterSha256']==layer['memberSha256'] and verification['buildKitImageReceiptCreated'] is False and
+         verification['priorFailureSha256']==HOSTED_FAILED and verification['priorRecoveryOriginSha256']==HOSTED_ORIGIN,'native_role_index_hosted_verification_changed')
+    direct(stage/'recovery-origin.json',HOSTED_ORIGIN,uid=uid)
+    for name,pin in HOSTED_FAILED.items():direct(stage/name,pin,uid=uid)
+    need(pub['contract']=='rockingest.native-client-hosted-oci-publication.v1' and pub['provenance']=='hosted_stock_package' and
+         pub['buildKitImageReceiptCreated'] is False and pub['priorRecoveryOriginSha256']==HOSTED_ORIGIN and pub['priorFailureSha256']==HOSTED_FAILED and
+         'cacheVertex' not in pub and 'cacheGraphBinding' not in pub and pub['sourceCommit']==source_commit and
+         pub['containerimage.digest']==role['reference'].rsplit('@',1)[1] and pub['runtimeConfigDigest']==role['imageId'] and
+         pub['targetTag']=='169.254.74.1:5055/topomare/rockingest-engine-qualified:native-clients-'+source_commit[:16] and
+         pub['baseLayerCount']==15 and IMAGE.fullmatch(pub['payloadLayerDigest']) and IMAGE.fullmatch(pub['payloadDiffId']) and
+         pub['payloadLayerDigest']==layer['digest'] and pub['payloadDiffId']==layer['diffId'] and pub['verified']==verification['verifiedLayer'] and
+         pub['verified']['buildReceiptSha256']==build['buildReceiptSha256'] and
+         pub['verified']['executables']=={k:v['sha256'] for k,v in build['providerPackages'].items()} and
+         role['hostedManifestSha256']==digest(mraw) and role['artifactAdmissionSha256']==digest(araw) and role['independentVerificationSha256']==digest(vraw),
+         'native_role_index_hosted_publication_role_changed')
+    if engine_image is not None:
+        layers=engine_image['RootFS']['Layers']
+        need(engine_image['Id']==role['imageId'] and len(layers)==16 and layers[-1]==pub['payloadDiffId'],'native_role_index_hosted_actual_layer_changed')
+    pins={'initialHostedPublicationSha256':digest(praw),'initialHostedManifestSha256':digest(mraw),
+          'initialHostedArtifactAdmissionSha256':digest(araw),'initialHostedVerificationSha256':digest(vraw)}
+    if expected is not None:need(all(expected.get(k)==v for k,v in pins.items()),'native_role_index_hosted_prior_pin_changed')
+    return pins
+
 def v10_publication(stage,roles,*,uid=0,expected=None,engine_image=None,source_commit=FIRST_COMMIT):
     """Bind actual V10 streamed OCI publication to its normal qualified role.
 
@@ -89,6 +160,8 @@ def v10_publication(stage,roles,*,uid=0,expected=None,engine_image=None,source_c
     Only small retained receipts are reopened; the previously verified large
     gzip checkpoint is not read a second time during role indexing.
     """
+    if roles['engine'].get('provenance')=='hosted_stock_package':
+        return hosted_publication(stage,roles,uid=uid,expected=expected,engine_image=engine_image,source_commit=source_commit)
     need(stage.name==FIRST_STAGE.name,'native_role_index_not_actual_v10_stage')
     pub,praw=json_file(stage/'engine-stream-publication.json',expected.get('initialStreamPublicationSha256') if expected else None,uid=uid)
     cp,craw=json_file(stage/'native-layer-checkpoint.json',pub['checkpointSha256'],uid=uid)

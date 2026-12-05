@@ -549,12 +549,16 @@ phases, exact checkpoint reuse without replay, independent tar verification
 and checkpointed pressure deferrals. These are local tests; actual future
 cold-cache host qualification is distinct from V10's real retained cache.
 
-The first package role now comes only from the actual V10 streamed OCI
-publication. Its normal immutable role qualification/activation and the exact
-publication, stream and checkpoint receipts are mutually bound to the running
-engine image ID, registry manifest and actual final diff ID. V9 was a failed
-export/cache source only; it never authorizes a role index or predecessor
-activation. Follow-on plans pin all three V10 stream receipt hashes and
-reopen their original bytes before deriving an inherited package proof. This
-does not reread the large checkpoint or create a new native package/canary
-receipt. Missing or replaced V10 evidence keeps the daily engine unqualified.
+The first package role is admitted from exactly one actual V10 publication:
+the independently verified cached streamed OCI publication, or the explicitly
+attributed hosted stock-package artifact if the local cache export stopped.
+The hosted alternative binds the exact reviewed Actions source/workflow/run,
+artifact digest, independent host tar and stock receipt verification,
+publication manifest/config/final diff ID, and the real V10b failure bytes.
+It never claims a completed BuildKit cache image. The cached alternative
+keeps its unchanged three receipt pins; the hosted alternative keeps four
+distinct manifest/admission/verification/publication pins. Both require
+ordinary immutable native role qualification and successful activation; V9
+never authorizes a role or predecessor. Follow-on and inherited role indexing
+reopen those original receipts without rereading the large package. Missing,
+crossed or replaced evidence keeps the daily role unqualified.
