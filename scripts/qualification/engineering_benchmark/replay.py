@@ -123,7 +123,7 @@ def prepare(a):
     except ValueError:reporter={'retainedText':public.decode('utf-8')}
     structured=[]
     for e,raw in inputs:
-        if e['role']=='public_diagnostic' or len(raw)>220000:continue
+        if e['role']=='public_diagnostic' or len(raw)>365000:continue
         try:obj=json.loads(raw)
         except (ValueError,UnicodeError):continue
         if isinstance(obj,(dict,list)) and len(canonical([*structured,obj]))<=370000:
@@ -139,7 +139,7 @@ def prepare(a):
     save(stage/'source/index.json',index)
     tree=baseline_repo(a.repo,case['base'],stage/'client/baseline.git')
     save(stage/'client/observation.json',{'contract':'rockingest.historical-benchmark-observation.v1','baseline':case['base'],'baselineTree':tree,'format':a.format,
-         'hold':hold,'refs':refs,'sourceSnapshot':snapshot,'evidenceClass':s['evidenceClass'],'firstSeen':s['firstSeen']})
+         'hold':hold,'refs':refs,'sourceSnapshot':snapshot,'evidenceClass':s['evidenceClass'],'firstSeen':s['firstSeen'],'candidateTimestampBasis':s.get('candidateTimestampBasis','retained_history_observation')})
     receipt={'contract':'rockingest.historical-benchmark-prepared.v1','caseSha256':case_sha,'originalSha256':case['sourceOriginalSha256'],
              'baseline':case['base'],'baselineTree':tree,'historicalEvidenceClass':s['evidenceClass'],
              'sourceIndexSha256':sha(safe_file(stage/'source/index.json')),'clientObservationSha256':sha(safe_file(stage/'client/observation.json')),
