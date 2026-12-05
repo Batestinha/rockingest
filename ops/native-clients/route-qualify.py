@@ -681,9 +681,15 @@ def stronger_candidate(root,base,selected):
     new=selected['new']
     route={**new,'roles':old['roles']}
     route={**route,'routeKey':f.digest(route),'tasks':old['tasks']}
+    if selected.get('comparisonKind')=='cross_provider_existing_routes':
+        need(route['routeKey']==selected['candidateRouteKey'] and route in public['assignedRoutes'],'native_comparison_cross_route_changed')
     need(base.get('isolation',{}).get('passed') is True,'native_client_candidate_isolation_unproven')
     scope={**public,'assignedRoutes':[route],'accounts':[a for a in private['accounts'] if a['accountRef']==new['accountRef']],
            'registeredAccounts':[]}
+    if selected.get('comparisonKind')=='cross_provider_existing_routes':
+        witness={**scope,'accounts':[a for a in private['accounts'] if a['accountRef'] in (old['accountRef'],new['accountRef'])]}
+        need(len(witness['accounts'])==2,'native_comparison_cross_private_roster_changed')
+        save(root/'cross-route-private.json',witness)
     scope_path=root/'new-route-private.json';save(scope_path,scope)
     roles={}
     for role in route['roles']:

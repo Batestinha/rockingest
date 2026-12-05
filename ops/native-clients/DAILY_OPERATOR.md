@@ -619,3 +619,15 @@ independently commissioned for the same role/tasks cannot replace an incumbent
 by changing its credential or provider label. The V4 enrollment is a
 within-account route upgrade, not authority to silently rewrite cross-provider
 assignments, and does not alter the separately controlled human benchmark.
+
+The explicitly tagged `cross_provider_existing_routes` comparison is a
+different schedule opportunity. Both members must already be commissioned
+subscription choices covering the identical task and image-role roster. It
+cannot change an account, inherit the incumbent's effort, or rank two model
+families by version number. It binds both per-arm native quota/canary profiles
+and the exact separate account credentials; each actual broker sees only its
+one credential. Measured nonregression yields
+`crossProviderComparisonEligible` but preserves the existing assignment until
+the normal settings owner and release validator recognize an independently
+authorized order transition. Current live assigned roster is OpenAI only, so
+the cross-provider pair is unattempted, not a failure or an entitlement.

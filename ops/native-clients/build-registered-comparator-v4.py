@@ -53,6 +53,16 @@ def build(original,output,source_commit):
 '''+s[b:];setbody(r,s)
     patch(r,"choice={'provider':'openai'","choice={'provider':route['provider']")
     patch(r,"old['provider']==new['provider']=='openai'","old['provider']==new['provider'] and old['provider'] in COMPARATOR_PROVIDERS")
+    patch(r,"    need(old['accountRef']==new['accountRef'] and old['provider']==new['provider'] and old['provider'] in COMPARATOR_PROVIDERS and old['reasoningSettings']==new['reasoningSettings'],'registered_pair_account_or_effort_changed')\n    account=next(x for x in private['accounts'] if x['accountRef']==old['accountRef'])",
+        """    comparison.validate_selection(evidence,sel['new'],int(time.time()))
+    cross=sel['new'].get('comparisonKind')=='cross_provider_existing_routes'
+    if cross:
+        private,psha=read(directory/'commission/cross-route-private.json')
+        need(private['assignmentSha256']==sel['assignmentSha256'] and private['assignedRoutes']==[new] and new['routeKey']==sel['new']['candidateRouteKey'] and len(private['accounts'])==2,'registered_cross_pair_scope_changed')
+    else:need(old['accountRef']==new['accountRef'] and old['provider']==new['provider'] and old['reasoningSettings']==new['reasoningSettings'],'registered_pair_account_or_effort_changed')
+    accounts={r['accountRef']:next(x for x in private['accounts'] if x['accountRef']==r['accountRef']) for r in (old,new)}""")
+    patch(r,"policies[arm]=policy(account,route,c,canary)","policies[arm]=policy(accounts[route['accountRef']],route,c,canary)")
+    patch(r,"budget=daily_budget(arm_id,m,route,account)","budget=daily_budget(arm_id,m,route,accounts[route['accountRef']])")
     patch(r,"'operation.lock','history.sqlite.lock'","'operation.lock','history.sqlite.lock','native-quota.lock'")
     patch(r,"'quotaBlockCalls':4","'quotaBlockCalls':1")
     patch(r,"rockingest.registered-native-client-comparison.v1","rockingest.registered-native-client-comparison.v2")

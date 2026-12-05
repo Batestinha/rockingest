@@ -172,13 +172,28 @@ def selection(assignment,catalogues,*,now=None):
             proposed.append((priority,ref,old['routeKey'],newgen,new,old_pub))
     for old in assignment['assignedRoutes']:
         for other in assignment['assignedRoutes']:
-            if (other['routeKey']==old['routeKey'] or other['provider']==old['provider']
+            if (other['routeKey']==old['routeKey'] or {other['provider'],old['provider']}!={'openai','anthropic'}
                     or other['tasks']!=old['tasks'] or other['roles']!=old['roles']):continue
-            if other['provider'] not in COMPARATOR_PROVIDERS or old['provider'] not in COMPARATOR_PROVIDERS:continue
-            pending=True
-            opportunities.append({'accountRef':other['accountRef'],'provider':other['provider'],'routeKey':old['routeKey'],
-                'candidateRouteKey':other['routeKey'],'incumbent':old['model'],'model':other['model'],'status':'pending',
-                'reason':'independent_cross_provider_assignment_comparison_not_registered'})
+            # One stable direction per pair. Never compare provider version
+            # numbers or presume a stronger result. Registry policy still
+            # determines which real route is the incumbent at assignment.
+            if old['routeKey']>=other['routeKey']:continue
+            info={'accountRef':other['accountRef'],'provider':other['provider'],'routeKey':old['routeKey'],
+                'candidateRouteKey':other['routeKey'],'incumbent':old['model'],'model':other['model']}
+            oldcat,oldwhy=current[old['accountRef']];newcat,newwhy=current[other['accountRef']]
+            if oldwhy or newwhy:
+                pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_catalogue_unbound'});continue
+            try:
+                from native_comparison import model_effort
+                for r,cat in ((old,oldcat),(other,newcat)):
+                    model_effort(next(m for m in cat['models'] if m['model']==r['model']),r['provider'],r['reasoningSettings'],explicit=True)
+            except (ValueError,TypeError,StopIteration):
+                pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_exact_effort_unbound'});continue
+            old_pub={k:old[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')}
+            selected={'oldRouteKey':old['routeKey'],'new':{k:other[k] for k in ('accountRef','provider','model','reasoningSettings')},
+                'tasks':old['tasks'],'comparisonKind':'cross_provider_existing_routes','candidateRouteKey':other['routeKey']}
+            opportunities.append({**info,'status':'eligible','reason':'two_independent_commissioned_route_comparison_required'})
+            proposed.append((0,old['accountRef'],old['routeKey'],(0,0,0),selected,old_pub))
     # Include all opportunities under the normal response envelope; fail
     # closed visibly rather than silently drop a large unknown roster.
     need(len(opportunities)<=4096,'registered_model_opportunity_roster_exceeds_bound')

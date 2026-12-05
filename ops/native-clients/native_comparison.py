@@ -150,42 +150,57 @@ def shortlist_catalogue(value,account,now,*,model=None):
     need(len(matches)==1,'native_comparison_model_not_offered')
     return matches[0]
 
-def validate_selection(base,selected,now):
-    """Independently constrain a registered selector; it is never authority."""
-    need(isinstance(selected,dict) and set(selected)=={'oldRouteKey','new','tasks'},'native_client_candidate_selection_unbound')
-    olds=[r for r in base['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']]
-    need(len(olds)==1,'native_client_candidate_incumbent_unbound')
-    old=olds[0];new=selected['new']
-    need(isinstance(new,dict) and set(new)=={'accountRef','provider','model','reasoningSettings'} and
-         all(new[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and
-         selected['tasks']==old['tasks'] and new['model']!=old['model'] and new['provider'] in ENGINEERING_WIRE,
-         'native_comparison_same_account_provider_settings_required')
-    accounts=[a for a in base['enabledAccounts'] if a['accountRef']==new['accountRef']]
-    need(len(accounts)==1 and accounts[0]['provider']==new['provider'] and accounts[0]['accessType']=='subscription',
+def validate_current_route(base,route,now):
+    accounts=[a for a in base['enabledAccounts'] if a['accountRef']==route['accountRef']]
+    need(len(accounts)==1 and accounts[0]['provider']==route['provider'] and accounts[0]['accessType']=='subscription',
          'native_comparison_account_unbound')
-    a=accounts[0]
-    # Every applicable incumbent role must have been actually canaried on the
-    # same account; an unavailable account is not a comparator baseline.
-    profiles=set()
-    for role in old['roles']:
-        role_data=base['roles'][role];matches=[r for r in role_data['routes'] if r['routeKey']==old['routeKey']]
-        need(len(matches)==1 and matches[0]['passed'] is True and all(matches[0].get(k)==old[k] for k in
+    a=accounts[0];profiles=set();catalogs=[]
+    for role in route['roles']:
+        role_data=base['roles'][role];matches=[r for r in role_data['routes'] if r['routeKey']==route['routeKey']]
+        need(len(matches)==1 and matches[0]['passed'] is True and all(matches[0].get(k)==route[k] for k in
              ('accountRef','provider','model','reasoningSettings','tasks','roles')),'native_comparison_incumbent_canary_unbound')
         cats=[c for c in role_data['catalogs'] if c['accountRef']==a['accountRef']]
         need(len(cats)==1,'native_comparison_catalogue_unbound')
-        profiles.add(cats[0].get('profileAccountSha256'))
-        old_model=shortlist_catalogue(cats[0],a,now,model=old['model'])
-        new_model=shortlist_catalogue(cats[0],a,now,model=new['model'])
-        model_effort(old_model,old['provider'],old['reasoningSettings'],explicit=True)
-        model_effort(new_model,new['provider'],new['reasoningSettings'],explicit=True)
-        # New role receipts bind current exact incumbent quota, not a
-        # generic previous account-level projection or another generation.
+        profiles.add(cats[0].get('profileAccountSha256'));catalogs.append(cats[0])
+        model_effort(shortlist_catalogue(cats[0],a,now,model=route['model']),route['provider'],route['reasoningSettings'],explicit=True)
         quota=matches[0].get('quotaBefore')
-        b={**a,'role':role,'model':old['model'],'reasoningSettingsSha256':digest(old['reasoningSettings']),
+        b={**a,'role':role,'model':route['model'],'reasoningSettingsSha256':digest(route['reasoningSettings']),
            'profileAccountSha256':cats[0]['profileAccountSha256']}
         try:started=int(datetime.fromisoformat(matches[0]['attemptStartedAt'].replace('Z','+00:00')).timestamp())
         except (ValueError,TypeError,KeyError):raise ValueError('native_comparison_incumbent_quota_unbound') from None
         need(-180<=now-started<=24*3600 and digest(quota)==matches[0].get('quotaBeforeSha256'),'native_comparison_incumbent_quota_unbound')
         verify_quota(quota,b,started)
     need(len(profiles)==1,'native_comparison_incumbent_profile_changed_between_roles')
-    return old,a
+    return a,catalogs
+
+def validate_selection(base,selected,now):
+    """Independently constrain both arms; a selector is never authority."""
+    kind=selected.get('comparisonKind') if isinstance(selected,dict) else None
+    scope={'oldRouteKey','new','tasks'}
+    need(isinstance(selected,dict) and (set(selected)==scope if kind is None else
+         kind=='cross_provider_existing_routes' and set(selected)==scope|{'comparisonKind','candidateRouteKey'}),
+         'native_client_candidate_selection_unbound')
+    olds=[r for r in base['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']]
+    need(len(olds)==1,'native_client_candidate_incumbent_unbound')
+    old=olds[0];new=selected['new']
+    need(isinstance(new,dict) and set(new)=={'accountRef','provider','model','reasoningSettings'} and
+         selected['tasks']==old['tasks'],'native_comparison_task_scope_changed')
+    incumbent,catalogs=validate_current_route(base,old,now)
+    if kind:
+        # This is a comparison of TWO independently authorized existing
+        # subscription routes. It cannot rebind an incumbent credential,
+        # create a new account, or derive a cross-family strength ranking.
+        candidates=[r for r in base['assignedRoutes'] if r['routeKey']==selected['candidateRouteKey']]
+        need(len(candidates)==1,'native_comparison_cross_route_not_commissioned')
+        candidate=candidates[0]
+        need({old['provider'],candidate['provider']}=={'openai','anthropic'} and
+             old['accountRef']!=candidate['accountRef'] and candidate['roles']==old['roles'] and candidate['tasks']==old['tasks'] and
+             all(candidate[k]==new[k] for k in new),'native_comparison_cross_route_scope_changed')
+        account,_=validate_current_route(base,candidate,now)
+        return old,account
+    need(all(new[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and
+         new['model']!=old['model'] and new['provider'] in ENGINEERING_WIRE,
+         'native_comparison_same_account_provider_settings_required')
+    for cat in catalogs:
+        model_effort(shortlist_catalogue(cat,incumbent,now,model=new['model']),new['provider'],new['reasoningSettings'],explicit=True)
+    return old,incumbent

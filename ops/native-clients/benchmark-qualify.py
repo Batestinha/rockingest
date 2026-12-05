@@ -150,7 +150,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     old_row=next((r for r in routes['assignedRoutes'] if r['routeKey']==chosen['oldRouteKey']),None)
     need(old_row and old=={k:old_row[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')},
          'native_client_benchmark_incumbent_unbound')
-    need(set(chosen)=={'oldRouteKey','new','tasks'},'native_client_benchmark_selection_invalid')
+    need(set(chosen)=={'oldRouteKey','new','tasks'} or chosen.get('comparisonKind')=='cross_provider_existing_routes' and set(chosen)=={'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey'},'native_client_benchmark_selection_invalid')
     # The independently registered runner proposes, but cannot authorize
     # a different account/provider/settings or an unqualified incumbent.
     try:comparison.validate_selection(routes,chosen,int(time.time()))
@@ -218,10 +218,11 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
             'selectionSha256':selection_sha,'independentChecks':records,'pendingIndependentChecks':pending,
             # The candidate can later switch only through normal authenticated
             # settings CAS / commissioned route. This receipt is not that write.
-            'assignmentDecision':'candidate_eligible' if accepted else 'preserve_current',
+            'assignmentDecision':'candidate_eligible' if accepted and not chosen.get('comparisonKind') else 'preserve_current',
             'independentChecksPassed':accepted,
             'pairedCases':[{'caseId':r['case'],'passed':r['notRegressed'] is True,'receiptSha256':freeze.digest(r)} for r in records],
-            'candidateAssignment':selection['new'] if accepted else None,
+            'candidateAssignment':selection['new'] if accepted and not chosen.get('comparisonKind') else None,
+            **({'crossProviderComparisonEligible':accepted,'crossProviderSelection':chosen} if chosen.get('comparisonKind') else {}),
             'candidateCommissioning':commissioned,'candidateCommissioningSha256':commission_sha}
 
 def recheck_only(root,manifest_path,*,execute=invoke,deadline_seconds=None,clock=time.monotonic):

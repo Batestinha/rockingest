@@ -120,6 +120,31 @@ class Selection(unittest.TestCase):
                 if mode=='old-route':b['roles']['automation']['routes']=[]
                 if mode=='stale':b['roles']['engine']['catalogs'][0]['checkedAt']='2020-01-01T00:00:00Z'
                 with self.subTest(provider=provider,mode=mode),self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
+    def test_independently_commissioned_cross_provider_pair(self):
+        old,_=self.fixture('openai');other,_=self.fixture('anthropic')
+        # A wholly separate credential generation/profile, not a renamed account.
+        claude=account('anthropic');claude['id']='99999999-2222-4333-8444-555555555555'
+        claude.pop('accountRef');claude['accountRef']=c.account_binding(claude)['accountRef']
+        route=native_route(claude,'claude-opus-5-4',{'effort':'high'})
+        old['assignedRoutes'].append(route);old['enabledAccounts'].append(c.account_binding(claude))
+        for role in route['roles']:
+            cat=other['roles'][role]['catalogs'][0];cat.update(c.account_binding(claude),profileAccountSha256=T)
+            q=bound_quota(claude,route,role,profile=T)
+            row={**route,'passed':True,'attemptStartedAt':datetime.fromtimestamp(NOW,timezone.utc).isoformat(),'quotaBefore':q,'quotaBeforeSha256':c.digest(q)}
+            old['roles'][role]['routes'].append(row);old['roles'][role]['catalogs'].append(cat)
+        choice={'oldRouteKey':old['assignedRoutes'][0]['routeKey'],'candidateRouteKey':route['routeKey'],
+                'comparisonKind':'cross_provider_existing_routes','tasks':route['tasks'],
+                'new':{k:route[k] for k in ('accountRef','provider','model','reasoningSettings')}}
+        self.assertEqual(c.validate_selection(old,choice,NOW)[1],c.account_binding(claude))
+        for mode in ('uncommissioned','wrong-tasks','wrong-role','wrong-effort','crossed-profile'):
+            b,v=copy.deepcopy(old),copy.deepcopy(choice)
+            if mode=='uncommissioned':b['assignedRoutes'].pop()
+            if mode=='wrong-tasks':b['assignedRoutes'][1]['tasks']=['other']
+            if mode=='wrong-role':b['roles']['automation']['routes'].pop()
+            if mode=='wrong-effort':v['new']['reasoningSettings']={'effort':'max'}
+            if mode=='crossed-profile':b['roles']['engine']['routes'][1]['quotaBefore']['profileAccountSha256']=S
+            with self.subTest(mode=mode),self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
+
     def test_legacy_incomplete_evidence_never_switches_model(self):
         b,v=self.fixture();b['roles']['engine']['routes'][0].pop('quotaBefore')
         with self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
