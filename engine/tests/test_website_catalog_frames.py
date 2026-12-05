@@ -150,7 +150,7 @@ class WebsiteCatalogFrameTests(unittest.TestCase):
                 self.db,VERSION,sample,[fact(9,SUBJECT,'source_label','14')],SECTION)
             self.assertIsNone(pending(prepared), 'no Catalog receipt before ordinary staging')
             self.assertTrue(foreground_website_rows.record_pending_gallery_receipts(
-                self.db,VERSION,SECTION,[{'appearances':self.db.views}]))
+                self.db,VERSION,SECTION,[{'subjectId':SUBJECT,'number':'14','appearances':self.db.views}]))
             self.assertEqual(self.db.views[0]['pendingPhotoProjectionHold']['code'],'pending_gallery_catalog_receipt_unverified')
             self.stage(identifiers)
             binding = pending(prepared)

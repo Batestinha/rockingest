@@ -1,4 +1,5 @@
 """Single-pass native outbox delivery for an isolated, foreground source run."""
+from collections import Counter
 import hmac
 from contextlib import contextmanager, nullcontext
 import json
@@ -12,6 +13,10 @@ import httpx
 from rockingest_engine import climb_assembly
 from rockingest_engine.db import audit, connect
 from rockingest_engine.delivery import checked_json, token, owner_deliveries_paused
+
+
+RECEIPT_PAGE_SIZE = 8
+RECEIPT_MISMATCH = 'climb_receipt_mismatch'
 
 
 @contextmanager
@@ -76,21 +81,29 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
             ORDER BY climb_id,revision""",(version,selected,selected)).fetchall()
     if receipt_heads is not None:
         rows=[row for row in rows if str(receipt_heads.get(row["climb_id"]))==row["payload"]["revisionId"]]
+    group_size = Counter(row["climb_id"] for row in rows)
     result={"pending":len(rows),"posts":0,"receipts":[],"refusals":[],"reassemble":[]}
     if not rows:
         return result
     origin=os.environ["ROCKDB_APPROVED_DELIVERY_ORIGIN"]
     headers={"authorization":"Bearer "+token("ROCKDB_APPROVED_DELIVERY_TOKEN_FILE")}
-    with (nullcontext() if receipt_heads is not None else producer_seals()), httpx.Client(timeout=25,follow_redirects=False) as client:
+    timeout = 8 if receipt_heads is not None else 25
+    with (nullcontext() if receipt_heads is not None else producer_seals()), httpx.Client(timeout=timeout,follow_redirects=False) as client:
         for row in rows:
             key=str(row["id"])
             path=origin+"/v1/climbing/climb-deliveries/"+key+"/receipt"
             query={"payloadSha256":row["payload_sha256"]}
             try:
+                if climb_assembly.wire_digest(row["payload"])!=row["payload_sha256"]:
+                    raise ValueError("climb_payload_digest_mismatch")
                 lookup=client.get(path,params=query,headers=headers)
                 if lookup.status_code==404:
+                    if row.get("error_code")==RECEIPT_MISMATCH:
+                        raise ValueError(RECEIPT_MISMATCH)
                     if receipt_heads is not None:
                         raise RuntimeError("climb_receipt_lookup_pending")
+                    if group_size[row["climb_id"]]>1:
+                        raise ValueError("climb_receipt_identity_ambiguous")
                     if current is not None and current.get(row["climb_id"])!=str(row["assembly_id"]):
                         raise climb_assembly.EvidenceChanged("current_source_reading")
                     climb_assembly.compiler("validate",row["payload"])
@@ -115,11 +128,21 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                         raise ValueError("independent receipt lookup differs from the response")
                 received=checked_json(lookup)
                 with connect() as db:
+                    if receipt_heads is not None and not db.execute(
+                            """SELECT id FROM climb_outbox WHERE id=%s AND payload_sha256=%s
+                               AND state IN ('pending','waiting') FOR UPDATE SKIP LOCKED""",
+                            (row["id"],row["payload_sha256"])).fetchone():
+                        continue
                     climb_assembly.accepted(db,row,received)
                 result["receipts"].append({"id":key,"payloadSha256":row["payload_sha256"],"climbId":row["climb_id"]})
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
                 code=str(exc)[:180]
                 refusal={"id":key,"climbId":row["climb_id"],"code":code}
+                if code==RECEIPT_MISMATCH:
+                    with connect() as db:
+                        db.execute("""UPDATE climb_outbox SET error_code=%s WHERE id=%s AND payload_sha256=%s
+                            AND state IN ('pending','waiting') AND error_code IS DISTINCT FROM %s""",
+                            (code,row["id"],row["payload_sha256"],code))
                 if isinstance(exc,httpx.TransportError) or (isinstance(exc,httpx.HTTPStatusError) and
                         exc.response.status_code in (408,425,429,500,502,503,504)) or code in ("delivery_service_unavailable","climb_receipt_lookup_pending"):
                     refusal["retryOn"]="service_recovery"
@@ -151,6 +174,45 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                             result["reassemble"].append(moved["climb_id"])
                 result["refusals"].append(refusal)
     return result
+
+
+def recover_website_receipts(version, section, continuation=None):
+    """Check one page of sealed sends in the current inventory, without posting."""
+    cursor = continuation or {}
+    with connect() as db:
+        rows = db.execute("""SELECT u.id inventory_id,page.climb_id,page.revision_id
+            FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
+            LEFT JOIN LATERAL (
+                SELECT o.climb_id,CASE WHEN count(*)=1 THEN min(o.payload->>'revisionId') END revision_id
+                FROM climb_outbox o JOIN climb_assemblies a
+                  ON a.id=o.assembly_id AND a.version_id=o.version_id AND a.climb_id=o.climb_id
+                WHERE o.version_id=s.version_id AND o.state IN ('pending','waiting')
+                  AND o.source_id=%s AND o.payload->>'sourceSha256'=%s
+                  AND (u.id::text IS DISTINCT FROM %s OR o.climb_id COLLATE "C">%s)
+                  AND EXISTS(SELECT 1 FROM jsonb_array_elements(u.input->'entries') entry
+                      WHERE lower(entry->>'subjectId')=a.subject_id::text)
+                GROUP BY o.climb_id ORDER BY o.climb_id COLLATE "C" LIMIT %s
+            ) page ON true
+            WHERE s.version_id=%s AND s.section=%s AND u.kind='source_entry_inventory'
+              AND u.input->>'section'=s.section
+            ORDER BY page.climb_id COLLATE "C" """,
+            (version['source_id'],version['sha256'],cursor.get('inventoryId'),cursor.get('afterClimbId',''),
+             RECEIPT_PAGE_SIZE+1,version['id'],section)).fetchall()
+    rows = [row for row in rows if row['climb_id'] is not None]
+    page = rows[:RECEIPT_PAGE_SIZE]
+    heads = {row['climb_id']:row['revision_id'] for row in page if row['revision_id']}
+    result = {'receipts':[],'refusals':[{'climbId':row['climb_id'],'code':'climb_receipt_identity_ambiguous'}
+                                       for row in page if not row['revision_id']]}
+    if heads:
+        outcome = deliver(version['id'],climb_ids=heads,receipt_heads=heads)
+        result['receipts'] = outcome['receipts']
+        # A definitive 404 leaves the sealed body eligible for normal delivery,
+        # subject to its usual current-evidence checks.
+        result['refusals'].extend(item for item in outcome['refusals'] if item['code']!='climb_receipt_lookup_pending')
+    if len(rows)>len(page):
+        result['continuation'] = {'inventoryId':str(page[-1]['inventory_id']),'afterClimbId':page[-1]['climb_id']}
+    return result
+
 
 
 def reconcile_deliveries(source, version, result, rebuild):

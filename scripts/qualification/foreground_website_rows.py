@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from contextlib import nullcontext
+from functools import cache
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 from uuid import UUID
@@ -21,7 +22,7 @@ from rockingest_engine.climb_readiness import settled_subjects
 from rockingest_engine.db import connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused
 from rockingest_engine.web_sector_reading import described_rocks, normalized, place_name, published_restrictions, read_sector
-from foreground_delivery import deliver, reconcile_deliveries
+from foreground_delivery import deliver, reconcile_deliveries, recover_website_receipts
 from foreground_verified_text import approve, persist, register_entities
 from read_sector_website import captured, with_trusted_catalogue
 from read_website_photos import body
@@ -422,6 +423,14 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
     candidates = (climb_assembly.compiler("assemble", data) if subjects is None else
                   [climb_assembly.compiler("assembleClimb", {**data, "climbSubjectId": subject})
                    for subject in sorted(subjects)])
+
+    @cache
+    def reference_snapshot():
+        try:
+            return climb_assembly.snapshot(source)
+        except climb_assembly.OwnerUnavailable:
+            return None
+
     current = {}
     if section_subjects is not None:
         candidates = [item for item in candidates if item["subjectId"] in section_subjects]
@@ -432,10 +441,28 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
                                                  if r["payload"]["sourceSubjectId"] in item["dependencies"])
             item["mediaSha256"] = climb_assembly.wire_digest([m for m in photos if m["subjectId"] in item["dependencies"]])
             climb_assembly.persist_candidate(db,version,item,rows,owner,schedule_delivery=False,
-                                              reader_section=reader_section,reader_capabilities=reader_capabilities)
+                                              reader_section=reader_section,reader_capabilities=reader_capabilities,
+                                              website_photo_stability=True,website_reference_snapshot=reference_snapshot)
             if not item["errors"]:
                 current[item["id"]] = stable_id(edition, item["id"], item["dependencySha256"], climb_assembly.RECIPE)
     return candidates, current
+
+
+def record_retained_photo_preparations(entry, candidate, revision, owner=None):
+    """Keep the inventory aligned with the actual current owner proof after a no-op."""
+    retained = candidate.get("retainedPhotoPreparations")
+    previous = (candidate.get("deliveryUnchanged") or candidate.get("deliveryUnchangedPending") or {}).get("revisionId")
+    if not (retained and previous and previous==revision and entry["subjectId"]==candidate["subjectId"]):
+        return
+    from rockingest_engine.website_photo_stability import owner_reference_is_current
+    if any("referenceRevision" in record and (owner is None or not owner_reference_is_current(record,owner))
+           for record in candidate["records"]):
+        return
+    by_photo = {(item["assetId"],item["from"]):item["verificationId"] for item in retained}
+    for view in entry["appearances"]:
+        photo = view.get("cleanPhoto")
+        if photo and (verification:=by_photo.get((photo["assetId"],photo["verificationId"]))):
+            photo["verificationId"] = verification
 
 
 def check_approaches(edition, attempted):
@@ -535,13 +562,14 @@ def record_pending_gallery_receipts(db,version,section,inventory):
     checked = {}
     changed = False
     for entry in inventory:
-        for view in pending_gallery_views(entry,db=db,version=version,section=section):
+        eligible = {id(view) for view in pending_gallery_views(entry,db=db,version=version,section=section)}
+        for view in entry["appearances"]:
             if not view.get("galleryFrame"):
                 continue
             key = (view["slot"],view["galleryFrame"]["pageId"])
-            if key not in checked:
+            if id(view) in eligible and key not in checked:
                 checked[key] = registered_frame(db,version,section,gallery_projection(view)) is not None
-            if not checked[key]:
+            if id(view) not in eligible or not checked[key]:
                 view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_catalog_receipt_unverified"}
                 changed = True
     return changed
@@ -586,7 +614,7 @@ def read_pages(archive, records, *, frozen_only):
     return pages, holds
 
 
-def save_partial_catalogue(args, version, docs, readings, scope):
+def save_partial_catalogue(args, version, docs, readings, scope, recovery=None):
     from rockingest_engine.source_imports import reader_revision
 
     reason = 'sector_capture_page_evidence_incomplete'
@@ -602,7 +630,8 @@ def save_partial_catalogue(args, version, docs, readings, scope):
         source_appearances.inventory(db,args.version_id,args.sector_url,rows,
                                     [*scope['holds'],*readings['unresolvedLegends']],basis=basis,stage=0,capture_scope=scope)
     result = {'sourceId':args.source_id,'versionId':args.version_id,'sectorCapture':scope,
-              'observedCatalogueRows':len(readings['tableClimbs']),'nativeAssemblies':[],'outbox':{'refusals':[]}}
+              'observedCatalogueRows':len(readings['tableClimbs']),'nativeAssemblies':[],
+              'outbox':recovery or {'refusals':[]}}
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
     return result
 
@@ -615,6 +644,12 @@ def run(args):
     receipt = json.loads(args.copy_receipt.read_bytes())
     settings = json.loads(args.source_settings.read_bytes()) if args.source_settings else None
     version = version_record(args.source_id, args.version_id, args.sha256, base, receipt, settings)
+    recovery = ({'receipts':[],'refusals':[]} if getattr(args,'marked_cliff_placement',None) else
+                recover_website_receipts(version,args.sector_url,getattr(args,'receipt_recovery_cursor',None)))
+    continuation = recovery.pop('continuation',None)
+    if continuation and getattr(args,'scheduled_receipt_recovery',False):
+        return {'receiptRecoveryContinuation':continuation,'outbox':recovery}
+    receipt_holds = {row['climbId'] for row in recovery['refusals']}
     map_hold = getattr(args,"linked_map_hold",None)
     map_capture = getattr(args,"linked_map_capture",None)
     pinned_pages = {page["url"] for page in (map_capture or map_hold or {}).get("pages", [])}
@@ -646,7 +681,7 @@ def run(args):
                            [with_trusted_catalogue(d) for _,d in overviews])
     readings['unresolvedLegends'].extend(overview_holds)
     if partial_scope is not None:
-        return save_partial_catalogue(args,version,docs,readings,partial_scope)
+        return save_partial_catalogue(args,version,docs,readings,partial_scope,recovery)
     if load_overview := getattr(args,'load_sector_overview',None):
         args.sector_overview_images,args.sector_overview_holds = load_overview()
     from website_linked_pitches import read_linked_pitches
@@ -1193,7 +1228,10 @@ def run(args):
         new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
         if not new_routes and not new_names and not new_locations:
             break
-    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
+    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates if item["id"] not in receipt_holds],
+                       current=current)
+    for field in ("receipts","refusals"):
+        delivery[field][:0] = recovery[field]
     by_id = {item["id"]: item for item in candidates}
     def rebuild(fresh, ids):
         rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
@@ -1219,7 +1257,7 @@ def run(args):
                 if not check_names(args.version_id,batch,unnamed_by_subject,name_checks):
                     break
             by_id.update((c["id"],c) for c in batch)
-            sent=deliver(args.version_id,climb_ids=list(seals),current=seals)
+            sent=deliver(args.version_id,climb_ids=set(seals)-receipt_holds,current=seals)
             sent=reconcile_deliveries(args.source_id,args.version_id,sent,rebuild)
             for key in ("pending","posts"):
                 delivery[key]+=sent[key]
@@ -1239,6 +1277,7 @@ def run(args):
     after = climb_assembly.snapshot(args.source_id)
     with connect() as db:
         by_subject={c["subjectId"]:c for c in candidates}
+        heads={str(h["climb_id"]):str(h["revision_id"]) for h in after["heads"]}
         for entry in inventory:
             candidate=by_subject.get(entry.get("subjectId"))
             if candidate:
@@ -1248,6 +1287,7 @@ def run(args):
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
+                record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]),after)
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
         save_inventory(db,3)
@@ -1291,7 +1331,9 @@ def run(args):
               "approval": approval, "approvedRevisions": len(rows), "settledSubjects": len(settled),
               "outbox": delivery, "ownerAfter": {key: len(after[key]) for key in ("records", "heads")},
               "nativeAssemblies": [{"climbId": c["id"], "subjectId": c["subjectId"],
-                                    "errors": c["errors"], "missing": c["missing"]} for c in candidates]}
+                                    "errors": c["errors"], "missing": c["missing"],
+                                    **({"retainedPhotoPreparations":c["retainedPhotoPreparations"]}
+                                       if c.get("retainedPhotoPreparations") else {})} for c in candidates]}
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"tableSubjects": len(subjects), "approvedRequests": approval["committedRequests"],
                       "nativeAssemblies": len(candidates), "assemblyErrors": dict(Counter(

@@ -1,4 +1,6 @@
 """Source inventory and per-appearance evidence for the deterministic importers."""
+from uuid import UUID
+
 from . import climb_requirements as requirements
 from .db import digest, foreground_unit
 
@@ -41,6 +43,29 @@ def inventory(db, version, section, entries, unresolved, *, basis, stage, docume
         (version,section,identifier,basis,stage))
 
 
+def project_climb_ids(db, version, rows):
+    """Read IDs already assigned by assembly, even before a reading saves stage 3."""
+    missing = []
+    for row in rows:
+        if row.get('climbId'):
+            continue
+        row['climbId'] = None
+        try:
+            missing.append((row,str(UUID(row.get('subjectId')))))
+        except (TypeError, ValueError, AttributeError):
+            continue
+    identities = {}
+    if missing:
+        identities = {str(r['subject_id']):r['climb_id'] for r in db.execute(
+            """SELECT subject_id,min(climb_id) climb_id FROM climb_assemblies
+               WHERE version_id=%s AND subject_id=ANY(%s::uuid[])
+               GROUP BY subject_id HAVING count(DISTINCT climb_id)=1""",
+            (version, sorted({key for _,key in missing})))}
+    for row,key in missing:
+        row['climbId'] = identities.get(key)
+
+
+
 def report(db, source, version=None, *, offset=0, limit=50, section=None):
     edition = db.execute('''SELECT id,sha256 FROM versions WHERE source_id=%s AND
         ((%s::uuid IS NULL AND current) OR id=%s)''',(source,version,version)).fetchone()
@@ -50,6 +75,7 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
     sections=db.execute('''SELECT u.input,s.updated_at FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
         WHERE s.version_id=%s AND (%s::text IS NULL OR s.section=%s) ORDER BY s.section''',(version,section,section)).fetchall()
     rows=[{**entry,'section':s['input']['section']} for s in sections for entry in s['input']['entries']]
+    project_climb_ids(db,version,rows)
     deliveries={r['climb_id']:r for r in db.execute('''SELECT DISTINCT ON (climb_id) climb_id,payload_sha256,revision,
         receipt->>'revisionId' AS revision_id,receipt->>'operation' AS operation
         FROM climb_outbox WHERE version_id=%s AND state='delivered' AND receipt->>'payloadSha256'=payload_sha256

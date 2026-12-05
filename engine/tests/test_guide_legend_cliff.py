@@ -231,6 +231,8 @@ class LocalLegend(unittest.TestCase):
         proof = guide.bound_proof(VERSION,SECTION,placed)
         row['websiteCliffAssociation'] = proof
         view = row['appearances'][0]
+        view['galleryFrame'] = {'pageId':'trusted-page','page':1,'sourceUrl':placed['original']['imageUrl'],
+                                'stagedFrameSha256':'a'*64}
         page = {'id':'trusted-page','version_id':EDITION,'number':1,'sha256':PICTURE,'url':placed['original']['imageUrl']}
         expected = {**view['panel'],'source':view['source'],'subjectId':SUBJECT,'number':view['number'],
                     'issues':view['issues'],'geometrySha256':None}
@@ -256,18 +258,22 @@ class LocalLegend(unittest.TestCase):
               patch.object(guide.semantics,'citation',return_value=quote),patch.object(guide,'foreground_unit',return_value='proof-unit'),
               patch.object(guide.guide_cliff_admission,'record_relation') as recorder,
               patch.object(guide.blobs,'read',return_value=b'invented retained sheet'),
-              patch.object(reader_delivery,'registered_frame',return_value={'originalPhotoSha256':PICTURE})):
+              patch('rockingest_engine.website_catalog_frames.registered_frame',
+                    return_value={'originalPhotoSha256':PICTURE}) as frame):
             self.assertTrue(guide.stage(db,VERSION,proof,rock,page,{'kind':'route'}))
             self.assertEqual(recorder.call_args.kwargs,{'recipe':guide.RECIPE,'note':guide.NOTE,'expected_original':PICTURE})
             cite = {**quote,'sourceText':rock['name']}
             fact = {'citation':cite,'field':'subject_relation','uncertain':True,'verificationNote':guide.NOTE,
                     'sourceSubjectId':SUBJECT,'value':{'targetSourceSubjectId':CLIFF}}
             guide.check_approval(db,VERSION,fact)
-            self.assertEqual(len(reader_delivery.blocked_appearances(db,VERSION,row)),1)
+            self.assertEqual(len(reader_delivery.blocked_appearances(db,VERSION,row,SECTION)),1)
+            self.assertEqual(frame.call_args.args[-1],reader_delivery.gallery_projection(view))
+            self.assertIn('panel',view)
+            self.assertEqual(reader_delivery.blocked_appearances(db,VERSION,row,SECTION+'/other'),[])
             with self.assertRaises(HTTPException):
                 guide.check_approval(db,{**VERSION,'id':SECTOR},fact)
             drift = True
-            self.assertEqual(reader_delivery.blocked_appearances(db,VERSION,row),[])
+            self.assertEqual(reader_delivery.blocked_appearances(db,VERSION,row,SECTION),[])
             with self.assertRaises(HTTPException):
                 guide.check_approval(db,VERSION,fact)
 

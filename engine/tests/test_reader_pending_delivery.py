@@ -44,7 +44,8 @@ def candidate():
 class Projection:
     def __init__(self):
         self.views = [dict(slot=i,number='14',extent='partial',trace='blocked',visibility='visible',
-             originalSha256=letter*64,traceRequirementId=ident(50+i),source={'block':i},issues=[{'code':'ambiguous_junction'}])
+             originalSha256=letter*64,traceRequirementId=ident(50+i),source={'block':i},issues=[{'code':'ambiguous_junction'}],
+             galleryFrame={'pageId':ident(90+i),'page':i,'sourceUrl':SECTION+'/original.jpeg','stagedFrameSha256':'0'*64})
                       for i,letter in enumerate(('c','d'),2)]
         self.views.append({'slot':4,'number':'14','trace':'absent','visibility':'absent'})
         self.projected = {'c'*64:'e'*64,'d'*64:'f'*64}
