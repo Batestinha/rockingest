@@ -9,6 +9,7 @@ import argparse
 from copy import deepcopy
 from hashlib import sha256
 import json
+from pathlib import Path
 from urllib.parse import urlsplit
 from psycopg.types.json import Jsonb
 from zipfile import ZipFile
@@ -30,7 +31,7 @@ READER='website-related-surface-inventory-extension-v1'
 
 
 def selected(db,version,section):
-    return db.execute("""SELECT v.id,v.source_id,v.sha256,v.capture_closed,u.id AS inventory_id,u.input,u.input_key
+    return db.execute("""SELECT v.id,v.source_id,v.sha256,v.capture_closed,u.id AS inventory_id,u.input,u.input_key,u.ordinal
          FROM versions v JOIN source_import_sections s ON s.version_id=v.id
            JOIN units u ON u.id=s.inventory_id AND u.version_id=v.id AND u.kind='source_entry_inventory'
          WHERE v.id=%s AND v.current AND v.media_type='application/zip' AND v.original_blob=v.sha256
@@ -201,7 +202,8 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False,expect
         raise ValueError('related_surface_complete_observation_scan_unavailable')
     bounded_update(old,revised,targets)
     report={'contract':READER,'sourceId':str(head['source_id']),'editionId':version,'originalSha256':head['sha256'],
-            'section':section,'readerRevision':reader_revision('application/zip'),'oldReaderBasis':old['basis'],
+            'section':section,'readerRevision':reader_revision('application/zip'),
+            'observationReaderSha256':sha256(Path(__file__).read_bytes()).hexdigest(),'oldReaderBasis':old['basis'],
             'sourceEvidenceBasis':old['sourceEvidenceBasis'],'priorInventoryId':expected_inventory,
             'priorInventoryKey':head['input_key'],'sourceJobId':expected_job,'sourceJobBasis':job['basis'],
             'sourceJobState':job['state'],'sourceJobAttempts':job['attempts'],'sourceJobModified':False,
@@ -231,6 +233,11 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False,expect
         # Explicitly retain the former reader/source evidence bases; this new
         # provenance belongs to the extension only, not to those prior rows.
         identifier=foreground_unit(db,version,'source_entry_inventory',digest(revised),revised)
+        incoming=db.execute('SELECT input,input_key,ordinal FROM units WHERE version_id=%s AND id=%s AND kind=%s',
+                            (version,identifier,'source_entry_inventory')).fetchone()
+        if (not incoming or incoming['ordinal']<=live['ordinal'] or
+                incoming['input']!=revised or incoming['input_key']!=digest(revised)):
+            raise ValueError('related_surface_inventory_prior_unit_not_current')
         extension={**report,'currentInventoryId':identifier,'currentInventoryKey':digest(revised),'published':True}
         proof=foreground_unit(db,version,'website_related_surface_extension',digest(extension),extension)
         receipt={'scopeSha256':digest(extension),'priorInventoryId':expected_inventory,'currentInventoryId':identifier}
