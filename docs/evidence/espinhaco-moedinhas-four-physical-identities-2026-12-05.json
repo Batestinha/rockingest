@@ -1,0 +1,102 @@
+{
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "originalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "earlierEvidenceBundleSha256": "47cca0f29923ad11fe5a3c63f234b957446644e1ab9f480941f38b6adabca06d",
+  "scope": "Independent source comparison for four received-photo, undelivered climbs on the Moedinhas roster.",
+  "guideReceiptsAtRead": 93,
+  "totalGuideClimbs": 102,
+  "ownerEnvelopesAtRead": 869,
+  "newReceipts": 0,
+  "physicalParentsAssigned": 0,
+  "genuineAppearanceSupport": {
+    "verifiedNumberedTraces": 4,
+    "verifiedCleanPhotos": 4,
+    "literalClimbNameOmissions": 3,
+    "samePhotographedFace": [
+      [
+        "12",
+        "13"
+      ]
+    ]
+  },
+  "bilingualDatasetRows": [
+    101,
+    101
+  ],
+  "mapPlacemarks": 22,
+  "sectorMarkerName": "Boulder Moedinhas",
+  "separateArticleImageCount": 8,
+  "separateArticleUrls": [
+    "https://fartomedepenar.blogspot.com/2019/07/it-is-always-great-to-find-new-climbing.html",
+    "https://fartomedepenar.blogspot.com/2020/01/espinhaco-iii.html"
+  ],
+  "evidenceByClimb": [
+    {
+      "printedNumber": "10",
+      "sourceName": null,
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "subjectId": "b25f5e46-fc5c-5b38-99fd-da4e6b795bfd",
+      "nativeGeometrySha256": "06f33164638f833665359e9d3404c66ba42c9f28c0dc3413cb7ff1b716c1cc2d",
+      "disposition": "foreground_route_bearing_slab_unmatched_to_existing_rock",
+      "measurement": {
+        "peer": "gallery 11",
+        "broadInliers": 28,
+        "broadRouteInside": 0,
+        "fullInliers": 171,
+        "fullRouteInside": 0
+      }
+    },
+    {
+      "printedNumber": "11",
+      "sourceName": null,
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "subjectId": "05332207-f3a5-5e88-8433-957bd716a6b4",
+      "nativeGeometrySha256": "ac4b754f2b75928638cec6fe8a6b5cbc0933b7e4c11f62f7be97aef3ae6e6824",
+      "disposition": "independent_same_surface_not_unique_physical_rock",
+      "measurement": {
+        "peer": "Espinhaço II DSC_9955",
+        "broadInliers": 118,
+        "broadP90PixelAt1200": 1.9261181354522705,
+        "broadRouteInsideFraction": 0.6470588235294118
+      }
+    },
+    {
+      "printedNumber": "12",
+      "sourceName": "Aresta do cão",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "subjectId": "45259ac2-19b8-5b3a-adac-2d27c8b53cfe",
+      "nativeGeometrySha256": "5f3d254e88cc3e917053239ad3e8bcdb0421b3c15c4088228bf73705fe044a77",
+      "disposition": "shared_face_with_13_not_unique_physical_rock",
+      "measurement": {
+        "peer": "Espinhaço II DSC_9985",
+        "broadInliers": 27,
+        "broadP90PixelAt1200": 2.0044474601745605,
+        "lineInsideFraction": 0.34375
+      }
+    },
+    {
+      "printedNumber": "13",
+      "sourceName": null,
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "subjectId": "b6116864-0d47-57a7-a4c9-b589e8a9ae89",
+      "nativeGeometrySha256": "156a43717e6ae88a0f4c047c0077d003e24423c1a67897ff9aa4e680510856f0",
+      "disposition": "shared_face_with_12_not_unique_physical_rock",
+      "measurement": {
+        "peer": "Espinhaço II DSC_9985",
+        "broadInliers": 27,
+        "rightLineInsideFraction": 0
+      }
+    }
+  ],
+  "remainingEvidence": "The four photographed lines have clean images and measured geometry. The source establishes one shared face for 12 and 13. The existing named boulder identities, their individual positions, and any equivalence to these faces still require independent evidence. The group map marker cannot establish those identities.",
+  "originalMeasurementSha256": "d5b59e5524704e7fb3fe0b70b7ea8f10e8751964c636bbdb0a154be67e51b8dd",
+  "archiveDigestClarificationSha256": "7acdb81a0b6e2c3962d30a69dc12f01c04793d2fd568230e8d63c864bc4fd8ca",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-moedinhas-four-physical-identities-2026-12-05.tar.gz",
+    "sha256": "5b7c7f8889dac0569c409c522b3ccecaa03b58b1879c4acac4a6fe42961e2a15",
+    "bytes": 3936015,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "Superseded by an independently verified physical identity for each of the four climbs and its audit retention period."
+  }
+}

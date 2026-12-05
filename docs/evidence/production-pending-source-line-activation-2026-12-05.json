@@ -1,0 +1,94 @@
+{
+  "scope": "Production owner capability activation, 2026-12-05 07:18 UTC",
+  "ownerRevision": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+  "enabled": "CLIMBING_PENDING_SOURCE_LINES",
+  "contract": "An authorized producer can submit an evidenced pending source line. The owner returns an incomplete receipt.",
+  "privateApplicationEvidence": "ravina-current-apps-marked-placement-2026-12-05.json",
+  "rootApprovalSha256": "06decb82c17e11616cbc0a1f8630f5b7c9ed7c7250cc49c10c1b8bbb0e7d6c77",
+  "readerCertificateSha256": "fa7703477526ac87ef4f6b0ade9705b6cf83970c7f4465480d83c24aff718714",
+  "planSha256": "87321d85d18ff527aec9d986a78c43e1342d1be446b1c122a26e2a15f6ec2308",
+  "activeSha256": "798b5fd4adb4675dfad720915d2d753e3b56f6b4e04aa91070c47a1a5dc293c9",
+  "receipt": {
+    "actionId": "writer-lines-g1-w-20261205-v1",
+    "basis": {
+      "engine": {
+        "currentContainer": "e992715b4d085e832465586fda1398afa44ee0935a18fa77c60217f3aa984228",
+        "databaseContainer": "66ce1d204a263c78b48ec231cfb40b8f26f37a8b9340d1c2a6850b2718125fe6",
+        "imageId": "sha256:e4c048fc09cf719847e804931efa60feb82ae50c9fe604fc1a76e0f64abbae49",
+        "paused": true,
+        "registryDigest": "169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:659e2fb98e677df8972c56c2c90f31b906fd12c57dc29a8da162c4d84a43c2ed",
+        "retiredUnits": [
+          "topomare-rockingest-workers",
+          "topomare-rockingest-engine-parser",
+          "topomare-rockingest-topo-repair",
+          "topomare-rockingest-v4c-qualification"
+        ],
+        "schema": 75
+      },
+      "owner": {
+        "databaseContainer": "0b9167bb492dedef93af99356667ea31e16b18f1a4307f13f6b13efe619f7d0b",
+        "imageId": "sha256:800d786aa6ba0014e3537d52fcb1fa7dd08c596306fa395452c96d9872d0e213",
+        "registryDigest": "169.254.74.1:5055/topomare/rocksuite-review-owner@sha256:ee1cb44abf89dc3ea4aa098e4a25dc30d55733ccf35a202f40cd7adbc7a82294",
+        "schema": 26
+      },
+      "readerCertificateSha256": "fa7703477526ac87ef4f6b0ade9705b6cf83970c7f4465480d83c24aff718714",
+      "signedPlanSha256": "a1d70586bd6cb6a00bee2e2e277589b37554e6a1bbc7f8d31ea392da48dc1f86",
+      "signedReleaseSha256": "5e126eb1bad97adfd097d9eacd67eac4f2ebdb59ad1a2e396be0f36d8813ba44"
+    },
+    "contract": "rocksuite.writer-capability-active.v1",
+    "disposition": "active",
+    "documentaryPhotosRouteAdvertised": false,
+    "flags": {
+      "CLIMBING_DOCUMENTARY_PHOTOS": "off",
+      "CLIMBING_MARKED_CLIFF_PLACEMENT": "off",
+      "CLIMBING_MARKED_PUBLIC_REVIEW": "off",
+      "CLIMBING_PENDING_SOURCE_ASSESSMENTS": "off",
+      "CLIMBING_PENDING_SOURCE_LINES": "on:readers-checked:06decb82c17e11616cbc0a1f8630f5b7c9ed7c7250cc49c10c1b8bbb0e7d6c77",
+      "CLIMBING_UNVERIFIED_READINGS": "on:readers-checked:codex@2026-11-27T12:27Z"
+    },
+    "gate": "pendingSourceLines",
+    "owner": {
+      "compose": "/opt/topomare/rockexplorer-climbing/releases/471bdada60d1541d9cc835d0d37a0cf5349e955d/ops/climbing/compose.yaml",
+      "container": "6c84544ca639b73c0bcf5a2e63f35bc8124758fda96d1ace85517506df1e1009",
+      "databaseContainer": "0b9167bb492dedef93af99356667ea31e16b18f1a4307f13f6b13efe619f7d0b",
+      "healthy": "healthy",
+      "image": "sha256:800d786aa6ba0014e3537d52fcb1fa7dd08c596306fa395452c96d9872d0e213",
+      "restartPolicy": "unless-stopped",
+      "running": true,
+      "schema": 26
+    },
+    "ownerPosts": 0,
+    "planSha256": "87321d85d18ff527aec9d986a78c43e1342d1be446b1c122a26e2a15f6ec2308",
+    "route": {
+      "anonymousStatus": 401,
+      "cacheControlNoStore": true,
+      "capabilities": {
+        "contract": "rocksuite.climb-delivery-capabilities.v1",
+        "markedCliffPlacement": false,
+        "markedPublicReview": false,
+        "pendingSourceLines": true,
+        "rulesVersion": 8
+      },
+      "foreignBearerStatus": 401,
+      "method": "GET",
+      "ownerPosts": 0,
+      "producerRoute": true,
+      "status": 200
+    },
+    "runtimeEnvSha256": "39932ec774cd317ef27957e7fe25947d34f3dc209dc6d078cfb2dd6184061378"
+  },
+  "automaticUnitsVerifiedAfterActivation": {
+    "topomare-rockingest-workers": "inactive",
+    "topomare-rockingest-engine-parser": "inactive",
+    "topomare-rockingest-topo-repair": "inactive",
+    "topomare-rockingest-v4c-qualification": "inactive"
+  },
+  "rollback": {
+    "operator": "/srv/topomare-hot/staging/reader-first-writer-capabilities-471bdada60d1/writer-capabilities.py",
+    "actionId": "writer-lines-g1-w-20261205-v1",
+    "planSha256": "87321d85d18ff527aec9d986a78c43e1342d1be446b1c122a26e2a15f6ec2308",
+    "activeReceiptSha256": "798b5fd4adb4675dfad720915d2d753e3b56f6b4e04aa91070c47a1a5dc293c9",
+    "effect": "Closes this owner gate while preserving reader compatibility and accepted records."
+  },
+  "qualificationWindowStarted": false
+}

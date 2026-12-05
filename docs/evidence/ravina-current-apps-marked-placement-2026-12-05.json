@@ -1,0 +1,203 @@
+{
+  "scope": "Private ordinary Ravina receipt, source-scoped public application read and released browser bundles",
+  "productionPublication": false,
+  "formalWindow": false,
+  "completeSources": 0,
+  "identified": 16,
+  "distinctReceived": 2,
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "producer": "2ee466846500498c350b314545f27490a1e135f7",
+  "newRoute": {
+    "id": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+    "name": "Sultão do swing",
+    "receipt": {
+      "climbId": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "5633fd64-4b48-496f-9b72-d0fbb65ed7c4",
+      "idempotencyKey": "02d57c0d-c62d-53a1-9217-a43412731e21",
+      "operation": "UPSERT",
+      "payloadSha256": "0e98ef0c59ae3868a3d3b4cdb0e682e3a7d88ae6f10b5742e1a4309016741f8f",
+      "receivedAt": "2026-12-05T06:43:50.950Z",
+      "revision": 1,
+      "revisionId": "2400299f-2061-5a94-aa1e-59ce812fc1e0",
+      "schemaVersion": 1,
+      "through": "120"
+    }
+  },
+  "priorRouteId": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+  "priorRouteName": "Linha de tiro",
+  "projections": {
+    "RockDB": {
+      "detailStatus": 200,
+      "mapStatus": 200,
+      "markedRouteParentId": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "verifiedExistingParkingPoint": {
+        "coordinates": [
+          -9.488072,
+          38.797756
+        ],
+        "type": "Point"
+      },
+      "unverifiedPlacementOnDetailAndMap": [
+        {
+          "evidenceIds": [
+            "f45bd0d9-de27-5cc5-b596-764da861f82e"
+          ],
+          "field": "climb",
+          "key": "rockId",
+          "reason": "DOUBTFUL",
+          "since": "2026-12-05T06:43:50.910Z",
+          "sourceIds": [
+            "5170d8b6-70e5-4ac8-ad21-b760c7caaa85"
+          ]
+        }
+      ],
+      "pendingElements": [
+        "container_maps",
+        "line",
+        "location"
+      ],
+      "routeAndCliffGeometry": null,
+      "drawings": 0,
+      "printedGradeReadings": [
+        {
+          "kind": "TABLE",
+          "text": "6c+?, [pêndulo 35m], 6b+"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6c+?, [pêndulo 35m], 6b+"
+        }
+      ],
+      "firstRouteDrawingsInResponse": 1,
+      "firstRoutePrintedGradeReadings": [
+        {
+          "kind": "TABLE",
+          "text": "6a, IV;"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6a, IV;"
+        }
+      ]
+    },
+    "RockDev": {
+      "detailStatus": 200,
+      "mapStatus": 200,
+      "markedRouteParentId": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "verifiedExistingParkingPoint": {
+        "coordinates": [
+          -9.488072,
+          38.797756
+        ],
+        "type": "Point"
+      },
+      "unverifiedPlacementOnDetailAndMap": [
+        {
+          "evidenceIds": [
+            "f45bd0d9-de27-5cc5-b596-764da861f82e"
+          ],
+          "field": "climb",
+          "key": "rockId",
+          "reason": "DOUBTFUL",
+          "since": "2026-12-05T06:43:50.910Z",
+          "sourceIds": [
+            "5170d8b6-70e5-4ac8-ad21-b760c7caaa85"
+          ]
+        }
+      ],
+      "pendingElements": [
+        "container_maps",
+        "line",
+        "location"
+      ],
+      "routeAndCliffGeometry": null,
+      "drawings": 0,
+      "printedGradeReadings": [
+        {
+          "kind": "TABLE",
+          "text": "6c+?, [pêndulo 35m], 6b+"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6c+?, [pêndulo 35m], 6b+"
+        }
+      ],
+      "firstRouteDrawingsInResponse": 1,
+      "firstRoutePrintedGradeReadings": [
+        {
+          "kind": "TABLE",
+          "text": "6a, IV;"
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6a, IV;"
+        }
+      ]
+    }
+  },
+  "appCommits": {
+    "rockdb": "1aba4aa33261e19b2fbb255ab25f64e93c5bc76c",
+    "rockdev": "b6207490d100356a8221824fbe3d6f7369fb9097",
+    "rockexplorer": "471bdada60d1541d9cc835d0d37a0cf5349e955d"
+  },
+  "actualHttpAdverseControls": {
+    "anonymous": 401,
+    "unrelatedResource": 403,
+    "ungrantedCatalogOfflineMap": 403
+  },
+  "viewer": "Private PUBLIC-scoped identity. The test issuer signed its own short-lived Catalog service JWT. Its earlier opaque test token was refused before a Platform network request.",
+  "browserCases": [
+    {
+      "case": "chromium-rockdb-desktop",
+      "passed": true,
+      "unavailableMediaRequests": 4
+    },
+    {
+      "case": "chromium-rockdev-desktop",
+      "passed": true,
+      "unavailableMediaRequests": 4
+    },
+    {
+      "case": "chromium-rockdb-mobile",
+      "passed": true,
+      "unavailableMediaRequests": 4
+    },
+    {
+      "case": "chromium-rockdev-mobile",
+      "passed": true,
+      "unavailableMediaRequests": 4
+    }
+  ],
+  "screenshots": 16,
+  "browserInputSha256": "1394704ad12317e81ccfeeec947f7c18e3cc4bc5e9fb0e4ca1a876abcd0e5a72",
+  "browserReportSha256": "cfd698956884babf86847fda96a7c97f4ee8bf6c333d5f8def7d081b249d5037",
+  "rawHttpSha256": "9077c4383b89e35a43afe93eefdb9ba029cac467f29993704955aefacd839a7a",
+  "releaseArtifactInputsSha256": "d08249417e3adda9c8537c455a4a6bb424cf902e530fb8b8c5c963721803558a",
+  "closure": {
+    "allOriginalsParked": true,
+    "cleanupHeld": [],
+    "distinctReceived": 2,
+    "failure": null,
+    "historyUnchanged": true,
+    "newReadersRemoved": true,
+    "ownerPosts": 0,
+    "receipts": 3,
+    "sourceWrites": 0
+  },
+  "limitations": [
+    "Browser transport replayed the actual private response bytes. No production guide was submitted.",
+    "The map response preserved the real parking point and approach. The browser check covered the absence of an invented route or cliff pin.",
+    "Source media bytes were unavailable in this replay. Photo pixels and geometric accuracy of the previous drawing require separate checks.",
+    "The marked route came from a deterministic publisher-panel reading. A new AI-originated public revision still requires its own ordinary proof."
+  ],
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-current-apps-2026-12-05.tar.gz",
+    "sha256": "ef8e43df6510aae0e7cdfffc3e0f3e906ab0828ee71923a14120c58896b480a2",
+    "bytes": 2473881,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "Superseded by an independently verified complete Ravina import and its audit retention period."
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "scope": "Ordinary private source API, observed hold queue and no-spend native engineering plan. Same Espinhaço source and edition as the 93-climb cut.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "release": "b681aebb7383a27f1ce606baa35af690e77d948a",
+  "receivedClimbs": 93,
+  "totalClimbs": 102,
+  "previousOwnerReceiptsPreserved": 869,
+  "cause": "The interrupted reader replaced the current sector inventory with a catalogue-only generation before it finished the optical stage. The previous completed optical inventory survived as history. The sidecar could see climb entries but could not use the historical photographs as current evidence.",
+  "previousInventory": {
+    "basis": "efaceb1c403b00e92a70c390736811130311cb89006ea7771335da0298d81c85",
+    "boundSection": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "bytes": 1523977,
+    "entries": 102,
+    "inputKey": "a1a2af559de320c486f8821629aed4c7a6997e16aa5a64d46366aea903457fad",
+    "inventoryId": "98c3810f-5b5a-5883-8203-1fd91348efff",
+    "jsonbTextSha256": "926a4ff51e5a7aa07b36885e6697ca5c6fe85b4d46732b891aa195f92d1dd863",
+    "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "stage": "3"
+  },
+  "currentInventory": {
+    "basis": "5e2928b3700234634ac5f41379774ddb2ae8e0c2ef777c7a615956e8a4e43c90",
+    "bound": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "bytes": 479914,
+    "entries": 102,
+    "id": "96451be0-bb14-5a42-8095-6b4c0caa3cdc",
+    "input_hash": "604738b69d9123a9124dd58e5fdaf3649167544bfc77f336dd5c17ccd17d603d",
+    "key": "d585d848a82123778e7377048a5f5881a5267409360dc24f70d0ef2a93686e02",
+    "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "stage": "0"
+  },
+  "otherSectorInventoriesUnchanged": 20,
+  "currentEntryCount": 102,
+  "observedPhotoItems": 0,
+  "queuedHolds": 237,
+  "holdCodes": {
+    "linked_pitch_document_bytes_missing": 65,
+    "appearance_trace_awaiting_reader": 172
+  },
+  "engineeringTriage": {
+    "independent_triage_required": 65,
+    "source_evidence_required": 172
+  },
+  "reason": "ordinary_worker_has_no_current_eligible_hold",
+  "modelCallsInThisTrial": 0,
+  "cumulativeHistoricalReservations": 4,
+  "outsideSectorReadsRefused": 20,
+  "scopedTemporaryPeersRemoved": 3,
+  "restoredPrivatePeers": 15,
+  "currentInventoryWitnessSha256": "6d85f63601d2665f6b6fa22a521f6f1a9e93561e467db475dce61c9f86731b95",
+  "observerSqliteSha256": "28d9cdd8935589c119d8340b7204988a58c56a553f81fcb2ae9cfb8671a5fbc4",
+  "workSqliteSha256": "0fbdd9258dcf9c8156389224580e4a0fadb6326991d7b215df197d51db8895ef",
+  "workerPlanSha256": "1deb8565d4199b82b828a6c1bbaf2c78d3ddade2c180acb00fefed9fb1ef5a56",
+  "closureSha256": "8f410039a68faa520d3af2a9b438ef484718c3a7c6461fc9f0f9b745ea059c60",
+  "runtimeEvidence": "/home/sidecar/work/import-controls/baia-campaign.l8rXtA9w/esp-distinct-native-engineering.il4LL2Gu/actual-worker-r2",
+  "owner": "Rockingest engineering qualification",
+  "retention": "Keep with this source checkpoint until the ordinary reader recovers and an independent checker has audited the source-generation transition."
+}
