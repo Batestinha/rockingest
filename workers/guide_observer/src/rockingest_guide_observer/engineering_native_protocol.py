@@ -11,6 +11,9 @@ from .__main__ import SHA, packed
 
 CONTRACT = 'rockingest.reader-engineering-native.v1'
 RESPONSE_CONTRACT = 'reader-edit-selectors-v2'
+EXTENDED_RESPONSE_CONTRACT = 'reader-source-mapping-edits-v3'
+EXTENDED_PROFILE = 'reader-source-mapping-v1'
+EXTERNAL_FINDING='rockingest.external-reader-finding.v1'
 INVALID_REASON = 'native_reader_edit_invalid'
 PATH = '/guide-engineering/v1/candidate'
 ROUTING_PATH = '/guide-engineering/v1/routes'
@@ -18,6 +21,13 @@ MAX_BODY = 768*1024
 MAX_READERS = 8
 MAX_READER_BYTES = 48*1024
 MAX_CONTEXT_BYTES = 192*1024
+EXTENDED_READERS = 32
+EXTENDED_READER_BYTES = 128*1024
+EXTENDED_CONTEXT_BYTES = 380*1024
+MAX_DIAGNOSTIC_READS=4
+MAX_DIAGNOSTIC_TURNS=3
+READ_PAGE_BYTES=12*1024
+READ_KINDS=('code','source_projection','source_log')
 MAX_HOLDS = 4
 MAX_EVIDENCE = 5
 MAX_EDITS = 8
@@ -37,6 +47,12 @@ PIN_UNAVAILABLE = 'reader_engineering_pinned_engineer_unavailable'
 PIN_CANARY_UNAVAILABLE = 'reader_engineering_pinned_engineer_canary_unavailable'
 POLICY_UNAVAILABLE = 'reader_engineering_policy_route_unavailable'
 PROVIDER_MISMATCH = 'reader_engineering_provider_identity_mismatch'
+# Authenticated broker-side prerequisite failures, before any inference reservation.
+DIAGNOSTIC_PREREQUISITES = frozenset((
+    'reader_diagnostic_git_unavailable',
+    'reader_diagnostic_repository_unavailable',
+    'reader_diagnostic_baseline_unavailable',
+))
 ROUTE_STATUS_BYTES = 80*1024
 ROUTE_RECEIPT_FIELDS = ('provider','model','access','connectionId','route','reasoningSettings','commissioningSha256')
 
@@ -71,7 +87,7 @@ VALIDATION_CODES = frozenset((
     'target_evidence_scope','target_evidence_duplicate','primary_target_missing',
     'edit_shape','edit_path','edit_base_digest','edit_snippet','edit_no_effect',
     'edit_anchor_missing','edit_anchor_ambiguous','edit_anchor_overlap','edit_result_limit',
-    'answer_unreadable',
+    'answer_unreadable','read_context_shape','read_context_scope','read_context_duplicate',
 ))
 
 
@@ -118,9 +134,29 @@ def response_schema(work_ids,evidence_ids,paths,digests,*,canary=False):
     })
 
 
+def new_reader_path(path):
+    return isinstance(path,str) and re.fullmatch(r'(?:scripts/qualification|engine/rockingest_engine)/reader_extension_[a-z][a-z0-9_]{0,60}\.py',path) is not None
+
+
+def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False):
+    schema=response_schema(work_ids,evidence_ids,paths,[*digests,hexsum(b'')],canary=canary)
+    if not canary:
+        schema['properties']['decision']=enum(['candidate','no_code','read_context'])
+        # New pure modules use a generic namespace, not a future implementation
+        # name. Exact path/base/snippet validation happens against the pinned repo.
+        schema['properties']['edits']['items']['properties']['path']=TEXT
+    schema['properties']['reads']=array(schema_object({'kind':enum(READ_KINDS),'key':TEXT,'page':{'type':'integer'}}))
+    schema['required'].append('reads')
+    return schema
+
+
 def scoped_schema(request,evidence):
-    return response_schema([row['workId'] for row in evidence],[row['evidenceId'] for row in evidence],
-                           [row['path'] for row in request['readers']],[row['sha256'] for row in request['readers']])
+    work=[row['workId'] for row in evidence]; ids=[row['evidenceId'] for row in evidence]
+    paths=[row['path'] for row in request['readers']];digests=[row['sha256'] for row in request['readers']]
+    if request.get('accessProfile')==EXTENDED_PROFILE:
+        return extended_schema(work,ids,[r['path'] for r in request['editableIndex']],
+            [r['sha256'] for r in request['editableIndex']],[r['path'] for r in request['sourceIndex']]+work)
+    return response_schema(work,ids,paths,digests)
 
 
 CANARY_TARGET = {'workId':'canary-work','namedVariant':False,'evidenceIds':['canary-image']}
@@ -128,6 +164,11 @@ CANARY_EDIT = {'path':'canary-reader.py','baseSha256':sha256(b'old').hexdigest()
                'before':'old','after':'new'}
 CANARY_SCHEMA = response_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
                                  [CANARY_EDIT['path']],[CANARY_EDIT['baseSha256']],canary=True)
+EXTENDED_CANARY_EDIT={'path':'canary-new-reader.py','baseSha256':sha256(b'').hexdigest(),'before':'','after':'new helper'}
+EXTENDED_CANARY_READ={'kind':'code','key':'canary-reader.py','page':0}
+EXTENDED_CANARY_SCHEMA=extended_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
+    [CANARY_EDIT['path'],EXTENDED_CANARY_EDIT['path']],[CANARY_EDIT['baseSha256'],EXTENDED_CANARY_EDIT['baseSha256']],
+    [EXTENDED_CANARY_READ['key']],canary=True)
 
 
 def gate_module(path, expected):
@@ -155,10 +196,17 @@ def gate_module(path, expected):
     return module
 
 
-def allowed_paths(gate, format_name):
+def allowed_paths(gate, format_name, profile=None):
     if format_name not in gate.READERS:
         raise ValueError('unknown_reader_format')
-    return {f'scripts/qualification/{stem}.py' for stem in gate.READERS[format_name]}
+    paths={f'scripts/qualification/{stem}.py' for stem in gate.READERS[format_name]}
+    if profile==EXTENDED_PROFILE:
+        if getattr(gate,'EXTENDED_PROFILE',None)!=profile:
+            raise ValueError('authoritative_reader_write_profile_unavailable')
+        paths|=gate.extended_paths(format_name)
+    elif profile is not None:
+        raise ValueError('unknown_reader_write_profile')
+    return paths
 
 
 def reference_id(ref):
@@ -209,6 +257,10 @@ def request_key(value):
         core.append({'policySha256':value['policySha256']})
     if 'responseContract' in value:
         core.append({'responseContract':value['responseContract'],'previousInvalid':value.get('previousInvalid')})
+    if 'accessProfile' in value:
+        core.append({'accessProfile':value['accessProfile'],'sourceIndexSha256':value['sourceIndexSha256'],
+                     'editableIndex':value['editableIndex']})
+        if 'externalFinding' in value:core.append({'externalFinding':value['externalFinding']})
     return digest(core)
 
 
@@ -253,11 +305,30 @@ def parse_request(gate,value):
         if not matches(SHA,value['policySha256']) or 'routeEpoch' not in value or 'engineer' in value:
             raise ValueError('reader_model_policy_pin_invalid')
         keys += ' policySha256'
+    expanded=isinstance(value,dict) and value.get('accessProfile')==EXTENDED_PROFILE
+    if isinstance(value,dict) and 'accessProfile' in value:
+        if (not expanded or value.get('responseContract')!=EXTENDED_RESPONSE_CONTRACT or
+                not matches(SHA,value.get('sourceIndexSha256')) or not isinstance(value.get('sourceIndex'),list) or
+                not all(fields(row,'path blob byteSize') and gate.code_path(row['path']) and matches(OID,row['blob']) and
+                        type(row['byteSize']) is int and 0<=row['byteSize']<=gate.MAX_FILE for row in value['sourceIndex']) or
+                len(value['sourceIndex'])>4000 or len({r['path'] for r in value['sourceIndex']})!=len(value['sourceIndex']) or
+                digest(value['sourceIndex'])!=value['sourceIndexSha256']):
+            raise ValueError('reader_model_read_catalog_invalid')
+        if not isinstance(value.get('editableIndex'),list):raise ValueError('reader_model_edit_catalog_invalid')
+        keys+=' accessProfile sourceIndex sourceIndexSha256 editableIndex'
+    external=value.get('externalFinding') if expanded else None
+    if isinstance(value,dict) and 'externalFinding' in value:
+        if (not expanded or not fields(external,'contract findingId sourceId editionId originalSha256 snapshot evidenceSetSha256') or
+                external['contract']!=EXTERNAL_FINDING or not all(matches(SHA,external[k]) for k in ('findingId','originalSha256','snapshot','evidenceSetSha256')) or
+                not all(valid_uuid(external[k]) for k in ('sourceId','editionId'))):
+            raise ValueError('reader_model_external_finding_invalid')
+        keys+=' externalFinding'
     if isinstance(value,dict) and 'responseContract' in value:
-        if value['responseContract']!=RESPONSE_CONTRACT:
+        if value['responseContract']!=(EXTENDED_RESPONSE_CONTRACT if expanded else RESPONSE_CONTRACT):
             raise ValueError('reader_model_response_contract_invalid')
         keys += ' responseContract'
         if 'previousInvalid' in value:
+            if expanded:raise ValueError('expanded_reader_no_prior_retry_authority')
             old = value['previousInvalid']
             if not fields(old,'key resultSha256') or not all(matches(SHA,old[k]) for k in old):
                 raise ValueError('reader_model_previous_invalid_identity')
@@ -266,25 +337,44 @@ def parse_request(gate,value):
             value['contract']!=CONTRACT or not matches(OID,value['baseline']) or
             not matches(SHA,value['primaryWorkId']) or not matches(SHA,value['key'])):
         raise ValueError('reader_model_request_invalid')
-    allowed = allowed_paths(gate,value['format'])
+    allowed = allowed_paths(gate,value['format'],value.get('accessProfile'))
+    max_readers,max_bytes,max_context=(EXTENDED_READERS,EXTENDED_READER_BYTES,EXTENDED_CONTEXT_BYTES) if expanded else (MAX_READERS,MAX_READER_BYTES,MAX_CONTEXT_BYTES)
+    index={row['path']:row for row in value.get('sourceIndex',[])}
+    if expanded:allowed|={path for path in index if new_reader_path(path)}
+    editable={}
+    if expanded:
+        for row in value['editableIndex']:
+            if (not fields(row,'path sha256') or row['path'] not in allowed or row['path'] not in index or
+                    row['path'] in editable or not matches(SHA,row['sha256'])):raise ValueError('reader_model_edit_catalog_invalid')
+            editable[row['path']]=row['sha256']
+        if not editable or len(editable)>EXTENDED_READERS or set(editable)!=set(index)&allowed:
+            raise ValueError('reader_model_edit_catalog_invalid')
     readers, refs, holds = (value[key] for key in ('readers','refs','holds'))
-    if not (isinstance(readers,list) and 1<=len(readers)<=MAX_READERS and isinstance(refs,list) and
+    if not (isinstance(readers,list) and 1<=len(readers)<=max_readers and isinstance(refs,list) and
             1<=len(refs)<=MAX_EVIDENCE and isinstance(holds,list) and 1<=len(holds)<=MAX_HOLDS):
         raise ValueError('reader_model_input_count_invalid')
     total, paths = 0,set()
     for reader in readers:
         if (not fields(reader,'path sha256 content') or not isinstance(reader['path'],str) or
                 reader['path'] not in allowed or reader['path'] in paths or not matches(SHA,reader['sha256']) or
-                not text(reader['content'],MAX_READER_BYTES) or hexsum(reader['content'].encode())!=reader['sha256']):
+                not text(reader['content'],max_bytes,empty=expanded) or hexsum(reader['content'].encode())!=reader['sha256']):
             raise ValueError('reader_model_baseline_file_invalid')
+        if expanded:
+            known=index.get(reader['path'])
+            if (reader['content'] and (not known or known['byteSize']!=len(reader['content'].encode()) or
+                    editable.get(reader['path'])!=reader['sha256']) or not reader['content']):
+                raise ValueError('reader_model_baseline_file_invalid')
         total += len(reader['content'].encode())
         paths.add(reader['path'])
     seen = set()
     for hold in holds:
         if (not fields(hold,'workId scope sourceId editionId originalSha256 section inventoryId itemKey row view code') or
                 not all(matches(SHA,hold[key]) for key in ('workId','itemKey','originalSha256')) or
-                not all(valid_uuid(hold[key]) for key in ('sourceId','editionId','inventoryId')) or
-                not gate.token(hold['scope']) or not text(hold['section'],2048) or
+                not all(valid_uuid(hold[key]) for key in ('sourceId','editionId')) or
+                not (valid_uuid(hold['inventoryId']) and text(hold['section'],2048) or
+                     external and hold['inventoryId'] is None and hold['section'] is None and
+                     all(hold[k]==external[k] for k in ('sourceId','editionId','originalSha256'))) or
+                not gate.token(hold['scope']) or
                 not matches(SHORT_CODE,hold['code']) or hold['workId'] in seen):
             raise ValueError('reader_model_hold_invalid')
         gate.target_key({'row':hold['row'],'view':hold['view'],'code':hold['code']})
@@ -297,15 +387,73 @@ def parse_request(gate,value):
                 bindings[ref['workId']]['itemKey']!=ref['itemKey'] or (ref['workId'],ref['evidenceId']) in identities):
             raise ValueError('reader_model_evidence_handle_invalid')
         identities.add((ref['workId'],ref['evidenceId']))
+    if external and (len(holds)!=1 or holds[0]['workId']!=value['primaryWorkId'] or
+            holds[0]['inventoryId'] is not None or holds[0]['section'] is not None or
+            any(ref['snapshot']!=external['snapshot'] for ref in refs)):
+        raise ValueError('reader_model_external_finding_scope_invalid')
     if (value['primaryWorkId'] not in seen or seen!={work for work,_ in identities} or
-            total>MAX_CONTEXT_BYTES or request_key(value)!=value['key'] or len(packed(value).encode())>MAX_BODY):
+            total>max_context or request_key(value)!=value['key'] or len(packed(value).encode())>MAX_BODY):
         raise ValueError('reader_model_input_identity_invalid')
     return value
 
 
-def parse_answer(answer, request, evidence):
-    if not fields(answer,'decision reason targets edits') or not isinstance(answer['targets'],list) or not isinstance(answer['edits'],list):
+def valid_diagnostics(rows,request):
+    if not isinstance(rows,list) or len(rows)>MAX_DIAGNOSTIC_TURNS:return False
+    paths={r['path']:r for r in request['sourceIndex']}
+    holds={r['workId']:r for r in request['holds']}
+    offered={(r['workId'],r['evidenceId'],r['snapshot']) for r in request['refs']}
+    attempts=set();seen=set()
+    for index,row in enumerate(rows,1):
+        if (not fields(row,'turn attemptId route nativeResponseSha256 requestsSha256 resultsSha256 pages') or
+                row['turn']!=index or not valid_uuid(row['attemptId']) or row['attemptId'] in attempts or
+                not all(matches(SHA,row[k]) for k in ('route','nativeResponseSha256','requestsSha256','resultsSha256')) or
+                not isinstance(row['pages'],list) or not 1<=len(row['pages'])<=MAX_DIAGNOSTIC_READS):return False
+        attempts.add(row['attemptId'])
+        for page in row['pages']:
+            common='kind key page byteSize start end nextPage pageSha256 sha256'
+            code=isinstance(page,dict) and page.get('kind')=='code'
+            if not fields(page,common+(' baseline blob' if code else ' sourceId editionId originalSha256 inventoryId itemKey snapshot evidenceId')):return False
+            if (page['kind'] not in READ_KINDS or type(page['page']) is not int or page['page']<0 or
+                    not all(type(page[k]) is int for k in ('byteSize','start','end')) or
+                    not 0<=page['start']<=page['end']<=page['byteSize'] or page['end']-page['start']>READ_PAGE_BYTES+3 or
+                    page['nextPage']!=(page['page']+1 if page['end']<page['byteSize'] else None) or
+                    not all(matches(SHA,page[k]) for k in ('sha256','pageSha256'))):return False
+            key=(page['kind'],page['key'],page['page'])
+            if key in seen:return False
+            seen.add(key)
+            if code:
+                known=paths.get(page['key'])
+                if not known or page['baseline']!=request['baseline'] or (page['blob'],page['byteSize'])!=(known['blob'],known['byteSize']):return False
+            else:
+                known=holds.get(page['key'])
+                if (not known or any(page[k]!=known[k] for k in ('sourceId','editionId','originalSha256','inventoryId','itemKey')) or
+                        (page['key'],page['evidenceId'],page['snapshot']) not in offered):return False
+    return True
+
+
+def parse_answer(answer, request, evidence, *, read_file=None):
+    extended=request.get('accessProfile')==EXTENDED_PROFILE
+    if not fields(answer,'decision reason targets edits'+(' reads' if extended else '')) or not isinstance(answer['targets'],list) or not isinstance(answer['edits'],list):
         raise AnswerInvalid('answer_shape')
+    if extended:
+        reads=answer['reads']
+        if not isinstance(reads,list):raise AnswerInvalid('read_context_shape')
+        if answer['decision']=='read_context':
+            if answer['reason']!='' or answer['targets'] or answer['edits'] or not 1<=len(reads)<=MAX_DIAGNOSTIC_READS:
+                raise AnswerInvalid('read_context_shape')
+            paths={row['path'] for row in request['sourceIndex']}
+            works={row['workId'] for row in evidence}
+            seen=set()
+            for read in reads:
+                if (not fields(read,'kind key page') or read['kind'] not in READ_KINDS or
+                        not isinstance(read['key'],str) or type(read['page']) is not int or not 0<=read['page']<=4000 or
+                        read['key'] not in (paths if read['kind']=='code' else works)):
+                    raise AnswerInvalid('read_context_scope')
+                selected=(read['kind'],read['key'],read['page'])
+                if selected in seen:raise AnswerInvalid('read_context_duplicate')
+                seen.add(selected)
+            return answer
+        if reads:raise AnswerInvalid('read_context_shape')
     if answer['decision']=='no_code':
         if not isinstance(answer['reason'],str) or answer['reason'] not in NO_CODE:
             raise AnswerInvalid('no_code_reason')
@@ -341,21 +489,40 @@ def parse_answer(answer, request, evidence):
     if request['primaryWorkId'] not in seen:
         raise AnswerInvalid('primary_target_missing')
     readers = {reader['path']:reader for reader in request['readers']}
+    initial_paths=set(readers)
     ranges = {}
     for edit in answer['edits']:
         if not fields(edit,'path baseSha256 before after'):
             raise AnswerInvalid('edit_shape')
-        if not isinstance(edit['path'],str) or edit['path'] not in readers:
-            raise AnswerInvalid('edit_path')
-        reader = readers[edit['path']]
+        path=edit['path']
+        if not isinstance(path,str):raise AnswerInvalid('edit_path')
+        reader=readers.get(path)
+        deferred=next((r for r in request.get('editableIndex',[]) if r['path']==path),None) if path not in initial_paths else None
+        if reader is None or deferred is not None:
+            if deferred and read_file is not None:
+                try:raw=read_file(path,edit)
+                except (OSError,ValueError,TypeError,KeyError,UnicodeError):raise AnswerInvalid('edit_path') from None
+                if not isinstance(raw,bytes) or len(raw)>EXTENDED_READER_BYTES or hexsum(raw)!=deferred['sha256']:
+                    raise AnswerInvalid('edit_base_digest')
+                reader={'path':path,'sha256':deferred['sha256'],'content':raw.decode('utf-8')}
+            elif (extended and new_reader_path(path) and not any(row['path']==path for row in request['sourceIndex']) and
+                    edit['before']=='' and edit['baseSha256']==hexsum(b'')):
+                reader={'path':path,'sha256':hexsum(b''),'content':''}
+            else:raise AnswerInvalid('edit_path')
+            readers[path]=reader
         if edit['baseSha256']!=reader['sha256']:
             raise AnswerInvalid('edit_base_digest')
-        if not text(edit['before'],MAX_EDIT_BYTES) or not text(edit['after'],MAX_EDIT_BYTES,empty=True) or '\x00' in edit['after']:
+        new_file=(request.get('accessProfile')==EXTENDED_PROFILE and reader['content']=='')
+        if (not new_file and not text(edit['before'],MAX_EDIT_BYTES) or new_file and edit['before']!='' or
+                not text(edit['after'],MAX_EDIT_BYTES,empty=not new_file) or '\x00' in edit['after']):
             raise AnswerInvalid('edit_snippet')
         if edit['before']==edit['after']:
             raise AnswerInvalid('edit_no_effect')
-        if request.get('responseContract')==RESPONSE_CONTRACT:
+        if request.get('responseContract') in (RESPONSE_CONTRACT,EXTENDED_RESPONSE_CONTRACT):
             original,before,after = (reader['content'].encode(),edit['before'].encode(),edit['after'].encode())
+            if new_file:
+                if edit['path'] in ranges:raise AnswerInvalid('edit_anchor_overlap')
+                ranges[edit['path']]=[(0,0,after)];continue
             start = original.find(before)
             if start<0:
                 raise AnswerInvalid('edit_anchor_missing')
@@ -372,6 +539,6 @@ def parse_answer(answer, request, evidence):
             position=end
         chunks.append(original[position:])
         new=b''.join(chunks)
-        if new==original or len(new)>MAX_READER_BYTES:
+        if new==original or len(new)>(EXTENDED_READER_BYTES if request.get('accessProfile')==EXTENDED_PROFILE else MAX_READER_BYTES):
             raise AnswerInvalid('edit_result_limit')
     return answer

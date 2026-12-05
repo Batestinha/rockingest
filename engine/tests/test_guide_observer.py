@@ -105,6 +105,9 @@ class Q:
             rows = [{'exists':1}] if str(params[0])==OLD else []
         elif 'SELECT 1 FROM source_import_sections' in sql:
             rows = [{'exists':1}] if str(params[1])==INVENTORY else []
+        elif 'FROM source_import_runs' in sql and 'input->>section' not in sql and 'LIMIT 12' in sql:
+            rows=[{'id':uid(79),'state':'blocked','basis':'c'*64,'step':'numbered_pdf',
+                   'reason':'reader_unresolved','phase':'read original'}]
         elif 'SELECT payload_sha256,revision FROM climb_outbox' in sql:
             ack = self.test.source['entries'][0]['ownerReceipt']
             rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
@@ -363,6 +366,23 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(calls,self.projection.call_count)
         self.assertEqual(self.get(self.section+f'/{OLD}/items').json()['error'],'inventory_superseded')
         self.assertIn('READ ONLY',self.db.commands[0][0])
+
+    def test_read_only_diagnostic_requires_exact_live_grant_and_strips_capabilities(self):
+        feed=self.get(self.items).json()
+        corner=next(r for r in feed['items'] if r.get('number')=='8')
+        spec=next(r for r in corner['evidence'] if r['kind']=='source-crop')
+        path=self.section+f'/{INVENTORY}/reader-diagnostics/'+spec['id']
+        response=self.evidence(path,spec,corner['key'],feed['snapshot'])
+        self.assertEqual(response.status_code,200,response.text)
+        result=response.json()
+        self.assertEqual(result['snapshot'],feed['snapshot'])
+        self.assertEqual(result['projection']['number'],'8')
+        self.assertTrue(result['logs'])
+        self.assertTrue(all('capability' not in ref for ref in result['projection']['evidence']))
+        self.assertEqual(self.evidence(path,spec,corner['key'],'a'*64).status_code,409)
+        self.assertEqual(self.evidence(path,spec,'0'*64,feed['snapshot']).status_code,404)
+        self.assertEqual(self.get(path,item=corner['key'],snapshot=feed['snapshot']).status_code,403)
+        self.assertEqual(self.client.post(path,headers=self.headers).status_code,403)
 
     def test_capture_members_are_resolved_by_verified_dom_state(self):
         doc = b'<html><body>plain landing</body></html>'
