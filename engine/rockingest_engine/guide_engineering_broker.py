@@ -112,10 +112,11 @@ def signatures(records):
     return [{key:record[key] for key in ('workId','evidenceId','bytesSha256','sourceSha256','kind')} for record in records]
 
 
-def acceptance(db,config,runtime,key,route):
+def acceptance(db,config,runtime,key,route,response_contract=None):
     now = int(time())
-    old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
-    if old and checked_canary(old,config,route):
+    profile = wire.digest([route['route'],response_contract,wire.CANARY_SCHEMA]) if response_contract else route['route']
+    old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(profile,now)).fetchone()
+    if old and checked_canary(old,config,route,response_contract):
         return old['id']
     expected = str(100000+secrets.randbelow(900000))
     with Image.new('RGB',(320,120),'white') as image, BytesIO() as raw:
@@ -124,27 +125,40 @@ def acceptance(db,config,runtime,key,route):
         frame = raw.getvalue()
     message = ('Reader engineering route canary. Read the six digits in the attached image. Return decision "canary", '
                'the digits in reason, and empty targets and edits, using the exact engineering JSON schema.')
-    answer,receipt = runtime.call(db,config,key,route,message,wire.SCHEMA,[('image/png',frame)],'engineering_canary')
+    expected_result = {'decision':'canary','reason':expected,'targets':[],'edits':[]}
+    schema = wire.SCHEMA
+    if response_contract:
+        schema = wire.CANARY_SCHEMA
+        message = ('Reader engineering route canary. Read the six digits in the attached image. '
+                   'Return decision "canary", the digits in reason, targets exactly '+packed([wire.CANARY_TARGET])+
+                   ', edits exactly '+packed([wire.CANARY_EDIT])+'. Use the supplied JSON schema.')
+        expected_result.update(targets=[wire.CANARY_TARGET],edits=[wire.CANARY_EDIT])
+    answer,receipt = runtime.call(db,config,key,route,message,schema,[('image/png',frame)],'engineering_canary')
     receipt = bind_provider(runtime,config,route,receipt,'engineering_canary')
     try:
         result = wire.strict_json(answer)
     except (ValueError,TypeError):
         result = None
-    if result!={'decision':'canary','reason':expected,'targets':[],'edits':[]}:
+    if result!=expected_result:
         with db:
             db.execute('''INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at''',
                        (route['route'],now+3600))
         raise runtime.Refusal(503,'reader_engineering_vision_schema_canary_failed')
     with db:
         db.execute('''INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
-            id=excluded.id,receipt=excluded.receipt''',(route['route'],now+runtime.CANARY_SECONDS,receipt['attemptId'],
-                    packed({**receipt,'imageSha256':wire.hexsum(frame),'visionAndStructured':True})))
+            id=excluded.id,receipt=excluded.receipt''',(profile,now+runtime.CANARY_SECONDS,receipt['attemptId'],
+                    packed({**receipt,'imageSha256':wire.hexsum(frame),'visionAndStructured':True,
+                            **({'responseContract':response_contract} if response_contract else {})})))
     return receipt['attemptId']
 
 
-def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),provider=None):
+def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),provider=None,validation=None):
     result = {'contract':wire.CONTRACT,'key':request['key'],'inputSha256':input_sha,'status':status,
               'reason':reason,'output':output,'evidence':list(evidence),'provider':provider}
+    if 'responseContract' in request:
+        result.update(responseContract=request['responseContract'],validation=validation)
+        if 'previousInvalid' in request:
+            result['previousInvalid']=request['previousInvalid']
     if 'engineer' in request:
         result.update(engineer=request['engineer'],routeEpoch=request['routeEpoch'])
     if 'policySha256' in request:
@@ -185,14 +199,21 @@ def catalog_pin(route,engineer,now):
     return wire.digest([catalog['source'],catalog['fetchedAt'],entry])
 
 
-def checked_canary(old,config,route):
+def checked_canary(old,config,route,response_contract=None):
     engineer = config.get('engineer')
-    if not engineer and not config.get('policySha256'):
+    if not response_contract and not engineer and not config.get('policySha256'):
         return True
     try:
         receipt = wire.strict_json(old['receipt'])
-        if not isinstance(receipt,dict):
+        if not isinstance(receipt,dict) or receipt.get('responseContract')!=response_contract:
             return False
+        if response_contract and (receipt.get('visionAndStructured') is not True or
+                receipt.get('kind')!='engineering_canary' or receipt.get('attemptId')!=old['id'] or
+                not wire.matches(wire.SHA,receipt.get('nativeResponseSha256')) or
+                not wire.matches(wire.SHA,receipt.get('imageSha256')) or receipt.get('route')!=route['route']):
+            return False
+        if not engineer and not config.get('policySha256'):
+            return True
         eligible = (wire.provider_matches(receipt,engineer) and receipt.get('catalogSha256')==route['catalogSha256']
                     if engineer else wire.route_receipt(receipt)==public_route(route))
         return (eligible and receipt.get('visionAndStructured') is True and
@@ -285,6 +306,49 @@ def unsettled_dispatch(db,key):
     return False
 
 
+def previous_invalid(db,request,evidence):
+    """A changed contract may revisit only this exact settled legacy refusal."""
+    link = request.get('previousInvalid')
+    if not link:
+        return True
+    row = db.execute("SELECT receipt FROM jobs WHERE key=? AND status='no_code'",(link['key'],)).fetchone()
+    try:
+        old = wire.strict_json(row['receipt']) if row else None
+        provider = old['provider']
+        if (wire.digest(old)!=link['resultSha256'] or old['key']!=link['key'] or
+                old['contract']!=wire.CONTRACT or old.get('responseContract') is not None or
+                old['status']!='no_code' or old['reason']!=wire.INVALID_REASON or old['output'] is not None or
+                old['evidence']!=evidence or old['inputSha256']!=wire.digest([link['key'],evidence]) or
+                not evidence or evidence[0]['workId']!=request['primaryWorkId'] or
+                provider['kind']!=JOB_KIND or not wire.valid_uuid(provider['attemptId']) or
+                not wire.valid_uuid(provider['canaryId']) or provider['attemptId']==provider['canaryId'] or
+                not wire.matches(wire.SHA,provider['nativeResponseSha256'])):
+            return False
+        call = db.execute('SELECT receipt FROM calls WHERE id=? AND job=? AND kind=?',
+                          (provider['attemptId'],link['key'],JOB_KIND)).fetchone()
+        observed = wire.strict_json(call['receipt']) if call else None
+        canary = db.execute("SELECT receipt FROM calls WHERE id=? AND kind='engineering_canary'",
+                            (provider['canaryId'],)).fetchone()
+        optical = wire.strict_json(canary['receipt']) if canary else None
+        return (isinstance(observed,dict) and observed.get('nativeResponseSha256')==provider['nativeResponseSha256'] and
+                observed.get('attemptId')==provider['attemptId'] and observed.get('route')==provider['route'] and
+                isinstance(optical,dict) and optical.get('attemptId')==provider['canaryId'] and
+                optical.get('route')==provider['route'] and wire.matches(wire.SHA,optical.get('nativeResponseSha256')))
+    except (TypeError,ValueError,KeyError):
+        return False
+
+
+def reserve_recovery(db,request,runtime):
+    link = request.get('previousInvalid')
+    if link:
+        db.execute("""CREATE TABLE IF NOT EXISTS engineering_response_recoveries(
+            previous_key TEXT PRIMARY KEY, key TEXT NOT NULL)""")
+        db.execute('INSERT OR IGNORE INTO engineering_response_recoveries VALUES(?,?)',(link['key'],request['key']))
+        bound = db.execute('SELECT key FROM engineering_response_recoveries WHERE previous_key=?',(link['key'],)).fetchone()
+        if bound['key']!=request['key']:
+            raise runtime.Refusal(409,'reader_engineering_response_recovery_already_bound')
+
+
 def propose(db,config,runtime,request):
     key = request['key']
     engineer = config.get('engineer')
@@ -339,6 +403,8 @@ def propose(db,config,runtime,request):
         return record(db,request,input_sha,'no_code','scoped_source_evidence_unavailable',evidence=evidence)
     if prior and prior['input_sha']!=input_sha:
         return record(db,request,prior['input_sha'],'no_code','source_evidence_changed_before_dispatch')
+    if not previous_invalid(db,request,evidence):
+        return record(db,request,input_sha,'no_code','reader_engineering_previous_invalid_unavailable',evidence=evidence)
     now = int(time())
     available = [route for route in routes if not db.execute('SELECT 1 FROM route_wait WHERE route=? AND next_at>?',
                                                             (route['route'],now)).fetchone()][:runtime.MAX_ROUTE_TRIES]
@@ -347,15 +413,35 @@ def propose(db,config,runtime,request):
     if not available:
         raise runtime.Refusal(503,unavailable)
     with db:
+        reserve_recovery(db,request,runtime)
         db.execute("INSERT OR IGNORE INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')",(key,now,input_sha))
     context = {**{field:request[field] for field in ('baseline','format','primaryWorkId','holds','readers')},'evidence':inputs}
-    prompt = PROMPT+'\n'+packed(context)
+    response_contract = request.get('responseContract')
+    schema = wire.SCHEMA
+    instructions = PROMPT
+    if response_contract:
+        schema = wire.scoped_schema(request,evidence)
+        context['responseOptions'] = {
+            'targets':[{'workId':hold['workId'],'required':hold['workId']==request['primaryWorkId'],
+                        'namedVariantAllowed':bool(hold['row'] and hold['row'][2]),
+                        'evidenceIds':[row['evidenceId'] for row in evidence if row['workId']==hold['workId']]}
+                       for hold in request['holds'] if any(row['workId']==hold['workId'] for row in evidence)],
+            'edits':[{'path':reader['path'],'baseSha256':reader['sha256']} for reader in request['readers']],
+            'noCodeReasons':sorted(wire.NO_CODE),
+        }
+        instructions += (' Candidate reason MUST be the empty string "". Select only exact workId, evidenceIds, '
+                         'path and baseSha256 combinations in responseOptions (not a caption, guessed ID or summary). '
+                         'Use namedVariant=false unless namedVariantAllowed is true. Include the required primary '
+                         'target and cite at least one of its own evidence IDs. Use 1–4 distinct targets and 1–8 edits; '
+                         'before and after are literal code text at most 4096 UTF-8 bytes each, not diffs. '
+                         'For no_code the reason must be an exact listed enum and both arrays must be empty.')
+    prompt = instructions+'\n'+packed(context)
     for route in available:
         if Path(config['pauseFile']).exists():
             raise runtime.Refusal(503,'reader_engineering_broker_paused')
         ensure_current_route(config,runtime,key,epoch,route)
         try:
-            canary = acceptance(db,config,runtime,key,route)
+            canary = acceptance(db,config,runtime,key,route,response_contract)
         except runtime.Refusal as refusal:
             if refusal.reason==wire.PROVIDER_MISMATCH:
                 return record(db,request,input_sha,'no_code',refusal.reason,evidence=evidence)
@@ -368,7 +454,7 @@ def propose(db,config,runtime,request):
             raise runtime.Refusal(503,'reader_engineering_broker_paused')
         ensure_current_route(config,runtime,key,epoch,route)
         try:
-            raw,provider = runtime.call(db,config,key,route,prompt,wire.SCHEMA,images,JOB_KIND)
+            raw,provider = runtime.call(db,config,key,route,prompt,schema,images,JOB_KIND)
         except runtime.Refusal as refusal:
             if unsettled_dispatch(db,key):
                 return record(db,request,input_sha,'no_code','native_attempt_unconfirmed',evidence=evidence)
@@ -381,8 +467,10 @@ def propose(db,config,runtime,request):
             return record(db,request,input_sha,'no_code',refusal.reason,evidence=evidence)
         try:
             output = wire.parse_answer(wire.strict_json(raw),request,evidence)
-        except (ValueError,TypeError,KeyError,RecursionError):
-            return record(db,request,input_sha,'no_code','native_reader_edit_invalid',evidence=evidence,provider=provider)
+        except (ValueError,TypeError,KeyError,RecursionError) as error:
+            diagnostic = error.code if isinstance(error,wire.AnswerInvalid) else 'answer_unreadable'
+            return record(db,request,input_sha,'no_code',wire.INVALID_REASON,evidence=evidence,provider=provider,
+                          validation=diagnostic if response_contract else None)
         fresh,_,_ = evidence_rows(config,request)
         if signatures(fresh)!=evidence:
             return record(db,request,input_sha,'no_code','source_evidence_changed_before_audit',evidence=evidence,provider=provider)

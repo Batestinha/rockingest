@@ -201,6 +201,30 @@ group can progress. Confirmed no-code readings and uncertain native attempts
 remain in the ledger for review. Each recovery preserves the original age and
 the previous outcome.
 
+New native work uses response contract `reader-edit-selectors-v2`. The
+outer request/receipt ABI remains v1. The model receives exact choices for
+work IDs, each target's own reopened evidence IDs, allowed reader paths and
+their base digests, and the closed no-code vocabulary. A candidate has an
+empty reason; a no-code answer has empty edit and target arrays. The dedicated
+vision/structured canary exercises the typed selectors and authentic printed
+digits, and cannot inherit the legacy schema's cached receipt. The broker
+retains a closed `validation` code on a rejected structured response and its
+native-response SHA-256, never raw invalid text. Consumer event replay includes
+these safe diagnostics and the response contract.
+
+An already-settled legacy `native_reader_edit_invalid` may be reconsidered
+once on this contract upgrade. The normal consumer binds the earlier claim,
+terminal result digest and request key, preserves the hold's age, and requires
+the same reader baseline and currently scoped observation. The broker reopens
+the identical source/evidence signatures and independently checks the original
+settled native attempt and canary in its existing journal. It reserves that
+predecessor to one new exact request, then requires the new canary before a
+native read. Keep both journals; replacing them with empty state cannot prove
+recovery. An unchanged or second invalid reading, genuine no-code, changed
+evidence, missing original receipt, or uncertain dispatch does not authorize
+another attempt. The independent checker and reader-only gate are unchanged.
+Legacy exact request replays remain supported.
+
 ## Independent result and review branch
 
 Import the reported commit into a checker-controlled Git object repository

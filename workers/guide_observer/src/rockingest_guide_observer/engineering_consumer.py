@@ -28,6 +28,9 @@ JOURNAL = '''CREATE TABLE IF NOT EXISTS native_runs (
 CREATE TABLE IF NOT EXISTS native_recovery_scans (
     kind TEXT PRIMARY KEY, basis TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS native_recoveries (work_id TEXT PRIMARY KEY REFERENCES work(id), count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS native_response_recoveries (
+    work_id TEXT PRIMARY KEY REFERENCES work(id), previous_key TEXT NOT NULL UNIQUE,
+    result_sha TEXT NOT NULL, contract TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS native_legacy_basis (
     work_id TEXT PRIMARY KEY REFERENCES work(id), reason TEXT NOT NULL, basis TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS native_prerequisite_by_reason ON work(json_extract(submission,'$.reason'),id)
@@ -306,6 +309,53 @@ def recover_prerequisite(db,ledger,repo,kind,route_epoch,now,limit=32):
             (kind,basis,rows[-1]['id'] if rows else after,len(rows)<limit))
 
 
+def recover_response_contract(db,ledger,repo,scopes,now,limit=32):
+    """One upgrade of a settled invalid response; never a retry of ambiguity."""
+    kind = 'response_contract'
+    basis = wire.digest([wire.RESPONSE_CONTRACT,repo.baseline,sorted((list(key),value) for key,value in scopes.items()),
+                         observer_epoch(ledger)])
+    scan = db.execute('SELECT * FROM native_recovery_scans WHERE kind=?',(kind,)).fetchone()
+    if scan is not None and scan['basis']==basis and scan['complete']:
+        return
+    after = scan['after_id'] if scan is not None and scan['basis']==basis else ''
+    with state.transaction(db):
+        rows = db.execute("""SELECT w.id,w.hold_key,w.observation,w.submission FROM work w
+            WHERE w.state='no_code' AND json_extract(w.submission,'$.reason')=? AND w.id>?
+            AND NOT EXISTS (SELECT 1 FROM native_response_recoveries r WHERE r.work_id=w.id)
+            ORDER BY w.id LIMIT ?""",(wire.INVALID_REASON,after,limit)).fetchall()
+        for row in rows:
+            # The old worker recorded the exact receipt digest and provider attempt
+            # before submitting this terminal no-code. A generic locally-created
+            # refusal or a prepared/uncertain run is not sufficient.
+            events = db.execute("""SELECT kind,details FROM events WHERE work_id=? AND kind IN
+                ('native_no_code','native_uncertain','native_invalid_receipt','no_code','claimed','reclaimed')
+                ORDER BY sequence DESC LIMIT 3""",(row['id'],)).fetchall()
+            if len(events)<3 or [e['kind'] for e in events][:2]!=['no_code','native_no_code']:
+                continue
+            old,prior,claim = (json.loads(e['details']) for e in events)
+            submission = json.loads(row['submission'])
+            if (old!=submission or events[2]['kind'] not in ('claimed','reclaimed') or
+                    prior.get('responseContract') is not None or prior.get('baseline')!=repo.baseline or
+                    not wire.valid_uuid(prior.get('attemptId')) or not wire.valid_uuid(prior.get('canaryId')) or
+                    not all(state.matches(SHA,prior.get(key)) for key in ('requestKey','resultSha256'))):
+                continue
+            run = db.execute("SELECT * FROM native_runs WHERE work_id=? AND key=? AND phase='no_code'",
+                             (row['id'],prior['requestKey'])).fetchone()
+            if run is None or run['result_sha']!=prior['resultSha256']:
+                continue
+            seen = state.current(ledger,row['hold_key'])
+            if (not state.claimable(seen) or state.substantive(seen)!=state.substantive(claim['observation']) or
+                    scope_identity(seen,seen['triage']['format']) not in scopes):
+                continue
+            db.execute('INSERT INTO native_response_recoveries VALUES(?,?,?,?)',
+                       (row['id'],run['key'],run['result_sha'],wire.RESPONSE_CONTRACT))
+            reopen(db,row['id'],now,kind,submission,{'responseContract':wire.RESPONSE_CONTRACT,'priorRequestKey':run['key'],
+                                                     'priorResultSha256':run['result_sha']})
+        db.execute("""INSERT INTO native_recovery_scans VALUES(?,?,?,?) ON CONFLICT(kind) DO UPDATE SET
+            basis=excluded.basis,after_id=excluded.after_id,complete=excluded.complete""",
+            (kind,basis,rows[-1]['id'] if rows else after,len(rows)<limit))
+
+
 def hold_summary(seen, scope):
     row,view = seen['row'],seen['appearance']
     return {**{key:seen[key] for key in ('sourceId','editionId','originalSha256','section','inventoryId','itemKey')},
@@ -330,7 +380,8 @@ def evidence_refs(ledger, seen):
     return refs
 
 
-def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,policy_sha256=None):
+def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,policy_sha256=None,
+                 response_contract=None,previous_invalid=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
     known, options = [],[]
@@ -367,6 +418,10 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
         request['engineer'] = engineer
     if policy_sha256 is not None:
         request['policySha256'] = policy_sha256
+    if response_contract:
+        request['responseContract'] = response_contract
+        if previous_invalid:
+            request['previousInvalid'] = previous_invalid
     request['key'] = wire.request_key(request)
     try:
         return wire.parse_request(gate,request)
@@ -503,10 +558,22 @@ def confirmed_reply(reply,request,*,policy_routes=()):
     expected = 'contract key inputSha256 status reason output evidence provider'+(' engineer routeEpoch' if engineer else '')
     if policy:
         expected += ' policySha256 routeEpoch'
+    if 'responseContract' in request:
+        expected += ' responseContract validation'
+        if 'previousInvalid' in request:
+            expected += ' previousInvalid'
     if (not state.fields(reply,expected) or
             reply['contract']!=wire.CONTRACT or reply['key']!=request['key'] or
             not state.matches(SHA,reply['inputSha256']) or reply['status'] not in ('candidate','no_code')):
         raise WorkBlocked('reader_native_receipt_invalid')
+    if 'responseContract' in request:
+        validation = reply['validation']
+        invalid = reply['reason']==wire.INVALID_REASON
+        if (reply['responseContract']!=request['responseContract'] or
+                reply.get('previousInvalid')!=request.get('previousInvalid') or
+                invalid and (not isinstance(validation,str) or validation not in wire.VALIDATION_CODES) or
+                not invalid and validation is not None):
+            raise WorkBlocked('reader_native_receipt_invalid')
     provider = reply['provider']
     if policy and ((reply['policySha256'],reply['routeEpoch'])!=(policy,request['routeEpoch']) or
                    (provider is not None or reply['status']=='candidate') and
@@ -532,6 +599,13 @@ def confirmed_reply(reply,request,*,policy_routes=()):
                 (item['workId'],item['evidenceId']) not in offered):
             raise WorkBlocked('reader_native_receipt_invalid')
     if reply['status']=='no_code':
+        if 'responseContract' in request and reply['reason']==wire.INVALID_REASON and (
+                reply['output'] is not None or not isinstance(provider,dict) or
+                not all(wire.valid_uuid(provider.get(key)) for key in ('attemptId','canaryId')) or
+                provider['attemptId']==provider['canaryId'] or provider.get('kind')!='reader_engineering' or
+                not state.matches(SHA,provider.get('nativeResponseSha256')) or
+                wire.digest([request['key'],evidence])!=reply['inputSha256'] or not evidence):
+            raise WorkBlocked('reader_native_receipt_invalid')
         if not state.matches(NAME,reply['reason']):
             raise WorkBlocked('reader_native_receipt_invalid')
         return None
@@ -578,6 +652,13 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
                            wire.valid_route_receipt(wire.route_receipt(provider)) else None,
                            canaryId=provider.get('canaryId') if isinstance(provider,dict) and
                            wire.valid_uuid(provider.get('canaryId')) else None)
+        if 'responseContract' in request:
+            details.update(responseContract=request['responseContract'],
+                           previousInvalid=request.get('previousInvalid'),
+                           validation=reply.get('validation') if isinstance(reply,dict) and isinstance(reply.get('validation'),str)
+                           and reply['validation'] in wire.VALIDATION_CODES else None,
+                           nativeResponseSha256=provider.get('nativeResponseSha256') if isinstance(provider,dict)
+                           and state.matches(SHA,provider.get('nativeResponseSha256')) else None)
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
@@ -590,7 +671,39 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
     else:
         basis = route_epoch
     extras = {'nativePrerequisite':{'kind':kind,'basis':basis}} if kind and basis else {}
-    return state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
+    result = state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
+    # A v1 request may finish after initial migration. Revisit the cursor
+    # once; v2 refusals already have a responseContract and never reopen.
+    if reason==wire.INVALID_REASON:
+        with state.transaction(db):
+            if db.execute("SELECT 1 FROM native_runs WHERE work_id=? AND phase='no_code'",(offer['workId'],)).fetchone():
+                db.execute("DELETE FROM native_recovery_scans WHERE kind='response_contract'")
+    return result
+
+
+def current_request(db,ledger,repo,scopes,offer,route_epoch,engineer=None,*,policy_sha256=None):
+    legacy = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer,policy_sha256=policy_sha256)
+    recovery = db.execute('SELECT * FROM native_response_recoveries WHERE work_id=?',(offer['workId'],)).fetchone()
+    existing = db.execute('SELECT phase FROM native_runs WHERE key=?',(legacy['key'],)).fetchone()
+    if existing is not None and recovery is None:
+        # Complete an exact pre-upgrade in-flight replay without changing
+        # its key/schema. A changed identity remains protected by the journal.
+        request = legacy
+    else:
+        request = {**legacy,'responseContract':wire.RESPONSE_CONTRACT}
+        if recovery:
+            request['previousInvalid']={'key':recovery['previous_key'],'resultSha256':recovery['result_sha']}
+        request['key']=wire.request_key(request)
+        wire.parse_request(repo.gate,request)
+    # A crash after recording a settled broker receipt but before submitting
+    # the work result must replay the identical key, never silently charge a
+    # changed request. Prior completed prerequisites still have a no_code event.
+    last = db.execute("""SELECT kind,details FROM events WHERE work_id=? AND
+         kind IN ('native_no_code','native_invalid_receipt','native_uncertain','no_code','candidate')
+         ORDER BY sequence DESC LIMIT 1""",(offer['workId'],)).fetchone()
+    if last and last['kind'].startswith('native_') and json.loads(last['details']).get('requestKey')!=request['key']:
+        raise WorkBlocked('native_attempt_unconfirmed')
+    return request
 
 
 def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True,engineer=None,
@@ -603,13 +716,14 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
         recover_prerequisite(db,ledger,repo,kind,route_epoch if route_ready else None,now)
     if not route_ready:
         return None
+    recover_response_contract(db,ledger,repo,scopes,now)
     offer = state.claim(db,ledger,worker,int(time.time()),lease)
     if not offer:
         return None
     work = {key:offer[key] for key in WORK_FIELDS}
     request, reply = None,None
     try:
-        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer,policy_sha256=policy_sha256)
+        request = current_request(db,ledger,repo,scopes,offer,route_epoch,engineer,policy_sha256=policy_sha256)
         record_native(db,offer,request,int(time.time()),'prepared')
         if paused():
             return None

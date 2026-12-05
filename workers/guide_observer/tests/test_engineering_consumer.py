@@ -50,6 +50,10 @@ class FakeBroker:
                 'targets':[{'workId':request['primaryWorkId'],'namedVariant':False,'evidenceIds':[picked['evidenceId']]}],
                 'edits':[{'path':READER,'baseSha256':request['readers'][0]['sha256'],'before':'threshold = 2',
                           'after':'threshold = 3'}]})
+        if 'responseContract' in request:
+            result.update(responseContract=request['responseContract'],validation=None)
+            if 'previousInvalid' in request:
+                result['previousInvalid']=request['previousInvalid']
         if engineer:=request.get('engineer'):
             result.update(engineer=engineer,routeEpoch=request['routeEpoch'])
             if result['provider']:
@@ -115,6 +119,43 @@ class ConsumerTests(unittest.TestCase):
         with patch.object(worker.time,'time',return_value=self.now+shift):
             return worker.consume(self.db,self.ledger,repo or self.repo,self.scopes if scope is None else scope,
                 broker,'native',300,lambda:False,route_epoch=route,route_ready=route_ready,engineer=engineer)
+
+    def test_one_legacy_invalid_response_migration_and_immutable_lineage(self):
+        self.observe([self.hold(1)])
+        offer=state.claim(self.db,self.ledger,'native',self.now,300)
+        legacy=worker.make_request(self.gate,self.ledger,self.repo,self.scopes,offer,ROUTE_A,ENGINEER)
+        original=FakeBroker().propose(legacy)
+        original.update(status='no_code',reason=wire.INVALID_REASON,output=None)
+        original['provider'].update(kind='reader_engineering',nativeResponseSha256='f'*64)
+        worker.record_native(self.db,offer,legacy,self.now,'prepared')
+        self.assertIsNone(worker.confirmed_reply(original,legacy))
+        worker.record_native(self.db,offer,legacy,self.now,'no_code',reply=original)
+        old=state.submit(self.db,self.ledger,{**{key:offer[key] for key in worker.WORK_FIELDS},
+                            'outcome':'no_code','reason':wire.INVALID_REASON},self.now)
+        self.assertIsNone(self.pump(FakeBroker(),engineer=ENGINEER,route_ready=False))
+        fresh=FakeBroker('no_general_reader_change')
+        result=self.pump(fresh,engineer=ENGINEER,shift=1)
+        self.assertEqual(result['reason'],'no_general_reader_change')
+        [request]=fresh.requests
+        self.assertEqual(request['responseContract'],wire.RESPONSE_CONTRACT)
+        self.assertEqual(request['previousInvalid'],{'key':legacy['key'],'resultSha256':wire.digest(original)})
+        self.assertNotEqual(request['key'],legacy['key'])
+        events=state.replay(self.db,0,30,offer['workId'])['records']
+        claims=[e['details'] for e in events if e['kind']=='claimed']
+        self.assertEqual(claims[0]['observation']['firstSeen'],claims[1]['observation']['firstSeen'])
+        self.assertEqual(claims[1]['generation'],2)
+        self.assertTrue(any(e['details']==old for e in events))
+        self.assertIsNone(self.pump(fresh,engineer=ENGINEER,shift=2))
+        self.assertEqual(len(fresh.requests),1)
+
+    def test_generic_local_invalid_and_legitimate_no_code_do_not_reopen(self):
+        self.observe([self.hold(1)])
+        offer=state.claim(self.db,self.ledger,'native',self.now,300)
+        state.submit(self.db,self.ledger,{**{key:offer[key] for key in worker.WORK_FIELDS},
+                     'outcome':'no_code','reason':wire.INVALID_REASON},self.now)
+        fake=FakeBroker()
+        self.assertIsNone(self.pump(fake,shift=1))
+        self.assertEqual(fake.requests,[])
 
     def test_exact_engineer_is_bound_to_the_request_and_durable_staging_receipt(self):
         self.observe([self.hold(1)])

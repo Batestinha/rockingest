@@ -166,6 +166,136 @@ class EngineeringBrokerTests(unittest.TestCase):
                            outputTokens=1000,callSeconds=20)
         return path,cfg
 
+    def test_changed_response_contract_recovery_reopens_exact_settled_receipt_once(self):
+        self.commissioned_policy()
+        legacy = self.request(runtime=native)
+        calls = []
+        def inference(route,prompt,schema,images,config,attempt):
+            calls.append((schema,attempt))
+            if images[0][1].startswith(b'\x89PNG'):
+                result={'decision':'canary','reason':'100042','targets':[],'edits':[]}
+                if schema==wire.CANARY_SCHEMA:
+                    result.update(targets=[wire.CANARY_TARGET],edits=[wire.CANARY_EDIT])
+                return json.dumps(result),{}
+            if schema==wire.SCHEMA:
+                return '{"decision":',{}  # settled old parser-invalid bytes
+            context=json.loads(prompt.split('\n',1)[1])
+            self.assertIn('Candidate reason MUST be the empty string',prompt)
+            self.assertEqual(schema,wire.scoped_schema(legacy,context['evidence']))
+            self.assertEqual(context['responseOptions']['targets'][0]['workId'],legacy['primaryWorkId'])
+            return json.dumps({'decision':'no_code','reason':'invalid explanatory prose',
+                               'targets':[],'edits':[]}),{}
+        with patch.object(native,'native',side_effect=inference):
+            old=broker.process(self.config,native,self.gate,legacy)
+            self.assertEqual(old['reason'],wire.INVALID_REASON)
+            self.assertNotIn('validation',old)
+            changed={**legacy,'responseContract':wire.RESPONSE_CONTRACT,
+                     'previousInvalid':{'key':legacy['key'],'resultSha256':wire.digest(old)}}
+            changed['key']=wire.request_key(changed)
+            outcome=broker.process(self.config,native,self.gate,changed)
+            self.assertEqual((outcome['reason'],outcome['validation']),(wire.INVALID_REASON,'no_code_reason'))
+            self.assertEqual(len(calls),4)
+            self.assertEqual(broker.process(self.config,native,self.gate,changed),outcome)
+            self.assertEqual(broker.process(self.config,native,self.gate,legacy),old)
+            self.assertEqual(len(calls),4)
+            # An altered new request cannot acquire the single prior invalid reservation.
+            other={**changed,'holds':[{**changed['holds'][0],'code':'different_hold'}]}
+            other['key']=wire.request_key(other)
+            with self.assertRaisesRegex(native.Refusal,'response_recovery_already_bound'):
+                broker.process(self.config,native,self.gate,other)
+            self.assertEqual(len(calls),4)
+            # No proof of the old receipt, no charge.
+            false={**changed,'previousInvalid':{**changed['previousInvalid'],'resultSha256':'0'*64}}
+            false['key']=wire.request_key(false)
+            denied=broker.process(self.config,native,self.gate,false)
+            self.assertEqual(denied['reason'],'reader_engineering_previous_invalid_unavailable')
+            self.assertEqual(len(calls),4)
+
+    def test_precise_response_contract_diagnostics_and_real_native_replay(self):
+        request=self.request()
+        request['responseContract']=wire.RESPONSE_CONTRACT
+        request['key']=wire.request_key(request)
+        inputs,_,_=self.readback(self.config,request)
+        evidence=broker.signatures(inputs)
+        target={'workId':request['primaryWorkId'],'namedVariant':False,'evidenceIds':['d'*64]}
+        edit={'path':request['readers'][0]['path'],'baseSha256':request['readers'][0]['sha256'],
+              'before':'threshold = 2','after':'threshold = 3'}
+        good={'decision':'candidate','reason':'','targets':[target],'edits':[edit]}
+        self.assertEqual(wire.parse_answer(good,request,evidence),good)
+        no_code={'decision':'no_code','reason':'insufficient_source_evidence','targets':[],'edits':[]}
+        self.assertEqual(wire.parse_answer(no_code,request,evidence),no_code)
+        controls=[
+            ({**good,'reason':'explanation'},'candidate_reason'),
+            ({**good,'targets':[{**target,'workId':'a'*64}]},'target_work'),
+            ({**good,'targets':[{**target,'evidenceIds':[]}]},'target_evidence_count'),
+            ({**good,'targets':[{**target,'evidenceIds':['a'*64]}]},'target_evidence_scope'),
+            ({**good,'edits':[{**edit,'path':'protected.py'}]},'edit_path'),
+            ({**good,'edits':[{**edit,'baseSha256':'a'*64}]},'edit_base_digest'),
+            ({**good,'edits':[{**edit,'before':'absent'}]},'edit_anchor_missing'),
+            ({**good,'edits':[edit,edit]},'edit_anchor_overlap'),
+            ({**no_code,'reason':'unknown'},'no_code_reason'),
+            ({**no_code,'targets':[target]},'no_code_payload'),
+        ]
+        for value,code in controls:
+            with self.subTest(code=code),self.assertRaises(wire.AnswerInvalid) as error:
+                wire.parse_answer(value,request,evidence)
+            self.assertEqual(error.exception.code,code)
+        for raw,code in [('{"a":','json_syntax'),('{"a":1,"a":2}','json_duplicate_key'),('NaN','json_nonfinite')]:
+            with self.subTest(code=code),self.assertRaises(wire.AnswerInvalid) as error:
+                wire.strict_json(raw)
+            self.assertEqual(error.exception.code,code)
+
+    def test_v2_candidate_and_no_code_and_uncertain_dispatch_through_stock_runtime(self):
+        self.commissioned_policy()
+        requests=[]
+        for idx in range(1,5):
+            request=self.request(n=idx,runtime=native)
+            request['responseContract']=wire.RESPONSE_CONTRACT
+            request['key']=wire.request_key(request)
+            requests.append(request)
+        calls=[]
+        mode='candidate'
+        def inference(route,prompt,schema,images,config,attempt):
+            calls.append(attempt)
+            if schema==wire.CANARY_SCHEMA:
+                return json.dumps({'decision':'canary','reason':'100042','targets':[wire.CANARY_TARGET],
+                                   'edits':[wire.CANARY_EDIT]}),{}
+            if mode=='crash':
+                raise SystemExit(137)
+            context=json.loads(prompt.split('\n',1)[1])
+            if mode=='no_code':
+                return json.dumps({'decision':'no_code','reason':'insufficient_source_evidence','targets':[],'edits':[]}),{}
+            return json.dumps({'decision':'candidate','reason':'','targets':[{
+                'workId':context['primaryWorkId'],'namedVariant':False,
+                'evidenceIds':[context['evidence'][0]['evidenceId']]}],
+                'edits':[{'path':context['readers'][0]['path'],'baseSha256':context['readers'][0]['sha256'],
+                  'before':'threshold = 2','after':'threshold = 3'}]}),{}
+        with patch.object(native,'native',side_effect=inference):
+            result=broker.process(self.config,native,self.gate,requests[0])
+            routes,_=broker.configured_routes(self.config,native,requests[0]['key'])
+            answer=worker.confirmed_reply(result,requests[0],policy_routes=[broker.public_route(r) for r in routes])
+            self.assertEqual(answer['decision'],'candidate')
+            self.assertIsNone(result['validation'])
+            count=len(calls)
+            self.assertEqual(broker.process(self.config,native,self.gate,requests[0]),result)
+            self.assertEqual(len(calls),count)
+            mode='no_code'
+            result=broker.process(self.config,native,self.gate,requests[1])
+            self.assertEqual(result['reason'],'insufficient_source_evidence')
+            self.assertIsNone(result['validation'])
+            count=len(calls)
+            with patch.object(broker,'evidence_rows',return_value=([],[],set())):
+                absent=broker.process(self.config,native,self.gate,requests[2])
+            self.assertEqual(absent['reason'],'scoped_source_evidence_unavailable')
+            self.assertEqual(len(calls),count)
+            mode='crash'
+            with self.assertRaises(SystemExit):
+                broker.process(self.config,native,self.gate,requests[3])
+            count=len(calls)
+            uncertain=broker.process(self.config,native,self.gate,requests[3])
+            self.assertEqual(uncertain['reason'],'native_attempt_unconfirmed')
+            self.assertEqual(len(calls),count)
+
     def test_policy_fallback_uses_stock_journal_and_authenticates_the_actual_alternate_receipt(self):
         self.commissioned_policy()
         request = self.request(runtime=native)

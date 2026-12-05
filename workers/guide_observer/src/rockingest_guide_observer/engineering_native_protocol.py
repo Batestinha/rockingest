@@ -9,6 +9,8 @@ from .engineering import OID, digest, fields, matches
 from .__main__ import SHA, packed
 
 CONTRACT = 'rockingest.reader-engineering-native.v1'
+RESPONSE_CONTRACT = 'reader-edit-selectors-v2'
+INVALID_REASON = 'native_reader_edit_invalid'
 PATH = '/guide-engineering/v1/candidate'
 ROUTING_PATH = '/guide-engineering/v1/routes'
 MAX_BODY = 768*1024
@@ -59,19 +61,72 @@ def hexsum(raw):
     return sha256(raw).hexdigest()
 
 
+# No provider-supplied text can enter a refusal diagnostic.
+VALIDATION_CODES = frozenset((
+    'json_size','json_duplicate_key','json_nonfinite','json_syntax',
+    'answer_shape','answer_decision','no_code_reason','no_code_payload',
+    'candidate_reason','candidate_counts','target_shape','target_work',
+    'target_duplicate','target_named_variant','target_evidence_count',
+    'target_evidence_scope','target_evidence_duplicate','primary_target_missing',
+    'edit_shape','edit_path','edit_base_digest','edit_snippet','edit_no_effect',
+    'edit_anchor_missing','edit_anchor_ambiguous','edit_anchor_overlap','edit_result_limit',
+    'answer_unreadable',
+))
+
+
+class AnswerInvalid(ValueError):
+    def __init__(self,code):
+        assert code in VALIDATION_CODES
+        self.code = code
+        super().__init__('reader_model_'+code)
+
+
 def strict_json(value):
     def unique(pairs):
         result = dict(pairs)
         if len(result)!=len(pairs):
-            raise ValueError('reader_model_json_duplicate_key')
+            raise AnswerInvalid('json_duplicate_key')
         return result
 
     def nonfinite(_):
-        raise ValueError('reader_model_json_value_invalid')
+        raise AnswerInvalid('json_nonfinite')
 
     if not isinstance(value,(str,bytes,bytearray)) or len(value)>MAX_BODY:
-        raise ValueError('reader_model_json_size_invalid')
-    return json.loads(value,object_pairs_hook=unique,parse_constant=nonfinite)
+        raise AnswerInvalid('json_size')
+    try:
+        if isinstance(value,str) and len(value.encode('utf-8'))>MAX_BODY:
+            raise AnswerInvalid('json_size')
+        return json.loads(value,object_pairs_hook=unique,parse_constant=nonfinite)
+    except (UnicodeError,json.JSONDecodeError,RecursionError):
+        raise AnswerInvalid('json_syntax') from None
+
+
+def enum(values):
+    return {'type':'string','enum':sorted(set(values))}
+
+
+def response_schema(work_ids,evidence_ids,paths,digests,*,canary=False):
+    # No unsupported conditional or length keywords in native structured mode.
+    return schema_object({
+        'decision':enum(['canary'] if canary else ['candidate','no_code']),
+        'reason':TEXT if canary else enum(['',*NO_CODE]),
+        'targets':array(schema_object({'workId':enum(work_ids),'namedVariant':BOOLEAN,
+                                       'evidenceIds':array(enum(evidence_ids))})),
+        'edits':array(schema_object({'path':enum(paths),'baseSha256':enum(digests),
+                                     'before':TEXT,'after':TEXT})),
+    })
+
+
+def scoped_schema(request,evidence):
+    return response_schema([row['workId'] for row in evidence],[row['evidenceId'] for row in evidence],
+                           [row['path'] for row in request['readers']],[row['sha256'] for row in request['readers']])
+
+
+CANARY_TARGET = {'workId':'canary-work','namedVariant':False,'evidenceIds':['canary-image']}
+CANARY_EDIT = {'path':'canary-reader.py','baseSha256':sha256(b'old').hexdigest(),
+               'before':'old','after':'new'}
+CANARY_SCHEMA = response_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
+                                 [CANARY_EDIT['path']],[CANARY_EDIT['baseSha256']],canary=True)
 
 
 def gate_module(path, expected):
@@ -151,6 +206,8 @@ def request_key(value):
         core.append(value['engineer'])
     if 'policySha256' in value:
         core.append({'policySha256':value['policySha256']})
+    if 'responseContract' in value:
+        core.append({'responseContract':value['responseContract'],'previousInvalid':value.get('previousInvalid')})
     return digest(core)
 
 
@@ -175,6 +232,15 @@ def parse_request(gate,value):
         if not matches(SHA,value['policySha256']) or 'routeEpoch' not in value or 'engineer' in value:
             raise ValueError('reader_model_policy_pin_invalid')
         keys += ' policySha256'
+    if isinstance(value,dict) and 'responseContract' in value:
+        if value['responseContract']!=RESPONSE_CONTRACT:
+            raise ValueError('reader_model_response_contract_invalid')
+        keys += ' responseContract'
+        if 'previousInvalid' in value:
+            old = value['previousInvalid']
+            if not fields(old,'key resultSha256') or not all(matches(SHA,old[k]) for k in old):
+                raise ValueError('reader_model_previous_invalid_identity')
+            keys += ' previousInvalid'
     if (not fields(value,keys) or
             value['contract']!=CONTRACT or not matches(OID,value['baseline']) or
             not matches(SHA,value['primaryWorkId']) or not matches(SHA,value['key'])):
@@ -218,33 +284,73 @@ def parse_request(gate,value):
 
 def parse_answer(answer, request, evidence):
     if not fields(answer,'decision reason targets edits') or not isinstance(answer['targets'],list) or not isinstance(answer['edits'],list):
-        raise ValueError('reader_model_answer_invalid')
-    if answer['decision']=='no_code' and isinstance(answer['reason'],str) and answer['reason'] in NO_CODE and not (answer['targets'] or answer['edits']):
+        raise AnswerInvalid('answer_shape')
+    if answer['decision']=='no_code':
+        if not isinstance(answer['reason'],str) or answer['reason'] not in NO_CODE:
+            raise AnswerInvalid('no_code_reason')
+        if answer['targets'] or answer['edits']:
+            raise AnswerInvalid('no_code_payload')
         return answer
-    if not (answer['decision']=='candidate' and answer['reason']=='' and 1<=len(answer['targets'])<=MAX_HOLDS and
-            1<=len(answer['edits'])<=MAX_EDITS):
-        raise ValueError('reader_model_answer_invalid')
+    if answer['decision']!='candidate':
+        raise AnswerInvalid('answer_decision')
+    if answer['reason']!='':
+        raise AnswerInvalid('candidate_reason')
+    if not 1<=len(answer['targets'])<=MAX_HOLDS or not 1<=len(answer['edits'])<=MAX_EDITS:
+        raise AnswerInvalid('candidate_counts')
     holds = {hold['workId']:hold for hold in request['holds']}
     evidence_ids = {(entry['workId'],entry['evidenceId']) for entry in evidence}
     seen = set()
     for target in answer['targets']:
-        if (not fields(target,'workId namedVariant evidenceIds') or not matches(SHA,target['workId']) or
-                target['workId'] not in holds or target['workId'] in seen or type(target['namedVariant']) is not bool or
-                not isinstance(target['evidenceIds'],list) or not 1<=len(target['evidenceIds'])<=MAX_EVIDENCE or
-                not all(matches(SHA,value) and (target['workId'],value) in evidence_ids for value in target['evidenceIds']) or
-                len(set(target['evidenceIds']))!=len(target['evidenceIds'])):
-            raise ValueError('reader_model_target_not_supported_by_scope')
+        if not fields(target,'workId namedVariant evidenceIds') or type(target['namedVariant']) is not bool:
+            raise AnswerInvalid('target_shape')
+        if not matches(SHA,target['workId']) or target['workId'] not in holds:
+            raise AnswerInvalid('target_work')
+        if target['workId'] in seen:
+            raise AnswerInvalid('target_duplicate')
+        if not isinstance(target['evidenceIds'],list) or not 1<=len(target['evidenceIds'])<=MAX_EVIDENCE:
+            raise AnswerInvalid('target_evidence_count')
+        if not all(matches(SHA,value) and (target['workId'],value) in evidence_ids for value in target['evidenceIds']):
+            raise AnswerInvalid('target_evidence_scope')
+        if len(set(target['evidenceIds']))!=len(target['evidenceIds']):
+            raise AnswerInvalid('target_evidence_duplicate')
         row = holds[target['workId']]['row']
         if target['namedVariant'] and (not row or not row[2]):
-            raise ValueError('reader_model_named_variant_unavailable')
+            raise AnswerInvalid('target_named_variant')
         seen.add(target['workId'])
     if request['primaryWorkId'] not in seen:
-        raise ValueError('reader_model_primary_target_missing')
+        raise AnswerInvalid('primary_target_missing')
     readers = {reader['path']:reader for reader in request['readers']}
+    ranges = {}
     for edit in answer['edits']:
-        if (not fields(edit,'path baseSha256 before after') or not isinstance(edit['path'],str) or
-                edit['path'] not in readers or edit['baseSha256']!=readers[edit['path']]['sha256'] or
-                not text(edit['before'],MAX_EDIT_BYTES) or not text(edit['after'],MAX_EDIT_BYTES,empty=True) or
-                edit['before']==edit['after'] or '\x00' in edit['after']):
-            raise ValueError('reader_model_edit_invalid')
+        if not fields(edit,'path baseSha256 before after'):
+            raise AnswerInvalid('edit_shape')
+        if not isinstance(edit['path'],str) or edit['path'] not in readers:
+            raise AnswerInvalid('edit_path')
+        reader = readers[edit['path']]
+        if edit['baseSha256']!=reader['sha256']:
+            raise AnswerInvalid('edit_base_digest')
+        if not text(edit['before'],MAX_EDIT_BYTES) or not text(edit['after'],MAX_EDIT_BYTES,empty=True) or '\x00' in edit['after']:
+            raise AnswerInvalid('edit_snippet')
+        if edit['before']==edit['after']:
+            raise AnswerInvalid('edit_no_effect')
+        if request.get('responseContract')==RESPONSE_CONTRACT:
+            original,before,after = (reader['content'].encode(),edit['before'].encode(),edit['after'].encode())
+            start = original.find(before)
+            if start<0:
+                raise AnswerInvalid('edit_anchor_missing')
+            if original.find(before,start+1)>=0:
+                raise AnswerInvalid('edit_anchor_ambiguous')
+            ranges.setdefault(edit['path'],[]).append((start,start+len(before),after))
+    for path,operations in ranges.items():
+        original = readers[path]['content'].encode()
+        chunks,position = [],0
+        for start,end,replacement in sorted(operations):
+            if start<position:
+                raise AnswerInvalid('edit_anchor_overlap')
+            chunks.extend((original[position:start],replacement))
+            position=end
+        chunks.append(original[position:])
+        new=b''.join(chunks)
+        if new==original or len(new)>MAX_READER_BYTES:
+            raise AnswerInvalid('edit_result_limit')
     return answer
