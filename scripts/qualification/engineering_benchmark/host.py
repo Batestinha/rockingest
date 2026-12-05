@@ -47,6 +47,11 @@ def verify(a):
  for e in source['entries']:
   f=a.stage/'source'/e['blobSha256'];r.need(r.sha(r.safe_file(f))==e['blobSha256'],'source_bytes_changed')
  row=pin(a.stage/'client/observation.json',prepared['clientObservationSha256'])
+ if source.get('external'):
+  r.need(source['externalFinding']==row['externalFinding'],'external_finding_marker_changed')
+  for rel,sha in source['storeFiles'].items():
+   path=a.stage/'source'/rel
+   r.need(path.resolve()==path and path.is_relative_to(a.stage/'source/external-store') and r.sha(r.safe_file(path))==sha,'external_finding_store_changed')
  base=a.stage/'client/baseline.git'
  r.need(r.git(base,'for-each-ref','--format=%(refname):%(objectname)').decode()=='refs/heads/baseline:'+row['baseline'] and r.git(base,'rev-parse',row['baseline']+'^{tree}').decode()==row['baselineTree'] and not r.git(base,'remote'),'historical_base_changed')
  policy=pin(a.policy,a.policy_file_sha);task=policy['routing']['tasks']['parser_repair'];psha=r.sha(r.canonical(task))
@@ -112,6 +117,7 @@ def operate(a):
  if a.profile:
   cfg.update(accessProfile='reader-source-mapping-v1',readRepository='/baseline-read.git',readBaseline=row['baseline'],diagnosticTurns=a.diagnostic_turns)
   shutil.copytree(stage/'client/baseline.git',stage/'baseline-read.git')
+ if row.get('externalFinding'):cfg['externalFindings']=True
  r.save(stage/'scope/engineering.json',cfg)
  created={};removed={};failure=None;phase='source';dispatch=False
  def stop(*_):raise KeyboardInterrupt
@@ -134,7 +140,7 @@ v=json.load(sys.stdin);h=v['hold'];f=Feed('http://127.0.0.1:4117',Path('/scope/f
 for x in v['refs']:
  b,p=f.evidence(h['sourceId'],h['editionId'],h['inventoryId'],x['itemKey'],x['evidenceId'],x['snapshot'],x['capability']);assert p['X-Evidence-Edition-Sha256']==h['originalSha256'];print(x['evidenceId'],len(b))
 """
-  sp.run(['docker','exec','-i',broker,'python3','-B','-c',probe],input=raw,check=True,timeout=40)
+  if not row.get('externalFinding'):sp.run(['docker','exec','-i',broker,'python3','-B','-c',probe],input=raw,check=True,timeout=40)
   phase='no_spend_plan';client_exec(client,'plan',a,runtime['gateSha256'])
   report=r.json_read(stage/'client/plan.json')
   phase='actual_broker_pre_dispatch_git'

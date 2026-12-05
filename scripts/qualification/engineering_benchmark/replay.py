@@ -71,11 +71,18 @@ def diagnostic_text(raw):
     # Keep every observed grade row, not a correctness-filtered selection.
     result=[v.get('observedSymptom','Historical retained diagnostic')]
     for subject in v.get('subjects',[]):
-        cat=subject.get('catalogue',{});rows=cat.get('sourceRows',[])
-        fields=[x.get('fields',{}) for x in rows]
-        result.append(json.dumps({'place':cat.get('place'),'number':cat.get('number'),'name':cat.get('name'),
+        if 'catalogue' in subject:
+            cat=subject['catalogue'];rows=cat.get('sourceRows',[])
+            fields=[x.get('fields',{}) for x in rows]
+            item={'place':cat.get('place'),'number':cat.get('number'),'name':cat.get('name'),
                   'literalSourceFields':fields,'ownerGradeContributions':subject.get('ownerGradeContributions'),
-                  'ownerRecordDisplayedGrade':subject.get('ownerRecordDisplayedGrade')},ensure_ascii=False,separators=(',',':')))
+                  'ownerRecordDisplayedGrade':subject.get('ownerRecordDisplayedGrade')}
+        else:
+            item={k:subject[k] for k in ('place','number','name','slot','printedViewNumber','trace','sourceSubjectId') if k in subject}
+            item['issueCodes']=[v.get('code') for v in subject.get('issues',[]) if isinstance(v,dict)]
+            if isinstance(subject.get('printedKeyRow'),dict):
+                item['literalPrintedKey']={k:subject['printedKeyRow'][k] for k in ('number','name','grade','text') if k in subject['printedKeyRow']}
+        result.append(json.dumps(item,ensure_ascii=False,separators=(',',':')))
     text=('\n'.join(result)+'\n').encode()
     need(len(text)<=MAX_NATIVE_TEXT,'historical_diagnostic_needs_bounded_partition')
     return text
@@ -146,7 +153,11 @@ def prepare(a):
              'nativeRefs':len(refs),'allEvidenceObjects':len(entries),'heldSourceObjects':[e['sha256'] for e,_ in inputs],'providerCalls':0,'ownerWrites':0}
     save(stage/'prepared.json',receipt);print(json.dumps(receipt,sort_keys=True))
 def serve(a):
-    root=a.source.absolute();index=json_read(root/'index.json');key=safe_file(root/'signing-key',32);token=safe_file(a.token,256).decode()
+    root=a.source.absolute();index=json_read(root/'index.json')
+    if index.get('external'):
+        import external_replay
+        return external_replay.serve(a)
+    key=safe_file(root/'signing-key',32);token=safe_file(a.token,256).decode()
     hold=index['scope'];entries={e['id']:e for e in index['entries']}
     need(len(entries)==len(index['entries']) and len(key)==32,'historical_feed_index')
     root_path='/guide-observer/v1/editions/'+hold['sourceId']+'/'+hold['editionId']+'/sections/'+hold['inventoryId']
@@ -230,6 +241,8 @@ def prepare_request(a):
                 length=len(r['content'].encode())
                 if size+length<=wire.EXTENDED_CONTEXT_BYTES:initial.append(r);size+=length
             request.update(editableIndex=editable,readers=initial)
+    if row.get('externalFinding'):
+        need(a.access_profile==wire.EXTENDED_PROFILE,'external_finding_profile_required');request['externalFinding']=row['externalFinding']
     request['key']=wire.request_key(request);request=wire.parse_request(gate,request)
     return request,routes,wire,consumer,repo,broker,row
 def plan(a):

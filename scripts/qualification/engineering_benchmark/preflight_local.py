@@ -55,7 +55,9 @@ def main():
         negatives=[]
         for snapshot,cap in [(ref['snapshot'],'f'*64),('e'*64,ref['capability'])]:
             try:
-                feed.evidence(hold['sourceId'],hold['editionId'],hold['inventoryId'],ref['itemKey'],ref['evidenceId'],snapshot,cap)
+                if m:=row.get('externalFinding'):
+                    feed.request('/editions/'+m['sourceId']+'/'+m['editionId']+'/external-findings/'+m['findingId']+'/evidence/'+ref['evidenceId'],{'item':ref['itemKey'],'snapshot':snapshot},1024*1024,capability=cap)
+                else:feed.evidence(hold['sourceId'],hold['editionId'],hold['inventoryId'],ref['itemKey'],ref['evidenceId'],snapshot,cap)
             except FeedError as error:
                 negatives.append(str(error))
             else:
