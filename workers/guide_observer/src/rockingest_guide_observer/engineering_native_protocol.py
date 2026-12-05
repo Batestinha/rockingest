@@ -11,7 +11,7 @@ from .__main__ import SHA, packed
 
 CONTRACT = 'rockingest.reader-engineering-native.v1'
 RESPONSE_CONTRACT = 'reader-edit-selectors-v2'
-EXTENDED_RESPONSE_CONTRACT = 'reader-source-mapping-edits-v2'
+EXTENDED_RESPONSE_CONTRACT = 'reader-source-mapping-edits-v3'
 EXTENDED_PROFILE = 'reader-source-mapping-v1'
 INVALID_REASON = 'native_reader_edit_invalid'
 PATH = '/guide-engineering/v1/candidate'
@@ -22,7 +22,7 @@ MAX_READER_BYTES = 48*1024
 MAX_CONTEXT_BYTES = 192*1024
 EXTENDED_READERS = 32
 EXTENDED_READER_BYTES = 128*1024
-EXTENDED_CONTEXT_BYTES = 512*1024
+EXTENDED_CONTEXT_BYTES = 380*1024
 MAX_DIAGNOSTIC_READS=4
 MAX_DIAGNOSTIC_TURNS=3
 READ_PAGE_BYTES=12*1024
@@ -147,7 +147,8 @@ def scoped_schema(request,evidence):
     work=[row['workId'] for row in evidence]; ids=[row['evidenceId'] for row in evidence]
     paths=[row['path'] for row in request['readers']];digests=[row['sha256'] for row in request['readers']]
     if request.get('accessProfile')==EXTENDED_PROFILE:
-        return extended_schema(work,ids,paths,digests,[r['path'] for r in request['sourceIndex']]+work)
+        return extended_schema(work,ids,[r['path'] for r in request['editableIndex']],
+            [r['sha256'] for r in request['editableIndex']],[r['path'] for r in request['sourceIndex']]+work)
     return response_schema(work,ids,paths,digests)
 
 
@@ -250,7 +251,8 @@ def request_key(value):
     if 'responseContract' in value:
         core.append({'responseContract':value['responseContract'],'previousInvalid':value.get('previousInvalid')})
     if 'accessProfile' in value:
-        core.append({'accessProfile':value['accessProfile'],'sourceIndexSha256':value['sourceIndexSha256']})
+        core.append({'accessProfile':value['accessProfile'],'sourceIndexSha256':value['sourceIndexSha256'],
+                     'editableIndex':value['editableIndex']})
     return digest(core)
 
 
@@ -304,7 +306,8 @@ def parse_request(gate,value):
                 len(value['sourceIndex'])>4000 or len({r['path'] for r in value['sourceIndex']})!=len(value['sourceIndex']) or
                 digest(value['sourceIndex'])!=value['sourceIndexSha256']):
             raise ValueError('reader_model_read_catalog_invalid')
-        keys+=' accessProfile sourceIndex sourceIndexSha256'
+        if not isinstance(value.get('editableIndex'),list):raise ValueError('reader_model_edit_catalog_invalid')
+        keys+=' accessProfile sourceIndex sourceIndexSha256 editableIndex'
     if isinstance(value,dict) and 'responseContract' in value:
         if value['responseContract']!=(EXTENDED_RESPONSE_CONTRACT if expanded else RESPONSE_CONTRACT):
             raise ValueError('reader_model_response_contract_invalid')
@@ -322,6 +325,15 @@ def parse_request(gate,value):
     allowed = allowed_paths(gate,value['format'],value.get('accessProfile'))
     max_readers,max_bytes,max_context=(EXTENDED_READERS,EXTENDED_READER_BYTES,EXTENDED_CONTEXT_BYTES) if expanded else (MAX_READERS,MAX_READER_BYTES,MAX_CONTEXT_BYTES)
     index={row['path']:row for row in value.get('sourceIndex',[])}
+    if expanded:allowed|={path for path in index if new_reader_path(path)}
+    editable={}
+    if expanded:
+        for row in value['editableIndex']:
+            if (not fields(row,'path sha256') or row['path'] not in allowed or row['path'] not in index or
+                    row['path'] in editable or not matches(SHA,row['sha256'])):raise ValueError('reader_model_edit_catalog_invalid')
+            editable[row['path']]=row['sha256']
+        if not editable or len(editable)>EXTENDED_READERS or set(editable)!=set(index)&allowed:
+            raise ValueError('reader_model_edit_catalog_invalid')
     readers, refs, holds = (value[key] for key in ('readers','refs','holds'))
     if not (isinstance(readers,list) and 1<=len(readers)<=max_readers and isinstance(refs,list) and
             1<=len(refs)<=MAX_EVIDENCE and isinstance(holds,list) and 1<=len(holds)<=MAX_HOLDS):
@@ -334,8 +346,8 @@ def parse_request(gate,value):
             raise ValueError('reader_model_baseline_file_invalid')
         if expanded:
             known=index.get(reader['path'])
-            if (reader['content'] and (not known or known['byteSize']!=len(reader['content'].encode())) or
-                    not reader['content']):
+            if (reader['content'] and (not known or known['byteSize']!=len(reader['content'].encode()) or
+                    editable.get(reader['path'])!=reader['sha256']) or not reader['content']):
                 raise ValueError('reader_model_baseline_file_invalid')
         total += len(reader['content'].encode())
         paths.add(reader['path'])
@@ -397,7 +409,7 @@ def valid_diagnostics(rows,request):
     return True
 
 
-def parse_answer(answer, request, evidence):
+def parse_answer(answer, request, evidence, *, read_file=None):
     extended=request.get('accessProfile')==EXTENDED_PROFILE
     if not fields(answer,'decision reason targets edits'+(' reads' if extended else '')) or not isinstance(answer['targets'],list) or not isinstance(answer['edits'],list):
         raise AnswerInvalid('answer_shape')
@@ -463,10 +475,17 @@ def parse_answer(answer, request, evidence):
         if not isinstance(path,str):raise AnswerInvalid('edit_path')
         reader=readers.get(path)
         if reader is None:
-            if (not extended or not new_reader_path(path) or any(row['path']==path for row in request['sourceIndex']) or
-                    edit['before']!='' or edit['baseSha256']!=hexsum(b'')):
-                raise AnswerInvalid('edit_path')
-            reader={'path':path,'sha256':hexsum(b''),'content':''}
+            deferred=next((r for r in request.get('editableIndex',[]) if r['path']==path),None)
+            if deferred and read_file is not None:
+                try:raw=read_file(path,edit)
+                except (OSError,ValueError,TypeError,KeyError,UnicodeError):raise AnswerInvalid('edit_path') from None
+                if not isinstance(raw,bytes) or len(raw)>EXTENDED_READER_BYTES or hexsum(raw)!=deferred['sha256']:
+                    raise AnswerInvalid('edit_base_digest')
+                reader={'path':path,'sha256':deferred['sha256'],'content':raw.decode('utf-8')}
+            elif (extended and new_reader_path(path) and not any(row['path']==path for row in request['sourceIndex']) and
+                    edit['before']=='' and edit['baseSha256']==hexsum(b'')):
+                reader={'path':path,'sha256':hexsum(b''),'content':''}
+            else:raise AnswerInvalid('edit_path')
             readers[path]=reader
         if edit['baseSha256']!=reader['sha256']:
             raise AnswerInvalid('edit_base_digest')

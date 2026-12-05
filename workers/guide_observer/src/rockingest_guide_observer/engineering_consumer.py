@@ -423,8 +423,14 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
     if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
         catalog=repo.source_index()
+        editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
+        initial=[];size=0
+        for item in readers:
+            length=len(item['content'].encode())
+            if size+length<=wire.EXTENDED_CONTEXT_BYTES:
+                initial.append(item);size+=length
         request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
-                       responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+                       editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
     if engineer is not None:
@@ -505,7 +511,9 @@ class CandidateRepo:
 
     def readers(self, format_name):
         readers = []
-        for path in sorted(wire.allowed_paths(self.gate,format_name,self.access_profile)):
+        paths=wire.allowed_paths(self.gate,format_name,self.access_profile)
+        if self.access_profile:paths|={row['path'] for row in self.source_index() if self.gate.new_reader_path(row['path'])}
+        for path in sorted(paths):
             found = self.base_file(path)
             if found is not None:
                 _,raw = found
@@ -517,7 +525,7 @@ class CandidateRepo:
         return readers
 
     def stage(self, request, answer, first_seen):
-        replacements = exact_replacements(request,answer)
+        replacements = exact_replacements(request,answer,repo=self)
         with TemporaryDirectory(prefix='.reader-index-',dir=self.scratch) as root:
             stamp = f'@{first_seen} +0000'
             env = {'GIT_INDEX_FILE':str(Path(root)/'index'),'GIT_AUTHOR_NAME':'Rockingest Reader Engineering',
@@ -535,6 +543,9 @@ class CandidateRepo:
                     supplied={'sha256':wire.hexsum(b''),'content':''}
                 else:
                     mode,base=found
+                    if supplied is None and self.access_profile==wire.EXTENDED_PROFILE:
+                        deferred=next((r for r in request['editableIndex'] if r['path']==path),None)
+                        if deferred:supplied={**deferred,'content':base.decode('utf-8')}
                 if supplied is None or wire.hexsum(base)!=supplied['sha256'] or base!=supplied['content'].encode():
                     raise WorkBlocked('reader_baseline_bytes_differ')
                 blob = self.git('hash-object','-w','--stdin',raw=new,env=env).decode('ascii')
@@ -558,7 +569,7 @@ class CandidateRepo:
                 raise WorkBlocked('reader_private_branch_already_points_elsewhere') from None
 
 
-def exact_replacements(request,answer):
+def exact_replacements(request,answer,repo=None):
     readers = {reader['path']:reader['content'].encode() for reader in request['readers']}
     offsets = {}
     for edit in answer['edits']:
@@ -567,6 +578,11 @@ def exact_replacements(request,answer):
         original = readers.get(path)
         if original is None and request.get('accessProfile')==wire.EXTENDED_PROFILE and wire.new_reader_path(path):
             original=b'';readers[path]=original
+        if original is None and repo is not None and request.get('accessProfile')==wire.EXTENDED_PROFILE:
+            deferred=next((r for r in request['editableIndex'] if r['path']==path),None)
+            found=repo.base_file(path) if deferred else None
+            if found and wire.hexsum(found[1])==deferred['sha256']:
+                original=found[1];readers[path]=original
         if original is None:raise WorkBlocked('reader_edit_path_unavailable')
         if request.get('accessProfile')==wire.EXTENDED_PROFILE and not original and not before:
             if path in offsets or not after:raise WorkBlocked('reader_edit_anchor_missing_or_ambiguous')
@@ -607,7 +623,7 @@ def declaration(request,answer,candidate):
     return changes,affected
 
 
-def confirmed_reply(reply,request,*,policy_routes=()):
+def confirmed_reply(reply,request,*,policy_routes=(),repo=None):
     engineer = request.get('engineer')
     policy = request.get('policySha256')
     expected = 'contract key inputSha256 status reason output evidence provider'+(' engineer routeEpoch' if engineer else '')
@@ -678,7 +694,14 @@ def confirmed_reply(reply,request,*,policy_routes=()):
             not state.matches(SHA,provider.get('route')) or wire.digest([request['key'],evidence])!=reply['inputSha256']):
         raise WorkBlocked('reader_native_receipt_invalid')
     try:
-        answer = wire.parse_answer(reply['output'],request,evidence)
+        def exact_file(path,edit):
+            if repo is None:raise ValueError('deferred_reader_unavailable')
+            found=repo.base_file(path)
+            if not found:raise ValueError('deferred_reader_unavailable')
+            if not any(page['kind']=='code' and page['key']==path for turn in reply.get('diagnostics',[]) for page in turn['pages']):
+                raise ValueError('deferred_reader_not_read')
+            return found[1]
+        answer = wire.parse_answer(reply['output'],request,evidence,read_file=exact_file)
     except (TypeError,ValueError,KeyError):
         raise WorkBlocked('reader_native_receipt_invalid') from None
     if answer['decision']!='candidate':
@@ -816,7 +839,7 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
             return None
         reply = broker.propose(request)
         try:
-            answer = confirmed_reply(reply,request,policy_routes=policy_routes)
+            answer = confirmed_reply(reply,request,policy_routes=policy_routes,repo=repo)
         except WorkBlocked:
             if engineer or policy_sha256:
                 record_native(db,offer,request,int(time.time()),'invalid_receipt',reply=reply)

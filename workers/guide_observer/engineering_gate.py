@@ -45,11 +45,19 @@ EXTENDED_PY={
     'scripts/qualification/website_legend_association.py': None,
     'scripts/qualification/website_effective_grades.py': None,
     'scripts/qualification/website_unlocated.py': frozenset(('named_like','location_evidence','matches_photo_identity')),
-    'scripts/qualification/website_photo_sources.py': frozenset(('reliable_marks','swatch_photo_membership','matched_views','composite_fields','visual_fields')),
+    'scripts/qualification/website_photo_sources.py': frozenset(('reliable_marks','swatch_photo_membership','matched_views','composite_fields','visual_fields','gallery_photo_unit')),
+    'scripts/qualification/website_composite_panels.py': None,
+    'scripts/qualification/website_entry_inventory.py': frozenset(('inventory_rows','inventory_uncaptioned_panoramas',
+        'inventory_cross_view_walls','composite_key_scope','hold_composite_key_rows','composite_key_identity',
+        'inventory_composite_panels','inventory_overlaid_keys','inventory_swatch_numerals','inventory_side_legends')),
     'scripts/qualification/foreground_website_rows.py': frozenset(('printed_grade_fields','stage_printed_table_grade','stage_printed_caption_grade',
         'corrected_grade_finding','row_parent','row_facts','gallery_subject','prepare_pending_gallery_frames','delivery_photos')),
     'engine/rockingest_engine/climb_approach_routing.py': frozenset(('pin_physical_revisions','prepare_traces','route_connectors','prepare')),
     'engine/rockingest_engine/reader_delivery.py': frozenset(('source_number_evidence','missing_line','gallery_projection','blocked_appearances','marked_cliff')),
+    'engine/rockingest_engine/climb_assets.py': frozenset(('associated_photo','source_photo_jpeg','render_photo_asset')),
+    'engine/rockingest_engine/website_catalog_frames.py': frozenset(('projection_key',)),
+    'engine/rockingest_engine/guide_legend_cliff.py': frozenset(('bound_proof',)),
+    'engine/rockingest_engine/climb_assembly.py': frozenset(('owner_holds','record_revision','retained_path_revision','payload_basis')),
 } 
 
 # Two pure source mapping modules, and bounded assembler production body.
@@ -58,6 +66,8 @@ EXTENDED_TS={
     'packages/climb-assembly/src/source-information.ts': None,
     'packages/climb-assembly/src/source-access.ts': None,
     'packages/climb-assembly/src/assemble.ts': ('export function assemble(raw:', '/** A caller supplies only this climb'),
+    'packages/climb-assembly/src/approach-routing.ts': ("return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};",
+        '/** Metres of the routed walk'),
 }
 def new_reader_path(path):
     # Generic namespace, deliberately no future benchmark implementation names.
@@ -314,8 +324,9 @@ def code_path(path):
 def extended_paths(format_name):
     if format_name not in READERS:
         raise GateError('reader_format_outside_gate')
-    shared=set(EXTENDED_TS) | {'engine/rockingest_engine/climb_approach_routing.py'}
-    website=set(EXTENDED_PY)-{'engine/rockingest_engine/climb_approach_routing.py'}
+    shared_py={'engine/rockingest_engine/climb_approach_routing.py','engine/rockingest_engine/climb_assembly.py','engine/rockingest_engine/climb_assets.py'}
+    shared=set(EXTENDED_TS) | shared_py
+    website=set(EXTENDED_PY)-shared_py
     return shared | (website if format_name=='website' else set())
 
 
@@ -359,9 +370,11 @@ def ts_protected(raw,markers):
     if markers is None:
         return b''.join(line for line in raw.splitlines(keepends=True) if line.lstrip().startswith(b'import '))
     start,end=(v.encode() for v in markers)
-    if raw.count(start)!=1 or raw.count(end)!=1:
+    if raw.count(end)!=1:
         raise GateError('engineering_typescript_scope_ambiguous')
-    a=raw.index(start); b=raw.index(end)
+    b=raw.index(end)
+    if raw[:b].count(start)!=1:raise GateError('engineering_typescript_scope_ambiguous')
+    a=raw.index(start)
     if a>=b or b'\n' not in raw[a:b]:
         raise GateError('engineering_typescript_scope_ambiguous')
     # Keep the entire export signature and suffix containing the independent

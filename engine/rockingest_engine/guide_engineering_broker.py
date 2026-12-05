@@ -453,10 +453,11 @@ def initial_baseline(gate,config,request):
     catalog.sort(key=lambda row:row['path'])
     if catalog!=request['sourceIndex']:raise ValueError('reader_diagnostic_code_catalog_changed')
     by_path={row['path']:row for row in catalog}
-    for reader in request['readers']:
+    initial={item['path']:item['content'].encode() for item in request['readers']}
+    for reader in request['editableIndex']:
         if previous:=by_path.get(reader['path']):
             raw=gate.git(repo,'cat-file','blob',previous['blob'])
-            if raw!=reader['content'].encode() or wire.hexsum(raw)!=reader['sha256']:
+            if wire.hexsum(raw)!=reader['sha256'] or (reader['path'] in initial and raw!=initial[reader['path']]):
                 raise ValueError('reader_diagnostic_baseline_bytes_changed')
         else:
             raise ValueError('reader_diagnostic_baseline_bytes_changed')
@@ -523,6 +524,33 @@ def diagnostic_read(gate,config,request,selection,evidence):
     return scoped_page(config,request,selection,evidence)
 
 
+def deferred_reader(db,gate,config,request,path,edit):
+    repo=read_repository(gate,config,request)
+    row=next((r for r in request['sourceIndex'] if r['path']==path),None)
+    if not row:raise ValueError('reader_diagnostic_code_scope')
+    raw=gate.git(repo,'cat-file','blob',row['blob'])
+    before=edit['before'].encode();start=raw.find(before)
+    if start<0 or raw.find(before,start+1)>=0:raise ValueError('reader_diagnostic_anchor_not_unique')
+    end=start+len(before)
+    # A deferred editable file must actually have been read by this provider
+    # from its pinned baseline. Adjacent requested pages may cover the anchor.
+    db.execute(DIAGNOSTIC_TABLE)
+    pages=[]
+    for turn in db.execute('SELECT results FROM engineering_diagnostic_turns WHERE job=? ORDER BY ordinal',(request['key'],)):
+        pages.extend((p['start'],p['end']) for p in json.loads(turn['results'])
+            if p['kind']=='code' and p['key']==path and p['sha256']==wire.hexsum(raw))
+    available=start
+    for left,right in sorted(pages):
+        if left<=available<right:available=right
+    if available<end:raise ValueError('reader_diagnostic_anchor_not_read')
+    return raw
+
+
+def parsed_native_answer(db,gate,config,request,evidence,raw):
+    reader=(lambda path,edit:deferred_reader(db,gate,config,request,path,edit)) if request.get('accessProfile')==wire.EXTENDED_PROFILE else None
+    return wire.parse_answer(wire.strict_json(raw),request,evidence,read_file=reader)
+
+
 def save_diagnostic(db,request,ordinal,provider,reads,results):
     db.execute(DIAGNOSTIC_TABLE)
     item={'turn':ordinal,'attemptId':provider['attemptId'],'route':provider['route'],
@@ -568,7 +596,7 @@ def diagnose(db,config,runtime,gate,request,route,epoch,schema,images,base_promp
                 return None,provider,'diagnostic_budget_exhausted',None
             return None,None,'native_attempt_unconfirmed',None
         try:
-            output=wire.parse_answer(wire.strict_json(raw),request,evidence)
+            output=parsed_native_answer(db,gate,config,request,evidence,raw)
         except (ValueError,TypeError,KeyError,RecursionError) as error:
             return None,provider,wire.INVALID_REASON,error.code if isinstance(error,wire.AnswerInvalid) else 'answer_unreadable'
     return output,provider,None,None
@@ -656,10 +684,11 @@ def propose(db,config,runtime,request,gate=None):
         # engineering client. Only the provided exact editable blobs are in
         # this bounded native turn; other modules require a separate read.
         context['sourceIndex']=request['sourceIndex']
+        context['editableIndex']=request['editableIndex']
         instructions = (PROMPT.replace('listed Python reader files','listed authorized reader and source-mapping files')
             .replace('Keep the change limited to these readers.','Keep the change within the supplied editable files. Shared files have protected functions and signatures. Do not change any verifier, checker, gate, frozen reference, owner rule, generic auth, or acquire process/network/database authority.')+
             ' The supplied source catalogue identifies additional read-only baseline code, not edit permissions. '
-            'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes only the bounded requested pages with provenance. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
+            'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes the bounded requested pages with provenance. An editable catalogue path whose content is not supplied initially requires a code read covering the exact before anchor first. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
             'A new declarative pure module may use a novel name scripts/qualification/reader_extension_<identifier>.py or engine/rockingest_engine/reader_extension_<identifier>.py, empty before, SHA-256 of empty bytes and nonempty after; no other empty anchor is allowed. '
             'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
     if response_contract:
@@ -669,7 +698,7 @@ def propose(db,config,runtime,request,gate=None):
                         'namedVariantAllowed':bool(hold['row'] and hold['row'][2]),
                         'evidenceIds':[row['evidenceId'] for row in evidence if row['workId']==hold['workId']]}
                        for hold in request['holds'] if any(row['workId']==hold['workId'] for row in evidence)],
-            'edits':[{'path':reader['path'],'baseSha256':reader['sha256']} for reader in request['readers']],
+            'edits':[{'path':reader['path'],'baseSha256':reader['sha256']} for reader in request.get('editableIndex',request['readers'])],
             'noCodeReasons':sorted(wire.NO_CODE),
         }
         instructions += (' Candidate reason MUST be the empty string "". Select only exact workId, evidenceIds, '
@@ -709,7 +738,7 @@ def propose(db,config,runtime,request,gate=None):
         except runtime.Refusal as refusal:
             return record(db,request,input_sha,'no_code',refusal.reason,evidence=evidence)
         try:
-            output = wire.parse_answer(wire.strict_json(raw),request,evidence)
+            output = parsed_native_answer(db,gate,config,request,evidence,raw)
         except (ValueError,TypeError,KeyError,RecursionError) as error:
             diagnostic = error.code if isinstance(error,wire.AnswerInvalid) else 'answer_unreadable'
             return record(db,request,input_sha,'no_code',wire.INVALID_REASON,evidence=evidence,provider=provider,

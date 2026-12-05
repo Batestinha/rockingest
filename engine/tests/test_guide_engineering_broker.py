@@ -734,7 +734,8 @@ class ExpandedBrokerTests(unittest.TestCase):
     def expanded(self):
         request=EngineeringBrokerTests.request(self)
         request.update(baseline=self.baseline,sourceIndex=self.catalog,sourceIndexSha256=wire.digest(self.catalog),
-                       readers=self.readers,accessProfile=wire.EXTENDED_PROFILE,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+                       readers=self.readers,editableIndex=[{'path':r['path'],'sha256':r['sha256']} for r in self.readers],
+                       accessProfile=wire.EXTENDED_PROFILE,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
         request['key']=wire.request_key(request)
         return wire.parse_request(self.gate,request)
 
