@@ -2,6 +2,7 @@
 import argparse,datetime,fcntl,json,os,re,secrets,shutil,signal,stat,subprocess as sp,time
 from pathlib import Path
 import replay as r
+import shared_meter as meter
 IMAGE='sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994'
 CLIENT='sha256:aedbacb75601976616be63c82b6c30b6d35aeb769109edb6384fa78e0c2c6146'
 LEGACY='44c08bb5a232f6ea35785fae360f3e0c0d1a9b6efa73213213fb24feccf48864'
@@ -64,7 +65,7 @@ def verify(a):
   f=Path(c['credential_file']);parent=f.parent;st=f.stat()
   r.need(c['enabled'] is True and c['access_type']=='subscription' and parent.parent==ACCOUNT and parent in allowed and f.resolve(strict=True)==f and stat.S_IMODE(st.st_mode)==0o400 and st.st_uid==st.st_gid==0,'commissioned_account_scope_changed')
   accounts.add(parent)
- r.need(0<len(accounts)<=5 and psha==a.policy_sha and 15<=a.call_seconds<=300 and 256<=a.output_tokens<=4096 and 90<=a.timeout<=1200 and 2<=a.max_attempts<=5 and 0<=a.diagnostic_turns<=a.max_attempts-2,'native_policy_or_attempt_bound')
+ r.need(0<len(accounts)<=5 and psha==a.policy_sha and 15<=a.call_seconds<=300 and 256<=a.output_tokens<=4096 and 90<=a.timeout<=1200 and (1 if a.shared_meter is not None else 2)<=a.max_attempts<=5 and 0<=a.diagnostic_turns<=a.max_attempts-2,'native_policy_or_attempt_bound')
  return runtime,prepared,row,policy,accounts
 def launch(stage,role,image,argv,created):
  guard();name=stage.name+'-'+role
@@ -91,6 +92,7 @@ def client_exec(cid,mode,a,gate):
  command=['docker','exec',cid,'python3','-Bu','/payload/operator/replay.py',mode,'--client','/client','--gate','/payload/workers/guide_observer/engineering_gate.py','--gate-sha',gate,
           '--broker-origin','http://127.0.0.1:4118','--broker-token','/scope/broker-token','--policy-sha',a.policy_sha,'--timeout',str(a.timeout)]
  if a.profile:command+=['--access-profile','reader-source-mapping-v1']
+ if a.context_mode:command+=['--context-mode',a.context_mode]
  if mode=='native':command+=['--approval','/scope/approved-request.json','--approval-sha',r.sha(r.safe_file(a.stage/'client-scope/approved-request.json'))]
  deadline=time.monotonic()+(a.timeout+30 if mode=='native' else 90)
  child=sp.Popen(command)
@@ -107,13 +109,21 @@ def client_exec(cid,mode,a,gate):
    except sp.TimeoutExpired:child.kill();child.wait(5)
 def operate(a):
  guard();runtime,prepared,row,policy,accounts=verify(a);toolchain=verify_broker_image(a);stage=a.stage
+ shared=None;shared_active=False;request_key=None
+ if a.shared_meter is not None:
+  r.need(a.shared_meter.parent==HOST and a.shared_meter.resolve(strict=True)==a.shared_meter and a.shared_meter.name.startswith('rk-historical-bench-meter-') and
+     a.shared_campaign_sha is not None,'shared_meter_scope_invalid')
+  shared=meter.campaign(a.shared_meter,a.shared_campaign_sha)
+  r.need(shared['policySha256']==a.policy_sha,'shared_meter_policy_changed')
+ elif a.context_mode is not None:
+  raise ValueError('changed_profile_requires_shared_meter')
  r.need(not (stage/'started.json').exists() and not (stage/'scope').exists(),'historical_case_already_attempted')
  r.save(stage/'started.json',{'runtimeSha256':a.runtime_sha,'preparedSha256':a.prepared_sha,'at':time.time(),'providerCalls':0,**toolchain})
- for n in ('scope','client-scope','feed-socket','broker-socket','journal'):
+ for n in ('scope','client-scope','feed-socket','broker-socket','journal','permit'):
   (stage/n).mkdir(mode=0o700)
  token=secrets.token_urlsafe(48);r.save(stage/'scope/broker-token',token.encode());r.save(stage/'client-scope/broker-token',token.encode());r.save(stage/'scope/feed-token',r.safe_file(stage/'feed-token',256))
  r.save(stage/'scope/commissioned.json',policy)
- cfg={'tokenFile':'/scope/broker-token','feedOrigin':'http://127.0.0.1:4117','feedTokenFile':'/scope/feed-token','state':'/journal/history.sqlite','commissionedFile':'/scope/commissioned.json','credentialDirectory':str(ACCOUNT),'callSeconds':a.call_seconds,'outputTokens':a.output_tokens,'dailyAttempts':a.max_attempts,'gateFile':'/payload/workers/guide_observer/engineering_gate.py','gateSha256':runtime['gateSha256'],'pauseFile':'/journal/paused','policySha256':a.policy_sha}
+ cfg={'tokenFile':'/scope/broker-token','feedOrigin':'http://127.0.0.1:4117','feedTokenFile':'/scope/feed-token','state':'/journal/history.sqlite','commissionedFile':'/scope/commissioned.json','credentialDirectory':str(ACCOUNT),'callSeconds':a.call_seconds,'outputTokens':a.output_tokens,'dailyAttempts':shared['maxCumulativeAttempts'] if shared else a.max_attempts,'gateFile':'/payload/workers/guide_observer/engineering_gate.py','gateSha256':runtime['gateSha256'],'pauseFile':'/journal/paused','policySha256':a.policy_sha}
  if a.profile:
   cfg.update(accessProfile='reader-source-mapping-v1',readRepository='/baseline-read.git',readBaseline=row['baseline'],diagnosticTurns=a.diagnostic_turns)
   shutil.copytree(stage/'client/baseline.git',stage/'baseline-read.git')
@@ -125,7 +135,8 @@ def operate(a):
  try:
   source=launch(stage,'source',IMAGE,['--network','none','--user','0:0','--cpus','.30','--memory','220m','--memory-swap','220m','--tmpfs','/tmp:rw,nosuid,nodev,size=24m',*bind(stage/'source','/case/source'),*bind(stage/'feed-token','/case/feed-token'),*bind(stage/'feed-socket','/feed',True)],created)
   socket_ready(stage/'feed-socket/feed.sock');phase='broker'
-  options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*bind(stage/'journal','/journal',True)]
+  options=['--network','bridge','--user','0:0','--cpus','.75','--memory','864m','--memory-swap','864m','--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','GUIDE_ENGINEERING_BROKER_CONFIG_FILE=/scope/engineering.json',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],*bind(stage/'scope','/scope'),*bind(stage/'feed-socket','/feed'),*bind(stage/'broker-socket','/broker',True),*bind(a.shared_meter if shared else stage/'journal','/journal',True)]
+  if shared:options+=['--env','GUIDE_HISTORICAL_SHARED_CAMPAIGN_SHA='+a.shared_campaign_sha,*bind(stage/'permit','/permit')]
   if a.profile:options+=bind(stage/'baseline-read.git','/baseline-read.git')
   if a.broker_git_file is not None:options+=bind(a.broker_git_file,'/usr/bin/git')
   for p in sorted(accounts):options+=bind(p,p,True)
@@ -143,6 +154,8 @@ for x in v['refs']:
   if not row.get('externalFinding'):sp.run(['docker','exec','-i',broker,'python3','-B','-c',probe],input=raw,check=True,timeout=40)
   phase='no_spend_plan';client_exec(client,'plan',a,runtime['gateSha256'])
   report=r.json_read(stage/'client/plan.json')
+  request_key=report['requestKey']
+  if shared:r.save(stage/'shared-meter-plan.json',meter.preview(a.shared_meter,shared,prepared,a.prepared_sha,row,report,a.max_attempts))
   phase='actual_broker_pre_dispatch_git'
   raw=r.safe_file(stage/'client/request.json')
   result=sp.run(['docker','exec','-i',broker,'python','-Bu','/payload/operator/broker_git_probe.py','--toolchain-sha',a.broker_git_sha],input=raw,capture_output=True,timeout=70)
@@ -157,7 +170,13 @@ for x in v['refs']:
    phase='parent_native_approval';until=time.monotonic()+240;permit=stage/'client-scope/approved-request.json'
    while not permit.is_file() and time.monotonic()<until:guard();time.sleep(2)
    p=r.json_read(permit);r.need(p['requestKey']==report['requestKey'] and p['planSha256']==r.sha(r.safe_file(stage/'client/plan.json')) and p['maxNativeAttempts']==a.max_attempts and p['expiresAt']>time.time()+a.timeout,'parent_permit_changed')
-   r.save(stage/'journal/approved-request.json',p);dispatch=True;phase='native'
+   if shared:
+    r.need(p.get('campaignSha256')==a.shared_campaign_sha and p['expiresAt']<=shared['expiresAt'],'shared_parent_permit_changed')
+    authorization=meter.admit(a.shared_meter,shared,prepared,a.prepared_sha,row,report,a.max_attempts)
+    shared_active=True;r.save(stage/'shared-meter-admission.json',authorization)
+    r.save(stage/'permit/approved-request.json',p)
+   else:r.save(stage/'journal/approved-request.json',p)
+   dispatch=True;phase='native'
    guard();client_exec(client,'native',a,runtime['gateSha256'])
  except BaseException as e:
   failure={'type':type(e).__name__,'reason':str(e) if isinstance(e,ValueError) and re.fullmatch('[a-z0-9_]+',str(e)) else None}
@@ -173,14 +192,23 @@ for x in v['refs']:
     if p['State']['Running']:run('docker','stop','-t','10',cid,seconds=18)
     run('docker','rm','-v',cid,seconds=18);removed[role]=cid
    except BaseException:pass
-  r.save(stage/'closure.json',{'phase':phase,'created':created,'removed':removed,'allPeersRemoved':created==removed,'nativeDispatchMayHaveStarted':dispatch,'ownerWrites':0,'failure':failure})
+  closure={'phase':phase,'created':created,'removed':removed,'allPeersRemoved':created==removed,'nativeDispatchMayHaveStarted':dispatch,'ownerWrites':0,'failure':failure}
+  r.save(stage/'closure.json',closure)
+  if shared_active:
+   result=meter.settle(a.shared_meter,request_key,stage,closure)
+   r.need(result is not None,'shared_meter_closure_missing');r.save(stage/'shared-meter-readback.json',result)
 def main():
  p=argparse.ArgumentParser(description=__doc__)
  for k in ('stage','policy'):p.add_argument('--'+k,type=Path,required=True)
  for k in ('runtime-sha','prepared-sha','runtime-commit','policy-file-sha','policy-sha'):p.add_argument('--'+k,required=True)
- p.add_argument('--broker-image',required=True);p.add_argument('--broker-git-sha',required=True);p.add_argument('--broker-git-file',type=Path);p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
+ p.add_argument('--shared-meter',type=Path);p.add_argument('--shared-campaign-sha');p.add_argument('--context-mode');p.add_argument('--broker-image',required=True);p.add_argument('--broker-git-sha',required=True);p.add_argument('--broker-git-file',type=Path);p.add_argument('--profile',action='store_true');p.add_argument('--await-native',action='store_true')
  for k,d in [('max-attempts',2),('diagnostic-turns',0),('call-seconds',180),('output-tokens',4096),('timeout',760)]:p.add_argument('--'+k,type=int,default=d)
  a=p.parse_args();r.need(os.geteuid()==0,'protected_root_operator_required')
  with open('/run/topomare/heavy-work.lock','a') as lock:
-  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);operate(a)
+  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  if a.shared_meter is not None:
+   r.need(a.shared_meter.parent==HOST and a.shared_meter.resolve(strict=True)==a.shared_meter and a.shared_meter.name.startswith('rk-historical-bench-meter-'),'shared_meter_scope_invalid')
+   with (a.shared_meter/'operation.lock').open('ab') as meter_lock:
+    fcntl.flock(meter_lock,fcntl.LOCK_EX|fcntl.LOCK_NB);operate(a)
+  else:operate(a)
 if __name__=='__main__':main()

@@ -17,7 +17,7 @@ def main():
    if not m.isfile() or n.suffix not in ('.py','.json','.sql') or set(n.parts)&{'gold','baselines','tests','checks','engineering_benchmark'}:continue
    replay.need(not n.is_absolute() and '..' not in n.parts and m.size<=4*1024**2,'runtime_member')
    data=t.extractfile(m).read();target=root/str(n);target.parent.mkdir(parents=True,exist_ok=True);replay.save(target,data,0o444);files[str(n)]=replay.sha(data)
- for name in ('replay.py','peer.py','host.py','broker_git_probe.py','external_replay.py'):
+ for name in ('replay.py','peer.py','host.py','broker_git_probe.py','external_replay.py','shared_meter.py','collect_closed_broker.py'):
   data=(HERE/name).read_bytes();target=root/'operator'/name;target.parent.mkdir(exist_ok=True);replay.save(target,data,0o444);files['operator/'+name]=replay.sha(data)
  meta={'contract':'rockingest.historical-benchmark-runtime.v1','commit':a.commit,'tree':replay.git(a.repo,'rev-parse',a.commit+'^{tree}').decode(),'gateSha256':files['workers/guide_observer/engineering_gate.py'],'files':files}
  replay.save(a.stage/'runtime.json',meta);print(json.dumps({'runtimeSha256':replay.sha((a.stage/'runtime.json').read_bytes()),'files':len(files),'gateSha256':meta['gateSha256'],'commit':a.commit},sort_keys=True))

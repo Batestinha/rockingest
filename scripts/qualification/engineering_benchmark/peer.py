@@ -13,7 +13,7 @@ class Relay(socketserver.BaseRequestHandler):
                     try:b.shutdown(socket.SHUT_WR)
                     except OSError:pass
             try:
-                self.request.settimeout(750);peer.settimeout(750);peer.connect(self.server.upstream)
+                self.request.settimeout(1250);peer.settimeout(1250);peer.connect(self.server.upstream)
                 thread=threading.Thread(target=pump,args=(peer,self.request),daemon=True);thread.start()
                 pump(self.request,peer);thread.join(2)
             except OSError:pass
@@ -33,9 +33,15 @@ def broker():
     from rockingest_engine import guide_engineering_broker as stock,guide_proposal_broker as runtime
     from rockingest_guide_observer import engineering_native_protocol as wire
     cfg,token=stock.configuration()
-    replay.need(cfg['feedOrigin']=='http://127.0.0.1:4117' and cfg['state']=='/journal/history.sqlite' and 2<=cfg['dailyAttempts']<=5,'historical_broker_config_scope')
+    shared_sha=os.environ.get('GUIDE_HISTORICAL_SHARED_CAMPAIGN_SHA')
+    shared=None
+    if shared_sha:
+        import shared_meter as meter
+        shared=meter.campaign(Path('/journal'),shared_sha)
+        replay.need(cfg['policySha256']==shared['policySha256'] and cfg['dailyAttempts']==shared['maxCumulativeAttempts'],'historical_shared_meter_scope')
+    replay.need(cfg['feedOrigin']=='http://127.0.0.1:4117' and cfg['state']=='/journal/history.sqlite' and 1<=cfg['dailyAttempts']<=(200 if shared else 5),'historical_broker_config_scope')
     gate=wire.gate_module(cfg['gateFile'],cfg['gateSha256'])
-    permit=Path('/journal/approved-request.json')
+    permit=Path('/permit/approved-request.json' if shared else '/journal/approved-request.json')
     original=runtime.call
     sig=inspect.signature(original)
     def limited(*args,**kwargs):
@@ -43,9 +49,15 @@ def broker():
         p=replay.json_read(permit)
         db=d['db'];kind=d['kind']
         rows=db.execute('SELECT job,kind FROM calls').fetchall()
+        limit=p['maxNativeAttempts']
+        if shared:
+            if not meter.reservation_admitted(db,shared,shared_sha,p,d['job'],kind,time.time()):
+                raise runtime.Refusal(429,'historical_native_attempt_budget_closed')
+        else:
+            if len(rows)>=limit:raise runtime.Refusal(429,'historical_native_attempt_budget_closed')
         # Honest independent cumulative experiment fence. Every actual
         # canary/engineering/diagnostic reservation consumes this allowance.
-        if (p['expiresAt']<=time.time() or len(rows)>=p['maxNativeAttempts'] or
+        if (p['expiresAt']<=time.time() or
                 kind not in ('engineering_canary','reader_engineering') and not kind.startswith('reader_engineering')):
             raise runtime.Refusal(429,'historical_native_attempt_budget_closed')
         return original(*args,**kwargs)
@@ -63,7 +75,7 @@ def broker():
             if not event.get('more_body',False):break
         try:
             p=replay.json_read(permit);request=wire.strict_json(bytes(body));wire.parse_request(gate,request)
-            replay.need(p['requestKey']==request['key'] and p['expiresAt']>time.time()+cfg['callSeconds'] and p['maxNativeAttempts']==cfg['dailyAttempts'],'historical_native_permit_mismatch')
+            replay.need(p['requestKey']==request['key'] and p['expiresAt']>time.time()+cfg['callSeconds'] and ((shared is not None and p.get('campaignSha256')==shared_sha and 1<=p['maxNativeAttempts']<=5) or (shared is None and p['maxNativeAttempts']==cfg['dailyAttempts'])),'historical_native_permit_mismatch')
         except (ValueError,TypeError,KeyError,gate.GateError):
             return await JSONResponse({'error':'historical_native_not_approved'},403)(scope,receive,send)
         pending=True
