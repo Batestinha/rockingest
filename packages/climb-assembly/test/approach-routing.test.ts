@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
 import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,type ApproachSection} from '@batestinha/rockexplorer/climbing/approach-network';
 import {guideComparisonEvidence,type ApproachEvidenceRequest,type ApproachEvidenceV2} from '@batestinha/rockexplorer/climbing/approach-evidence';
-import {compareGuideTrace,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
+import {compareGuideTraceWithGaps,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 import {traceComparisonIssue} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {alignGuideSection,checkParking,estimateParking,routeConnector} from '../src/approach-routing.js';
 import {finishGuideAccess,recomputeAccess} from '../src/assemble.js';
@@ -42,7 +42,7 @@ describe('guide stretch comparison (TRACE)',()=>{
     const result=await alignGuideSection({sourceId,request,proof,section,chunkId,first:0,last:2});
     expect(result.outcome).toBe('GUIDEBOOK');expect(result.sections).toEqual([section]);
     expect(result.comparison).toEqual({mode:'TRACE',proofSha256:proof.proofSha256,graphSha256:graph,chunkId,first:0,last:2,
-      traceSha256:hash(trace),outcome:'GUIDEBOOK'});
+      traceSha256:hash(trace),outcome:'GUIDEBOOK',gaps:[{first:0,last:2,reason:'OFF_NETWORK'}]});
   });
   it('aligns onto the matched way exactly as the owner reproduces it from the same evidence',async()=>{
     const net=network(),proof=evidence(request,{coverage:'INSIDE',graphSha256:graph,
@@ -50,8 +50,9 @@ describe('guide stretch comparison (TRACE)',()=>{
     const result=await alignGuideSection({sourceId,request,proof,section,chunkId,first:0,last:2});
     expect(result.outcome).toBe('ALIGNED');expect(result.sections!.some(s=>s.mode==='FOLLOW')).toBe(true);
     const original={...section,path:{...section.path!,segmentId:chunkId,sources:[{...section.path!.sources[0]!,edition:'ledger'}]}};
-    const owner=compareGuideTrace(trace,guideComparisonEvidence(proof as ApproachEvidenceV2),original,key=>key);
-    expect(result.sections!.map(shape)).toEqual(owner.map(shape));
+    const owner=compareGuideTraceWithGaps(trace,guideComparisonEvidence(proof as ApproachEvidenceV2),original,key=>key);
+    expect(result.sections!.map(shape)).toEqual(owner.sections.map(shape));
+    expect(result.comparison?.gaps??[]).toEqual(owner.gaps);
     const fields={traceComparisons:[result.comparison!],pathSections:result.sections!,
       line:{type:'LineString' as const,coordinates:result.sections!.flatMap((s,i)=>s.coordinates.slice(i?1:0))}};
     expect(traceComparisonIssue(fields)).toBeUndefined();

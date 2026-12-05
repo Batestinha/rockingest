@@ -354,3 +354,28 @@ and the observer show the same owner-delivery hold, with any prior receipt
 separately intact. Receipt recovery, terminal foreground/worker behavior and
 sealed envelope semantics are unchanged; a refusal is not approval, missing
 source evidence, a proof refresh, or a permit to retry.
+
+### Approach proof recipes when an explicitly newer delivery is needed
+
+The ordinary unmarked Rules 6 envelope still compares guide TRACE sections using
+`rocksuite-guide-trace-v4` and retains accepted old owner heads. When ordinary
+assembly requires a **new** marked/pending Rules 8 envelope (or an exact prior
+newer-rules attempt was refused for Valhalla verification), it must use
+`rocksuite-guide-trace-v5`: the shared current comparison includes routed-gap
+findings from the exact issued network evidence. The recipe and calculation
+requirement each have a separate immutable identity. A valid old retained proof
+is checked at its original issue time over its original request ID and can
+produce the new receipt without re-fetching the route. If needed, native
+evidence retrieval remains subject to the existing proof checks. Explicit gaps
+are included only where the current comparator reports them. Old receipts are
+not overwritten; unrelated accepted climbs need not receive a new envelope.
+
+An older unacknowledged Rules 8 seal cannot use the legacy TRACE calculation.
+Ordinary receipt lookup still precedes the producer's seal freshness checks:
+an actual owner acknowledgement is reconciled, while a known missing receipt
+allows the existing evidence-change supersession/reassembly path. No receipt
+is manufactured and no owner, graph or source revision is assumed. The new
+recipe is not enabled for ordinary Rules 6 payloads. An offline compiler-only
+diagnostic `scripts/qualification/replay-current-approaches.mjs` can compare
+independently retained sealed geometry and proof-ledger bytes; its projection
+is not a delivery or acknowledgement.

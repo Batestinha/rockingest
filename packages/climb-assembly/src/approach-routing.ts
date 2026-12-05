@@ -12,7 +12,7 @@ import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
 import {verifyApproachEvidenceV2,guideComparisonEvidence,comparisonTraceSha256,ApproachEvidenceRequestSchema,type RouteStubs} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {approachMetres,ApproachFreeSectionSchema} from '@batestinha/rockexplorer/climbing/approach-network';
 import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
-import {compareGuideTrace,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
+import {compareGuideTrace,compareGuideTraceWithGaps,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 
 const sha=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 const uuidOf=(parts:unknown)=>{const h=sha(parts);return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
@@ -22,13 +22,13 @@ const MAX_SECTION_POINTS=4096;
 
 const ChunkInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
   section:ApproachFreeSectionSchema,chunkId:z.string().uuid(),first:z.number().int().nonnegative(),last:z.number().int().positive(),
-  retained:z.literal(true).optional()}).strict();
+  retained:z.literal(true).optional(),comparisonRules:z.union([z.literal(6),z.literal(7)]).default(7)}).strict();
 /** A proof Rockingest already verified fresh and retained under an immutable receipt is checked again as of its own
  * issue time: the same bytes, request binding and digests, so a newer comparison rule (TRACE recipe v3) re-reads
  * the evidence the owner issued and still holds in its ledger instead of asking Valhalla again. */
 const issuedAt=(proof:unknown)=>Date.parse(z.object({issuedAt:z.string()}).passthrough().parse(proof).issuedAt)+1000;
 /** One chunk (at most 512 points) of a guide stretch compared with the pinned Valhalla pedestrian graph.
- * The owner reproduces this exact comparison from the evidence it issued: the sections are compareGuideTrace's
+ * The owner reproduces this exact comparison from the evidence it issued: the sections and gap findings are compareGuideTraceWithGaps'
  * own answer over that evidence, GUIDEBOOK when nothing matches uniquely. Outside coverage there is no geometry. */
 export async function alignGuideSection(raw:unknown){
   const input=ChunkInput.parse(raw),trace=input.request.trace;
@@ -39,10 +39,12 @@ export async function alignGuideSection(raw:unknown){
     input.retained?issuedAt(input.proof):Date.now());
   if(proof.coverage!=='INSIDE'||!proof.trace||proof.trace.status==='OUTSIDE_COVERAGE')
     return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
-  const sections=compareGuideTrace(trace,guideComparisonEvidence(proof),input.section,key=>uuidOf([input.chunkId,key]));
+  const evidence=guideComparisonEvidence(proof),identity=(key:string)=>uuidOf([input.chunkId,key]);
+  const {sections,gaps}=input.comparisonRules===7?compareGuideTraceWithGaps(trace,evidence,input.section,identity):
+    {sections:compareGuideTrace(trace,evidence,input.section,identity),gaps:[]};
   const outcome=sections.length===1&&sections[0]===input.section?'GUIDEBOOK' as const:'ALIGNED' as const;
   return {outcome,sections,comparison:{mode:'TRACE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
-    chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome}};
+    chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome,...(gaps.length?{gaps}:{})}};
 }
 
 /** Metres of the routed walk that are stubs to the mapped network, at its start and its end (0: none at that end). */

@@ -29,7 +29,7 @@ class ApproachRoutingTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.execute("SET statement_timeout='5s'")
         self.db.execute('''CREATE TEMP TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input_key text,
-            input jsonb,receipt jsonb,completed_at timestamptz,error_code text,retry_at timestamptz)''')
+            input jsonb,receipt jsonb,completed_at timestamptz,error_code text,retry_at timestamptz,UNIQUE(version_id,kind,input_key))''')
         self.version = {'id': str(uuid4()), 'source_id': str(uuid4())}
         def record(kind, **fields):
             return {'id': str(uuid4()), 'fields': {'kind': kind, **fields},
@@ -49,7 +49,7 @@ class ApproachRoutingTests(unittest.TestCase):
         self.gap['fields']['pathSections'] = [section([[-.0001, 0], [0, 0]], self.gap['id'], 'ESTIMATED_CONNECTOR')]
         self.approach = record('APPROACH', sectorId=self.sector['id'], parkingId=self.parking['id'],
                                segmentIds=[self.guide['id'], self.gap['id']])
-        self.candidate = {'id': str(uuid4()), 'records': [self.sector, self.parking, self.guide, self.gap, self.approach],
+        self.candidate = {'_foreground': True, 'id': str(uuid4()), 'records': [self.sector, self.parking, self.guide, self.gap, self.approach],
             'dependencySha256': 'a'*64, 'errors': [], 'access': {'sectorId': self.sector['id'], 'routing': {},
                 'distances': {self.approach['id']: {'metres': 100, 'basis': 'ESTIMATED_GEOMETRY'}}, 'complete': True, 'missing': []}}
         self.measured = []
@@ -215,7 +215,7 @@ class ApproachRoutingTests(unittest.TestCase):
              Jsonb({'recipe': 'rocksuite-guide-trace-v2', 'dependencySha256': earlier_key, 'proofBlob': 'c'*64})))
         candidate = copy.deepcopy(self.candidate)
         routing.prepare(self.db, self.version, candidate)
-        key = wire_digest([routing.TRACE_RECIPE, data])
+        key = wire_digest([routing.LEGACY_TRACE_RECIPE, data])
         recheck = next(u for u in self.units('trace') if u['input_key'] == key)
         self.assertEqual(str(recheck['id']), stable_id(self.version['id'], 'climb_approach_route', key), 'the reference is no part of the key')
         self.assertEqual(recheck['input'], {**data, 'retainedProof': {'unitId': str(earlier_id), 'proofBlob': 'c'*64}})
@@ -235,8 +235,40 @@ class ApproachRoutingTests(unittest.TestCase):
              Jsonb({**data, 'retainedProof': {'unitId': original, 'proofBlob': 'c'*64}}),
              Jsonb({'recipe': 'rocksuite-guide-trace-v3', 'dependencySha256': v3_key, 'proofBlob': 'c'*64})))
         routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
-        recheck = next(u for u in self.units('trace') if u['input_key'] == wire_digest([routing.TRACE_RECIPE, data]))
+        recheck = next(u for u in self.units('trace') if u['input_key'] == wire_digest([routing.LEGACY_TRACE_RECIPE, data]))
         self.assertEqual(recheck['input']['retainedProof'], {'unitId': original, 'proofBlob': 'c'*64})
+
+    def test_rules6_replay_and_current_delivery_have_distinct_shared_immutable_requirements(self):
+        from rockingest_engine.climb_assembly import EvidenceChanged
+        from rockingest_engine.db import stable_id
+        routing.prepare(self.db,self.version,copy.deepcopy(self.candidate))
+        legacy=self.units('trace')[0]
+        self.assertEqual(legacy['input_key'],wire_digest([routing.LEGACY_TRACE_RECIPE,legacy['input']]))
+        old_result={'outcome':'GUIDEBOOK','sections':[legacy['input']['section']],
+                    'comparison':self.comparison(legacy,'TRACE','GUIDEBOOK',last=2)}
+        _,old_receipt=self.answer('trace',old_result)
+        data=legacy['input']
+        with patch('rockingest_engine.climb_requirements.unit') as req:
+            old_binding,_=routing._proof_unit(self.db,self.version,self.candidate,'trace:'+data['chunkId'],'trace',data)
+            self.assertEqual(req.call_args.args[5],data)
+            current=dict(self.candidate,_approachCurrent=True)
+            self.assertEqual(routing._proof_unit(self.db,self.version,current,'trace:'+data['chunkId'],'trace',data),(None,None))
+            self.assertEqual(req.call_args.args[5],{**data,'comparisonRecipe':routing.TRACE_RECIPE})
+            fresh=next(u for u in self.units('trace') if u['id']!=legacy['id'])
+            self.assertEqual(fresh['input']['retainedProof'],{'unitId':str(legacy['id']),'proofBlob':'c'*64})
+            self.assertEqual(str(fresh['id']),stable_id(self.version['id'],'climb_approach_route',wire_digest([routing.TRACE_RECIPE,data])))
+            self.assertEqual(routing._proof_unit(self.db,self.version,{**current,'id':str(uuid4())},'trace:'+data['chunkId'],'trace',data),(None,None))
+            self.assertEqual(len(self.units('trace')),2)
+            result={**old_result,'comparison':{**old_result['comparison'],'gaps':[{'first':0,'last':2,'reason':'OFF_NETWORK'}]}}
+            receipt={**old_receipt,'recipe':routing.TRACE_RECIPE,'dependencySha256':fresh['input_key'],
+                     'result':result,'resultSha256':wire_digest(result)}
+            self.db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),fresh['id']))
+            binding,actual=routing._proof_unit(self.db,self.version,current,'trace:'+data['chunkId'],'trace',data)
+            self.assertEqual(actual,receipt)
+        with self.assertRaisesRegex(EvidenceChanged,'climb_evidence_changed'):
+            routing.assert_current_delivery(self.db,self.version['id'],{'traceReceipts':[old_binding]})
+        routing.assert_current_delivery(self.db,self.version['id'],{'traceReceipts':[binding]})
+        self.assertEqual(self.db.execute('SELECT receipt FROM units WHERE id=%s',(legacy['id'],)).fetchone()['receipt'],old_receipt)
 
     def test_retired_work_fails_without_calling_the_owner(self):
         with patch.object(routing, 'fetch_proof') as fetch:
@@ -297,6 +329,8 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
         unit = {'id': uuid4(), 'input_key': 'f'*64, 'input': {'operation': 'trace', 'sourceId': str(uuid4()), 'chunkId': str(uuid4()),
                 'first': 0, 'last': 1, 'section': {'mode': 'FREE', 'coordinates': trace},
                 'retainedProof': {'unitId': earlier, 'proofBlob': 'c'*64}}}
+        unit['input']['comparisonRecipe'] = routing.TRACE_RECIPE
+        unit['input_key'] = wire_digest([routing.TRACE_RECIPE, routing.trace_input(unit['input'])])
         sent = []
         def answer(refuse_retained):
             def run(args, input, **kwargs):
@@ -311,6 +345,7 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
             result = routing.perform(unit)
         fetch.assert_not_called(); put.assert_not_called(); read.assert_called_once_with('c'*64)
         self.assertEqual(sent[0]['retained'], True)
+        self.assertEqual(sent[0]['comparisonRules'], 7)
         self.assertEqual(sent[0]['request'], {'requestId': earlier, 'point': trace[-1], 'trace': trace}, 'the request the proof was issued for')
         self.assertNotIn('retainedProof', sent[0])
         self.assertEqual((result['recipe'], result['proofBlob'], result['result']), (routing.TRACE_RECIPE, 'c'*64, {'outcome': 'ALIGNED'}))
