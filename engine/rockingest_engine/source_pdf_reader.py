@@ -7,6 +7,7 @@ from .climb_pdf_resume import LegacyTimeoutBasis
 from .db import connect
 from .pdf_map_ocr import GuideMapOcrTimeout
 from .source_imports import submit
+from .source_pdf_scan_resume import PENDING, ScanSlice
 
 
 ARTIFACT_LIMIT = 64*1024**2
@@ -72,6 +73,7 @@ def read(row,args,path,out,*,reader_basis=None):
     args.pdf=path
     args.reader_basis=reader_basis
     if reader_basis:
+        args.scan_resume=ScanSlice(row['source_id'],row['id'],row['sha256'],reader_basis)
         with connect() as db:
             args.reader_basis=legacy_timeout_basis(db,row,reader_basis)
     args.output=out/'result'
@@ -84,6 +86,9 @@ def read(row,args,path,out,*,reader_basis=None):
         if path.is_file():
             with path.open('rb') as stream:
                 artifacts[name]=blobs.put_stream(stream,ARTIFACT_LIMIT)
+    if result.get('status')=='reading' and result.get('scanReading'):
+        return 'waiting',{'reason':PENDING,'retryOn':'reader_progress','scanReading':result['scanReading'],
+                          'readerStatus':'reading','artifacts':artifacts}
     if result.get('awaitingPublicationIds'):
         with connect() as db:
             submit(db,row['id'],'pdf_publication',expectedClimbIds=result['awaitingPublicationIds'])

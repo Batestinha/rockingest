@@ -125,7 +125,7 @@ class SourceRecoveryTests(unittest.TestCase):
         with self.connect() as db:
             db.execute('''CREATE TABLE sources(id uuid PRIMARY KEY, retired_at timestamptz);
                 CREATE TABLE versions(id uuid PRIMARY KEY,source_id uuid,sha256 text,current boolean,media_type text default 'application/pdf');
-                CREATE TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input_key text,input jsonb);
+                CREATE TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input_key text,input jsonb,completed_at timestamptz);
                 CREATE TABLE settings(id integer PRIMARY KEY,paused boolean);
                 CREATE TABLE engine_schema(version integer PRIMARY KEY);''')
             db.execute(Path(source_imports.__file__).with_name('migration_076.sql').read_text())
@@ -274,7 +274,7 @@ class SourceRecoveryTests(unittest.TestCase):
                     ADD COLUMN capture_closed boolean DEFAULT false, ADD COLUMN web_recipe text,
                     ADD COLUMN captured_at timestamptz DEFAULT now(),
                     ALTER COLUMN current SET DEFAULT true;
-                ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
+                ALTER TABLE units ADD COLUMN receipt jsonb,
                     ADD UNIQUE(version_id,kind,input_key);
                 CREATE TABLE audit(actor_id uuid,action text,resource_id uuid,details jsonb);''')
             if progress:
@@ -944,7 +944,7 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute('''CREATE TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,revision int,state text,receipt jsonb);
                 CREATE TABLE climb_requirements(version_id uuid,resource_key text,input jsonb,receipt jsonb,kind text,state text,updated_at timestamptz);
                 CREATE TABLE climb_reconciliation(source_id uuid,publication_observation jsonb)''')
-            db.execute('INSERT INTO units VALUES (%s,%s,%s,%s,%s)',(uid,self.version,'source_entry_inventory','key',
+            db.execute('INSERT INTO units(id,version_id,kind,input_key,input) VALUES (%s,%s,%s,%s,%s)',(uid,self.version,'source_entry_inventory','key',
                        Jsonb({'section':section,'entries':[entry],'unresolved':[]})))
             db.execute('INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,%s,%s)',(self.version,section,uid))
             db.execute('INSERT INTO climb_outbox VALUES(%s,%s,%s,1,%s,%s)',(self.version,cid,'payload','delivered',Jsonb({'payloadSha256':'payload'})))
