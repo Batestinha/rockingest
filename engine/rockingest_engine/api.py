@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from . import intake, views, blobs, capture
@@ -231,21 +231,26 @@ def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID |
 
 
 @app.get('/sources/{source_id}/import-progress')
-def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int = 0, limit: int = 50):
+def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int = 0, limit: int = 50,
+                    section: str | None = Query(None,max_length=2048), historyInventoryId: UUID | None = None):
     from .guide_marked_reconciliation import decorate
     from .source_appearances import report
     from .source_imports import reader_compatibility
-    if offset < 0 or not 1 <= limit <= 100:
+    if offset < 0 or not 1 <= limit <= 100 or historyInventoryId is not None and (documentId is None or not section):
         raise HTTPException(400, 'invalid_progress_page')
     with connect() as db:
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         try:
             alias=intake.website_alias(db,source_id)
             if alias and documentId in (None,alias['version_id']):
-                result=report(db,alias['canonical_source_id'],None,offset=offset,limit=limit)
+                result=report(db,alias['canonical_source_id'],alias['version_id'] if historyInventoryId else None,offset=offset,limit=limit,section=section,history_inventory=historyInventoryId)
                 result.update(submittedSourceId=str(source_id),canonicalSourceId=alias['canonical_source_id'])
             else:
-                result=decorate(db,report(db,source_id,documentId,offset=offset,limit=limit),include_age=True)
+                result=report(db,source_id,documentId,offset=offset,limit=limit,section=section,history_inventory=historyInventoryId)
+                if historyInventoryId is None:
+                    result=decorate(db,result,include_age=True)
+            if historyInventoryId is not None:
+                return result
             if holds:=reader_compatibility(db,result['versionId']):
                 result['readerCompatibility']=holds
             return result

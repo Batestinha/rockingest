@@ -188,11 +188,14 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
         found = db.execute("""SELECT i.section,i.inventory_id,i.updated_at FROM source_import_sections i
             JOIN units u ON u.id=i.inventory_id AND u.version_id=i.version_id AND u.kind='source_entry_inventory'
             WHERE i.version_id=%s AND u.input->>'section'=i.section ORDER BY i.section LIMIT 513""",(edition,)).fetchall()
+        from . import website_inventory_continuity as continuity
+        histories=continuity.summaries(db,edition,[r['section'] for r in found]) if row['media_type']=='application/zip' else {}
         status = reader_status(db,row) if includeReaderStatus and not offset and row['media_type']=='application/pdf' else None
     if len(found)>512:
         raise HTTPException(422,'guide_observer_section_limit')
     summaries = [{'section':r['section'],'inventoryId':str(r['inventory_id']),
-                  'updatedAt':r['updated_at'].isoformat()} for r in found]
+                  'updatedAt':r['updated_at'].isoformat(),
+                  **({'inventoryContinuity':histories[r['section']]} if histories.get(r['section']) else {})} for r in found]
     basis = digest(summaries)
     if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
         raise HTTPException(409,'guide_observer_catalog_changed')
@@ -600,15 +603,15 @@ def ledger(db, edition, bound):
     from .guide_marked_reconciliation import decorate
     from .guide_review_output import projected
     owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
-                                                 section=bound['section'],limit=MAX_ENTRIES))
+                                                 section=bound['section'],limit=MAX_ENTRIES,include_historical_receipts=False))
     if edition.get('media_type')=='application/zip':
         from .source_optical_resolution import annotate
-        annotate(db,edition,owner['entries'])
+        annotate(db,edition,[r for r in owner['entries'] if r.get('inventoryState')!='refresh_pending'])
     else:
         for row in owner['entries']:
             for view in row.get('appearances',[]):view.pop('resolvedIssueProofs',None)
     scope = [str(edition['id']),bound['section']]
-    outputs = projected(db,edition,owner['entries'])
+    outputs = projected(db,edition,[r for r in owner['entries'] if not r.get('inventoryState')])
     added = []
     for row in owner['entries']:
         item,specs = entry_item(row,scope)
@@ -637,6 +640,9 @@ def ledger(db, edition, bound):
 def visible(db, request, source, edition, inventory, expected):
     row = current(db,request,source,edition)
     bound = bound_inventory(db,edition,inventory)
+    if row['media_type']=='application/zip':
+        from . import website_inventory_continuity as continuity
+        bound['inventoryContinuity']=continuity.summary(db,edition,bound['section'])
     index = ledger(db,row,bound)
     snapshot = digest([str(inventory),'guide-observer-acknowledged-records-v2',list(item for item,specs in index.values())])
     if expected is not None and snapshot != expected:
@@ -692,6 +698,7 @@ def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'captureClosed':row['capture_closed'],
             'readerBasis':bound['basis'],'stage':bound['stage'],'snapshot':current_snapshot,'items':selected,
+            **({'inventoryContinuity':bound['inventoryContinuity']} if bound.get('inventoryContinuity') else {}),
             'total':len(index),'nextOffset':stop if stop<len(index) else None}
 
 
@@ -700,7 +707,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
                       offset: int = Query(0,ge=0,le=2200), limit: int = Query(12,ge=1,le=32),
                       snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     from .guide_capture_coverage import RECIPE, coverage
-    from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
+    from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs, disposition
     from .guide_historical_questions import evidence as question_evidence
     from . import guide_physical_rock as physical, guide_website_assessment as website
 
@@ -708,11 +715,18 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
         row = current(db,request,source,edition)
         bound = bound_inventory(db,edition,inventory)
         found = coverage(db,row,bound['section'])
-        index,reading_basis,limited = current_inputs(db,row,inventory,found)
-        if row['media_type']=='application/zip' and not limited:
+        if row['media_type']=='application/zip':
+            from . import website_inventory_continuity as continuity
+            bound['inventoryContinuity']=continuity.summary(db,edition,bound['section'])
+        refreshing=(bound.get('inventoryContinuity') or {}).get('state')=='refresh_pending'
+        if refreshing:
+            index,reading_basis,limited={},digest(bound['inventoryContinuity']),True
+        else:
+            index,reading_basis,limited=current_inputs(db,row,inventory,found)
+        if row['media_type']=='application/zip' and not limited and not refreshing:
             physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
             found = [*found,*((item,specs) for item,specs,_ in physical_packets)]
-        if bound.get('website_scope_ready'):
+        if bound.get('website_scope_ready') and not refreshing:
             found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
@@ -721,6 +735,8 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
     for entry,specs in found[offset:offset+limit]:
         item = dict(entry) if entry['kind']==website.KIND else account(entry,index,limited)
+        if refreshing:
+            item['accounting']=[disposition(entry,'sourceCoverage','coverage_hold','website_inventory_refresh_pending')]
         selectors = specs if entry['kind']==website.KIND else [*specs,*question_evidence(item)]
         item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
         signed = signed_item(request,row,inventory,basis,item,expires=expires)
@@ -733,6 +749,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     stop = offset+len(selected)
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'captureClosed':row['capture_closed'],'coverageRecipe':RECIPE,'snapshot':basis,'items':selected,
+            **({'inventoryContinuity':bound['inventoryContinuity']} if bound.get('inventoryContinuity') else {}),
             'total':len(found),'nextOffset':stop if stop<len(found) else None}
 
 
@@ -746,6 +763,9 @@ def anonymous_face_study(request: Request, source: UUID, edition: UUID, inventor
         bound = bound_inventory(db,edition,inventory)
         if row['media_type']!='application/zip':
             raise HTTPException(409,'anonymous_face_scope_unavailable')
+        from . import website_inventory_continuity as continuity
+        if (continuity.summary(db,edition,bound['section']) or {}).get('state')=='refresh_pending':
+            raise HTTPException(409,'website_inventory_refresh_pending')
         found = website(row,bound['section'],db)
         entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
                              (inventory,edition)).fetchone()['entries']
@@ -770,6 +790,11 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
         verify_receipt(db,edition,value)
         spec = value['evidence']
         if packet := spec.get('websiteItem') or spec.get('physicalRockItem') or spec.get('anonymousFaceItem'):
+            if row['media_type']=='application/zip':
+                from . import website_inventory_continuity as continuity
+                bound=bound_inventory(db,edition,inventory)
+                if (continuity.summary(db,edition,bound['section']) or {}).get('state')=='refresh_pending':
+                    raise HTTPException(409,'website_inventory_refresh_pending')
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
             if spec.get('anonymousFaceItem'):

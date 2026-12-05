@@ -78,6 +78,33 @@ class SidecarState(unittest.TestCase):
         self.db.close()
         self.db = observer.database(self.path)
 
+    def test_optical_inventory_refresh_preserves_previous_hold_and_never_resolves(self):
+        observer.section_step(self.db,FeedQueue(page('A',A,[entry(HOLD1)])),self.section('A'),100,10)
+        old=self.hold(HOLD1)
+        refresh={'state':'refresh_pending','current':{'inventoryId':NEXT_A,'stage':0},
+                 'retainedOptical':{'inventoryId':A,'stage':1,'binding':'historical_not_current'}}
+        caught=sectors(('A',NEXT_A),('B',B))
+        caught['items'][0]['inventoryContinuity']=refresh
+        with self.db:
+            observer.discover_sections(self.db,self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone(),caught)
+        self.assertEqual(self.section('A')['status'],'refresh_pending')
+        preview={**page('A',NEXT_A,[],snapshot='9'*64),'stage':0,'inventoryContinuity':refresh}
+        observer.section_step(self.db,FeedQueue(preview),self.section('A'),110,10)
+        self.assertEqual((self.hold(HOLD1)['state'],self.hold(HOLD1)['first_seen'],self.hold(HOLD1)['last_progress'],
+                          self.hold(HOLD1)['seen_snapshot']),('refresh_pending',100,100,old['seen_snapshot']))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],2)
+        self.restart()
+        observer.section_step(self.db,FeedQueue(preview),self.section('A'),120,10)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM history').fetchone()[0],2)
+        final=uid(77)
+        with self.db:
+            observer.discover_sections(self.db,self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone(),
+                                       sectors(('A',final),('B',B)))
+        observer.section_step(self.db,FeedQueue(page('A',final,[entry(HOLD1)],snapshot='8'*64)),self.section('A'),130,10)
+        self.assertEqual((self.hold(HOLD1)['state'],self.hold(HOLD1)['first_seen']),('open',100))
+        self.assertEqual([r[0] for r in self.db.execute('SELECT disposition FROM history ORDER BY id')],
+                         ['observed','inventory_refresh_pending','reopened'])
+
     def test_paginated_restart_and_isolated_failure_no_false_closure(self):
         a,b = self.section('A'),self.section('B')
         feed = FeedQueue(page('A',A,[entry(HOLD1)],following=1,total=2),

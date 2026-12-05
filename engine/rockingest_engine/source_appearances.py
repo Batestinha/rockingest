@@ -66,22 +66,38 @@ def project_climb_ids(db, version, rows):
 
 
 
-def report(db, source, version=None, *, offset=0, limit=50, section=None):
-    edition = db.execute('''SELECT id,sha256 FROM versions WHERE source_id=%s AND
+def report(db, source, version=None, *, offset=0, limit=50, section=None, history_inventory=None, include_historical_receipts=True):
+    edition = db.execute('''SELECT id,sha256,media_type FROM versions WHERE source_id=%s AND
         ((%s::uuid IS NULL AND current) OR id=%s)''',(source,version,version)).fetchone()
     if not edition:
         raise LookupError('source_version_not_found')
     version=edition['id']
+    from . import website_inventory_continuity as continuity
+    website = edition.get('media_type')=='application/zip'
+    if history_inventory is not None:
+        if not website or not section:
+            raise LookupError('retained_inventory_not_found')
+        return continuity.historical(db,version,section,history_inventory,offset=offset,limit=limit,source=source)
     sections=db.execute('''SELECT u.input,s.updated_at FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
         WHERE s.version_id=%s AND (%s::text IS NULL OR s.section=%s) ORDER BY s.section''',(version,section,section)).fetchall()
     rows=[{**entry,'section':s['input']['section']} for s in sections for entry in s['input']['entries']]
-    project_climb_ids(db,version,rows)
+    histories=continuity.summaries(db,version,[s['input']['section'] for s in sections]) if website else {}
+    pending={name:history['state'] for name,history in histories.items() if history and
+             history.get('state') in ('refresh_pending','optics_current_delivery_pending')}
+    retained_counts,retained_receipts=continuity.historical_receipt_counts(db,source,version,histories) if pending and include_historical_receipts else ({},{})
+    project_climb_ids(db,version,[row for row in rows if row['section'] not in pending])
+    for row in rows:
+        if row['section'] in pending:
+            # No current authorized delivery association is projected while
+            # this basis is incomplete; any receipts remain historical.
+            row['inventoryState']=pending[row['section']]
+            row['climbId']=None
     deliveries={r['climb_id']:r for r in db.execute('''SELECT DISTINCT ON (climb_id) climb_id,payload_sha256,revision,
         receipt->>'revisionId' AS revision_id,receipt->>'operation' AS operation
         FROM climb_outbox WHERE version_id=%s AND state='delivered' AND receipt->>'payloadSha256'=payload_sha256
         ORDER BY climb_id,revision DESC''',(version,))}
     from .owner_delivery_refusal import current_entries
-    current_entries(db,source,version,edition.get('sha256'),rows,deliveries)
+    current_entries(db,source,version,edition.get('sha256'),[r for r in rows if 'inventoryState' not in r],deliveries)
     checks={(r['resource_key'],r['input']['preparation'],r['input']['payloadSha256']):r['receipt']
             for r in db.execute("""SELECT resource_key,input,receipt FROM climb_requirements
                 WHERE version_id=%s AND kind='source_appearance_publication' AND state='verified'
@@ -111,22 +127,24 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
     groups={}
     for row in rows:
         delivery=deliveries.get(row.get('climbId'))
+        if 'inventoryState' in row:
+            row['priorOwnerReceipt']=retained_receipts.get(row.get('subjectId'))
         row['ownerReceipt']={'payloadSha256':delivery['payload_sha256'],'revision':delivery['revision']} if delivery else None
         views=row['appearances']
         for view in views:
             proof=checks.get((view.get('traceRequirementId'),
                 view.get('cleanPhoto',{}).get('verificationId'),delivery['payload_sha256'] if delivery else None))
             published=observed.get('publishedDrawings',{}).get(row.get('climbId'),[])
-            view['publicationCheck']=proof if proof and [proof.get('publishedRevisionId'),proof['publishedSha256']] in published else None
+            view['publicationCheck']=proof if 'inventoryState' not in row and proof and [proof.get('publishedRevisionId'),proof['publishedSha256']] in published else None
             if view.get('visibility')=='absent':
                 drawn=observed.get('drawnSourcePhotos',{}).get(row.get('climbId'))
                 proof=absences.get(view.get('visibilityRequirementId')) or {}
                 receiver_photo=proof.get('receiverOriginalSha256')
-                view['absenceChecked']=bool(proof==view.get('visibilityEvidence') and proof.get('originalSha256')==view['originalSha256']
+                view['absenceChecked']=bool('inventoryState' not in row and proof==view.get('visibilityEvidence') and proof.get('originalSha256')==view['originalSha256']
                     and proof.get('number')==view['number'] and proof.get('subjectId')==row.get('subjectId') and receiver_photo and drawn is not None
                     and None not in drawn and receiver_photo not in drawn)
         omission=observed.get('verifiedOmissions',{}).get(row.get('climbId'),{})
-        if row.get('namedVariant') and not views and omission.get('element')=='line':
+        if 'inventoryState' not in row and row.get('namedVariant') and not views and omission.get('element')=='line':
             row['verifiedLineOmission']=omission
         row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and not row.get('appearanceHolds') and not row.get('ownerDeliveryRefusals') and
             (row.get('verifiedLineOmission') or (any(v['publicationCheck'] for v in views) and
@@ -152,6 +170,10 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
             summaries[-1]['documentaryMediaHolds'] = holds
         if attachments := s['input'].get('linkedMapAttachments'):
             summaries[-1]['linkedMapAttachments'] = attachments
+        if history:=histories.get(s['input']['section']):
+            summaries[-1]['inventoryContinuity']=history
+            if s['input']['section'] in retained_counts:
+                summaries[-1]['inventoryContinuity']['retainedSameEditionAcknowledgments']=retained_counts[s['input']['section']]
         if capture_scope := s['input'].get('captureScope'):
             summaries[-1]['captureScope'] = capture_scope
     jobs=db.execute("""SELECT input->>'step' step,state,attempts,due_at,outcome,updated_at FROM source_import_runs
@@ -163,6 +185,7 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
     unknown_media.update((row['section'],photo.get('slot'),photo['statusReason']) for row in documentary
                          for photo in row['documentaryPhotos'] if photo['status']=='held')
     return {'versionId':str(version),'identified':len(groups),'received':sum(any(r['ownerReceipt'] for r in g) for g in groups.values()),
+            'priorReceivedDuringRefresh':len(retained_receipts),
             'allViewsChecked':sum(all(r['allViewsChecked'] for r in g) for g in groups.values()),'runs':jobs,
             'unresolvedSourceReadings':sum(len(s['unresolved']) for s in summaries),'overviewPlacements':overview_count,
             'entries':rows[offset:offset+limit],'totalEntries':len(rows),'sections':summaries,

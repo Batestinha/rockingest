@@ -786,7 +786,8 @@ def run(args):
         section=args.sector_url,gallery_sha=args.gallery_supplement_sha256,linked_map_sha=basis[2],
         records=records,pages=docs,overview_records=overview_records,overview_pages=overviews,
         capture_closed=version['capture_closed'],capture_scope=capture_scope,map_capture=map_capture,map_hold=map_hold,
-        sector_overviews=sector_overviews,sector_overview_holds=getattr(args,'sector_overview_holds',()))
+        sector_overviews=sector_overviews,sector_overview_holds=getattr(args,'sector_overview_holds',()),
+        linked_pitch_supplement_sha=supplement[0] if supplement else None)
     for entry in readings['tableClimbs']:
         for hold in entry.get('linkedHistoryHolds',[]):
             readings['unresolvedLegends'].append({**hold,'place':entry['place'],'number':entry['label'],'name':entry['name']})

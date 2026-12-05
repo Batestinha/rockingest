@@ -230,3 +230,41 @@ request and the ordinary durable broker journal and budget. A replay of a
 settled attempt reopens its evidence and cannot charge again; a changed
 question must be deliberately reviewed and authorized separately. Do not
 repeat an ambiguous native outcome.
+
+### Interrupted website inventory refresh (engine schema 77)
+
+A reader/evidence upgrade can publish a genuine catalogue preview (stage 0)
+before the optical worker has completed. A preview is not the previous reader's
+appearance inventory. In ordinary source import progress and observer section
+and item listings, `inventoryContinuity.current` always describes the actual
+current immutable unit, including reader and source evidence bases. The latest
+older optical (stage 1–3) and settled (stage 3) candidates in that exact edition
+and section are exposed separately as `retainedOptical` / `retainedSettled`,
+with `binding: historical_not_current`. Legacy inventories lack the independent
+source evidence basis; their evidence relation is explicitly `unknown`.
+A retained immutable candidate is not a claim that it previously held the head.
+
+While a replacement preview awaits optics, the section is `refresh_pending`.
+Previously observed holds retain their original age and snapshot; a missing
+preview row neither resolves nor verifies a previous hold. The observer does
+not dispatch engineering/native work or acknowledged-record comparisons for
+this preview. Its capture accounting reports the refresh prerequisite instead
+of joining older facts. A new stage 1 or 2 supplies new ordinary optics; prior
+publication checks/owner receipts remain separately identified until settlement.
+A completed stage 3 resumes current receipt projection. An older duplicate
+immutable unit cannot replace a newer current head.
+
+The authenticated ordinary progress endpoint accepts an explicit historical
+read: `GET /sources/{sourceId}/import-progress?documentId={exactEditionId}&section={exactSection}&historyInventoryId={retainedId}&offset=0&limit=50`.
+It returns only a retained optical/settled ID advertised for that exact
+section, with a current ID and bounded historical entries. Dynamic current owner and
+verification projections are not attached. A separate `sameEditionAcknowledgments`
+list on the historical page, and its corresponding retained count in ordinary
+progress, use exact immutable same-edition sealed delivery assembly/subject
+identities. They are acknowledgments at the time of reading, not claims about
+current preview subjects or a historical owner-head date. This does not grant an observer
+capability; its existing current-only evidence/item routes still reject prior
+inventory IDs. New capture/edition identities cannot inherit old readings or
+owner proof. The history indexes support already-interrupted legacy editions
+without rewriting any inventory or rebuilding optics. Schema 77 must be
+installed through normal guarded engine migration before serving this version.

@@ -25,7 +25,7 @@ class WebsiteSourceEvidenceBasisTests(TestCase):
         reordered=deepcopy(v);reordered['records'].reverse();reordered['pages'].reverse()
         self.assertEqual(progress.evidence_basis(**reordered),first)
         # Reader basis is deliberately not accepted as source-evidence input.
-        for field in ('archive_sha','manifest_sha','gallery_sha','linked_map_sha'):
+        for field in ('archive_sha','manifest_sha','gallery_sha','linked_map_sha','linked_pitch_supplement_sha'):
             changed={**v,field:'0'*64};self.assertNotEqual(progress.evidence_basis(**changed),first)
         changed=deepcopy(v);changed['pages'][0][1]['originalSha256']='9'*64
         self.assertNotEqual(progress.evidence_basis(**changed),first)
@@ -53,7 +53,7 @@ class SqliteTransitionFixture:
         self.db=sqlite3.connect(':memory:')
         self.db.create_function('now',0,lambda:'one')
         self.db.executescript('''
-          CREATE TABLE units(id text PRIMARY KEY,input text NOT NULL);
+          CREATE TABLE units(ordinal INTEGER PRIMARY KEY AUTOINCREMENT,id text UNIQUE,version_id text,kind text,input text NOT NULL);
           CREATE TABLE source_import_sections(version_id text,section text,inventory_id text,updated_at text,
                                               UNIQUE(version_id,section));
         ''')
@@ -63,7 +63,7 @@ class SqliteTransitionFixture:
         return self.db.execute(sql,params)
     def retained(self,db,version,kind,key,data):
         identifier=digest([version,kind,key])
-        self.db.execute('INSERT OR IGNORE INTO units(id,input) VALUES(?,?)',(identifier,json.dumps(data)))
+        self.db.execute('INSERT OR IGNORE INTO units(id,version_id,kind,input) VALUES(?,?,?,?)',(identifier,version,kind,json.dumps(data)))
         return identifier
     def write(self,reader,stage,source,section='sector'):
         with patch.object(progress,'foreground_unit',side_effect=self.retained):
@@ -75,14 +75,15 @@ class SqliteTransitionFixture:
 
 
 class WebsiteInventoryTransitionTests(TestCase):
-    def test_preview_retains_exact_optical_scope_then_stage_one_advances(self):
+    def test_changed_reader_preview_is_current_then_stage_one_advances(self):
         f=SqliteTransitionFixture();source='a'*64
         original=f.write('old',3,source);sibling=f.write('sibling',3,'b'*64,'other')
-        self.assertEqual(f.write('new',0,source),original)
+        self.assertEqual(f.write('new',0,source)['stage'],0)
         self.assertEqual(f.db.execute('SELECT count(*) FROM units').fetchone()[0],3)
         new=f.write('new',1,source)
         self.assertEqual((new['basis'],new['stage'],new['sourceEvidenceBasis']),('new',1,source))
         self.assertEqual(f.write('new',0,source),new)
+        self.assertEqual(f.write('old',3,source),new) # duplicate stale original cannot replace the new head
         self.assertEqual(f.current('other'),sibling)
         f.db.close()
 

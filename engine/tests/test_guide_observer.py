@@ -87,8 +87,13 @@ class Q:
             rows = [row] if row else []
         elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
             rows = [{'section':self.test.website_section,'inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
+        elif 'AS current_metadata' in sql:
+            rows=[{'section':self.test.website_section,'current_metadata':
+                {'id':INVENTORY,'ordinal':2,'basis':'f'*64,'evidence':None,'stage':0 if self.test.refresh else 3,'entries':2},
+                'retained_optical':{'id':OLD,'ordinal':1,'basis':'e'*64,'evidence':None,'stage':1,'entries':2} if self.test.refresh else None,
+                'retained_settled':None}]
         elif 'octet_length(u.input' in sql:
-            rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000,
+            rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':0 if self.test.refresh else 3,'count':2,'bytes':1000,
                      'website_scope_ready':bool(self.test.assessment)}] if str(params[1])==INVENTORY else []
         elif "AS sector_subject FROM source_import_sections" in sql and self.test.assessment:
             rows = [self.test.assessment]
@@ -140,6 +145,7 @@ class GuideObserverAPI(unittest.TestCase):
             'ENGINE_EVIDENCE_DIR':self.temp,'ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification'}))
         self.lane = 'foreground'
         self.website_sha = None
+        self.refresh = False
         self.website_section = 'Arches'
         self.companions = []
         self.assessment = None
@@ -449,6 +455,24 @@ class GuideObserverAPI(unittest.TestCase):
             self.assertEqual(current['items'][0]['key'],entry['key'])
             self.assertEqual(current['items'][0]['evidence'][0]['id'],digest([entry['key'],original]))
             self.assertEqual(current['items'][0]['accounting'],[{'field':'routeLine'}])
+
+    def test_refresh_lists_actual_preview_but_no_stale_capture_fact_accounting_or_prior_grant(self):
+        from rockingest_engine import guide_capture_accounting
+        from test_guide_capture_coverage import SECTOR,original_capture
+        self.website_sha,_=original_capture()
+        self.website_section=SECTOR
+        self.refresh=True
+        feed=self.get(self.section).json()
+        c=feed['items'][0]['inventoryContinuity']
+        self.assertEqual((c['state'],c['current']['inventoryId'],c['retainedOptical']['inventoryId']),
+                         ('refresh_pending',INVENTORY,OLD))
+        self.assertEqual(self.get(self.section+f'/{OLD}/items').status_code,409)
+        with patch.object(guide_capture_accounting,'current_inputs',side_effect=AssertionError('old fact index not allowed')):
+            result=self.get(self.section+f'/{INVENTORY}/coverage').json()
+        self.assertEqual(result['inventoryContinuity']['state'],'refresh_pending')
+        self.assertTrue(result['items'])
+        self.assertTrue(all(row['accounting'][0]['reason']=='website_inventory_refresh_pending' for row in result['items']))
+        self.assertFalse(any('reviewRow' in row or 'reviewSource' in row for row in result['items']))
 
     def test_scoped_gallery_evidence_from_the_separate_registered_capture(self):
         from rockingest_engine import guide_capture_companions
