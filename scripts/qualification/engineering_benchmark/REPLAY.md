@@ -76,3 +76,36 @@ can be read from a live edition.
 Missing authoritative historical scope, inaccessible bytes, no commissioned
 route, blocked transport or a gate veto are distinct outcomes. They do not
 count as model attempts and cannot be credited as solved.
+
+## Native result versus benchmark qualification
+
+The accounting command summarize_runs.py consumes the independently retained
+closed actual stage map. A native receipt, candidate branch, or static
+check is not a comparative acceptance. For any score, separately provide
+--checker-authority, --checker-authority-sha and --independent-results.
+The authority is independent of the actor and candidate: contract
+rockingest.independent-historical-checker-authority.v1, exact checker binary
+path and SHA, protected artifact root, checker/runner IDs and per-case pin
+records. A full_replay pin binds requestKey, baseline, candidate,
+checkerGit, declaration {path,sha256}, trust {path,sha256}, and report
+{path,sha256}. The independent-results entry must match the independently
+pinned record exactly. The scorer reopens the actual native request/reply
+and exact requested targets; re-runs the existing trusted read-only
+checker against the independently pinned manifest and immutable artifacts;
+compares actual result to retained report; and requires all six actual
+three-source replay sides, no missing evidence/failures, and target
+clearance. No arbitrary passed=true, digest string, missing/crossed report,
+single static check or invented reference can score.
+
+An ordinary_regression pin uses actual parent independently retained
+historical baseline/candidate test report and exact digest. It may record
+definite rejection only (clean baseline, same tests, real candidate
+regression); it never counts as full replay approval. Historical six and
+the additional external findings/side-legend study have separate counts.
+
+Portable local regression:
+  python -B -m unittest discover -s scripts/qualification/engineering_benchmark -p test_benchmark_controls.py
+The optional ROCKINGEST_HISTORICAL_REGRESSION_REPORT points at the exact
+parent retained source-number report; the genuine 114/114 vs 113/114
+ordinary regression is a negative control and remains independently
+unqualified.
