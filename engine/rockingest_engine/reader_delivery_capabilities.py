@@ -1,0 +1,97 @@
+"""Opt-in, authenticated readiness for the reader's Rules 8 delivery shapes."""
+from functools import lru_cache
+import json
+import os
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from .delivery import token
+
+RULES = 8
+PATH = '/v1/climbing/climb-delivery-capabilities'
+CONTRACT = 'rocksuite.climb-delivery-capabilities.v1'
+FLAGS = frozenset(('pendingSourceLines','markedCliffPlacement','markedPublicReview'))
+NOT_READY = 'reader_delivery_owner_capability_unavailable'
+OPT_IN = 'ROCKINGEST_READER_DELIVERY_RULES8'
+
+
+def enabled():
+    # Retired production ingestion stays retired. Installing the compatible
+    # bundle never enables ordinary or marked intake by itself.
+    return os.environ.get(OPT_IN)=='1'
+
+
+def flags_of(payload):
+    assembly = payload['assembly']
+    root = next((record for record in payload['records'] if record['id']==payload['climbId']),{})
+    marks = root.get('unverified',())
+    cliff = any(mark.get('field')=='climb' and mark.get('key')=='rockId' for mark in marks)
+    public = assembly.get('publication')=='MARKED_PENDING'
+    line = bool((root.get('fields',{}).get('climb') or {}).get('processing'))
+    return frozenset(flag for value,flag in ((line,'pendingSourceLines'),(cliff,'markedCliffPlacement'),
+                                             (public,'markedPublicReview')) if value)
+
+
+def unique_fields(items):
+    value = dict(items)
+    if len(value)!=len(items):
+        raise ValueError(NOT_READY)
+    return value
+
+
+def read(client,origin,headers):
+    parts = urlsplit(origin)
+    if (parts.scheme not in ('http','https') or not parts.hostname or parts.username or parts.password or
+            parts.path not in ('','/') or parts.query or parts.fragment or not headers.get('authorization','').startswith('Bearer ')):
+        raise ValueError(NOT_READY)
+    try:
+        deadline = time.monotonic()+4
+        with client.stream('GET',origin.rstrip('/')+PATH,headers=headers,timeout=3.0,follow_redirects=False) as response:
+            if response.status_code!=200 or response.headers.get('content-type','').split(';',1)[0].strip()!='application/json':
+                raise ValueError(NOT_READY)
+            raw = bytearray()
+            for block in response.iter_bytes(chunk_size=512):
+                raw.extend(block)
+                if len(raw)>2048 or time.monotonic()>deadline:
+                    raise ValueError(NOT_READY)
+        doc = json.loads(raw,object_pairs_hook=unique_fields)
+    except (httpx.HTTPError,OSError,ValueError,TypeError) as error:
+        raise ValueError(NOT_READY) from error
+    if (not isinstance(doc,dict) or set(doc)!={'contract','rulesVersion',*FLAGS} or doc['contract']!=CONTRACT or
+            type(doc['rulesVersion']) is not int or doc['rulesVersion']!=RULES or
+            any(type(doc[key]) is not bool for key in FLAGS)):
+        raise ValueError(NOT_READY)
+    return frozenset(flag for flag in FLAGS if doc[flag])
+
+
+@lru_cache(maxsize=1)
+def installed_rules():
+    from .climb_assembly import AssemblerTimeout, compiler
+    try:
+        return compiler('deliveryRulesVersion',{})
+    except (AssemblerTimeout,OSError,ValueError,RuntimeError):
+        return None
+
+
+def available():
+    """One read for a scoped planning pass. A successful send rechecks fresh."""
+    if not enabled() or installed_rules()!=RULES:
+        return frozenset()
+    try:
+        origin = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']
+        headers = {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}
+        with httpx.Client(timeout=3,follow_redirects=False) as client:
+            return read(client,origin,headers)
+    except (KeyError,OSError,ValueError,RuntimeError):
+        return frozenset()
+
+
+def before_send(client,origin,headers,payload):
+    declared = flags_of(payload)
+    if not declared and payload['assembly'].get('rulesVersion')!=RULES:
+        return
+    if (not declared or payload['assembly'].get('rulesVersion')!=RULES or
+            not enabled() or installed_rules()!=RULES or declared-read(client,origin,headers)):
+        raise ValueError(NOT_READY)

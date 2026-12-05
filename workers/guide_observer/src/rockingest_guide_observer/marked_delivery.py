@@ -12,6 +12,7 @@ from .__main__ import Feed, FeedError, packed
 
 PATH='/guide-delivery/v1/offers'
 CONTRACT='rockingest.guide-marked-literal.v1'
+CLIFF_CONTRACT='rockingest.reader-cliff-placement-offer.v1'
 MIN_DELAY=60
 MAX_DELAY=1800
 STATUS_WINDOW=48*3600
@@ -120,7 +121,7 @@ def retain(db,signed,case,record,now):
     if not isinstance(signed,dict) or set(signed)!={'offer','signature'} or not protocol.checksum(signed['signature']):
         return
     offer=signed['offer']
-    if (not isinstance(offer,dict) or offer.get('contract')!=CONTRACT or offer.get('jobKey')!=record['key']
+    if (not isinstance(offer,dict) or offer.get('contract') not in (CONTRACT,CLIFF_CONTRACT) or offer.get('jobKey')!=record['key']
             or any(offer.get(k)!=case[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field'))
             or (offer.get('native') or {}).get('attemptId')!=(record.get('provider') or {}).get('attemptId')):
         return
@@ -163,6 +164,19 @@ def publication_status(raw):
     if state=='pending_human_review' and ('pendingRequestId' not in result or 'currentOwnerRevisionId' not in result):
         raise invalid()
     return result
+
+
+def cliff_publication(raw):
+    placement = raw.get('ownerCliffPlacement')
+    if not isinstance(placement,dict) or placement.get('state') not in PUBLICATIONS-{'pending_human_review'} or \
+            set(placement)-{'state','currentOwnerRevisionId','effectiveCliffId'}:
+        raise invalid()
+    if ('currentOwnerRevisionId' in placement and not offer_id(placement['currentOwnerRevisionId']) or
+            'effectiveCliffId' in placement and not offer_id(placement['effectiveCliffId']) or
+            placement['state'].startswith('displayed_') and not all(
+                field in placement for field in ('currentOwnerRevisionId','effectiveCliffId'))):
+        raise invalid()
+    return placement
 
 
 def reader_status(raw):
@@ -232,11 +246,12 @@ def interpret(key,raw,previous):
             raise invalid()
         if receipt_id is not None or (retained or {}).get('receiptId'):
             held['receiptId']=receipt_id or retained['receiptId']
-        publication=publication_status(raw)
+        is_cliff = 'ownerCliffPlacement' in raw
+        publication = cliff_publication(raw) if is_cliff else publication_status(raw)
         reader=reader_status(raw)
         state=publication['state'] if publication['state']!='unconfirmed' else 'owner_acknowledged'
-        result.update(state=state,receipt=held,ownerAcknowledged=True,ownerPublication=publication,
-                      audiencePublication='not_observed')
+        result.update(state=state,receipt=held,ownerAcknowledged=True,audiencePublication='not_observed',
+                      **({'ownerCliffPlacement':publication} if is_cliff else {'ownerPublication':publication}))
         if reader:
             result['readerReconciliation']=reader
     elif previous.get('receipt'):

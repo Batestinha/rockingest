@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {CLIMB_RULES_VERSION} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {assemble,assembleClimb,finishGuideAccess,recomputeAccess,validate,validateReceipt,withdrawalBase,validateGraph,type AssemblyInput} from './assemble.js';
 import {alignGuideSection,checkParking,estimateParking,routeConnector} from './approach-routing.js';
 import {visualInventory} from './visual-inventory.js';
@@ -18,4 +19,5 @@ else if(input.operation==='validateGraph')process.stdout.write(JSON.stringify(va
 else if(input.operation==='validate')process.stdout.write(JSON.stringify(validate(input.input)));
 else if(input.operation==='receipt')process.stdout.write(JSON.stringify(validateReceipt(input.input)));
 else if(input.operation==='validateFacility')process.stdout.write(JSON.stringify(validateFacility(input.input)));
+else if(input.operation==='deliveryRulesVersion')process.stdout.write(JSON.stringify(CLIMB_RULES_VERSION));
 else throw Error('Unsupported RockSuite assembly operation');

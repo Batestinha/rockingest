@@ -716,7 +716,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
     physical = website_field==physical_rock.FIELD
     generic_rock = case['field']=='physicalRock'
     hosted_rock = generic_rock and not case['page'] and (case['section'] or '').startswith(('https://','http://'))
-    if website_field and (retry_of or recheck_of):
+    if website_field and (retry_of or recheck_of and not physical):
         raise Refusal(409,'website_assessment_retry_not_available')
     if physical_upgrade_of and not physical:
         raise Refusal(409,'proposal_physical_upgrade_unavailable')
@@ -748,6 +748,16 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     if deferred_upgrade and (linkage!=physical_upgrade or retained.get('captureSnapshot')!=refs[0]['snapshot']):
                         raise Refusal(409,'proposal_physical_upgrade_evidence_changed')
             if recheck_of:
+                if physical:
+                    saved=json.loads(prior['receipt']) if prior and prior['receipt'] else None
+                    if (not saved or saved.get('key')!=key or saved.get('inputSha256')!=prior['input_sha'] or
+                            saved.get('status')!='website_assessment_observed' or
+                            (saved.get('provider') or {}).get('attemptId')!=recheck_of):
+                        raise Refusal(409,'proposal_retained_attempt_unavailable')
+                    reopened,_,skips=acquire_evidence(config,case,refs)
+                    if skips or evidence_identity(reopened)!=evidence_identity(saved['evidence']) or not website.binding(case,reopened):
+                        raise Refusal(409,'proposal_retained_evidence_changed')
+                    return saved
                 if (not pdf_recheck.scoped(case) or not prior or not prior['receipt'] or
                         prior['status']!='failed_deterministic_check'):
                     raise Refusal(409,'proposal_retained_attempt_unavailable')
@@ -1073,6 +1083,11 @@ def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade
             if case['field'] not in website.FIELDS and case['field']!='physicalRock' and (
                     offer:=guide_literal_offer.from_receipt(case,attestable)):
                 result={**result,'markedOffer':offer}
+            if case['field']==physical_rock.FIELD:
+                from .reader_cliff_offer import broker_attestation
+                with closing(db_state(config)) as db:
+                    if offer:=broker_attestation(db,case,result):
+                        result={**result,'markedOffer':offer}
             status = result['status']
             return result
         except Refusal as error:

@@ -35,6 +35,8 @@ def send_contribution(client, origin, headers, payload, payload_sha256):
     import base64
     import hashlib
     import json
+    from .reader_delivery_capabilities import before_send
+    before_send(client,origin,headers,payload)
     width = 256 * 1024
     data = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), sort_keys=True, allow_nan=False).encode()
     maps = sum(m['kind']=='SOURCE_MAP' for r in payload['records'] for m in r['fields']['media'])
@@ -871,8 +873,10 @@ def remember_unchanged(db, identifier, candidate, head, records):
                                                 'records': len(records)})
 
 
-def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None):
+def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None,
+                      reader_section=None, reader_capabilities=frozenset()):
     from .climb_preparation import assessment_ids
+    from . import reader_delivery
     reference_book_region(db, version, candidate, owner)
     from .climb_processing import expose_processing, is_work, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
@@ -919,6 +923,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     assessing_beside_access = (candidate.get('_letteredTextOnly') and preparable and
         all(error.startswith('sector_access_incomplete:') or is_work(error)
             for error in candidate['errors']))
+    line_pending = None
     if candidate['missing'] and (only_work(candidate) or assessing_beside_access):
         from .climb_assessment import OMISSION_PENDING, omissions
         outstanding = {}
@@ -927,7 +932,14 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             for element, reason in (outstanding or dict.fromkeys(candidate['missing'], OMISSION_PENDING)).items():
                 if 'recovery_stalled:' + element not in candidate['errors']:
                     pending_element(candidate, element, reason)
-        else:
+            if ('pendingSourceLines' in reader_capabilities and set(outstanding)=={'line'} and
+                    not set(candidate['errors'])-reader_delivery.LINE_ERRORS and
+                    (binding:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
+                    reader_delivery.automatic_source(db,version)):
+                assessed = omissions(db,version,reader_delivery.assessed_scope(candidate),identifier,plan=False)
+                if assessed is not None:
+                    line_pending = binding
+        if assessed is not None:
             candidate['records'][0]['fields']['climb']['omissions'] = assessed
             state_parent_omissions(candidate, assessed)
     if candidate.get('_workId') and not candidate['errors']:
@@ -961,8 +973,19 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     # The same facts becoming complete must produce a new envelope. Marks are part of
     # that identity: they are on the records before the hash, so the outbox binding matches.
     from .pending_delivery import apply as apply_pending_delivery
-    apply_pending_delivery(db, version, candidate, raw_rows)
+    allow_cliff = bool(reader_section and {'markedCliffPlacement','markedPublicReview'}<=reader_capabilities and
+                       not any(head['climb_id']==candidate['id'] for head in owner['heads']))
+    apply_pending_delivery(db, version, candidate, raw_rows,cliff_owner=owner if allow_cliff else None)
+    if (line_pending is None and not candidate['errors'] and 'line' not in candidate['missing'] and
+            'pendingSourceLines' in reader_capabilities and
+            (mixed:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
+            reader_delivery.automatic_source(db,version)):
+        line_pending = mixed
+    if line_pending:
+        reader_delivery.bind_line(candidate,line_pending)
     dependency = [candidate['dependencySha256'],candidate['records']]
+    if reader_evidence:=reader_delivery.evidence_fingerprint(candidate):
+        dependency.append(reader_evidence)
     if numbered_pdf_reader:
         from .climb_pdf_resume import evidence_bases
         # The basis is bound into the assembly id that the sealed outbox row references.
@@ -1049,6 +1072,18 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
         AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
     added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
+    if head and reader_evidence:
+        previous = db.execute('''SELECT o.payload,o.receipt,o.payload_sha256,a.candidate FROM climb_outbox o
+            JOIN climb_assemblies a ON a.id=o.assembly_id WHERE o.source_id=%s AND o.climb_id=%s
+            AND o.state='delivered' AND o.payload->>'revisionId'=%s''',
+            (version['source_id'],candidate['id'],str(head['revision_id']))).fetchone()
+        if (previous and previous['payload']['sourceDocumentId']==str(version['id']) and
+                previous['payload']['records']==records and previous['receipt'].get('payloadSha256')==previous['payload_sha256'] and
+                previous['receipt'].get('revisionId')==str(head['revision_id']) and
+                reader_delivery.evidence_fingerprint(previous['candidate'])==reader_evidence):
+            candidate['deliveryUnchangedPending']={'revisionId':str(head['revision_id']),'revision':int(head['revision'])}
+            db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s',(Jsonb(candidate),identifier))
+            return
     if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
         remember_unchanged(db,identifier,candidate,head,records)
@@ -1059,7 +1094,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 6, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, **reader_delivery.assembly_fields(candidate),
+                     'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': assessments},
         'records': records, 'approvals': approvals,
@@ -1090,8 +1126,13 @@ def queue(db, version, payload, owner=None, *, schedule_delivery=True):
     if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):
         # A retraction (climb_retraction) sends only what the owner holds minus held values: no new evidence to gate.
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
-        if payload['assembly'].get('humanReview') != candidate.get('humanReview'):
+        from .reader_delivery import assembly_fields
+        from .reader_delivery_capabilities import RULES, flags_of
+        if payload['assembly'].get('humanReview')!=candidate.get('humanReview'):
             raise ValueError('climb_assembly_binding')
+        if candidate.get('readerDelivery') or payload['assembly'].get('rulesVersion')==RULES or flags_of(payload):
+            if any(payload['assembly'].get(key)!=assembly_fields(candidate).get(key) for key in ('rulesVersion','publication')):
+                raise ValueError('climb_assembly_binding')
         from .climb_proposals import review_held
         if review_held(db,version['id'],version['source_id'],candidate):
             raise ValueError('climb_review_pending')
@@ -1416,6 +1457,9 @@ def proof(db, body, *, recent=True):
     if sorted(str(r['revision_id']) for r in current if r['payload']['sourceSubjectId'] in deps)!=candidate['candidate']['evidenceRevisionIds']:
         raise EvidenceChanged('fact_revisions')
     version_row=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
+    from .reader_delivery import assessed_scope, recheck as check_reader_delivery
+    if not check_reader_delivery(db,version_row,candidate['candidate'],current,owner):
+        raise EvidenceChanged('reader_pending_evidence')
     media,pending=climb_media(db,version_row,[d for d in deps if d not in outlined or d in evidence],
                               outline_structure(db,version_row),evidence=evidence)
     if (set(pending)&set(deps) and not declared_pending(candidate['candidate'],'topo_render')) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
@@ -1423,7 +1467,9 @@ def proof(db, body, *, recent=True):
     if row['payload']['records'][0]['fields']['climb']['omissions']:
         from .climb_assessment import omissions
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
-        assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
+        bound = candidate['candidate']
+        assessed=omissions(db,version,assessed_scope(bound) if bound.get('readerDelivery',{}).get('line') else bound,
+                           str(row['assembly_id']),plan=False) if version else None
         if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise EvidenceChanged('omissions')
     if not version_row['capture_closed'] and version_row['media_type']=='application/zip':
         from .website_sector_capture import current as current_sector
@@ -1461,6 +1507,13 @@ def seal(row,candidate):
     unsigned = {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.v1', 'idempotencyKey': str(row['id']),
         'payloadSha256': row['payload_sha256'], 'assemblyId': str(row['assembly_id']),
         'dependencySha256': candidate['dependency_sha256'], 'generatedAt': now.isoformat(), 'expiresAt': (now+timedelta(seconds=120)).isoformat()}
+    from .reader_delivery import pending_photo_bindings
+    try:
+        bindings = pending_photo_bindings(candidate.get('candidate') or {},row.get('payload') or {})
+    except ValueError as error:
+        raise EvidenceChanged('reader_pending_photo_binding') from error
+    if bindings:
+        unsigned['pendingPhotoBindings'] = bindings
     return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
 
 

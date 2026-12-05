@@ -347,6 +347,7 @@ def run(job):
         args.copy_receipt.write_text(json.dumps(receipt))
         args.output=out/'result.json'
         args.sector_url=data['section']
+        args.marked_cliff_placement=data.get('markedCliffPlacement')
         args.sector_page_urls=data.get('sectorPages')
         args.overview_path=data['overviews']
         args.gallery_supplement_sha256=data.get('gallery')

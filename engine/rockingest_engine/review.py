@@ -267,6 +267,10 @@ def proof(db, body):
         if revised and marked_literal(fact):
             from .guide_marked_delivery import check_approval
             check_approval(db,version,fact)
+        if revised:
+            from .guide_cliff_admission import RECIPE as CLIFF_RECIPE, check_approval as check_cliff_approval
+            if fact['derivation']['recipe']==CLIFF_RECIPE:
+                check_cliff_approval(db,version,fact)
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}
     if revised:
         ids.update(fact['sourceVersionId'] for fact in payload['facts'])
