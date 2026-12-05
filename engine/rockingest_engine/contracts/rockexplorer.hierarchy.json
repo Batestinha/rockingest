@@ -97,10 +97,11 @@
     "positionedRocks": false,
     "containerGeometry": "SOURCE_OR_EXPLICIT_UNKNOWN",
     "optIn": {
-      "version": 8,
+      "version": 9,
       "pendingSourceLines": true,
       "markedCliffPlacement": true,
       "markedPublicReview": true,
+      "pendingSourceAssessments": true,
       "defaultWrites": false
     }
   }

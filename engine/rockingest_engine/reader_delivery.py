@@ -182,8 +182,15 @@ def keep_only_authorized_combination(candidate):
         del candidate['readerDelivery']
 
 
-def assessed_scope(candidate):
-    return {**candidate,'missing':[part for part in candidate['missing'] if part!='line']}
+def assessed_scope(candidate,*,provisional_line=False):
+    witness=candidate.get('readerDelivery') or {}
+    omitted={'line'} if witness.get('line') else set()
+    if any(item['statement']['element']=='location' for item in witness.get('assessments',())):
+        omitted.add('location')
+    # The provisional line check is also called before its witness is attached.
+    if provisional_line:
+        omitted.add('line')
+    return {**candidate,'missing':[part for part in candidate['missing'] if part not in omitted]}
 
 
 def spatial_unknown(record):
@@ -288,7 +295,7 @@ def assembly_fields(candidate):
     if not witness:
         return {'rulesVersion':6}
     from .reader_delivery_capabilities import RULES
-    result = {'rulesVersion':RULES}
+    result = {'rulesVersion':9 if witness.get('assessments') else RULES}
     if witness.get('cliff'):
         result['publication'] = 'MARKED_PENDING'
     return result
@@ -298,6 +305,11 @@ def recheck(db,version,candidate,rows,owner):
     expected = candidate.get('readerDelivery') or {}
     if line:=expected.get('line'):
         if not automatic_source(db,version) or missing_line(db,version,candidate,rows,line['section'])!=line:
+            return False
+    if assessments:=expected.get('assessments'):
+        from .reader_pending_assessments import binding
+        if not automatic_source(db,version) or any(binding(db,version,candidate,rows,witness['statement']['element'],reopen=True)!=witness
+                                                    for witness in assessments):
             return False
     if cliff:=expected.get('cliff'):
         from .operation_modes import approves_doubts
@@ -328,3 +340,13 @@ def pending_photo_bindings(candidate,payload):
                          **{key:proof[key] for key in ('originalPhotoSha256','projectedPhotoSha256','catalogAssetId',
                                                       'catalogReceiptSha256')}})
     return bindings
+
+
+def pending_assessment_bindings(candidate,payload):
+    root=next((record for record in payload.get('records',()) if record['id']==payload['climbId']),{})
+    statements=[entry for entry in (root.get('fields',{}).get('climb') or {}).get('processing',()) if entry.get('sourceAssessment')]
+    retained=(candidate.get('readerDelivery') or {}).get('assessments') or []
+    if statements!=[item['statement'] for item in retained]:
+        raise ValueError('reader_pending_assessment_binding_changed')
+    return [{'key':statement['key'],'element':statement['element'],'source':statement['sourceAssessment'],
+             'originals':item['originals']} for statement,item in zip(statements,retained,strict=True)]

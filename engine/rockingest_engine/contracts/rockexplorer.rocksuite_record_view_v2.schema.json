@@ -634,6 +634,76 @@
                     "assessment"
                   ],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "PENDING"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 2000
+                    },
+                    "source": {
+                      "type": "object",
+                      "properties": {
+                        "sourceDocumentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "sourceSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "scopeSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "questionKey": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "originalsSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "minItems": 1,
+                          "maxItems": 64
+                        },
+                        "sectorId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      },
+                      "required": [
+                        "sourceDocumentId",
+                        "sourceSha256",
+                        "scopeSha256",
+                        "questionKey",
+                        "originalsSha256",
+                        "evidenceIds",
+                        "sectorId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "reason",
+                    "source"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             },
@@ -4327,6 +4397,56 @@
                       "sourceDocumentId",
                       "sourceSha256",
                       "evidenceIds"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sourceAssessment": {
+                    "type": "object",
+                    "properties": {
+                      "sourceDocumentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "sourceSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "scopeSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "questionKey": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "originalsSha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "evidenceIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "minItems": 1,
+                        "maxItems": 64
+                      },
+                      "sectorId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      }
+                    },
+                    "required": [
+                      "sourceDocumentId",
+                      "sourceSha256",
+                      "scopeSha256",
+                      "questionKey",
+                      "originalsSha256",
+                      "evidenceIds",
+                      "sectorId"
                     ],
                     "additionalProperties": false
                   }
@@ -9589,6 +9709,76 @@
               "unverified"
             ],
             "additionalProperties": false
+          },
+          "guideMaps": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "PENDING"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "sourceDocumentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sourceSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "scopeSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "questionKey": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "originalsSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "sectorId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "sourceDocumentId",
+                  "sourceSha256",
+                  "scopeSha256",
+                  "questionKey",
+                  "originalsSha256",
+                  "evidenceIds",
+                  "sectorId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "status",
+              "reason",
+              "source"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -9931,6 +10121,76 @@
             ],
             "additionalProperties": false
           },
+          "guideMaps": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "const": "PENDING"
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "sourceDocumentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "sourceSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "scopeSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "questionKey": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "originalsSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "sectorId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "sourceDocumentId",
+                  "sourceSha256",
+                  "scopeSha256",
+                  "questionKey",
+                  "originalsSha256",
+                  "evidenceIds",
+                  "sectorId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "status",
+              "reason",
+              "source"
+            ],
+            "additionalProperties": false
+          },
           "processing": {
             "type": "array",
             "items": {
@@ -10005,6 +10265,56 @@
                     "sourceDocumentId",
                     "sourceSha256",
                     "evidenceIds"
+                  ],
+                  "additionalProperties": false
+                },
+                "sourceAssessment": {
+                  "type": "object",
+                  "properties": {
+                    "sourceDocumentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "sourceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "scopeSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "questionKey": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "originalsSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "minItems": 1,
+                      "maxItems": 64
+                    },
+                    "sectorId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    }
+                  },
+                  "required": [
+                    "sourceDocumentId",
+                    "sourceSha256",
+                    "scopeSha256",
+                    "questionKey",
+                    "originalsSha256",
+                    "evidenceIds",
+                    "sectorId"
                   ],
                   "additionalProperties": false
                 }
@@ -12239,6 +12549,76 @@
                     "required": [
                       "status",
                       "assessment"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "const": "PENDING"
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000
+                      },
+                      "source": {
+                        "type": "object",
+                        "properties": {
+                          "sourceDocumentId": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "sourceSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "scopeSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "questionKey": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "originalsSha256": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{64}$"
+                          },
+                          "evidenceIds": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            },
+                            "minItems": 1,
+                            "maxItems": 64
+                          },
+                          "sectorId": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          }
+                        },
+                        "required": [
+                          "sourceDocumentId",
+                          "sourceSha256",
+                          "scopeSha256",
+                          "questionKey",
+                          "originalsSha256",
+                          "evidenceIds",
+                          "sectorId"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "reason",
+                      "source"
                     ],
                     "additionalProperties": false
                   }
@@ -15934,6 +16314,56 @@
                         "sourceDocumentId",
                         "sourceSha256",
                         "evidenceIds"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "sourceAssessment": {
+                      "type": "object",
+                      "properties": {
+                        "sourceDocumentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "sourceSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "scopeSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "questionKey": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "originalsSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "minItems": 1,
+                          "maxItems": 64
+                        },
+                        "sectorId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        }
+                      },
+                      "required": [
+                        "sourceDocumentId",
+                        "sourceSha256",
+                        "scopeSha256",
+                        "questionKey",
+                        "originalsSha256",
+                        "evidenceIds",
+                        "sectorId"
                       ],
                       "additionalProperties": false
                     }
