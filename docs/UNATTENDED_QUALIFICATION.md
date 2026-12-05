@@ -1621,3 +1621,44 @@ a demoted pointer from immutable history, backfill old provenance, grant
 access to historical evidence, or change the numbered PDF inventory path.
 A fresh source also exposes its first preview as before. A real changed
 capture must be qualified on its own current evidence.
+
+### Resume after deterministic website source facts have committed
+
+A same-source retry should not need to repeat native station, wall and
+geometry registration merely because an ordinary worker was interrupted
+while approving staged facts, preparing media, or assembling current owner
+records. Stage one itself is intentionally an inventory, not a serialization
+of all photo-cleaning, grade and parent context: a legacy stage-one unit is
+not sufficient to authorize skipping the reader.
+
+On the forward path the website foreground stores a content-addressed,
+size-bounded compressed JSON continuation in the *same transaction* as
+all source facts, linked pitches, map facts and the precise stage-one
+inventory. It records explicit source-only context, preserving the types
+of numeric/tuple placement keys, registered pages, and known subject IDs;
+no source image arrays, credentials, provider answers, approval receipts or
+owner state are serialized. It is keyed by the immutable source scope,
+exact installed reader generation and current delivery-capability set.
+The current source section pointer must still belong to that scope and
+reader generation at stage one or later. Its immutable stage-one unit is
+reopened and compared to the exact context entries and holds; corrupt,
+missing, unsupported, unmatched or oversized checkpoints decline reuse.
+The old checkpoint is never overwritten. Diagnostic/supplied-readings
+and explicitly marked cliff runs do not use this ordinary optimization.
+
+Only already materialized canonical pending-photo projections reenter the
+render cache, after the registered source occurrence and exact Catalog
+projection unit/asset binding have been independently reopened through
+existing functions. The ordinary current approval, grade scale decision,
+media associations, verified cleanup, location/name assessments, owner
+snapshot and receipt/reconciliation steps execute again. Actual source
+facts and source optical work are not restaged on a checkpoint hit; a
+new owner revision still requires the ordinary changed-content checks.
+`ROCKINGEST_GALLERY_PROFILE=1` exposes the retained/resumed boundary; the
+normal result reports `sourceFactsResumed` separately from publication.
+
+The earlier private W interruption happened after a full fact transaction
+but before this continuation existed. Its 102 entries, 210 original-bound
+appearances and 71 grade-system facts were retained, but were not
+retroactively fabricated into a complete checkpoint. A real first ordinary
+staging transaction with the new reader is required to use this recovery.

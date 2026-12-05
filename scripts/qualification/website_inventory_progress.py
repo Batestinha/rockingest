@@ -83,3 +83,4 @@ def inventory(db,version,section,entries,unresolved,*,basis,stage,source_evidenc
             AND NOT (%s=0 AND coalesce((previous.input->>'stage')::int,0)>=1 AND %s::text IS NOT NULL
                 AND previous.input->>'sourceEvidenceBasis' IS NOT DISTINCT FROM %s))''',
         (version,section,identifier,basis,stage,stage,source_evidence_basis,source_evidence_basis))
+    return identifier
