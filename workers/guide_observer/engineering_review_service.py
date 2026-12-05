@@ -110,6 +110,18 @@ def config(path,publication=False):
         raise ServiceError('independent_checker_requires_two_separate_bare_repositories')
     gate.git_commit(value['checkerGit'],value['baseline'])
     plan = value['qualification']
+    if isinstance(plan,dict) and plan.get('profile')==gate.FULL_REPLAY:
+        if not fields(plan,'profile runnerId fullSourceRoster') or not gate.token(plan['runnerId']):
+            raise ServiceError('independent_full_source_replay_plan_invalid')
+        roster=plan['fullSourceRoster']
+        if (not isinstance(roster,list) or len(roster)!=3 or any(
+                not fields(item,'originalSha256 sourceId editionId format scopes') or
+                not all(gate.token(item[k]) for k in ('sourceId','editionId','format')) or
+                not isinstance(item['scopes'],list) or not item['scopes'] or
+                not all(gate.token(v) for v in item['scopes']) or len(set(item['scopes']))!=len(item['scopes'])
+                for item in roster) or {item['originalSha256'] for item in roster}!=gate.FULL_ORIGINALS):
+            raise ServiceError('independent_full_source_replay_roster_invalid')
+        return value
     plan_fields = 'profile scope archive fonts sitePackages seconds runnerId'
     scoped = isinstance(plan,dict) and plan.get('profile')==website.SCOPED_PROFILE
     if not fields(plan,plan_fields+(' sourceManifest' if scoped else '')) or plan['profile'] not in (
@@ -233,11 +245,11 @@ def pin_objects(settings,job_id,submission,request,scratch):
     for change in changes['files']:
         path = change['path']
         raw = gate.git(source,'cat-file','blob',change['afterBlob'])
-        mode = gate.git(destination,'ls-tree',baseline,'--',path).split(b' ',1)[0].decode('ascii')
+        mode = '100644' if change.get('added') else gate.git(destination,'ls-tree',baseline,'--',path).split(b' ',1)[0].decode('ascii')
         blob = write_git(destination,'hash-object','-t','blob','-w','--stdin',raw=raw)
         if blob!=change['afterBlob']:
             raise ServiceError('candidate_reader_blob_identity_differs')
-        write_git(destination,'update-index','--cacheinfo',f'{mode},{blob},{path}',env=env)
+        write_git(destination,'update-index',*(['--add'] if change.get('added') else []),'--cacheinfo',f'{mode},{blob},{path}',env=env)
     if write_git(destination,'write-tree',env=env)!=changes['candidateTree']:
         raise ServiceError('candidate_reconstructed_tree_differs')
     raw_commit = gate.git(source,'cat-file','commit',candidate)
@@ -290,6 +302,13 @@ def independent_manifest(settings,pin,raw_sha,job,submission,request):
     if (manifest.get('checkerId')!=settings['checkerId'] or
             manifest.get('runnerId')!=settings['qualification']['runnerId']):
         raise WaitForEvidence('independent_gate_manifest_authority_differs')
+    if settings['qualification']['profile']==gate.FULL_REPLAY:
+        if (manifest.get('qualificationProfile')!=gate.FULL_REPLAY or
+                manifest.get('fullSourceRoster')!=settings['qualification']['fullSourceRoster']):
+            raise WaitForEvidence('independent_full_source_replay_roster_differs')
+        expected_pair=full_pair_identity(request,manifest)
+        if expected_pair!=raw_sha:
+            raise WaitForEvidence('independent_full_source_replay_pair_differs')
     descriptors = [manifest['reference']]
     if manifest.get('viewReviews'):
         descriptors.append(manifest['viewReviews'])
@@ -301,6 +320,10 @@ def independent_manifest(settings,pin,raw_sha,job,submission,request):
             if not all(name in sector[side] for name in ('ledger','owner','receipts','checks')):
                 raise WaitForEvidence('independent_gate_measurements_incomplete')
             descriptors.extend(sector[side][name] for name in ('ledger','owner','receipts','checks'))
+            if settings['qualification']['profile']==gate.FULL_REPLAY:
+                if 'replay' not in sector[side]:
+                    raise WaitForEvidence('independent_full_source_replay_pending')
+                descriptors.append(sector[side]['replay'])
     reader = gate.Artifacts(path.parent)
     # A missing immutable artifact must arrive before the first immutable gate
     # receipt. Otherwise a later arrival could require two answers for one pin.
@@ -320,6 +343,39 @@ def independent_manifest(settings,pin,raw_sha,job,submission,request):
         except gate.GateError as error:
             raise WaitForEvidence('independent_gate_artifact_'+error.issue['code']) from None
     return path,spec['sha256']
+
+
+def full_pair_identity(request,manifest):
+    try:
+        bindings=sorted((sector['id'],side,sector[side]['replay']['sha256'])
+                        for sector in manifest['sectors'] for side in ('baseline','candidate'))
+        if not bindings or not all(gate.valid_sha(v[2]) for v in bindings):
+            raise ValueError
+    except (KeyError,TypeError,ValueError,AttributeError):
+        raise WaitForEvidence('independent_full_source_replay_pending') from None
+    return gate.digest([gate.FULL_REPLAY,request['baseline'],request['candidate'],bindings])
+
+
+def full_pair(settings,job,submission,request):
+    # The external isolated runner owns actual intake/readback artifacts.
+    # Do not invoke the existing detector-only website pair as a substitute.
+    try:
+        pin=gate.json_bytes(admin_file(settings['pinDirectory']/(job['id']+'.json'),settings['artifactUid'],16*1024))
+    except FileNotFoundError:
+        raise WaitForEvidence('independent_full_source_replay_pin_pending') from None
+    pair=pin.get('pairSha256')
+    if not gate.valid_sha(pair):
+        raise WaitForEvidence('independent_full_source_replay_pair_invalid')
+    trust,trust_sha=independent_manifest(settings,pin,pair,job,submission,request)
+    scratch=settings['stateDirectory']/('scratch-'+job['id'])
+    if scratch.exists():
+        required_directory(scratch,os.geteuid());shutil.rmtree(scratch)
+    scratch.mkdir(mode=0o700)
+    try:
+        pin_objects(settings,job['id'],submission,request,scratch)
+    finally:
+        shutil.rmtree(scratch)
+    return pair,pin,trust,trust_sha
 
 
 def raw_pair(settings,job,submission,request,scope):
@@ -372,17 +428,20 @@ def poll_review(settings,db,src,now):
                       'branch gateRequestSha256 reviewStatus'):
             raise ServiceError('candidate_handoff_has_unexpected_fields')
         request = review.validate_candidate(submission)
-        scope = qualification_scope(settings,submission,request)
-        pair_sha = raw_pair(settings,job,submission,request,scope)
-        try:
-            pin = gate.json_bytes(admin_file(settings['pinDirectory']/(job['id']+'.json'),settings['artifactUid'],16*1024))
-        except FileNotFoundError:
-            raise WaitForEvidence('independent_gate_pin_pending') from None
+        if settings['qualification']['profile']==gate.FULL_REPLAY:
+            pair_sha,pin,trust,trust_sha=full_pair(settings,job,submission,request)
+        else:
+            scope = qualification_scope(settings,submission,request)
+            pair_sha = raw_pair(settings,job,submission,request,scope)
+            try:
+                pin = gate.json_bytes(admin_file(settings['pinDirectory']/(job['id']+'.json'),settings['artifactUid'],16*1024))
+            except FileNotFoundError:
+                raise WaitForEvidence('independent_gate_pin_pending') from None
+            trust,trust_sha = independent_manifest(settings,pin,pair_sha,job,submission,request)
         last = gate.json_bytes(job['last']) if job['last'] else {}
         if (last.get('decision')=='inconclusive' and pin.get('pairSha256')==pair_sha and
                 last.get('manifestSha256')==(pin.get('trust') or {}).get('sha256')):
             return transition(db,job,now,'missing_prerequisite',last,True)
-        trust,trust_sha = independent_manifest(settings,pin,pair_sha,job,submission,request)
         result = review.review(submission,settings['checkerGit'],trust,trust_sha,settings['baseline'],settings['reviewDirectory'])
         status = {'passed':'checked','rejected':'rejected','inconclusive':'missing_prerequisite'}[result['decision']]
         return transition(db,job,now,status,{**result,'pairSha256':pair_sha},status=='missing_prerequisite')

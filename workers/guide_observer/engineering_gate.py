@@ -18,7 +18,7 @@ import time
 CONTRACT='rockingest.reader-engineering-gate.v1'
 MAX_FILE=32*1024**2
 MAX_INPUT=128*1024**2
-MAX_SCOPES=16
+MAX_SCOPES=64
 MAX_ROWS=2000
 MAX_VIEWS=8000
 MAX_GIT=512*1024
@@ -30,6 +30,38 @@ READERS={
                         'website_embedded_legend','website_printed_grades','website_repeated_boulders',
                         'website_station_spans')),
 }
+# Checker-owned explicit production paths. No path patterns that accidentally
+# include a verifier, schema, gate or another authority. Mixed modules are
+# editable only in named production functions; all other bytes are frozen.
+EXTENDED_PROFILE='reader-source-mapping-v1'
+FULL_REPLAY='ordinary-three-source-replay-v1'
+FULL_ORIGINALS=frozenset((
+    'e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c',
+    '9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b',
+    '8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca',
+))
+EXTENDED_PY={
+    'scripts/qualification/website_authored_cliff.py': None,
+    'scripts/qualification/website_legend_association.py': None,
+    'scripts/qualification/website_effective_grades.py': None,
+    'scripts/qualification/website_unlocated.py': frozenset(('named_like','location_evidence','matches_photo_identity')),
+    'scripts/qualification/website_photo_sources.py': frozenset(('reliable_marks','swatch_photo_membership','matched_views','composite_fields','visual_fields')),
+    'scripts/qualification/foreground_website_rows.py': frozenset(('printed_grade_fields','stage_printed_table_grade','stage_printed_caption_grade',
+        'corrected_grade_finding','row_parent','row_facts','gallery_subject','prepare_pending_gallery_frames','delivery_photos')),
+    'engine/rockingest_engine/climb_approach_routing.py': frozenset(('pin_physical_revisions','prepare_traces','route_connectors','prepare')),
+}
+# Two pure source mapping modules, and bounded assembler production body.
+EXTENDED_TS={
+    'packages/climb-assembly/src/source-record.ts': None,
+    'packages/climb-assembly/src/source-information.ts': None,
+    'packages/climb-assembly/src/source-access.ts': None,
+    'packages/climb-assembly/src/assemble.ts': ('export function assemble(raw:', '/** A caller supplies only this climb'),
+}
+NEW_READER_FILES=frozenset((
+    'scripts/qualification/website_effective_grades.py','scripts/qualification/website_legend_association.py',
+    'scripts/qualification/website_authored_cliff.py',
+    'scripts/qualification/website_historical_sheet_key.py',
+))
 SHA=re.compile(r'[a-f0-9]{64}\Z')
 OID=re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 STATIC_ID=re.compile(r'(?i)\b(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b')
@@ -90,7 +122,7 @@ class Artifacts:
         if not isinstance(spec,dict) or set(spec)!={'path','sha256'} or not valid_sha(spec['sha256']):
             raise GateError('artifact_descriptor_invalid')
         path=self.root/spec['path']
-        if Path(spec['path']).is_absolute() or path!=path.resolve():
+        if Path(spec['path']).is_absolute() or path!=path.resolve() or not path.is_relative_to(self.root):
             raise GateError('artifact_path_not_trusted')
         try:
             raw=file_bytes(path,min(MAX_FILE,self.left))
@@ -266,6 +298,105 @@ def risky_literals(raw,blocked):
     return found
 
 
+def code_path(path):
+    if not isinstance(path,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+',path):
+        return False
+    parts=path.split('/')
+    if any(p in ('.','..','gold','baselines','fixtures','references','evidence','secrets','node_modules','dist') or p.startswith('.') for p in parts):
+        return False
+    # Independent answer-bearing checker fixtures remain separate from the
+    # historical production implementation and ordinary tests.
+    if path.startswith('workers/guide_observer/tests/') or parts[-1].startswith(('score_','compare_')):return False
+    return parts[0] in ('engine','workers','packages','scripts','services','web') and Path(path).suffix in ('.py','.ts','.tsx','.js','.mjs','.sql','.css','.html','.sh')
+
+
+def extended_paths(format_name):
+    if format_name not in READERS:
+        raise GateError('reader_format_outside_gate')
+    shared=set(EXTENDED_TS) | {'engine/rockingest_engine/climb_approach_routing.py'}
+    website=set(EXTENDED_PY)-{'engine/rockingest_engine/climb_approach_routing.py'}
+    return shared | (website | NEW_READER_FILES if format_name=='website' else set())
+
+
+def python_protected(raw,allowed):
+    # Preserve the exact complete text outside existing authorized top-level
+    # functions, including imports, signatures, decorators and all verifier/
+    # dispatch dependencies. No addition or duplicate function can hide them.
+    tree=ast.parse(raw)
+    lines=raw.splitlines(keepends=True)
+    selected={}
+    for node in tree.body:
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in allowed:
+            if node.name in selected or not node.body:
+                raise GateError('ambiguous_engineering_function_scope')
+            first=node.body[0].lineno-1
+            if first<=node.lineno-1:
+                raise GateError('engineering_function_scope_requires_body_lines')
+            selected[node.name]=(first,node.end_lineno)
+    # A missing function in an old pre-fix baseline isn't implicitly writable.
+    result=[]
+    cursor=0
+    for name,(start,end) in sorted(selected.items(),key=lambda kv:kv[1]):
+        result.extend(lines[cursor:start]);result.append(('<editable-body:'+name+'>\n').encode())
+        cursor=end
+    result.extend(lines[cursor:])
+    return b''.join(result)
+
+
+def ts_protected(raw,markers):
+    if markers is None:
+        return b''.join(line for line in raw.splitlines(keepends=True) if line.lstrip().startswith(b'import '))
+    start,end=(v.encode() for v in markers)
+    if raw.count(start)!=1 or raw.count(end)!=1:
+        raise GateError('engineering_typescript_scope_ambiguous')
+    a=raw.index(start); b=raw.index(end)
+    if a>=b or b'\n' not in raw[a:b]:
+        raise GateError('engineering_typescript_scope_ambiguous')
+    # Keep the entire export signature and suffix containing the independent
+    # validator, including validateGraph, receipt and withdrawal checks.
+    line_end=raw.index(b'\n',a)
+    return raw[:line_end+1]+raw[b:]
+
+
+def extended_python_risks(raw):
+    tree=ast.parse(raw)
+    found=Counter()
+    regex_calls=regex_pattern_constructors(tree)
+    forbidden={'os','sys','subprocess','socket','httpx','requests','urllib','ctypes','importlib','pickle','marshal',
+               'builtins','psycopg','sqlite3','pathlib','shutil','tempfile','threading','multiprocessing','fcntl'}
+    unsafe_calls={'open','eval','exec','compile','__import__','system','popen','fork','spawn','run','call',
+                  'execute','executemany','cursor','connect','commit','rollback','environ','getenv','putenv',
+                  'unlink','remove','rename','write_text','write_bytes','write','read_bytes','read_text',
+                  'send','post','get_url','urlopen','setattr','delattr','globals','locals','vars','getattr'}
+    for node in ast.walk(tree):
+        if isinstance(node,(ast.Import,ast.ImportFrom)):
+            names=[x.name.split('.')[0] for x in node.names] if isinstance(node,ast.Import) else [(node.module or '').split('.')[0]]
+            if (any(name in forbidden for name in names) or any(x.name=='*' for x in node.names) or
+                isinstance(node,ast.ImportFrom) and any(piece in ('db','delivery','review','verification','approval','source_imports','climb_assets') for piece in (node.module or '').split('.'))):
+                found[('expanded_reader_authority_import',ast.dump(node,include_attributes=False))]+=1
+        elif isinstance(node,ast.Call):
+            name=node.func.id if isinstance(node.func,ast.Name) else node.func.attr if isinstance(node.func,ast.Attribute) else ''
+            if name in unsafe_calls and node not in regex_calls:
+                found[('expanded_reader_authority_call',ast.dump(node,include_attributes=False))]+=1
+        elif isinstance(node,ast.Attribute) and (node.attr.startswith('__') or node.attr in ('environ','modules')):
+            found[('expanded_reader_dynamic_attribute',ast.dump(node,include_attributes=False))]+=1
+    return found
+
+
+def extended_ts_risks(raw,blocked):
+    # TS source mapping is replayed by the separately pinned compiler, never
+    # executed by the checker static pass. Keep new authority/code/ref
+    # constructs forbidden; this is a deliberately conservative lexical gate.
+    text=raw.decode('utf-8')
+    found=Counter()
+    for line in text.splitlines():
+        if (PROTECTED_TEXT.search(line) or STATIC_ID.search(line) or
+            re.search(r'\b(?:eval|Function|require|process|globalThis|fetch|WebSocket|XMLHttpRequest|child_process|fs|net|http|https|Buffer)\b',line) or
+            re.search(r'\bimport\s*\(',line) or '__proto__' in line or digest(line.strip()) in blocked):
+            found[('expanded_typescript_authority_or_reference',digest(line.strip()))]+=1
+    return found
+
+
 def git_changes(repo,baseline,candidate,formats,blocked=()):
     base_tree=git_commit(repo,baseline)
     candidate_tree=git_commit(repo,candidate)
@@ -277,24 +408,45 @@ def git_changes(repo,baseline,candidate,formats,blocked=()):
     if len(parts)//2>MAX_CHANGES:
         raise GateError('reader_change_limit')
     allowed={f'scripts/qualification/{reader}.py' for format_name in formats for reader in READERS[format_name]}
+    extended=set().union(*(extended_paths(format_name) for format_name in formats))
     changes=[]
+    broadened=False
     for metadata,rawpath in zip(parts[:-1:2],parts[1:-1:2],strict=True):
         before_mode,after_mode,before,after,change=metadata.decode('ascii').removeprefix(':').split()
         path=rawpath.decode('utf-8')
-        if path not in allowed:
+        if path not in allowed and path not in extended:
             raise GateError('path_outside_reader_allowlist',path=path)
-        if change!='M' or before_mode!=after_mode or before_mode not in ('100644','100755'):
+        added=change=='A' and path in NEW_READER_FILES and before_mode=='000000' and after_mode=='100644'
+        if not added and (change!='M' or before_mode!=after_mode or before_mode not in ('100644','100755')):
             raise GateError('reader_file_add_remove_rename_or_mode_change',path=path)
-        previous=git(repo,'cat-file','blob',before)
+        previous=b'' if added else git(repo,'cat-file','blob',before)
         current=git(repo,'cat-file','blob',after)
         try:
-            introduced=risky_literals(current,blocked)-risky_literals(previous,blocked)
+            if path.endswith('.py'):
+                introduced=risky_literals(current,blocked)-risky_literals(previous,blocked)
+                # Broader reader code must not acquire new execution, network
+                # or DB authority, even where previous reviewed helpers have it.
+                introduced+=extended_python_risks(current)-extended_python_risks(previous)
+                if path in extended:
+                    allowed_functions=EXTENDED_PY.get(path)
+                    if allowed_functions and python_protected(previous,allowed_functions)!=python_protected(current,allowed_functions):
+                        raise GateError('protected_engineering_function_or_dependency_changed',path=path)
+            else:
+                introduced=extended_ts_risks(current,blocked)-extended_ts_risks(previous,blocked)
+                if ts_protected(previous,EXTENDED_TS[path])!=ts_protected(current,EXTENDED_TS[path]):
+                    raise GateError('protected_engineering_function_or_dependency_changed',path=path)
         except (SyntaxError,ValueError,RecursionError):
             raise GateError('reader_ast_invalid',path=path) from None
         if introduced:
             raise GateError(next(iter(sorted(introduced)))[0],path=path)
-        changes.append({'path':path,'beforeBlob':before,'afterBlob':after})
-    return {'baselineTree':base_tree,'candidateTree':candidate_tree,'files':changes}
+        item={'path':path,'beforeBlob':before,'afterBlob':after}
+        if added:item['added']=True
+        changes.append(item)
+        broadened|=path in extended or added
+    result={'baselineTree':base_tree,'candidateTree':candidate_tree,'files':changes}
+    if broadened or len(changes)>1:
+        result['qualification']=FULL_REPLAY
+    return result
 
 
 def unique(rows,key,code,limit):
@@ -555,6 +707,7 @@ class Comparison:
         self.missing=[]
         self.diff=[]
         self.targets=[]
+        self.full_runs={}
         self.source_runs={}
 
     def fail(self,code,**where):
@@ -562,6 +715,94 @@ class Comparison:
 
     def need(self,code,**where):
         self.missing.append({'code':code,**where})
+
+
+def full_replay_roster(trust,scopes):
+    # These immutable publisher byte identities are independent of local
+    # source UUIDs. Every independently registered scope in each complete
+    # source must be represented; caller-declared target scope is irrelevant.
+    if trust.get('qualificationProfile')!=FULL_REPLAY:
+        raise GateError('three_source_replay_profile_required',decision='inconclusive')
+    if set(s['originalSha256'] for s in scopes.values())!=FULL_ORIGINALS:
+        raise GateError('three_source_replay_original_roster_missing',decision='inconclusive')
+    expected={}
+    for key,scope in scopes.items():
+        identity=(scope['sourceId'],scope['editionId'],scope['format'])
+        prior=expected.setdefault(scope['originalSha256'],{'identity':identity,'scopes':set()})
+        if prior['identity']!=identity:
+            raise GateError('three_source_replay_original_has_multiple_editions')
+        prior['scopes'].add(key)
+    for original,entry in expected.items():
+        wanted='numbered_pdf' if original=='e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c' else 'website'
+        if entry['identity'][2]!=wanted:
+            raise GateError('three_source_replay_format_differs')
+    registered=trust.get('fullSourceRoster')
+    if not isinstance(registered,list) or len(registered)!=3:
+        raise GateError('three_source_replay_independent_roster_missing',decision='inconclusive')
+    actual={}
+    for item in registered:
+        if not isinstance(item,dict) or set(item)!={'originalSha256','sourceId','editionId','format','scopes'}:
+            raise GateError('three_source_replay_independent_roster_invalid')
+        original=item['originalSha256']; ids=item['scopes']
+        if original in actual or not isinstance(ids,list) or len(ids)!=len(set(ids)):
+            raise GateError('three_source_replay_independent_roster_invalid')
+        actual[original]={'identity':(item['sourceId'],item['editionId'],item['format']),'scopes':set(ids)}
+    if actual!=expected:
+        raise GateError('three_source_replay_independent_roster_differs')
+    return expected
+
+
+def full_replay_binding(files,data,scope,git_side,trust,side,ledger,receipts,review):
+    where={'scope':scope['id'],'side':side}
+    spec=data.get('replay')
+    if spec is None:
+        review.need('ordinary_replay_execution_receipt_missing',**where);return None
+    try:
+        witness=files.read(spec)
+    except GateError as issue:
+        if issue.issue['code']!='artifact_missing':raise
+        review.need('ordinary_replay_execution_receipt_missing',**where);return None
+    scopes=sorted(s['id'] for s in trust['sectors'] if s['originalSha256']==scope['originalSha256'])
+    expected={'contract':'rockingest.independent-ordinary-source-replay.v1','profile':FULL_REPLAY,
+        'sourceId':scope['sourceId'],'editionId':scope['editionId'],'originalSha256':scope['originalSha256'],
+        'checkerId':trust['checkerId'],'runnerId':trust['runnerId'],'referenceSha256':trust['reference']['sha256'],
+        'scopes':scopes,**git_side,'ledgerSha256':data['ledger']['sha256'],'ownerSha256':data['owner']['sha256'],
+        'receiptsSha256':data['receipts']['sha256'],'entryCount':len(ledger['entries']),'receiptCount':len(receipts)}
+    if (not isinstance(witness,dict) or set(witness)!=set(expected)|{'intake','readback','runId','startedAt','finishedAt'} or
+            any(witness[k]!=v for k,v in expected.items()) or not token(witness['runId']) or
+            not token(witness['startedAt']) or not token(witness['finishedAt']) or witness['startedAt']>=witness['finishedAt']):
+        raise GateError('ordinary_replay_execution_binding_differs',**where)
+    intake=witness['intake'];readback=witness['readback']
+    if (not isinstance(intake,dict) or set(intake)!={'method','receipt','sourceSha256'} or
+            intake['method'] not in ('ordinary_upload','ordinary_url') or
+            intake['sourceSha256']!=scope['originalSha256'] or not isinstance(readback,dict) or
+            set(readback)!={'method','receipt','settled'} or readback['method']!='ordinary_authenticated_owner' or
+            readback['settled'] is not True):
+        raise GateError('ordinary_replay_execution_not_full_intake_and_readback',**where)
+    try:
+        admission=files.read(intake['receipt']); receiver=files.read(readback['receipt'])
+    except GateError as issue:
+        if issue.issue['code']!='artifact_missing':raise
+        review.need('ordinary_replay_http_witness_missing',**where);return None
+    bind={'runId':witness['runId'],'sourceId':scope['sourceId'],'editionId':scope['editionId'],
+          'originalSha256':scope['originalSha256'],**git_side}
+    if (not isinstance(admission,dict) or admission.get('bind')!=bind or
+            admission.get('contract')!='rockingest.independent-intake-http.v1' or admission.get('method')!=intake['method'] or
+            type(admission.get('status')) is not int or not 200<=admission['status']<300 or
+            not valid_sha(admission.get('bodySha256')) or not isinstance(receiver,dict) or receiver.get('bind')!=bind or
+            receiver.get('contract')!='rockingest.independent-owner-readback-http.v1' or
+            receiver.get('ledgerSha256')!=expected['ledgerSha256'] or receiver.get('ownerSha256')!=expected['ownerSha256'] or
+            receiver.get('receiptsSha256')!=expected['receiptsSha256'] or receiver.get('status')!=200 or
+            receiver.get('receiptCount')!=expected['receiptCount'] or receiver.get('entryCount')!=expected['entryCount']):
+        raise GateError('ordinary_replay_http_witness_binding_differs',**where)
+    # No subset or reader-only pair can be relabelled after the fact: the
+    # independent run identity and exact full edition projections are sealed
+    # into both its per-scope checks and the audit.
+    key=(scope['originalSha256'],side)
+    previous=review.full_runs.setdefault(key,(spec['sha256'],witness['runId']))
+    if previous!=(spec['sha256'],witness['runId']):
+        raise GateError('ordinary_replay_execution_differs_between_sector_checks',**where)
+    return spec['sha256']
 
 
 def load_run(files,data,scope,git_side,trust,review,side):
@@ -592,7 +833,12 @@ def load_run(files,data,scope,git_side,trust,review,side):
     receipts=captured.get('receipts',[])
     checks=captured.get('checks') or {}
     if checks and all(name in data for name in ('ledger','owner','receipts')):
-        check_binding(checks,expected)
+        if trust.get('qualificationProfile')==FULL_REPLAY:
+            if replay_sha:=full_replay_binding(files,data,scope,git_side,trust,side,ledger,receipts,review):
+                expected['replaySha256']=replay_sha
+            else:
+                return None
+        if checks:check_binding(checks,expected)
     else:
         checks={}
     if ledger['versionId']!=scope['editionId'] or (owner and owner['sourceId']!=scope['sourceId']):
@@ -979,9 +1225,12 @@ def evaluate(repo,request,trust,files,trust_sha):
     changes=git_changes(repo,request['baseline'],request['candidate'],formats,frozenset(blocked))
     if not changes['files']:
         report.fail('empty_reader_diff')
-    for format_name in formats:
-        if not any(Path(change['path']).stem in READERS[format_name] for change in changes['files']):
-            report.fail('declared_format_has_no_reader_change',format=format_name)
+    if changes.get('qualification')==FULL_REPLAY:
+        full_replay_roster(trust,scopes)
+    else:
+        for format_name in formats:
+            if not any(Path(change['path']).stem in READERS[format_name] for change in changes['files']):
+                report.fail('declared_format_has_no_reader_change',format=format_name)
     try:
         files.read(trust['reference'],decode=False)
     except GateError as issue:
@@ -1009,11 +1258,19 @@ def evaluate(repo,request,trust,files,trust_sha):
             compare_scope(files,report,scope,running['baseline'],running['candidate'],expected,
                           [target for sector,target in targets if sector==key],inspected,key in affected)
     source_changes=compare_source_accounting(report)
+    full=changes.get('qualification')==FULL_REPLAY
+    if full:
+        if set(report.full_runs)!={(sha,side) for sha in FULL_ORIGINALS for side in ('baseline','candidate')}:
+            report.need('three_source_replay_execution_incomplete')
+        if len({run for _,run in report.full_runs.values()})!=len(report.full_runs):
+            report.fail('three_source_replay_execution_identity_repeated')
     decision='rejected' if report.failures else 'inconclusive' if report.missing else 'passed'
     return {'contract':CONTRACT,'decision':decision,'checkerId':trust['checkerId'],'runnerId':trust['runnerId'],
             'trustSha256':trust_sha,'baseline':request['baseline'],'candidate':request['candidate'],'git':changes,
             'comparison':report.diff,'sourceAccounting':source_changes,'targets':report.targets,
-            'failures':report.failures,'missingEvidence':report.missing}
+            'failures':report.failures,'missingEvidence':report.missing,
+            **({'fullReplay':[{'originalSha256':sha,'side':side,'executionSha256':proof[0],'runId':proof[1]}
+                for (sha,side),proof in sorted(report.full_runs.items())]} if full else {})}
 
 
 def main(argv=None):

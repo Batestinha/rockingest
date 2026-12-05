@@ -705,3 +705,84 @@ class EngineeringBrokerTests(unittest.TestCase):
         self.assertNotIn(token,json.dumps(records))
         peer.original = '0'*64
         self.assertEqual(read_scoped_evidence(config,request),([],[],set()))
+
+class ExpandedBrokerTests(unittest.TestCase):
+    readback=EngineeringBrokerTests.readback
+    def setUp(self):
+        EngineeringBrokerTests.setUp(self)
+        from subprocess import check_output
+        source=self.root/'historical'; bare=self.root/'historical.git'
+        def git(*args):
+            return check_output(['/usr/bin/git',*args]).decode().strip()
+        git('init','-q','-b','main',str(source))
+        path=source/'scripts/qualification';path.mkdir(parents=True)
+        (path/'website_printed_grades.py').write_text('threshold = 2\n')
+        (path/'source_extra.py').write_text('é'*8000+'\n')
+        (path/'gold').mkdir();(path/'gold/answer.py').write_text('secret expected answer')
+        git('-C',str(source),'add','.')
+        git('-C',str(source),'-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','-qm','baseline')
+        self.baseline=git('-C',str(source),'rev-parse','HEAD')
+        git('clone','-q','--bare',str(source),str(bare))
+        git('--git-dir',str(bare),'remote','remove','origin')
+        local=worker.CandidateRepo(bare,self.baseline,self.gate,self.root,access_profile=wire.EXTENDED_PROFILE)
+        self.catalog=local.source_index()
+        self.readers=local.readers('website')
+        self.config.update(accessProfile=wire.EXTENDED_PROFILE,readRepository=str(bare),readBaseline=self.baseline,diagnosticTurns=1,
+                           callSeconds=20)
+        self.code='scripts/qualification/source_extra.py'
+
+    def expanded(self):
+        request=EngineeringBrokerTests.request(self)
+        request.update(baseline=self.baseline,sourceIndex=self.catalog,sourceIndexSha256=wire.digest(self.catalog),
+                       readers=self.readers,accessProfile=wire.EXTENDED_PROFILE,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+        request['key']=wire.request_key(request)
+        return wire.parse_request(self.gate,request)
+
+    def exercise(self,budget=False):
+        request=self.expanded(); calls=[]
+        def invoke(db,config,key,route,prompt,schema,images,kind):
+            self.assertEqual(key,request['key'])
+            if kind=='engineering_canary':
+                self.assertEqual(schema,wire.EXTENDED_CANARY_SCHEMA)
+                output={'decision':'canary','reason':'100042','targets':[wire.CANARY_TARGET],
+                        'edits':[wire.CANARY_EDIT,wire.EXTENDED_CANARY_EDIT],'reads':[wire.EXTENDED_CANARY_READ]}
+            elif not any(row[0]=='reader_engineering' for row in calls):
+                output={'decision':'read_context','reason':'','targets':[],'edits':[],
+                        'reads':[{'kind':'code','key':self.code,'page':0}]}
+            elif budget:
+                raise self.runtime.Refusal(429,'budget_exhausted')
+            else:
+                self.assertIn('continueAfterReads',prompt)
+                self.assertIn('éééé',prompt)
+                output={'decision':'no_code','reason':'outside_reader_scope','targets':[],'edits':[],'reads':[]}
+            attempt=str(uuid4());raw=json.dumps(output);sha=wire.hexsum(raw.encode())
+            receipt={'provider':route['provider'],'access':route['access'],'route':route['route'],
+                     'attemptId':attempt,'kind':kind,'nativeResponseSha256':sha}
+            with db:
+                db.execute('INSERT INTO calls VALUES(?,?,?,?)',(attempt,key,kind,json.dumps(receipt)))
+            calls.append((kind,attempt))
+            return raw,receipt
+        self.runtime.call=invoke
+        result=broker.propose(self.db,self.config,self.runtime,request,self.gate)
+        return result,calls,request
+
+    def test_real_broker_structured_code_read_then_final_or_budget_stop(self):
+        result,calls,request=self.exercise()
+        self.assertEqual(result['reason'],'outside_reader_scope')
+        self.assertEqual([x[0] for x in calls],['engineering_canary','reader_engineering','reader_engineering'])
+        self.assertTrue(wire.valid_diagnostics(result['diagnostics'],request))
+        [turn]=result['diagnostics'];self.assertEqual(turn['pages'][0]['key'],self.code)
+        self.assertEqual(result,broker.propose(self.db,self.config,self.runtime,request,self.gate))
+        self.assertEqual(len(calls),3)
+        page=broker.code_page(self.gate,self.config,request,{'kind':'code','key':self.code,'page':1})
+        self.assertEqual(turn['pages'][0]['end'],page['start'])
+        self.assertIsNone(page['nextPage'])
+        with self.assertRaises(ValueError):
+            broker.code_page(self.gate,self.config,request,{'kind':'code','key':'scripts/qualification/gold/answer.py','page':0})
+
+    def test_context_stop_does_not_charge_or_replay_budget_block(self):
+        result,calls,request=self.exercise(budget=True)
+        self.assertEqual(result['reason'],'diagnostic_budget_exhausted')
+        self.assertEqual(len(calls),2)
+        self.assertEqual(result,broker.propose(self.db,self.config,self.runtime,request,self.gate))
+        self.assertEqual(len(calls),2)

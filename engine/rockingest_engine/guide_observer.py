@@ -903,3 +903,58 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
                     'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                     'X-Evidence-Edition-Sha256':row['sha256'],
                     'X-Evidence-Representation':spec['kind'],**location})
+
+
+def reader_diagnostic_result(db,row,bound,projection,item,snapshot,inventory):
+    # Only indexed ordinary source-run metadata for this exact edition and
+    # scope. Never include provider output, credentials, raw SQL, or unrelated
+    # source jobs. The visible item already belongs to ordinary observer ACL.
+    section=bound.get('section') if bound else None
+    logs=db.execute("""SELECT id,state,basis,input->>'step' AS step,outcome->>'reason' AS reason,
+        outcome->'errors'->>'phase' AS phase FROM source_import_runs
+        WHERE version_id=%s AND state<>'superseded' AND input->>'step'<>'discover'
+          AND (input->>'section'=%s OR (input->>'step'='numbered_pdf' AND %s::text IN ('numbered PDF','')))
+        ORDER BY id LIMIT 12""",(row['id'],section,section or '')).fetchall()
+    safe=lambda value:value if isinstance(value,str) and re.fullmatch(r'[A-Za-z0-9_.: -]{1,120}',value) else None
+    public_logs=[{'id':str(log['id']),'state':safe(log['state']),'basis':log['basis'] if sha(log['basis']) else None,
+                  'step':safe(log['step']),'reason':log['reason'] if isinstance(log['reason'],str) and re.fullmatch(r'[a-z][a-z0-9_.:-]{0,119}',log['reason']) else None,'phase':safe(log['phase'])} for log in logs]
+    public={**projection,'evidence':[dict(ref) for ref in projection.get('evidence',[])]}
+    for ref in public['evidence']:ref.pop('capability',None)
+    result={'contract':'rockingest.guide-reader-diagnostic.v1',**identity(row['source_id'],row['id']),
+            'originalSha256':row['sha256'],'inventoryId':str(inventory) if inventory is not None else None,
+            'itemKey':item,'snapshot':snapshot,'projection':public,'logs':public_logs}
+    if len(canonical(result))>MAX_PAGE_BYTES:
+        raise HTTPException(422,'guide_observer_item_detail_limit')
+    return result
+
+
+@router.get(ITEMS+'/reader-diagnostics/{evidence_id}')
+def reader_diagnostics(request: Request,source:UUID,edition:UUID,inventory:UUID,evidence_id:str,
+        item:str=Query(pattern='^[a-f0-9]{64}$'),snapshot:str=Query(pattern='^[a-f0-9]{64}$')):
+    with reading() as db:
+        row,bound,index,current_snapshot=visible(db,request,source,edition,inventory,snapshot)
+        value=open_capability(request)
+        if value.get('scope')!=evidence_scope(row,inventory,item,evidence_id,snapshot):
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        found=index.get(item)
+        spec=next((ref for ref in found[0]['evidence'] if ref['id']==evidence_id),None) if found else None
+        if not spec or value.get('evidence')!=spec:
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        verify_receipt(db,edition,value)
+        return reader_diagnostic_result(db,row,bound,found[0],item,current_snapshot,inventory)
+
+
+@router.get('/editions/{source}/{edition}/reader-diagnostics/{evidence_id}')
+def edition_reader_diagnostics(request:Request,source:UUID,edition:UUID,evidence_id:str,
+        item:str=Query(pattern='^[a-f0-9]{64}$'),snapshot:str=Query(pattern='^[a-f0-9]{64}$')):
+    with reading() as db:
+        row=current(db,request,source,edition);value=open_capability(request)
+        if row['media_type']!='application/pdf' or value.get('scope')!=evidence_scope(row,READER_JOB_SCOPE,item,evidence_id,snapshot):
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        status=reader_status(db,row)
+        if status['state']!='held' or status['snapshot']!=snapshot or status['itemKey']!=item:
+            raise HTTPException(409,'guide_observer_reader_evidence_stale')
+        spec=next((ref for ref in status['item']['evidence'] if ref['id']==evidence_id),None)
+        if not spec or value.get('evidence')!=spec:
+            raise HTTPException(404,'guide_observer_evidence_unknown')
+        return reader_diagnostic_result(db,row,None,status['item'],item,snapshot,None)

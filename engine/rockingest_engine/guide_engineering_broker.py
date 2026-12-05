@@ -42,6 +42,14 @@ def configuration():
     value = json.loads(raw)
     keys = ('tokenFile feedOrigin feedTokenFile state commissionedFile credentialDirectory callSeconds outputTokens '
             'dailyAttempts gateFile gateSha256 pauseFile')
+    profile=value.get('accessProfile')
+    if 'accessProfile' in value:
+        if profile!=wire.EXTENDED_PROFILE:raise ValueError('reader_engineering_broker_config_invalid')
+        keys+=' accessProfile readRepository readBaseline diagnosticTurns'
+        if (not isinstance(value.get('readRepository'),str) or not Path(value['readRepository']).is_absolute() or
+                not wire.matches(wire.OID,value.get('readBaseline')) or type(value.get('diagnosticTurns')) is not int or
+                not 0<=value['diagnosticTurns']<=wire.MAX_DIAGNOSTIC_TURNS):
+            raise ValueError('reader_engineering_broker_config_invalid')
     if not (wire.fields(value,keys) or wire.fields(value,keys+' engineer') and wire.valid_engineer(value['engineer']) or
             wire.fields(value,keys+' policySha256') and wire.matches(wire.SHA,value['policySha256'])):
         raise ValueError('reader_engineering_broker_config_invalid')
@@ -114,7 +122,8 @@ def signatures(records):
 
 def acceptance(db,config,runtime,key,route,response_contract=None):
     now = int(time())
-    profile = wire.digest([route['route'],response_contract,wire.CANARY_SCHEMA]) if response_contract else route['route']
+    canary_schema=wire.EXTENDED_CANARY_SCHEMA if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
+    profile = wire.digest([route['route'],response_contract,canary_schema]) if response_contract else route['route']
     old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(profile,now)).fetchone()
     if old and checked_canary(old,config,route,response_contract):
         return old['id']
@@ -128,11 +137,16 @@ def acceptance(db,config,runtime,key,route,response_contract=None):
     expected_result = {'decision':'canary','reason':expected,'targets':[],'edits':[]}
     schema = wire.SCHEMA
     if response_contract:
-        schema = wire.CANARY_SCHEMA
+        schema = canary_schema
+        canary_edits=[wire.CANARY_EDIT]+([wire.EXTENDED_CANARY_EDIT] if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else [])
+        extended=response_contract==wire.EXTENDED_RESPONSE_CONTRACT
         message = ('Reader engineering route canary. Read the six digits in the attached image. '
                    'Return decision "canary", the digits in reason, targets exactly '+packed([wire.CANARY_TARGET])+
-                   ', edits exactly '+packed([wire.CANARY_EDIT])+'. Use the supplied JSON schema.')
-        expected_result.update(targets=[wire.CANARY_TARGET],edits=[wire.CANARY_EDIT])
+                   ', edits exactly '+packed(canary_edits)+'. Use the supplied JSON schema.')
+        expected_result.update(targets=[wire.CANARY_TARGET],edits=canary_edits)
+        if extended:
+            message+=' Include reads exactly '+packed([wire.EXTENDED_CANARY_READ])+'.'
+            expected_result['reads']=[wire.EXTENDED_CANARY_READ]
     answer,receipt = runtime.call(db,config,key,route,message,schema,[('image/png',frame)],'engineering_canary')
     receipt = bind_provider(runtime,config,route,receipt,'engineering_canary')
     try:
@@ -206,6 +220,8 @@ def record(db,request,input_sha,status,reason=None,*,output=None,evidence=(),pro
               'reason':reason,'output':output,'evidence':list(evidence),'provider':provider}
     if reason=='native_attempt_unconfirmed':
         result['uncertainCalls'] = uncertain_calls(db,request['key'])
+    if request.get('accessProfile')==wire.EXTENDED_PROFILE:
+        result['diagnostics']=diagnostic_receipts(db,request['key'])
     if 'responseContract' in request:
         result.update(responseContract=request['responseContract'],validation=validation)
         if 'previousInvalid' in request:
@@ -400,14 +416,145 @@ def reserve_recovery(db,request,runtime):
             raise runtime.Refusal(409,'reader_engineering_response_recovery_already_bound')
 
 
-def propose(db,config,runtime,request):
+DIAGNOSTIC_TABLE='''CREATE TABLE IF NOT EXISTS engineering_diagnostic_turns(
+    job TEXT NOT NULL,ordinal INTEGER NOT NULL,attempt_id TEXT NOT NULL UNIQUE,
+    route TEXT NOT NULL,response_sha TEXT NOT NULL,selections TEXT NOT NULL,results TEXT NOT NULL,
+    summary TEXT NOT NULL,PRIMARY KEY(job,ordinal));'''
+
+
+def diagnostic_receipts(db,key):
+    db.execute(DIAGNOSTIC_TABLE)
+    return [json.loads(row['summary']) for row in db.execute(
+        'SELECT summary FROM engineering_diagnostic_turns WHERE job=? ORDER BY ordinal',(key,))]
+
+
+def code_page(gate,config,request,selection):
+    repo=Path(config['readRepository']).absolute()
+    if (repo!=repo.resolve(strict=True) or not repo.is_dir() or config['readBaseline']!=request['baseline'] or
+            gate.git(repo,'rev-parse','--is-bare-repository').strip()!=b'true'):
+        raise ValueError('reader_diagnostic_repository_binding')
+    gate.git_commit(repo,request['baseline'])
+    path=selection['key']
+    if not gate.code_path(path):raise ValueError('reader_diagnostic_code_scope')
+    offered=next((item for item in request['sourceIndex'] if item['path']==path),None)
+    tree=gate.git(repo,'ls-tree','-l','-z',request['baseline'],'--',path)
+    if not offered or not tree:raise ValueError('reader_diagnostic_code_scope')
+    head,found=tree.removesuffix(b'\0').split(b'\t',1)
+    mode,kind,oid,size=head.decode('ascii').split()
+    if (found.decode()!=path or mode not in ('100644','100755') or kind!='blob' or
+            oid!=offered['blob'] or int(size)!=offered['byteSize'] or int(size)>gate.MAX_GIT):
+        raise ValueError('reader_diagnostic_code_binding')
+    raw=gate.git(repo,'cat-file','blob',oid)
+    if len(raw)!=int(size):raise ValueError('reader_diagnostic_code_binding')
+    return byte_page(raw,selection,{'baseline':request['baseline'],'blob':oid,'sha256':wire.hexsum(raw)})
+
+
+def byte_page(raw,selection,binding):
+    # Stable UTF-8 byte windows with complete codepoints and immutable
+    # original digest. The next page starts at exactly the previous end.
+    page=selection['page']; width=wire.READ_PAGE_BYTES
+    def edge(offset):
+        offset=min(offset,len(raw))
+        while offset<len(raw) and raw[offset]&0xC0==0x80:offset+=1
+        return offset
+    start,end=edge(page*width),edge((page+1)*width)
+    if start==len(raw) and (page or raw):raise ValueError('reader_diagnostic_page_outside_source')
+    chunk=raw[start:end]
+    return {**selection,**binding,'byteSize':len(raw),'start':start,'end':end,'nextPage':page+1 if end<len(raw) else None,
+            'pageSha256':wire.hexsum(chunk),'content':chunk.decode('utf-8')}
+
+
+def scoped_page(config,request,selection,evidence):
+    hold=next((row for row in request['holds'] if row['workId']==selection['key']),None)
+    ref=next((row for row in request['refs'] if row['workId']==selection['key'] and
+              any(e['workId']==row['workId'] and e['evidenceId']==row['evidenceId'] for e in evidence)),None)
+    if not hold or not ref:raise ValueError('reader_diagnostic_source_scope')
+    feed=Feed(config['feedOrigin'],Path(config['feedTokenFile']),min(8,config['callSeconds']))
+    base=f"/editions/{hold['sourceId']}/{hold['editionId']}"
+    if hold['inventoryId'] is not None:base+=f"/sections/{hold['inventoryId']}"
+    raw,_=feed.request(base+'/reader-diagnostics/'+ref['evidenceId'],{'item':ref['itemKey'],'snapshot':ref['snapshot']},
+                       512*1024,capability=ref['capability'])
+    value=wire.strict_json(raw)
+    if (value.get('contract')!='rockingest.guide-reader-diagnostic.v1' or
+            any(value.get(a)!=hold[b] for a,b in (('sourceId','sourceId'),('editionId','editionId'),
+                  ('originalSha256','originalSha256'),('inventoryId','inventoryId'),('itemKey','itemKey'))) or
+            value.get('snapshot')!=ref['snapshot'] or not isinstance(value.get('projection'),dict) or
+            not isinstance(value.get('logs'),list) or len(value['logs'])>12):
+        raise ValueError('reader_diagnostic_source_binding')
+    selected=value['projection'] if selection['kind']=='source_projection' else value['logs']
+    content=packed(selected).encode()
+    return byte_page(content,selection,{'sourceId':hold['sourceId'],'editionId':hold['editionId'],
+        'originalSha256':hold['originalSha256'],'inventoryId':hold['inventoryId'],'itemKey':hold['itemKey'],
+        'snapshot':ref['snapshot'],'evidenceId':ref['evidenceId'],'sha256':wire.hexsum(content)})
+
+
+def diagnostic_read(gate,config,request,selection,evidence):
+    if selection['kind']=='code':return code_page(gate,config,request,selection)
+    return scoped_page(config,request,selection,evidence)
+
+
+def save_diagnostic(db,request,ordinal,provider,reads,results):
+    db.execute(DIAGNOSTIC_TABLE)
+    item={'turn':ordinal,'attemptId':provider['attemptId'],'route':provider['route'],
+          'nativeResponseSha256':provider['nativeResponseSha256'],'requestsSha256':wire.digest(reads),
+          'resultsSha256':wire.digest(results),'pages':[{k:v for k,v in page.items() if k!='content'} for page in results]}
+    with db:
+        db.execute('''INSERT INTO engineering_diagnostic_turns(job,ordinal,attempt_id,route,response_sha,selections,results,summary)
+                       VALUES(?,?,?,?,?,?,?,?)''',(request['key'],ordinal,provider['attemptId'],provider['route'],provider['nativeResponseSha256'],
+                       packed(reads),packed(results),packed(item)))
+    return item
+
+
+def diagnose(db,config,runtime,gate,request,route,epoch,schema,images,base_prompt,output,provider,evidence,canary):
+    # Every continuation uses the same immutable request key and the same
+    # ordinary funded reservation path. No new native attempt is made merely
+    # to retry a source/code read or an ambiguous provider result.
+    seen=set();contexts=[]
+    while output['decision']=='read_context':
+        reads=output['reads'];turn=len(contexts)+1
+        if turn>config['diagnosticTurns']:
+            return None,provider,'diagnostic_budget_exhausted',None
+        current={(r['kind'],r['key'],r['page']) for r in reads}
+        if current&seen:
+            return None,provider,'reader_diagnostic_page_repeated',None
+        seen.update(current)
+        fresh,_,_=evidence_rows(config,request)
+        if signatures(fresh)!=evidence:
+            return None,provider,'source_evidence_changed_before_diagnosis',None
+        try:
+            pages=[diagnostic_read(gate,config,request,row,evidence) for row in reads]
+        except (OSError,ValueError,TypeError,KeyError,UnicodeError,FeedError,gate.GateError):
+            return None,provider,'reader_diagnostic_evidence_unavailable',None
+        save_diagnostic(db,request,turn,provider,reads,pages)
+        contexts.append({'turn':turn,'reads':pages})
+        if Path(config['pauseFile']).exists():return None,provider,'reader_engineering_broker_paused',None
+        try:
+            ensure_current_route(config,runtime,request['key'],epoch,route)
+            raw,next_provider=runtime.call(db,config,request['key'],route,
+                base_prompt+'\n'+packed({'diagnosticTurns':contexts,'continueAfterReads':True}),schema,images,JOB_KIND)
+            provider={**bind_provider(runtime,config,route,next_provider,JOB_KIND),'canaryId':canary}
+        except runtime.Refusal as error:
+            if error.status==429:
+                return None,provider,'diagnostic_budget_exhausted',None
+            return None,None,'native_attempt_unconfirmed',None
+        try:
+            output=wire.parse_answer(wire.strict_json(raw),request,evidence)
+        except (ValueError,TypeError,KeyError,RecursionError) as error:
+            return None,provider,wire.INVALID_REASON,error.code if isinstance(error,wire.AnswerInvalid) else 'answer_unreadable'
+    return output,provider,None,None
+
+
+def propose(db,config,runtime,request,gate=None):
     key = request['key']
     engineer = config.get('engineer')
     campaign = config.get('policySha256')
     if engineer!=request.get('engineer'):
         reason = wire.PIN_REQUIRED if engineer and 'engineer' not in request else wire.PIN_MISMATCH
         raise runtime.Refusal(409,reason)
-    if campaign!=request.get('policySha256'):
+    if campaign!=request.get('policySha256') or config.get('accessProfile')!=request.get('accessProfile'):
+        raise runtime.Refusal(409,wire.PIN_MISMATCH)
+    if request.get('accessProfile')==wire.EXTENDED_PROFILE and (gate is None or
+            config.get('readBaseline')!=request['baseline']):
         raise runtime.Refusal(409,wire.PIN_MISMATCH)
     prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
     if prior and prior['receipt']:
@@ -470,6 +617,18 @@ def propose(db,config,runtime,request):
     response_contract = request.get('responseContract')
     schema = wire.SCHEMA
     instructions = PROMPT
+    if request.get('accessProfile')==wire.EXTENDED_PROFILE:
+        context['sourceIndexSha256']=request['sourceIndexSha256']
+        # The complete pinned code catalogue is available to the local
+        # engineering client. Only the provided exact editable blobs are in
+        # this bounded native turn; other modules require a separate read.
+        context['sourceIndex']=request['sourceIndex']
+        instructions = (PROMPT.replace('listed Python reader files','listed authorized reader and source-mapping files')
+            .replace('Keep the change limited to these readers.','Keep the change within the supplied editable files. Shared files have protected functions and signatures. Do not change any verifier, checker, gate, frozen reference, owner rule, generic auth, or acquire process/network/database authority.')+
+            ' The supplied source catalogue identifies additional read-only baseline code, not edit permissions. '
+            'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes only the bounded requested pages with provenance. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
+            'An explicitly listed absent new module uses an empty before and nonempty after; no other empty anchor is allowed. '
+            'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
     if response_contract:
         schema = wire.scoped_schema(request,evidence)
         context['responseOptions'] = {
@@ -522,6 +681,10 @@ def propose(db,config,runtime,request):
             diagnostic = error.code if isinstance(error,wire.AnswerInvalid) else 'answer_unreadable'
             return record(db,request,input_sha,'no_code',wire.INVALID_REASON,evidence=evidence,provider=provider,
                           validation=diagnostic if response_contract else None)
+        if output['decision']=='read_context':
+            output,provider,reason,validation=diagnose(db,config,runtime,gate,request,route,epoch,schema,images,prompt,
+                                                       output,provider,evidence,canary)
+            if reason:return record(db,request,input_sha,'no_code',reason,evidence=evidence,provider=provider,validation=validation)
         fresh,_,_ = evidence_rows(config,request)
         if signatures(fresh)!=evidence:
             return record(db,request,input_sha,'no_code','source_evidence_changed_before_audit',evidence=evidence,provider=provider)
@@ -547,7 +710,7 @@ def process(config,runtime,gate,request):
         except BlockingIOError:
             raise runtime.Refusal(429,'reader_engineering_broker_busy') from None
         with closing(runtime.db_state(config)) as db:
-            return propose(db,config,runtime,value)
+            return propose(db,config,runtime,value,gate)
 
 
 def application(config,token,runtime,gate):

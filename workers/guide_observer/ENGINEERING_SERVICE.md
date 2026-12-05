@@ -621,3 +621,46 @@ The existing publisher refuses it. The original coordinator terminal
 history, hold age, native journal and work state are not rewritten; this
 review is durable against the same original work and rechecked handoff.
 No native retry, owner operation or automatic reader promotion results.
+
+### Explicit expanded internal engineering profile
+
+The external engineering release may commission `reader-source-mapping-v1`
+separately on both the broker and ordinary consumer. Without the exact matching
+profile and pinned gate the old reader-only access remains unchanged. The
+consumer adds `--access-profile reader-source-mapping-v1`; the broker's
+protected config also requires `accessProfile`, `readRepository` (absolute,
+read-only independent bare baseline Git copy), `readBaseline` (exact historical
+commit) and `diagnosticTurns` (0–3). No checkout, Git network, raw database
+credentials, owner credentials, or shell are available to native inference.
+
+The new native schema is `reader-source-mapping-edits-v2`: final candidate or
+no-code results carry `reads:[]`; an intermediate `read_context` returns an empty
+reason/targets/edits and at most four typed selectors `{kind,key,page}`.
+`code` selects an exact baseline code path from the pinned Git object catalogue;
+`source_projection` and `source_log` select a current offered work ID. Pages
+are 12 KiB UTF-8 windows (complete codepoints) with source or commit/object
+digest, page digest, range and next page. Production code, ordinary tests and
+checker implementation can be read (never authority to change them), while
+answer-bearing independent artifacts, protected references, candidate/post-fix
+trees and credentials are excluded. The source diagnostics GET uses the same
+existing source/edition/receipt/snapshot grant and exact signed item evidence,
+and returns only scoped ordinary projection and bounded typed source-run
+metadata. Missing/expired/replaced evidence stops further dispatch.
+
+Each additional turn uses the ordinary commissioned native reservation path;
+it is not a separate quota or free call. The new vision+structured canary checks
+the actual edit and typed read shape. No route/account switches to manufacture
+quota. The private journal retains each diagnostic request, page digest and
+provider attempt ID before a following call. Repeated pages are refused. A
+turn or real reservation cap leaves `diagnostic_budget_exhausted` without a
+speculative retry. Outside write authority, an explicit
+`external_engineering_proposal` event binds current held source evidence and
+has `writeAuthorized:false`. The CLI `--list-code` and
+`--read-code <path>` expose the pinned production code without any inference.
+
+This is an access and admission boundary, not a source qualification or a
+change to source/owner verifiers. A static scope failure, an incomplete
+independent replay or a native abstention remains held. Candidate-only Git
+branches are unreviewed, and no external publication is enabled by this
+profile. The existing pause and separate publisher setting remain required;
+a frozen release must not enable promotion.

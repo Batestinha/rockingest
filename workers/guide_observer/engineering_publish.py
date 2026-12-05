@@ -141,6 +141,15 @@ def verify_review(repo, reviews, review_id, checker_id, reviewer_uid, baseline):
     observed = gate.git_changes(repo,baseline,report['candidate'],gate.READERS)
     if not observed['files'] or changes!=observed:
         raise PublishError('reader_review_git_diff_conflict')
+    if observed.get('qualification')==gate.FULL_REPLAY:
+        full=result.get('fullReplay')
+        if (not isinstance(full,list) or len(full)!=6 or
+                any(not isinstance(row,dict) or set(row)!={'originalSha256','side','executionSha256','runId'} or
+                    not gate.valid_sha(row['executionSha256']) or not gate.token(row['runId']) for row in full) or
+                {(row['originalSha256'],row['side']) for row in full}!=
+                    {(source,side) for source in gate.FULL_ORIGINALS for side in ('baseline','candidate')} or
+                len({row['runId'] for row in full})!=6):
+            raise PublishError('three_source_replay_receipt_invalid')
     return report
 
 
