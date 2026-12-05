@@ -1,0 +1,374 @@
+{
+  "scope": "Independent visual audit of the numbered photographs on one historical Ravina do Abrigo sheet. One witness per confirmed panel/route pair. Each box bounds a visible numeral or the local patch around it. Duplicate numerals on a single panel count once.",
+  "dateUtc": "2026-12-05",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "websiteArchiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "gallerySlot": 3,
+  "publisherImageSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+  "originalPixels": [
+    959,
+    719
+  ],
+  "independentOriginalManifestSha256": "677d4c3597ea28b80488cceaed9fe5c0c6241fe36fedda5c80c03afa053d1306",
+  "acceptedSourceSnapshotSha256": "f24be0a6966bdbc317ea33aecd122139f73417ebb33c37ed62860069402b2c14",
+  "sourceInventoryId": "3cffeb67-4ee4-56f1-9605-df7daa08dbd3",
+  "sourceInventorySha256": "c2e3614b29694fe7ad624da6d0ec90903aab5361e61822f1867970ab3a06d120",
+  "printedPanelRoster": {
+    "centreLegend": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13"
+    ],
+    "attribution": "Ravina do Abrigo. A single central printed key between two separate historical photographs. The sector name supplies the context for the numbers. It does not identify a physical cliff for every route."
+  },
+  "measuredPanelRoutePairs": 23,
+  "distinctSourceRoutesInMeasuredPairs": 13,
+  "observedSlot3AppearancesForThisRoster": 2,
+  "currentSlot3CountsBySourceNumber": {
+    "1": 2,
+    "2": 0,
+    "3": 0,
+    "4": 0,
+    "5": 0,
+    "6": 0,
+    "7": 0,
+    "8": 0,
+    "9": 0,
+    "10": 0,
+    "11": 0,
+    "12": 0,
+    "13": 0,
+    "14": 0,
+    "15": 0,
+    "16": 0
+  },
+  "minimumMissingPanelRoutePairs": 21,
+  "sourceRouteNumbersWithConfirmedOmissions": [
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12",
+    "13"
+  ],
+  "witnesses": [
+    {
+      "panel": "left",
+      "printedNumber": "1",
+      "sourceName": "Linha de tiro",
+      "sourceSubjectId": "1b275013-1895-5ea1-9f81-19dae25300b5",
+      "pixelBox": [
+        0,
+        194,
+        34,
+        220
+      ],
+      "decodedRgbSha256": "806a90a26d9a6540004f09755e485c2791ca82e559fcf1a02826d9c95d9ca72f"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "2",
+      "sourceName": "A justa luta do bicho da fruta",
+      "sourceSubjectId": "73912e45-0b44-5070-883b-16d57e0f27f2",
+      "pixelBox": [
+        88,
+        231,
+        124,
+        257
+      ],
+      "decodedRgbSha256": "417a899f825a35074d08afd5542188cac76767b86f6207743afee196e17c8c8c"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "3",
+      "sourceName": "Rimas de um antigo escalador",
+      "sourceSubjectId": "6b343fe2-325c-5702-ab93-52d6a8e0f6f5",
+      "pixelBox": [
+        140,
+        345,
+        176,
+        371
+      ],
+      "decodedRgbSha256": "307cb911fdd5022c9318df561b6474e3768ec25622eeae01a1aec74b515fc4cc"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "4",
+      "sourceName": "Mar de sonhos",
+      "sourceSubjectId": "e089ebb7-43e1-59f3-8cf9-60178ec4a3f1",
+      "pixelBox": [
+        173,
+        394,
+        209,
+        420
+      ],
+      "decodedRgbSha256": "3a74ca389fe73220878d0b7f58405c64318b025197b5950f809198e94fcd9f7e"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "5",
+      "sourceName": "Dilema do prisioneiro",
+      "sourceSubjectId": "b8778743-f0c6-526f-8e1d-fa90e0ad6a10",
+      "pixelBox": [
+        258,
+        601,
+        294,
+        627
+      ],
+      "decodedRgbSha256": "b6233291e3efd47f1e3e44a4cc122418edd1cf3a5a8d350592087b0f3cf0edd8"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "6",
+      "sourceName": "Ciclone",
+      "sourceSubjectId": "b95c2006-c91c-56a1-bcef-bf428f658a46",
+      "pixelBox": [
+        239,
+        340,
+        275,
+        366
+      ],
+      "decodedRgbSha256": "f4950bc7ad8ef7240155e689c53395f0d330b9e1e47f2b23cbeb39bb3f0bc1d6"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "7",
+      "sourceName": "Pfeiffer syndrome",
+      "sourceSubjectId": "1f381f43-9ff0-5466-8526-68ff2ee751f5",
+      "pixelBox": [
+        258,
+        493,
+        294,
+        519
+      ],
+      "decodedRgbSha256": "3e4393da72470d270104f6fe750c47a9e473aeb62340fa374b25ea74d43f6fd3"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "8",
+      "sourceName": "O noivo da noiva",
+      "sourceSubjectId": "2bc77d88-45a7-5fa8-b4c8-3e15b0f7b7f7",
+      "pixelBox": [
+        318,
+        397,
+        354,
+        423
+      ],
+      "decodedRgbSha256": "713d9c3e3807fa52806f8b848864736a2b2d5564c98aaf04e438387a6173dae3"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "9",
+      "sourceName": "Ambiente de parapente",
+      "sourceSubjectId": "ee1a3536-e4a8-5d05-a69f-5372d478e663",
+      "pixelBox": [
+        333,
+        495,
+        369,
+        521
+      ],
+      "decodedRgbSha256": "d5529997611597f2849608171304308d264c795eed931c075f18baa8b29abc21"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "10",
+      "sourceName": "Dourada",
+      "sourceSubjectId": "1cc4b3e2-cde8-5c68-9fe8-526b19df8384",
+      "pixelBox": [
+        349,
+        552,
+        385,
+        578
+      ],
+      "decodedRgbSha256": "3501095aef608022161875a9c521fd184a857848211706d3843954b9a7f1c677"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "11",
+      "sourceName": "Açucar Refinado",
+      "sourceSubjectId": "fb8eb1cf-2208-5162-9891-c4c257d96dcd",
+      "pixelBox": [
+        364,
+        527,
+        400,
+        553
+      ],
+      "decodedRgbSha256": "457f5a9369eec5129d7db7a70ccf523f744965a6852dc6700d90f7d630c449b7"
+    },
+    {
+      "panel": "left",
+      "printedNumber": "12",
+      "sourceName": "Noite das cordas longas",
+      "sourceSubjectId": "2d6df9d7-dbda-5ed9-b7a4-fa3fc483f706",
+      "pixelBox": [
+        390,
+        453,
+        426,
+        479
+      ],
+      "decodedRgbSha256": "2ceabf4e61caacbf410673c8689081f81e156d392ed0b0e771ec48bdb83774af"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "1",
+      "sourceName": "Linha de tiro",
+      "sourceSubjectId": "1b275013-1895-5ea1-9f81-19dae25300b5",
+      "pixelBox": [
+        596,
+        352,
+        632,
+        378
+      ],
+      "decodedRgbSha256": "2bf069c6151b8bf8c531931048ac050d0346414d507d4a4c73055bed43b666bc"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "2",
+      "sourceName": "A justa luta do bicho da fruta",
+      "sourceSubjectId": "73912e45-0b44-5070-883b-16d57e0f27f2",
+      "pixelBox": [
+        636,
+        176,
+        672,
+        202
+      ],
+      "decodedRgbSha256": "bf4503ef1753b023a778d9847eec90e1485e027375e292ada32a1823b918c739"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "3",
+      "sourceName": "Rimas de um antigo escalador",
+      "sourceSubjectId": "6b343fe2-325c-5702-ab93-52d6a8e0f6f5",
+      "pixelBox": [
+        645,
+        278,
+        681,
+        304
+      ],
+      "decodedRgbSha256": "7d44e5166fcc39773cacb58350a465d7e2e560b2f8333543de9d71f7cb3b2c52"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "4",
+      "sourceName": "Mar de sonhos",
+      "sourceSubjectId": "e089ebb7-43e1-59f3-8cf9-60178ec4a3f1",
+      "pixelBox": [
+        667,
+        219,
+        703,
+        245
+      ],
+      "decodedRgbSha256": "d6bcbf60757549ffb82dff588eaf03b58b6717e4fef0dfe8d53742273aabc9e0"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "5",
+      "sourceName": "Dilema do prisioneiro",
+      "sourceSubjectId": "b8778743-f0c6-526f-8e1d-fa90e0ad6a10",
+      "pixelBox": [
+        630,
+        409,
+        666,
+        435
+      ],
+      "decodedRgbSha256": "b727ffb1427ef4c4cb41e0104d0d125b601bb1b5898836b72110bc0145d48823"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "7",
+      "sourceName": "Pfeiffer syndrome",
+      "sourceSubjectId": "1f381f43-9ff0-5466-8526-68ff2ee751f5",
+      "pixelBox": [
+        677,
+        467,
+        713,
+        493
+      ],
+      "decodedRgbSha256": "7b25b619ef01129cc6e801c869ecad286021aa2310a5d723584f44817aeac003"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "9",
+      "sourceName": "Ambiente de parapente",
+      "sourceSubjectId": "ee1a3536-e4a8-5d05-a69f-5372d478e663",
+      "pixelBox": [
+        692,
+        359,
+        728,
+        385
+      ],
+      "decodedRgbSha256": "97ec83c4ab2a853be8af505aadf672748c6fc1230164e5eda829f0411d7ae114"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "10",
+      "sourceName": "Dourada",
+      "sourceSubjectId": "1cc4b3e2-cde8-5c68-9fe8-526b19df8384",
+      "pixelBox": [
+        737,
+        476,
+        773,
+        502
+      ],
+      "decodedRgbSha256": "a57f1ff9f9bc5fbc2874f7fc40bf7da3a93241382034cb1c9059e983ba7c29c1"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "11",
+      "sourceName": "Açucar Refinado",
+      "sourceSubjectId": "fb8eb1cf-2208-5162-9891-c4c257d96dcd",
+      "pixelBox": [
+        755,
+        329,
+        791,
+        355
+      ],
+      "decodedRgbSha256": "93834c028f115f25044749ae74053341411a21b0dac3a36d632c26e549c7b1d4"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "12",
+      "sourceName": "Noite das cordas longas",
+      "sourceSubjectId": "2d6df9d7-dbda-5ed9-b7a4-fa3fc483f706",
+      "pixelBox": [
+        779,
+        384,
+        815,
+        410
+      ],
+      "decodedRgbSha256": "26768a62f1071eed6798840dc3b906eda9684bb4b491ca0b913a2c8483a5fb57"
+    },
+    {
+      "panel": "right",
+      "printedNumber": "13",
+      "sourceName": "Sultão do swing",
+      "sourceSubjectId": "fff682a9-ed47-5499-8db4-bad607d6d258",
+      "pixelBox": [
+        869,
+        331,
+        905,
+        357
+      ],
+      "decodedRgbSha256": "9abcf15c6af9468f50f842b14a3e087fdc6e231a8ad9cc5bdda879e0624f09a9"
+    }
+  ],
+  "measurement": "Top-left pixel origin, right and bottom exclusive. Hashes cover the row-major 8-bit RGB crop decoded from the exact published JPEG. Source names and subject IDs come from the captured website table; the sheet assigns its own literal grades.",
+  "limits": "Presence and printed-number evidence only. Additional numerals might be visible. Physical cliff identity, route geometry, photo cleanup, historical grade precedence and delivery require separate checks. This audit produced zero owner writes."
+}
