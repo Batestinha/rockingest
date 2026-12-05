@@ -50,7 +50,8 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
     'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture','rockingest_engine.website_sector_image_evidence',
     'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
-    'website_authored_cliff','rockingest_engine.website_catalog_frames','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
+    'website_authored_cliff','website_legend_association','rockingest_engine.guide_legend_cliff',
+    'rockingest_engine.website_catalog_frames','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
     'rockingest_engine.guide_cliff_admission','rockingest_engine.reader_cliff_offer',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
 

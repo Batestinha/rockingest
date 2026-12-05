@@ -36,6 +36,7 @@ READER_LAYOUT_REASONS = frozenset(('unsupported_numbered_pdf_layout','unrecogniz
                                    'lettered_table_rows_unverified'))
 READER_JOB_SCOPE = 'edition-numbered-pdf'
 MAX_READER_PAGES = 4
+PRINTED_GRADE_DISCREPANCY = 'printed_panel_grade_discrepancy'
 router = APIRouter(prefix=PREFIX)
 
 
@@ -397,8 +398,9 @@ def hold(code, kind, anchor, issue, *, fallback=None):
     if not isinstance(code,str) or not code:
         return None
     place = location(issue) or fallback or {}
+    detail_limit = 8_000 if kind=='sourceHolds' and code==PRINTED_GRADE_DISCREPANCY else 3500
     return {'key':digest([anchor,kind,code,place]),'code':code,'kind':kind,'locator':place,
-            'detail':limited(issue)}
+            'detail':limited(issue,limit=detail_limit)}
 
 
 def item_source(raw):
@@ -443,6 +445,13 @@ def entry_item(row, scope):
         if photo.get('status') in ('held','pending'):
             add_hold(holds,photo.get('statusReason') or photo.get('code'),'documentaryPhoto',anchor,photo,fallback=fallback)
     specs = list(evidence_specs(row))
+    for issue in row.get('sourceHolds',()):
+        if issue.get('code')!=PRINTED_GRADE_DISCREPANCY:
+            continue
+        tables = issue['websiteTable']['rows']
+        captions = [item['source'] for item in issue['websiteCaptions']]
+        for citation in [*tables[:2],*captions[:4]]:
+            specs.extend(evidence_specs({'source':citation}))
     for view in row['appearances']:
         panel = view.get('panel') if isinstance(view.get('panel'),dict) else {}
         placement = [view.get('page'),view.get('slot'),view.get('number'),panel.get('panelId')]

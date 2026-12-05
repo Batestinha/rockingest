@@ -31,14 +31,32 @@ def current_inventory(db, version, section, subject):
     return found[0] if len(found)==1 else None
 
 
-def pending_gallery_views(row):
+def pending_gallery_views(row,*,db=None,version=None,section=None):
     """Visible incomplete paths with one scoped whole-photo appearance per slot."""
     views = row.get('appearances') or []
     if len(views)>80:
         return []
+    association = row.get('websiteCliffAssociation')
+    original = None
+    if (association and db is not None and version and
+            association.get('section')==section and association.get('sourceSubjectId')==row.get('subjectId')):
+        from .guide_legend_cliff import current
+        if current(db,version,association):
+            original = association['original']
+
+    def held_extent(view):
+        if view.get('extent')=='partial' and not view.get('panel'):
+            return True
+        panel = view.get('panel') or {}
+        return bool(original and original['trace']=='blocked' and view.get('originalSha256')==original['originalSha256'] and
+                    view.get('slot')==original['slot'] and view.get('traceRequirementId')==original['traceRequirementId'] and
+                    panel.get('panelId')==original['panelId'] and not panel.get('solidStroke') and
+                    any(issue.get('code')=='composite_panel_trace_unverified' and issue.get('panelId')==original['panelId']
+                        for issue in view.get('issues',())))
+
     # A true sibling absence does not erase the visible, unfinished placement.
     held = [v for v in views if v.get('trace')=='blocked' and v.get('visibility')=='visible' and
-            v.get('extent')=='partial' and not v.get('panel') and v.get('traceRequirementId') and
+            held_extent(v) and v.get('traceRequirementId') and
             v.get('number')==row.get('number') and isinstance(v.get('originalSha256'),str) and
             HEX.fullmatch(v['originalSha256']) and type(v.get('slot')) is int and v['slot']>0 and
             isinstance(v.get('source'),dict) and v['source'] and v.get('issues')]
@@ -47,20 +65,25 @@ def pending_gallery_views(row):
     return sorted(held,key=lambda value:value['slot'])
 
 
+def gallery_projection(view):
+    """Project an independently eligible appearance to its whole original gallery occurrence."""
+    return {key:view[key] for key in ('slot','originalSha256','galleryFrame')}
+
+
 def blocked_appearances(db,version,row,section):
     from .website_catalog_frames import registered_frame
 
     accepted = []
-    for view in pending_gallery_views(row):
+    for view in pending_gallery_views(row,db=db,version=version,section=section):
         req = db.execute('''SELECT input,state,receipt FROM climb_requirements WHERE version_id=%s AND id=%s
             AND kind='source_appearance_trace' ''',(version['id'],view['traceRequirementId'])).fetchone()
         expected = {**{k:view[k] for k in ('originalSha256','slot','number','source','issues')},
                     'subjectId':row['subjectId'],'geometrySha256':None}
         if (req and req['state']=='blocked' and req['receipt'] is None and
                 all(req['input'].get(k)==v for k,v in expected.items()) and
-                (frame:=registered_frame(db,version,section,view))):
+                view.get('galleryFrame') and (frame:=registered_frame(db,version,section,gallery_projection(view)))):
             accepted.append({'traceRequirementId':str(view['traceRequirementId']),'frame':frame,
-                             'view':{k:view[k] for k in ('slot','originalSha256','number','source','issues','extent')}})
+                             'view':{k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}})
         else:
             return []
     return accepted

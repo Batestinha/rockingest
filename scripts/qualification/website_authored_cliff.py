@@ -1,16 +1,19 @@
 """Bind a numbered photograph to an independently titled, illustrated cliff face."""
 import re
 from collections import defaultdict
+from itertools import combinations
 
 import numpy as np
 
 from rockingest_engine.web_sector_reading import cited, normalized, place_name
 from rockingest_engine.website_pitch_capture import verified_route_records
+from website_composite_strokes import RECIPE as STROKE_RECIPE, single_printed_span
 from website_photo_sources import matched_views, visual_fields
-from website_rock_faces import textured_rock
+from website_rock_faces import ink_on_one_surface, surface_samples, textured_rock
 
 
 RECIPE = "publisher-described-numbered-cliff-v1"
+ROUTE_TYPES = {'single', 'multipitch'}
 DESCRIPTION = {
     "en": (r"\b(?:routes|climbs|lines) (?:begin|start) (?:midway|halfway) (?:up|on) (?:the|one) (?:wall|cliff|face)\b",
            r"\b(?:climb|climbing)\b[^.]{0,80}\btop of (?:the|that) (?:wall|cliff|face)\b"),
@@ -19,6 +22,10 @@ DESCRIPTION = {
 }
 NAMED_FACE = re.compile(r"^(?:placa|parede|fal[eé]sia|penhasco|slab|wall|cliff|buttress)\s+\S", re.I)
 JOINT_FACE = re.compile(r"\b(?:and|or|e|ou)\b|[/&]", re.I)
+PANEL_TITLE = re.compile(r"[^\W\d_]+(?:[ ’'\-]+[^\W\d_]+){0,7}\Z")
+CROSS_FACE = re.compile(r"\bpendul\w*\b|\b(?:cross\w*|travers\w*|atravess\w*)\b.{0,50}"
+                        r"\b(?:other|another|adjacent|separate|two|outr[ao]|duas)\s+"
+                        r"(?:walls?|faces?|cliffs?|buttress(?:es)?|paredes?|falesias?)\b")
 
 
 def wall_descriptions(docs):
@@ -44,35 +51,79 @@ def local_panel_evidence(row, plates, documents):
     placements = []
     for view in row['appearances']:
         proof = view.get('panel')
-        if not proof or view['number'] != row['number']:
+        if not proof or view.get('number') != row.get('number'):
             continue
-        slot = view['slot']
-        plate = plates[slot]
-        sheet = plate['reading']['compositePanels']
-        original = plate['original']['original']
+        slot = view.get('slot')
+        plate = plates.get(slot) or {}
+        sheet = (plate.get('reading') or {}).get('compositePanels') or {}
+        capture = plate.get('original') or {}
+        gallery = plate.get('gallery') or {}
+        original, url, slug = capture.get('original'), capture.get('url'), gallery.get('slug')
+        if (not original or not url or not slug or not sheet.get('pixels') or
+                original != sheet.get('originalSha256') or original != proof.get('originalSha256') or
+                url != proof.get('imageUrl') or sheet.get('sharedLegend')):
+            continue
         heading, numeral, printed = (proof.get(key) or {} for key in ('heading','numeral','printedLegendRow'))
         printed_name = (printed.get('colourKeyName') or {}).get('name') if proof.get('sourceNameCitations') else printed.get('name')
-        if (sheet.get('sharedLegend') or original != sheet['originalSha256'] or original != proof['originalSha256'] or
-                heading.get('ocrConfidence', 0) < 75 or not numeral.get('nearbyPigmentBox') or
+        if (not heading.get('text') or type(heading.get('ocrConfidence')) not in (int,float) or
+                heading['ocrConfidence'] < 75 or not numeral.get('nearbyPigmentBox') or
                 printed.get('number') != row['number'] or normalized(printed_name or '') != normalized(row['name'])):
             continue
-        frames = [panel for panel in sheet['panels'] if panel['id'] == proof['panelId'] and panel['box'] == proof['panelBox'] and
-                  panel['legend']['heading'] == heading and numeral in panel['numerals']]
+        frames = [panel for panel in sheet.get('panels', ()) if panel.get('id') == proof.get('panelId')]
         if len(frames) != 1:
             continue
-        citations = []
+        frame, = frames
+        legend = frame.get('legend') or {}
+        if (not proof.get('panelBox') or not proof.get('legendBox') or frame.get('box') != proof['panelBox'] or
+                legend.get('heading') != heading or legend.get('box') != proof['legendBox'] or
+                numeral not in (frame.get('numerals') or ()) or printed not in (legend.get('rows') or ())):
+            continue
+        citations, gallery_titles = [], {}
         for doc in documents:
-            blocks = [block for block in doc['blocks'] if (item := block.get('galleryItem')) and item['index']+1 == slot and
-                      item.get('assetUrl') == plate['original']['url'] and item.get('slug') == plate['gallery']['slug']]
+            blocks = [block for block in doc['blocks'] if (item := block.get('galleryItem')) and
+                      type(item.get('index')) is int and item['index']+1 == slot and
+                      item.get('assetUrl') == url and item.get('slug') == slug]
             if len(blocks) == 1:
                 citations.append(cited(blocks[0], doc))
-        if len(citations) != len(documents) or citations != proof['galleryCitations']:
+                gallery_titles[doc['language']] = blocks[0]['galleryItem'].get('title') or ''
+        if len(citations) != len(documents) or citations != proof.get('galleryCitations'):
             continue
-        placements.append({'name': heading['text'], 'slot': slot, 'pixelBox': proof['panelBox'],
-                           'pixels': sheet['pixels'],
-                           'originalSha256': original, 'heading': heading, 'panelId': proof['panelId'],
-                           'numberedKey': printed, 'numeral': numeral, 'sources': citations})
+        placement = {'name': heading['text'], 'slot': slot, 'pixelBox': proof['panelBox'],
+                     'pixels': sheet['pixels'], 'originalSha256': original, 'heading': heading,
+                     'panelId': proof['panelId'], 'numberedKey': printed, 'numeral': numeral, 'sources': citations}
+        title_scope = {place_name(row['place']),place_name(heading['text'])}
+        if (sheet.get('analysisPixels')==sheet['pixels'] and
+                all(title and place_name(title) in title_scope for title in gallery_titles.values()) and
+                (stroke := local_stroke(proof, frame, placement))):
+            placement.update(solidStroke=stroke,galleryTitles=gallery_titles)
+        placements.append(placement)
     return placements
+
+
+def authored_route_types(table):
+    kinds = [(row.get('fields') or {}).get('Type') for row in table]
+    return bool(kinds) and all(isinstance(kind,str) and kind.strip().casefold() in ROUTE_TYPES for kind in kinds)
+
+
+def local_stroke(proof, frame, panel):
+    """Rebind the native itinerary to the same photograph, glyph and local key."""
+    stroke = proof.get('solidStroke')
+    numeral, key = panel['numeral'], panel['numberedKey']
+    if (not stroke or proof.get('solidStrokeHold') or
+            frame.get('solidStrokes', []).count(stroke) != 1 or not single_printed_span(key) or
+            CROSS_FACE.search(normalized(key['text'].partition(',')[2])) or
+            (stroke['recipe'],stroke['originalSha256'],stroke['panelId'],stroke['panelBox'],
+             stroke['number'],stroke['numeralBox'],stroke['printedKeyBox'],stroke['pigment']) !=
+            (STROKE_RECIPE,panel['originalSha256'],panel['panelId'],panel['pixelBox'],
+             key['number'],numeral['box'],key['box'],numeral.get('pigment'))):
+        return None
+    points = stroke['points']
+    left, top, right, bottom = panel['pixelBox']
+    if (len(points) >= 2 and points[0] == stroke['stationStart']['centre'] and
+            points[-1] == stroke['stationFinish']['centre'] and
+            all(left < x < right and top < y < bottom for x,y in points)):
+        return stroke
+    return None
 
 
 def rock_samples(rgb, line, radius):
@@ -147,6 +198,39 @@ def modern_placements(entry, plates, docs, primary, sector_id, original_rgb):
     return found
 
 
+def local_surfaces(members, original_rgb):
+    """Check each numbered path and the rock between independently readable paths."""
+    panel = members[0][2][0]
+    original = original_rgb(panel['slot'])
+    if tuple(panel['pixels']) != (original.shape[1], original.shape[0]):
+        return []
+    left, top, right, bottom = panel['pixelBox']
+    if not (0 <= left < right <= original.shape[1] and 0 <= top < bottom <= original.shape[0]):
+        return []
+    frame = right-left,bottom-top
+    rgb = original[top:bottom,left:right]
+    paths, checked = [], []
+    for row,entry,panels in members:
+        local, = panels
+        stroke = local['solidStroke']
+        points = ((np.asarray(stroke['points'])-[left,top])/frame).tolist()
+        _, y, _, end = local['numeral']['box']
+        samples = rock_samples(rgb,points,end-y)
+        if len(samples) < 3:
+            continue
+        paths.append({'label':row['number'],'points':points})
+        photo = {**local,'surfaceBasis':'local_numbered_panel','extent':'photographed_ink_only',
+                 'rockSamples':[[[x+left,y+top] for x,y in pair] for pair in samples]}
+        checked.append((row,entry,panels,photo))
+    witnesses = surface_samples(frame,paths)
+    if not ink_on_one_surface(rgb,witnesses):
+        return []
+    native = [np.asarray(witness['interior'])*frame for witness in witnesses]
+    if any((np.linalg.norm(a-b,axis=1) >= max(3,.035*frame[0])).sum() < 2 for a,b in combinations(native,2)):
+        return []
+    return checked
+
+
 def authored_cliffs(docs, entries, rows, plates, composite, primary, original_rgb, *, established=()):
     descriptions = wall_descriptions(docs)
     if not descriptions:
@@ -154,27 +238,43 @@ def authored_cliffs(docs, entries, rows, plates, composite, primary, original_rg
     urls = {doc['url'] for doc in docs}
     sector = place_name(descriptions[primary]['sector'])
     subjects = {(entry['place'],entry['label'],entry['name']):entry for entry in entries}
+    route_names = {normalized(entry['name']) for entry in entries if entry['name']}
     scopes = defaultdict(list)
+    local_candidates = defaultdict(list)
+    local_panels = defaultdict(set)
     for row in rows:
         key = row['place'],row['number'],row['name']
         if (key[:2] in established or not key[2] or place_name(key[0]) != sector or
                 not (entry := subjects.get(key)) or not (records := verified_route_records(entry,urls)) or
-                any(r['fields']['Type'].casefold() not in ('single','multipitch') for r in entry['table'])):
+                not authored_route_types(entry['table'])):
             continue
         panels = local_panel_evidence(row,composite,docs)
         declared = {normalized(panel['name']) for panel in panels}
         modern = modern_placements(entry,plates,docs,primary,records[0]['sourceSectorId'],original_rgb)
-        if (len(declared) != 1 or not panels or not NAMED_FACE.match(panels[0]['name']) or
-                JOINT_FACE.search(panels[0]['name'])):
-            reason = 'conflicting_named_cliff_panels' if len(declared)>1 else 'photographed_cliff_local_name_unverified'
-        elif len(modern) != 1:
-            reason = 'photographed_cliff_numbered_surface_unverified'
-        else:
+        for panel in panels:
+            local_panels[key[0],normalized(panel['name'])].add((panel['originalSha256'],panel['panelId']))
+        reason = 'conflicting_named_cliff_panels' if len(declared)>1 else 'photographed_cliff_local_name_unverified'
+        if len(declared)==1 and not JOINT_FACE.search(panels[0]['name']):
             name, = declared
-            scopes[key[0],name].append((row,entry,panels,modern[0]))
-            continue
+            title = panels[0]['name']
+            if NAMED_FACE.match(title):
+                if len(modern)==1:
+                    scopes[key[0],name].append((row,entry,panels,modern[0]))
+                    continue
+                reason = 'photographed_cliff_numbered_surface_unverified'
+            if PANEL_TITLE.fullmatch(title) and name not in route_names and place_name(title)!=sector:
+                reason = 'photographed_cliff_local_surface_unverified'
+                if (len(panels)==1 and panels[0].get('solidStroke') and
+                        not any(CROSS_FACE.search(normalized(source['fields'].get('Grade',''))) for source in entry['table'])):
+                    local_candidates[key[0],name].append((row,entry,panels))
         row['physicalRockHold'] = {'code':reason,'authorDescriptions':descriptions,'panels':panels,
                                    'photographedSurfaces':modern}
+    for identity,members in local_candidates.items():
+        if len({row['number'] for row,_,_ in members}) < 2 or len(local_panels[identity]) != 1:
+            continue
+        for row,entry,panels,photo in local_surfaces(members,original_rgb):
+            row.pop('physicalRockHold',None)
+            scopes[identity].append((row,entry,panels,photo))
     proofs = []
     for (subsection, name), members in scopes.items():
         originals = {panel['panelId']:panel for _,_,panels,_ in members for panel in panels}

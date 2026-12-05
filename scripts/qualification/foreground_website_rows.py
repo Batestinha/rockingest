@@ -485,12 +485,12 @@ def main():
 
 def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_archive,rendered):
     from rockingest_engine import website_catalog_frames
-    from rockingest_engine.reader_delivery import pending_gallery_views
+    from rockingest_engine.reader_delivery import gallery_projection,pending_gallery_views
 
     grouped = defaultdict(list)
     for entry in inventory:
         if entry.get("subjectId") and not entry.get("namedVariant"):
-            for view in pending_gallery_views(entry):
+            for view in pending_gallery_views(entry,db=db,version=version,section=section):
                 grouped[view["slot"]].append(view)
     pending = set()
     for slot, views in sorted(grouped.items()):
@@ -515,7 +515,7 @@ def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_arc
                 if str(page["id"])!=page_id:
                     raise ValueError("Registered occurrence differs from the gallery")
             bound = {**views[0],"galleryFrame":occurrence}
-            identifier = website_catalog_frames.prepare(db,version,section,bound,rendered)
+            identifier = website_catalog_frames.prepare(db,version,section,gallery_projection(bound),rendered)
         except (KeyError,ValueError,OSError,BadZipFile,Image.DecompressionBombError):
             identifier = None
         for view in views:
@@ -530,16 +530,17 @@ def prepare_pending_gallery_frames(db,version,section,inventory,plates,photo_arc
 
 def record_pending_gallery_receipts(db,version,section,inventory):
     from rockingest_engine.website_catalog_frames import registered_frame
+    from rockingest_engine.reader_delivery import gallery_projection,pending_gallery_views
 
     checked = {}
     changed = False
     for entry in inventory:
-        for view in entry["appearances"]:
+        for view in pending_gallery_views(entry,db=db,version=version,section=section):
             if not view.get("galleryFrame"):
                 continue
             key = (view["slot"],view["galleryFrame"]["pageId"])
             if key not in checked:
-                checked[key] = registered_frame(db,version,section,view) is not None
+                checked[key] = registered_frame(db,version,section,gallery_projection(view)) is not None
             if not checked[key]:
                 view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_catalog_receipt_unverified"}
                 changed = True
@@ -735,7 +736,7 @@ def run(args):
         composite_plates = {slot: plate for slot, plate in gallery_plates.items() if plate["reading"].get("compositePanels")}
         plates = {slot: plate for slot, plate in gallery_plates.items() if slot not in composite_plates}
         def original_rgb(slot):
-            plate=plates[slot]
+            plate=gallery_plates[slot]
             source=supplement if plate["supplementReceipt"] else archive
             with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                 return np.asarray(image.convert("RGB"))
@@ -836,7 +837,13 @@ def run(args):
             authored_sources.append((proof,photo,photo_unit))
         unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
                                       observed=observed,authored=authored,checked_map=checked_map)
-        authored_by_route = {(rock['subsection'],number):rock for rock in authored for number in rock['rows']}
+        # A local panel can establish a physical face using two separate
+        # routes on one original. The location check requires two originals.
+        unlocated = {key:proof for key,proof in unlocated.items()
+                     if not proof.get('authoredCliff') or proof['photo']!=proof['sheet']}
+        authored_location_by_route = {(rock['subsection'],number):rock for rock in authored
+                                      for number,row in rock['rows'].items()
+                                      if row['photo']['originalSha256']!=rock['panel']['originalSha256']}
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
                                               authored_sources)
@@ -930,7 +937,7 @@ def run(args):
             if scoped:
                 scoped.update(subjectId=subject,rockSubjectId=parent["sourceSubjectId"])
             if capture_scope and (source_proof:=website_sector_capture.location_proof(
-                    capture_scope,entry,authored_by_route.get(reading_key),scoped,parent)):
+                    capture_scope,entry,authored_location_by_route.get(reading_key),scoped,parent)):
                 inventory_by_key[key]['websiteLocationProof'] = source_proof
             for sheet in sheets.get((entry["place"],entry["label"]),[]):
                 if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):
@@ -1070,18 +1077,50 @@ def run(args):
                                           "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
         from website_pitch_records import stage as stage_pitches
         record_traces(db,args.version_id,inventory,plates,geometry,identities)
-        if 'pendingSourceLines' in reader_scope['reader_capabilities']:
-            pending_gallery_assets = prepare_pending_gallery_frames(db,version,args.sector_url,inventory,plates,
-                                                                    photo_archive,rendered_photos)
         for entry in inventory:
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
+        from rockingest_engine import guide_legend_cliff
+        from website_legend_association import association,printed_grade_discrepancy
+        capabilities = reader_scope['reader_capabilities']
+        eligible_associations = []
+        catalogued = {(entry['place'],entry['label'],entry['name']):entry for entry in checked}
+        for row in inventory:
+            key = row['place'],row['number'],row['name']
+            if (row.get('subjectId') in route_entities and (entry:=catalogued.get(key)) and
+                    (placed:=association(row,entry,composite_plates,[doc for _,doc in docs],context,sector_id))):
+                reading,rock = placed
+                proof = guide_legend_cliff.bound_proof(version,args.sector_url,reading)
+                row['websiteCliffAssociation'] = proof
+                eligible_associations.append((proof,rock))
+                if discrepancy:=printed_grade_discrepancy(proof,entry):
+                    original = proof['original']
+                    plate = composite_plates[original['slot']]
+                    photo,photo_unit = register_photo(db,version,photo_archive(plate),plate)
+                    x,y,right,bottom = discrepancy['sourcePixelBox']
+                    w,h = original['pixels']
+                    printed = discrepancy['printedPhotoLegend']
+                    cite = semantics.citation(photo,printed['text'],{'x':x/w,'y':y/h,'width':(right-x)/w,'height':(bottom-y)/h})
+                    cite['locator'].update(printedPhotoLegend=discrepancy)
+                    finding = {'kind':'unclear','printed':printed['text'],'entryGrade':discrepancy['websiteTable']['reading'],
+                               'page':photo['number']}
+                    fields_for(db,version,photo_unit,route_entities[row['subjectId']],row['subjectId'],cite,
+                               {'source_grade_finding':finding},counts,placement='printed-photo-legend:'+original['panelId'])
+                    row.setdefault('sourceHolds',[]).append(discrepancy)
         marked_subject = None
         if selection:=getattr(args,'marked_cliff_placement',None):
             from rockingest_engine.guide_cliff_admission import stage as stage_marked_cliff
             marked_subject = stage_marked_cliff(db,version,selection,context,sector_id,inventory,
                                                {**plates,**composite_plates},route_entities,photo_archive,counts)
         save_inventory(db,1)
+        if not marked_subject and {'markedCliffPlacement','markedPublicReview'}<=capabilities:
+            for proof,rock in eligible_associations:
+                plate = composite_plates[proof['original']['slot']]
+                photo,_ = register_photo(db,version,photo_archive(plate),plate)
+                guide_legend_cliff.stage(db,version,proof,rock,photo,route_entities[proof['sourceSubjectId']])
+        if 'pendingSourceLines' in capabilities:
+            pending_gallery_assets = prepare_pending_gallery_frames(db,version,args.sector_url,inventory,
+                                        {**plates,**composite_plates},photo_archive,rendered_photos)
         linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments', [])
                             if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
                             re.fullmatch(r'[0-9a-f]{64}',item['sha256']) and isinstance(item.get('finalUrl'),str)]

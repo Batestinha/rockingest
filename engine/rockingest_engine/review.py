@@ -271,6 +271,9 @@ def proof(db, body):
             from .guide_cliff_admission import RECIPE as CLIFF_RECIPE, check_approval as check_cliff_approval
             if fact['derivation']['recipe']==CLIFF_RECIPE:
                 check_cliff_approval(db,version,fact)
+            from .guide_legend_cliff import RECIPE as LEGEND_CLIFF_RECIPE,check_approval as check_legend_cliff
+            if fact['derivation']['recipe']==LEGEND_CLIFF_RECIPE:
+                check_legend_cliff(db,version,fact)
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}
     if revised:
         ids.update(fact['sourceVersionId'] for fact in payload['facts'])

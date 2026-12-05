@@ -33,3 +33,11 @@ unit and its actual matching Catalog receipt are both required. Absent,
 conflicting, cropped or stale projections retain a source hold. A later seal
 reopens the projection and exact receipt without re-encoding the image. An
 already prepared drawing on another authenticated photo is retained unchanged.
+
+## Explicit local cliff legends
+
+The ordinary website reader can retain a separate association when the same current archived photograph has a bounded local legend, its title names an existing independently sourced cliff, and a complete legend row gives both the exact printed route number and its name. The matching numeral must be on that panel. The bilingual gallery citations must identify the same original, and both publisher table rows must agree on the route and source record. A sector title, a shared key, an unlisted nearby numeral, a different panel, a conflicting literal or an already assigned route does not create an association. The retained proof includes the original digest, title, route row and numeral rectangles, exact source locators, and both subject identities.
+
+This association leaves a blocked drawing blocked. When the ordinary pending-line writer can reopen the exact blocked requirement and same registered Catalog photo, that appearance may carry its own pending line obligation. Other appearances keep their own findings. A marked association remains uncertain and review-required. The producer uses the existing Rules 8 owner capability and approval and seal paths, with no geographic position or line derived from the legend. Other delivery prerequisites remain in effect. The original signed native physical-sheet admission keeps its verified-trace and commissioning checks.
+
+An independent source check should compare the authored label and rectangle in the exact original, the same native publisher row across current language pages, and the typed cliff binding. Include a numeral omitted from the local key, a different expressly labelled panel, a sector-wide panorama and a settled placement. Verify any resulting contribution separately from the source reading, including its current owner receipt, public mark, absence of invented coordinates and per-photo line state.
