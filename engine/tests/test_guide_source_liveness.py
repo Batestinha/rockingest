@@ -87,3 +87,16 @@ class SourceLiveness(unittest.TestCase):
         self.assertEqual(withdrawn['holds']['currentUnresolved'],0)
         self.assertEqual(withdrawn['holds']['historicalOrRefreshingUnresolved'],3)
         self.assertEqual(withdrawn['sections']['currentOutputComplete'],0)
+
+    def test_capture_target_status_uses_current_captured_snapshot(self):
+        s,e,i=(uid(n) for n in range(1,4));section='ready'
+        self.section(s,e,section,i)
+        now=300;cap=item(10);previous=item(11);key=item(12)
+        self.db.execute('INSERT INTO capture_scans(source,edition,section,inventory,complete_snapshot) VALUES(?,?,?,?,?)',(s,e,section,i,cap))
+        case={'sourceId':s,'editionId':e,'inventoryId':i,'section':section,'targetKey':key,'kind':'held','field':'grade','sourceLocation':{'captureItemKey':item(13)}}
+        proposals.target(self.db,case,now)
+        self.db.execute('INSERT INTO proposal_admission VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',(item(14),s,e,section,i,previous,json.dumps(case),now,'eligible','current','sourceReason',key,None))
+        get=lambda:observer.report(self.db,now,20)['sourceScopes']['scopes'][0]['proposalTargets']['current']
+        self.assertEqual(get(),0)
+        self.db.execute('UPDATE proposal_admission SET capture_snapshot=?',(cap,));self.assertEqual(get(),1)
+        self.db.execute('UPDATE capture_scans SET complete_snapshot=NULL');self.assertEqual(get(),0)

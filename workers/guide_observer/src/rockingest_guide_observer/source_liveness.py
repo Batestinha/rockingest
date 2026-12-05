@@ -64,8 +64,12 @@ def report(db,now,overdue,limit=100):
         targets=None
         if target_available:
             targets=dict(db.execute("""WITH scoped AS (
-                SELECT p.*, (? AND s.status='active' AND json_extract(p.case_json,'$.inventoryId')=s.inventory) AS current
+                SELECT p.*, (? AND s.status='active' AND json_extract(p.case_json,'$.inventoryId')=s.inventory
+                    AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS (
+                        SELECT 1 FROM proposal_admission a WHERE a.target_key=p.key AND a.inventory=s.inventory
+                          AND a.capture_snapshot=c.complete_snapshot AND c.inventory=s.inventory))) AS current
                 FROM proposal_targets p JOIN sections s USING(source,edition,section)
+                LEFT JOIN capture_scans c USING(source,edition,section)
                 WHERE (p.source,p.edition)=(?,?))
               SELECT count(*) FILTER(WHERE current) AS current,
                count(*) FILTER(WHERE current AND result_key IS NOT NULL) AS currentWithResult,
