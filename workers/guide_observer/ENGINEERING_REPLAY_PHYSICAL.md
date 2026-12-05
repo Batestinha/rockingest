@@ -57,7 +57,7 @@ Review and pin a new own roster JSON:
   read-only pg_controldata diagnostic) or the installed
   `/usr/lib/postgresql/17/bin/pg_controldata` plus its exact
   `pgControlUtilitySha256`.
-- `candidateCodeRoot`: relative exact Git worktree bound read-only at
+- `candidateCodeRoot`: relative exact trusted runtime materialization bound read-only at
   engine `/candidate`, never copied with checkpoint or exposed with
   references.
 - `originalBlob`: relative engine evidence original file under storage,
@@ -116,7 +116,7 @@ The actual parent snapshot manifest and three wrappers are revalidated
 against the exact case, before bytes are copied into a new vacant stage.
 The saved `physical-active.json` intent is single-use; a failed copy cannot
 be replaced by another case. No code or reference is copied. Materialize
-the pinned reader tree using a real independent clean Git checkout;
+the pinned reader tree using the independent runtime archive (see below);
 launch the ordinary stock app roles against the restored mounts and a new
 strictly private network, using the captured private stock create config:
 
@@ -146,7 +146,7 @@ Before releasing the ordinary worker, use:
 It requires 15 actual distinct processes (no parent CIDs), exact images,
 runtime shape, internal network, normalized per-role bind mapping, same
 PG system identifier, actual paused zero source/owner census and original,
-and exact clean candidate commit and tree at its read-only mount. It returns
+and exact verified candidate runtime archive from the pinned commit and tree at its read-only mount. It returns
 the gate's actual pre-reader fork descriptor. It does **not** assert any
 later source processing or qualification. Then the separately scoped
 ordinary runner may unpause its own source, process all enrolled sections

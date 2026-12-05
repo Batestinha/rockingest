@@ -151,7 +151,7 @@ def stock_source(template,stage,original):
                      "        else:\n            assert not writable and role in ('archive','geography'),(role,dest,src)\n            if role=='geography' and dest=='/geography':\n                p=ROOT/'frozen-geography'\n            else:\n                raise ValueError('external_non_geographic_mount_not_allowed')")
     raw=replace_once(raw,"            else:\n                assert not writable,(role,dest)",
                      "            else:\n                assert not writable,(role,dest)\n                if not (role in ('catalog','platform') and src.name==role+'-launch.mjs'):\n                    p=ROOT/'frozen-stock'/suffix")
-    raw=replace_once(raw,"'--tmpfs','/tmp:rw,nosuid,nodev,size=160m']", 
+    raw=replace_once(raw,"'--tmpfs','/tmp:rw,nosuid,nodev,size=160m']",
                      "'--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--tmpfs','/app/scripts/qualification/gold:ro,nosuid,nodev,size=64k']")
     return raw
 
