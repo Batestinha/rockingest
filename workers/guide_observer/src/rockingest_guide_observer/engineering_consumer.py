@@ -466,7 +466,14 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
             if size+length<=wire.EXTENDED_CONTEXT_BYTES:
                 initial.append(item);size+=length
         request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
-                       editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+                       codeIndexMode='paged-v1',editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+        # The catalogue is independently bound; reduce only eager code bytes,
+        # never drop paths from the diagnostic universe. Deferred patch anchors
+        # are available through actual signed code pages.
+        while len(initial)>1 and len(packed(request).encode())>wire.MAX_BODY-24*1024:
+            initial.pop()
+        if len(packed(request).encode())>wire.MAX_BODY-24*1024:
+            raise WorkBlocked('reader_code_catalog_size_limit')
         if external:request['externalFinding']=external
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch

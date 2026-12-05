@@ -144,12 +144,12 @@ def signatures(records):
     return [{key:record[key] for key in ('workId','evidenceId','bytesSha256','sourceSha256','kind')} for record in records]
 
 
-def acceptance(db,config,runtime,key,route,response_contract=None):
+def acceptance(db,config,runtime,key,route,response_contract=None,code_index_mode=None):
     now = int(time())
-    canary_schema=wire.EXTENDED_CANARY_SCHEMA if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
+    canary_schema=(wire.PAGED_CANARY_SCHEMA if code_index_mode=='paged-v1' else wire.EXTENDED_CANARY_SCHEMA) if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
     profile = wire.digest([route['route'],response_contract,canary_schema]) if response_contract else route['route']
     old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(profile,now)).fetchone()
-    if old and checked_canary(old,config,route,response_contract):
+    if old and checked_canary(old,config,route,response_contract,code_index_mode):
         return old['id']
     expected = str(100000+secrets.randbelow(900000))
     with Image.new('RGB',(320,120),'white') as image, BytesIO() as raw:
@@ -169,8 +169,9 @@ def acceptance(db,config,runtime,key,route,response_contract=None):
                    ', edits exactly '+packed(canary_edits)+'. Use the supplied JSON schema.')
         expected_result.update(targets=[wire.CANARY_TARGET],edits=canary_edits)
         if extended:
-            message+=' Include reads exactly '+packed([wire.EXTENDED_CANARY_READ])+'.'
-            expected_result['reads']=[wire.EXTENDED_CANARY_READ]
+            reads=[wire.EXTENDED_CANARY_READ]+([wire.PAGED_CANARY_READ] if code_index_mode=='paged-v1' else [])
+            message+=' Include reads exactly '+packed(reads)+'.'
+            expected_result['reads']=reads
     answer,receipt = runtime.call(db,config,key,route,message,schema,[('image/png',frame)],'engineering_canary')
     receipt = bind_provider(runtime,config,route,receipt,'engineering_canary')
     try:
@@ -186,7 +187,8 @@ def acceptance(db,config,runtime,key,route,response_contract=None):
         db.execute('''INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
             id=excluded.id,receipt=excluded.receipt''',(profile,now+runtime.CANARY_SECONDS,receipt['attemptId'],
                     packed({**receipt,'imageSha256':wire.hexsum(frame),'visionAndStructured':True,
-                            **({'responseContract':response_contract} if response_contract else {})})))
+                            **({'responseContract':response_contract} if response_contract else {}),
+                            **({'codeIndexMode':code_index_mode} if code_index_mode else {})})))
     return receipt['attemptId']
 
 
@@ -290,13 +292,13 @@ def catalog_pin(route,engineer,now):
     return wire.digest([catalog['source'],catalog['fetchedAt'],entry])
 
 
-def checked_canary(old,config,route,response_contract=None):
+def checked_canary(old,config,route,response_contract=None,code_index_mode=None):
     engineer = config.get('engineer')
     if not response_contract and not engineer and not config.get('policySha256'):
         return True
     try:
         receipt = wire.strict_json(old['receipt'])
-        if not isinstance(receipt,dict) or receipt.get('responseContract')!=response_contract:
+        if not isinstance(receipt,dict) or (receipt.get('responseContract'),receipt.get('codeIndexMode'))!=(response_contract,code_index_mode):
             return False
         if response_contract and (receipt.get('visionAndStructured') is not True or
                 receipt.get('kind')!='engineering_canary' or receipt.get('attemptId')!=old['id'] or
@@ -542,7 +544,7 @@ def initial_baseline(gate,config,request):
         mode,kind,oid,size=head.decode('ascii').split()
         try:path=rawpath.decode('utf-8')
         except UnicodeDecodeError:continue
-        if not gate.code_path(path):continue
+        if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):continue
         if kind!='blob' or mode not in ('100644','100755') or not gate.valid_oid(oid):
             raise ValueError('reader_diagnostic_code_binding')
         catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
@@ -562,7 +564,7 @@ def initial_baseline(gate,config,request):
 def code_page(gate,config,request,selection):
     repo=read_repository(gate,config,request)
     path=selection['key']
-    if not gate.code_path(path):raise ValueError('reader_diagnostic_code_scope')
+    if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):raise ValueError('reader_diagnostic_code_scope')
     offered=next((item for item in request['sourceIndex'] if item['path']==path),None)
     tree=gate.git(repo,'ls-tree','-l','-z',request['baseline'],'--',path)
     if not offered or not tree:raise ValueError('reader_diagnostic_code_scope')
@@ -623,6 +625,11 @@ def scoped_page(config,request,selection,evidence):
 
 def diagnostic_read(gate,config,request,selection,evidence):
     if selection['kind']=='code':return code_page(gate,config,request,selection)
+    if selection['kind']=='code_index':
+        if request.get('codeIndexMode')!='paged-v1':raise ValueError('reader_code_index_scope')
+        raw=wire.index_bytes(request,selection['key'])
+        return byte_page(raw,selection,{'baseline':request['baseline'],
+            'catalogueSha256':request['sourceIndexSha256'],'sha256':wire.hexsum(raw)})
     return scoped_page(config,request,selection,evidence)
 
 
@@ -819,7 +826,14 @@ def propose(db,config,runtime,request,gate=None):
         # The complete pinned code catalogue is available to the local
         # engineering client. Only the provided exact editable blobs are in
         # this bounded native turn; other modules require a separate read.
-        context['sourceIndex']=request['sourceIndex']
+        if request.get('codeIndexMode')=='paged-v1':
+            context['codeIndexMode']='paged-v1'
+            # Supply every ordinary path compactly; exact digest/size metadata
+            # can also be inspected as bounded root index pages.
+            context['sourcePaths']=[r['path'] for r in request['sourceIndex']]
+            context['sourceIndexRoots']=sorted(wire.code_index_roots(request))
+        else:
+            context['sourceIndex']=request['sourceIndex']
         context['editableIndex']=request['editableIndex']
         if request.get('externalFinding'):context['externalFinding']=request['externalFinding']
         instructions = (PROMPT.replace('listed Python reader files','listed authorized reader and source-mapping files')
@@ -828,6 +842,8 @@ def propose(db,config,runtime,request,gate=None):
             'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes the bounded requested pages with provenance. An editable catalogue path whose content is not supplied initially requires a code read covering the exact before anchor first. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
             'A new declarative pure module may use a novel name scripts/qualification/reader_extension_<identifier>.py or engine/rockingest_engine/reader_extension_<identifier>.py, empty before, SHA-256 of empty bytes and nonempty after; no other empty anchor is allowed. '
             'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
+        if request.get('codeIndexMode')=='paged-v1':
+            instructions+=' All ordinary source paths are supplied compactly. For exact manifest metadata request kind code_index with a sourceIndexRoots key and page; use kind code to read the actual file bytes. Neither route allows additional writes.'
     if response_contract:
         schema = wire.scoped_schema(request,evidence)
         context['responseOptions'] = {
@@ -852,7 +868,7 @@ def propose(db,config,runtime,request,gate=None):
             raise runtime.Refusal(503,'reader_engineering_broker_paused')
         ensure_current_route(config,runtime,key,epoch,route)
         try:
-            canary = acceptance(db,config,runtime,key,route,response_contract)
+            canary = acceptance(db,config,runtime,key,route,response_contract,request.get('codeIndexMode'))
         except runtime.Refusal as refusal:
             if refusal.reason==wire.PROVIDER_MISMATCH:
                 return record(db,request,input_sha,'no_code',refusal.reason,evidence=evidence)

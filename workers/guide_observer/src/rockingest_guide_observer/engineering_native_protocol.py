@@ -27,7 +27,7 @@ EXTENDED_CONTEXT_BYTES = 380*1024
 MAX_DIAGNOSTIC_READS=4
 MAX_DIAGNOSTIC_TURNS=3
 READ_PAGE_BYTES=12*1024
-READ_KINDS=('code','source_projection','source_log')
+READ_KINDS=('code','source_projection','source_log','code_index')
 MAX_HOLDS = 4
 MAX_EVIDENCE = 5
 MAX_EDITS = 8
@@ -138,14 +138,14 @@ def new_reader_path(path):
     return isinstance(path,str) and re.fullmatch(r'(?:scripts/qualification|engine/rockingest_engine)/reader_extension_[a-z][a-z0-9_]{0,60}\.py',path) is not None
 
 
-def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False):
+def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False,paged=False):
     schema=response_schema(work_ids,evidence_ids,paths,[*digests,hexsum(b'')],canary=canary)
     if not canary:
         schema['properties']['decision']=enum(['candidate','no_code','read_context'])
         # New pure modules use a generic namespace, not a future implementation
         # name. Exact path/base/snippet validation happens against the pinned repo.
         schema['properties']['edits']['items']['properties']['path']=TEXT
-    schema['properties']['reads']=array(schema_object({'kind':enum(READ_KINDS),'key':TEXT,'page':{'type':'integer'}}))
+    schema['properties']['reads']=array(schema_object({'kind':enum(READ_KINDS if paged else READ_KINDS[:-1]),'key':TEXT,'page':{'type':'integer'}}))
     schema['required'].append('reads')
     return schema
 
@@ -155,7 +155,8 @@ def scoped_schema(request,evidence):
     paths=[row['path'] for row in request['readers']];digests=[row['sha256'] for row in request['readers']]
     if request.get('accessProfile')==EXTENDED_PROFILE:
         return extended_schema(work,ids,[r['path'] for r in request['editableIndex']],
-            [r['sha256'] for r in request['editableIndex']],[r['path'] for r in request['sourceIndex']]+work)
+            [r['sha256'] for r in request['editableIndex']],[r['path'] for r in request['sourceIndex']]+work,
+            paged=request.get('codeIndexMode')=='paged-v1')
     return response_schema(work,ids,paths,digests)
 
 
@@ -169,6 +170,11 @@ EXTENDED_CANARY_READ={'kind':'code','key':'canary-reader.py','page':0}
 EXTENDED_CANARY_SCHEMA=extended_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
     [CANARY_EDIT['path'],EXTENDED_CANARY_EDIT['path']],[CANARY_EDIT['baseSha256'],EXTENDED_CANARY_EDIT['baseSha256']],
     [EXTENDED_CANARY_READ['key']],canary=True)
+PAGED_CANARY_READ={'kind':'code_index','key':'apps','page':0}
+PAGED_CANARY_SCHEMA=extended_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
+    [CANARY_EDIT['path'],EXTENDED_CANARY_EDIT['path']],[CANARY_EDIT['baseSha256'],EXTENDED_CANARY_EDIT['baseSha256']],
+    [EXTENDED_CANARY_READ['key']],canary=True,paged=True)
+
 
 
 def gate_module(path, expected):
@@ -261,6 +267,7 @@ def request_key(value):
         core.append({'accessProfile':value['accessProfile'],'sourceIndexSha256':value['sourceIndexSha256'],
                      'editableIndex':value['editableIndex']})
         if 'externalFinding' in value:core.append({'externalFinding':value['externalFinding']})
+        if 'codeIndexMode' in value:core.append({'codeIndexMode':value['codeIndexMode']})
     return digest(core)
 
 
@@ -309,13 +316,16 @@ def parse_request(gate,value):
     if isinstance(value,dict) and 'accessProfile' in value:
         if (not expanded or value.get('responseContract')!=EXTENDED_RESPONSE_CONTRACT or
                 not matches(SHA,value.get('sourceIndexSha256')) or not isinstance(value.get('sourceIndex'),list) or
-                not all(fields(row,'path blob byteSize') and gate.code_path(row['path']) and matches(OID,row['blob']) and
+                not all(fields(row,'path blob byteSize') and (gate.code_path if value.get('codeIndexMode') else gate.legacy_code_path)(row['path']) and matches(OID,row['blob']) and
                         type(row['byteSize']) is int and 0<=row['byteSize']<=gate.MAX_FILE for row in value['sourceIndex']) or
                 len(value['sourceIndex'])>4000 or len({r['path'] for r in value['sourceIndex']})!=len(value['sourceIndex']) or
                 digest(value['sourceIndex'])!=value['sourceIndexSha256']):
             raise ValueError('reader_model_read_catalog_invalid')
         if not isinstance(value.get('editableIndex'),list):raise ValueError('reader_model_edit_catalog_invalid')
         keys+=' accessProfile sourceIndex sourceIndexSha256 editableIndex'
+        if 'codeIndexMode' in value:
+            if value['codeIndexMode']!='paged-v1':raise ValueError('reader_model_read_catalog_invalid')
+            keys+=' codeIndexMode'
     external=value.get('externalFinding') if expanded else None
     if isinstance(value,dict) and 'externalFinding' in value:
         if (not expanded or not fields(external,'contract findingId sourceId editionId originalSha256 snapshot evidenceSetSha256') or
@@ -397,6 +407,17 @@ def parse_request(gate,value):
     return value
 
 
+def code_index_roots(request):
+    return {'.',*(row['path'].split('/',1)[0] for row in request['sourceIndex'] if '/' in row['path'])}
+
+
+def index_bytes(request,root):
+    if root not in code_index_roots(request):
+        raise ValueError('reader_code_index_scope')
+    paths=(row for row in request['sourceIndex'] if (('/' not in row['path']) if root=='.' else row['path'].startswith(root+'/')))
+    return ('\n'.join(packed(row) for row in paths)+'\n').encode()
+
+
 def valid_diagnostics(rows,request):
     if not isinstance(rows,list) or len(rows)>MAX_DIAGNOSTIC_TURNS:return False
     paths={r['path']:r for r in request['sourceIndex']}
@@ -412,7 +433,8 @@ def valid_diagnostics(rows,request):
         for page in row['pages']:
             common='kind key page byteSize start end nextPage pageSha256 sha256'
             code=isinstance(page,dict) and page.get('kind')=='code'
-            if not fields(page,common+(' baseline blob' if code else ' sourceId editionId originalSha256 inventoryId itemKey snapshot evidenceId')):return False
+            subtree=isinstance(page,dict) and page.get('kind')=='code_index'
+            if not fields(page,common+(' baseline blob' if code else ' baseline catalogueSha256' if subtree else ' sourceId editionId originalSha256 inventoryId itemKey snapshot evidenceId')):return False
             if (page['kind'] not in READ_KINDS or type(page['page']) is not int or page['page']<0 or
                     not all(type(page[k]) is int for k in ('byteSize','start','end')) or
                     not 0<=page['start']<=page['end']<=page['byteSize'] or page['end']-page['start']>READ_PAGE_BYTES+3 or
@@ -424,6 +446,12 @@ def valid_diagnostics(rows,request):
             if code:
                 known=paths.get(page['key'])
                 if not known or page['baseline']!=request['baseline'] or (page['blob'],page['byteSize'])!=(known['blob'],known['byteSize']):return False
+            elif subtree:
+                if (request.get('codeIndexMode')!='paged-v1' or page['key'] not in code_index_roots(request) or
+                        page['baseline']!=request['baseline'] or page['catalogueSha256']!=request['sourceIndexSha256']):return False
+                raw=index_bytes(request,page['key'])
+                if (len(raw)!=page['byteSize'] or hexsum(raw)!=page['sha256'] or
+                        hexsum(raw[page['start']:page['end']])!=page['pageSha256']):return False
             else:
                 known=holds.get(page['key'])
                 if (not known or any(page[k]!=known[k] for k in ('sourceId','editionId','originalSha256','inventoryId','itemKey')) or
@@ -447,7 +475,9 @@ def parse_answer(answer, request, evidence, *, read_file=None):
             for read in reads:
                 if (not fields(read,'kind key page') or read['kind'] not in READ_KINDS or
                         not isinstance(read['key'],str) or type(read['page']) is not int or not 0<=read['page']<=4000 or
-                        read['key'] not in (paths if read['kind']=='code' else works)):
+                        read['key'] not in (paths if read['kind']=='code' else code_index_roots(request) if
+                            read['kind']=='code_index' and request.get('codeIndexMode')=='paged-v1' else works if
+                            read['kind'] in ('source_projection','source_log') else set())):
                     raise AnswerInvalid('read_context_scope')
                 selected=(read['kind'],read['key'],read['page'])
                 if selected in seen:raise AnswerInvalid('read_context_duplicate')
