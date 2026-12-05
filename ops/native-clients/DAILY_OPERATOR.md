@@ -919,8 +919,11 @@ maintained confirmed-offset UUID journal. Existing exact registry blobs are
 reused. A complete manifest/config is published only after all layer HEAD
 proofs; the real immutable pull and stock nonroot offline role checks still
 run before canaries or activation. A completed prior exporter without its
-durable receipt, unresolved canceled exporter, unknown upload session or
-changed target is held for reconciliation. Legacy unconfirmed full-build
+durable receipt, any actually dispatched canceled final exporter (even
+when no metadata or OCI output paths exist), unknown upload session or
+changed target is held for reconciliation. Only a proved never-dispatched
+admission refusal can retry the final exporter; completed stages must
+reopen their actual successful guard exits. Legacy unconfirmed full-build
 intents are never implicitly converted into this new attempt.
 
 If an isolated stock remote source solve is genuinely stopped with kernel I/O
