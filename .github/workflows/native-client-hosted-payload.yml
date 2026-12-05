@@ -1,0 +1,33 @@
+name: Native client hosted payload (engine)
+on:
+  push:
+    branches: [qualification/native-client-hosted-payload-bba46bfd]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-client-hosted-payload-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  engine-payload:
+    if: github.repository == 'Batestinha/rockingest' && github.ref == 'refs/heads/qualification/native-client-hosted-payload-bba46bfd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Exact source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify, assemble and chunk official native payload
+        run: |
+          python3 -B ops/native-clients/test_hosted_payload.py
+          python3 -B ops/native-clients/hosted_payload.py --scratch "$RUNNER_TEMP/native-client-work" --out "$RUNNER_TEMP/native-client-artifact"
+      - name: Store package material (not a release)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-client-engine-payload-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-client-artifact/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
