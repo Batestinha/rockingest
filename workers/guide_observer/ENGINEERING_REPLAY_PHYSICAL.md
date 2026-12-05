@@ -47,8 +47,10 @@ Review and pin a new own roster JSON:
   archive/media and all remaining state), `configuration` (private service
   settings and immutable launch helpers). External read-only mounts only if
   previously independently pinned and explicitly declared in
-  `externalReadonly` (absolute literal path -> file/directory). Never list
-  private mutable data as external.
+  `externalReadonly` (absolute literal file path -> `{sha256,bytes}`).
+  Unversioned directories (including the legacy live geography volume) are
+  refused. Independently materialize the necessary exact frozen released
+  graph files in the private stage; do not recursively copy a live data root.
 - `pgData`: relative actual PGDATA (e.g. `pgdata/pgdata` for the PG17
   nested layout), inside database root. `pgControlUtility`:
   `private-stock-pg-image` (same pinned PG image, one bounded no-network
@@ -116,13 +118,23 @@ The saved `physical-active.json` intent is single-use; a failed copy cannot
 be replaced by another case. No code or reference is copied. Materialize
 the pinned reader tree using a real independent clean Git checkout;
 launch the ordinary stock app roles against the restored mounts and a new
-strictly private network. **Do not call seed, databases, migrate, bootstrap,
-or intake again on this restored PG**. The cold recipe's old fixed-stage
-launchers must be separately rebound to the new private stage with
-read-only code and exact same service runtime/mount options; never reuse
-the old live network, source or roots. That relaunch provisioning and the
-full ordinary source-worker readback loop are integration seams, not
-implemented by this file. There is no preinstalled six-fork stack to
+strictly private network, using the captured private stock create config:
+
+    python -B engineering_replay_physical.py launch-fork --root "$A" \
+      --parent-roster "$R" --parent-roster-sha "$R_SHA" --active-sha "$ACTIVE_SHA"
+
+This creates an internal bridge and the 15 actual exact image roles by normal
+local Docker create/start. No remote daemon/pulls/build, no unknown mount,
+no published port, no changed cgroup, no unscoped privileges. Only stage bind
+source, network and exact task label are remapped; original environment,
+commands and options are retained in a root-only private config descriptor,
+never passed to the reader model. It records every resource ID before next
+start; ambiguous launch remains held. Own stock auxiliary API processes
+(for example existing archive TLS and engine HTTP readback launchers) still
+need ordinary setup/health checks, not DB seed. **Do not call seed, databases, migrate, bootstrap,
+or intake again on this restored PG**. Never reuse the old live network or mutable roots. Fresh source-free
+parent provisioning, auxiliary readiness and full ordinary all-section
+source-worker readback remain integration seams. There is no preinstalled six-fork stack to
 pretend they work against yet.
 
 Before releasing the ordinary worker, use:

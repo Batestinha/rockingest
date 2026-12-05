@@ -11,6 +11,10 @@ import contextlib
 from datetime import datetime, timezone
 import fcntl
 import hashlib
+import http.client
+import socket
+from copy import deepcopy
+from urllib.parse import quote
 import json
 import os
 from pathlib import Path
@@ -213,9 +217,13 @@ def inspect_roster(spec,get=get_container,network=get_network):
                 else: raise PhysicalError('physical_private_mount_uncovered:'+role)
             else:
                 external=spec.get('externalReadonly',{})
-                need(not m['RW'] and str(source) in external and external[str(source)] in ('file','directory') and
-                     ((source.is_file() and external[str(source)]=='file') or (source.is_dir() and external[str(source)]=='directory')),
-                     'physical_external_mount_not_reviewed:'+role)
+                # Never freeze an unversioned external directory (e.g. a
+                # live geography volume) by its path alone. Materialize the
+                # exact relevant released data into the private checkpoint.
+                item=external.get(str(source))
+                need(not m['RW'] and source.is_file() and isinstance(item,dict) and
+                     item.get('bytes')==source.stat().st_size and source.stat().st_size<=MAX_BYTES and
+                     item.get('sha256')==hashfile(source),'physical_external_mount_not_verified_immutable_file:'+role)
                 component='external-readonly'
             mounts.append({'source':str(source),'destination':destination,'writable':m['RW'],'component':component,
                            'metadata':{k:v for k,v in m.items() if k!='Source'}})
@@ -225,6 +233,10 @@ def inspect_roster(spec,get=get_container,network=get_network):
         runtime_cfg={k:v for k,v in config.items() if k not in ('Hostname','Labels')}
         runtime_cfg['Labels']={k:v for k,v in config.get('Labels',{}).items() if k!='de.topomare.task'}
         runtime_host={k:v for k,v in host.items() if k not in ('Binds','Mounts','NetworkMode')}
+        if runtime_host.get('ContainerIDFile'):
+            f=Path(runtime_host['ContainerIDFile'])
+            need(f.is_relative_to(stage),'physical_role_cidfile_foreign')
+            runtime_host['ContainerIDFile']=str(f.relative_to(stage))
         runtime_host['PrivateMountOptions']=sorted(
             [{**m,'Source':str(Path(m['Source']).relative_to(stage)) if Path(m['Source']).is_relative_to(stage) else m['Source']}
              for m in host.get('Mounts') or []],key=lambda m:m['Target'])
@@ -381,6 +393,15 @@ def checkpoint(args):
         guard(stage,spec)
         projection=inspect_roster(spec)
         pre=database_zero(projection['pg']['id'],census['bind'])
+        configs={}
+        for role,view in projection.items():
+            obj=get_container(view['id'])
+            need(digest(obj['Config'])==view['configSha256'] and digest(obj['HostConfig'])==view['hostConfigSha256'],
+                 'physical_stock_launch_configuration_changed:'+role)
+            configs[role]={'Config':obj['Config'],'HostConfig':obj['HostConfig']}
+        private_config=artifacts/('physical-stock-launch-config-'+desc['sha256']+'.json')
+        write_once(private_config,configs)
+        launch_config=replay.descriptor(artifacts,private_config)
         intent=artifacts/('physical-parent-intent-'+desc['sha256']+'.json')
         write_once(intent,{'at':now(),'stage':str(stage),'rosterSha256':args.roster_sha,
                            'zeroCensus':desc,'peers':projection,'databaseBefore':pre})
@@ -418,7 +439,7 @@ def checkpoint(args):
         record={'contract':'rockingest.physical-private-state.v1','bind':census['bind'],
                 'snapshotPath':snapshot.name,'roots':{k:list(map(str,v)) for k,v in roots.items()},
                 'pgData':str(pgdata),'originalBlob':spec['originalBlob'],'pgShutdown':clean,'quiescedPeers':closures,
-                'sourceRosterSha256':args.roster_sha,'zeroCensusSha256':desc['sha256'],'parentPeerProjection':projection,'state':state}
+                'sourceRosterSha256':args.roster_sha,'zeroCensusSha256':desc['sha256'],'parentPeerProjection':projection,'stockLaunchConfig':launch_config,'state':state}
         write_once(state_file,record)
         sd=replay.descriptor(artifacts,state_file)
         wrappers={}
@@ -493,6 +514,138 @@ def restore(args):
         copy_checked(source,stage,roots,body['state'])
         write_once(artifacts/('physical-restored-'+marker['runId']+'.json'),{**marker,'restoredAt':now()})
         print(canonical(marker).decode())
+
+
+def stock_create_body(role, config, view, old_stage, stage, network_name):
+    cfg=deepcopy(config['Config']); host=deepcopy(config['HostConfig'])
+    need(digest(cfg)==view['configSha256'] and digest(host)==view['hostConfigSha256'],
+         'physical_stock_launch_config_pin_changed:'+role)
+    # No arbitrary docker flags, exec or host mount from candidate. Replay
+    # only exact inspected private cold role config with permitted remapping.
+    need(not host.get('Privileged') and host.get('PidMode') not in ('host',) and host.get('IpcMode')!='host' and
+         not host.get('Devices') and not host.get('DeviceRequests') and not host.get('Links') and
+         not host.get('VolumesFrom') and not host.get('PortBindings') and not host.get('PublishAllPorts') and
+         host.get('RestartPolicy',{}).get('Name','') in ('','no','none'),
+         'physical_stock_launch_unisolated_host_option:'+role)
+    need(cfg.get('Image')==view['image'],'physical_stock_launch_image_not_exact:'+role)
+    expected={m['source'] for m in view['mounts']}
+    def remap(source):
+        need(source in expected,'physical_stock_launch_bind_not_in_inspected_roster:'+role)
+        path=Path(source)
+        if path.is_relative_to(old_stage):
+            target=exact_child(stage,str(path.relative_to(old_stage)))
+            need(target.exists(),'physical_stock_launch_restored_bind_missing:'+role)
+            return str(target)
+        return source
+    declared=[]
+    if host.get('Mounts'):
+        for m in host['Mounts']:
+            need(m.get('Type')=='bind','physical_stock_launch_mount_not_bind:'+role)
+            declared.append(m['Source']);m['Source']=remap(m['Source'])
+    if host.get('Binds'):
+        new=[]
+        for line in host['Binds']:
+            source,sep,rest=line.partition(':')
+            need(bool(sep),'physical_stock_launch_bind_invalid:'+role)
+            declared.append(source);new.append(remap(source)+sep+rest)
+        host['Binds']=new
+    need(set(declared)==expected,'physical_stock_launch_mount_roster_incomplete:'+role)
+    # CLI CID-file metadata is not a daemon concern, but implementations may
+    # retain it in HostConfig. Preserve relative private custody if present.
+    if host.get('ContainerIDFile'):
+        original=Path(host['ContainerIDFile'])
+        need(original.is_relative_to(old_stage),'physical_stock_launch_foreign_cidfile')
+        host['ContainerIDFile']=str(exact_child(stage,str(original.relative_to(old_stage))))
+    cfg['Hostname']=''
+    cfg['Labels']={**cfg['Labels'],'de.topomare.task':stage.name}
+    host['NetworkMode']=network_name
+    return {**cfg,'HostConfig':host,'NetworkingConfig':{'EndpointsConfig':{network_name:{'Aliases':view['aliases']}}}}
+
+
+class LocalDocker(http.client.HTTPConnection):
+    """Only the already-installed local daemon, no remote socket or pull."""
+    def __init__(self): super().__init__('localhost',timeout=35)
+    def connect(self):
+        self.sock=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout); self.sock.connect('/var/run/docker.sock')
+
+
+def docker_create(name, body):
+    with contextlib.closing(LocalDocker()) as client:
+        client.request('POST','/containers/create?name='+quote(name,safe=''),body=canonical(body),
+                       headers={'Content-Type':'application/json'})
+        response=client.getresponse()
+        raw=response.read(65537)
+        # Never print daemon error bodies or inline fixture environment.
+        need(response.status==201 and len(raw)<=65536,'physical_stock_daemon_create_refused')
+        value=json.loads(raw)
+        need(not value.get('Warnings') and re.fullmatch(r'[0-9a-f]{64}',value.get('Id','')),
+             'physical_stock_daemon_create_result_invalid')
+        return value['Id']
+
+
+def launch_fork(args):
+    artifacts=artifact_root(args.root)
+    with serial(artifacts):
+        active=pinned(artifacts/'physical-active.json',args.active_sha)
+        restored=pinned(artifacts/('physical-restored-'+active['runId']+'.json'))
+        need(all(restored[k]==v for k,v in active.items()),'physical_restored_fork_marker_changed')
+        spec=pinned(args.parent_roster,args.parent_roster_sha)
+        src=replay.load_checked(artifacts,active['stateManifest'])
+        need(args.parent_roster_sha==src['sourceRosterSha256'],'physical_fork_parent_roster_changed')
+        stage=private_stage(Path(active['stage']))
+        old_stage=Path(spec['stage'])
+        code=exact_child(stage,spec['candidateCodeRoot'])
+        need(run('git','-C',code,'rev-parse','HEAD').decode().strip()==active['commit'] and
+             run('git','-C',code,'rev-parse','HEAD^{tree}').decode().strip()==active['tree'] and
+             not run('git','-C',code,'status','--porcelain','--untracked-files=all').strip(),
+             'physical_fork_reader_tree_not_exact')
+        guard(stage,spec)
+        roots=[relative(p) for paths in src['roots'].values() for p in paths]
+        need(manifest(stage,roots)==src['state'],'physical_restored_bytes_changed_before_launch')
+        for filename,item in spec.get('externalReadonly',{}).items():
+            path=Path(filename)
+            need(path.is_file() and path.resolve()==path and path.stat().st_size==item['bytes'] and
+                 path.stat().st_size<=MAX_BYTES and hashfile(path)==item['sha256'],
+                 'physical_external_immutable_file_changed')
+        cfgs=replay.load_checked(artifacts,src['stockLaunchConfig'])
+        views=src['parentPeerProjection']
+        network_name=stage.name+'-net'
+        bodies={r:stock_create_body(r,cfgs[r],views[r],old_stage,stage,network_name) for r in ROLES}
+        # Durable one-use intent before creating resources: failed starts or
+        # ambiguous daemon response may not create a replacement cohort.
+        write_once(artifacts/('physical-launch-intent-'+active['runId']+'.json'),
+                   {'at':now(),'runId':active['runId'],'networkName':network_name,'roles':list(ROLES)})
+        network_id=run('docker','network','create','--internal','--label','de.topomare.task='+stage.name,
+                       network_name,timeout=25).decode().strip()
+        need(re.fullmatch(r'[0-9a-f]{64}',network_id),'physical_new_network_identity_invalid')
+        write_once(artifacts/('physical-network-'+active['runId']+'.json'),{'networkId':network_id})
+        ids={}
+        for role in ROLES:
+            guard(stage,spec)
+            cid=docker_create(stage.name+'-'+role,bodies[role])
+            ids[role]={'id':cid,'image':views[role]['image']}
+            write_once(artifacts/('physical-launch-'+active['runId']+'-'+role+'.json'),ids[role])
+            # Inspect immutable actual image before starting any role.
+            observed=get_container(cid)
+            need(observed['Image']==views[role]['image'] and observed['Name']=='/'+stage.name+'-'+role and
+                 observed['Config']['Labels'].get('de.topomare.task')==stage.name,
+                 'physical_new_role_not_expected:'+role)
+            run('docker','start',cid,timeout=40)
+            if role=='pg':
+                import time
+                for _ in range(12):
+                    result=subprocess.run(['docker','exec',cid,'pg_isready','-h','127.0.0.1','-U','postgres'],
+                                          capture_output=True,timeout=5)
+                    if result.returncode==0: break
+                    time.sleep(2)
+                else: raise PhysicalError('physical_restored_stock_pg_not_ready')
+        roster={**spec,'stage':str(stage),'networkId':network_id,'roles':ids}
+        # Normal service readiness and auxiliary private HTTP listeners may
+        # still need stock setup, not database seed. Emit actual new IDs.
+        path=artifacts/('physical-fork-roster-'+active['runId']+'.json')
+        write_once(path,roster)
+        print(canonical({'roster':str(path),'rosterSha256':hashfile(path),'note':'stock peers started; private API readiness required'}).decode())
 
 
 def verify_fork(args):
@@ -600,6 +753,9 @@ def main(argv=None):
     p=sub.add_parser('restore')
     for name in ('root','plan','stage','zero-census','parent-roster'): p.add_argument('--'+name,type=Path,required=True)
     for name in ('plan-sha','case-id','parent-roster-sha'): p.add_argument('--'+name,required=True)
+    p=sub.add_parser('launch-fork')
+    for name in ('root','parent-roster'): p.add_argument('--'+name,type=Path,required=True)
+    for name in ('parent-roster-sha','active-sha'): p.add_argument('--'+name,required=True)
     p=sub.add_parser('verify-fork')
     for name in ('root','roster','parent-roster'): p.add_argument('--'+name,type=Path,required=True)
     for name in ('roster-sha','parent-roster-sha'): p.add_argument('--'+name,required=True)
@@ -609,7 +765,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     try:
         need(os.geteuid()==0,'physical_operator_requires_private_root')
-        {'checkpoint':checkpoint,'restore':restore,'verify-fork':verify_fork,'retire':retire}[args.phase](args)
+        {'checkpoint':checkpoint,'restore':restore,'launch-fork':launch_fork,'verify-fork':verify_fork,'retire':retire}[args.phase](args)
         return 0
     except PhysicalError as exc:
         print(canonical({'error':str(exc)}).decode(),file=sys.stderr)

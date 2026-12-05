@@ -36,7 +36,7 @@ class Physical(TestCase):
                for k,d,rw in mounts]
             self.peers[i]={'Id':i,'Image':'sha256:'+'a'*64,'Name':'/'+self.stage.name+'-'+r,
                 'State':{'Running':True,'Paused':False,'OOMKilled':False},'Config':{'Labels':{'de.topomare.task':self.stage.name},
-                  'Hostname':i[:12],'Cmd':['stock','--run']},'HostConfig':{},
+                  'Hostname':i[:12],'Cmd':['stock','--run'],'Image':'sha256:'+'a'*64},'HostConfig':{'Mounts':[{'Type':'bind','Source':str(self.stage/k),'Target':d,'ReadOnly':not rw} for k,d,rw in mounts]},
                 'NetworkSettings':{'Networks':{'private':{'NetworkID':'b'*64,'Aliases':[r]}}},'Mounts':m}
         self.scope=mock.patch.object(p,'private_stage',side_effect=lambda q:q)
         self.scope.start(); self.addCleanup(self.scope.stop)
@@ -48,6 +48,37 @@ class Physical(TestCase):
         first=self.inspect()
         self.peers[self.ids['engine']]['Mounts'].reverse()
         self.assertEqual(first,self.inspect())
+
+    def test_exact_stock_relaunch_remaps_only_bound_state(self):
+        before=self.inspect(); role='engine'
+        config=self.peers[self.ids[role]]
+        new=self.root/'rk-engineering-replay-fork';new.mkdir()
+        for x in ('config','data','src'):(new/x).mkdir()
+        body=p.stock_create_body(role,config,before[role],self.stage,new,new.name+'-net')
+        self.assertEqual(body['Cmd'],['stock','--run'])
+        self.assertEqual(body['Image'],config['Image'])
+        self.assertTrue(all(Path(m['Source']).is_relative_to(new) for m in body['HostConfig']['Mounts']))
+        self.assertEqual(body['NetworkingConfig']['EndpointsConfig'][new.name+'-net']['Aliases'],['engine'])
+        changed=deepcopy(config);changed['HostConfig']['Privileged']=True
+        with self.assertRaisesRegex(p.PhysicalError,'config_pin_changed'):
+            p.stock_create_body(role,changed,before[role],self.stage,new,new.name+'-net')
+        bad=deepcopy(before[role]);bad['mounts'].remove(next(m for m in bad['mounts'] if m['destination']=='/candidate'))
+        with self.assertRaisesRegex(p.PhysicalError,'bind_not_in_inspected_roster'):
+            p.stock_create_body(role,config,bad,self.stage,new,new.name+'-net')
+
+    def test_external_directory_cannot_be_frozen_by_path_alone(self):
+        engine=self.peers[self.ids['engine']]; outer=self.root/'external';outer.mkdir()
+        engine['Mounts'].append({'Source':str(outer),'Destination':'/ext','Type':'bind','RW':False})
+        self.spec['externalReadonly']={str(outer):{'sha256':'a'*64,'bytes':0}}
+        with self.assertRaisesRegex(p.PhysicalError,'external_mount_not_verified'):
+            self.inspect()
+        engine['Mounts'][-1]['Source']=str(outer/'file')
+        (outer/'file').write_bytes(b'versioned')
+        self.spec['externalReadonly']={str(outer/'file'):{'sha256':p.hashfile(outer/'file'),'bytes':9}}
+        self.assertTrue(any(m['component']=='external-readonly' for m in self.inspect()['engine']['mounts']))
+        (outer/'file').write_bytes(b'tampered!')
+        with self.assertRaisesRegex(p.PhysicalError,'external_mount_not_verified'):
+            self.inspect()
 
     def test_extra_network_peer_refused(self):
         self.network['Containers']['c'*64]={}
