@@ -182,20 +182,32 @@ def keep_only_authorized_combination(candidate):
         del candidate['readerDelivery']
 
 
+def marked_location_records(records,assessment):
+    cliff=assessment.get('markedCliffPlacement')
+    if not cliff:
+        return True
+    roots=[row for row in records if row['id']==cliff['rootId']]
+    cliffs=[row for row in records if row['id']==cliff['cliffId']]
+    if len(roots)!=1 or len(cliffs)!=1:
+        return False
+    root,wall=roots[0],cliffs[0]
+    from .reader_pending_assessments import unknown_position
+    marks=[mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')]
+    evidence=cliff['statement']['evidenceIds']
+    return (marks==[cliff['statement']] and len(evidence)==1 and
+            set(evidence)<=set(root['evidenceIds']) and set(evidence)<=set(wall['evidenceIds']) and
+            assessment['statement']['sourceAssessment']['evidenceIds']==evidence and
+            root['fields']['parentId']==cliff['cliffId']==root['fields']['climb']['rockId'] and
+            wall['fields']['kind']=='CLIFF' and unknown_position(wall['fields']) and unknown_position(root['fields']))
+
+
 def exact_marked_location(candidate,assessment):
     cliff=assessment.get('markedCliffPlacement')
     if not cliff:
         return True
     witness=candidate.get('readerDelivery') or {}
-    if witness.get('cliff')!=cliff or candidate.get('humanReview')!='REQUIRED':
-        return False
-    root=candidate['records'][0]
-    marks=[mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')]
-    evidence=cliff['statement']['evidenceIds']
-    return (marks==[cliff['statement']] and root['id']==cliff['rootId'] and
-            len(evidence)==1 and set(evidence)<=set(root['evidenceIds']) and
-            assessment['statement']['sourceAssessment']['evidenceIds']==evidence and
-            root['fields']['parentId']==cliff['cliffId']==root['fields']['climb']['rockId'])
+    return bool(witness.get('cliff')==cliff and candidate.get('humanReview')=='REQUIRED' and
+                marked_location_records(candidate['records'],assessment))
 
 
 def keep_marked_location_combination(candidate):
@@ -382,9 +394,7 @@ def pending_assessment_bindings(candidate,payload):
     retained=(candidate.get('readerDelivery') or {}).get('assessments') or []
     if statements!=[item['statement'] for item in retained] or any(
             not exact_marked_location(candidate,item) or
-            item.get('markedCliffPlacement') and [
-                mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')
-            ]!=[item['markedCliffPlacement']['statement']] for item in retained):
+            not marked_location_records(payload['records'],item) for item in retained):
         raise ValueError('reader_pending_assessment_binding_changed')
     return [{'key':statement['key'],'element':statement['element'],'source':statement['sourceAssessment'],
              'originals':item['originals']} for statement,item in zip(statements,retained,strict=True)]

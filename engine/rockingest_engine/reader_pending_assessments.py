@@ -197,11 +197,13 @@ def marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_re
     parent=same_source(cliff,version)
     if same_source(root,version)!=subject or not row or row.get('websiteLocationProof'):
         return None
-    proof=row.get('websiteCliffAssociation') or {}
-    original=proof.get('original') or {}
-    publisher_rows=proof.get('publisherRows') or []
-    pages={(page['url'],page['sha256']):page.get('language') for page in scope['pages']}
+    proof=row.get('websiteCliffAssociation')
+    if not isinstance(proof,dict) or scope.get('originalSha256')!=version['sha256']:
+        return None
     try:
+        original=proof['original']
+        publisher_rows=proof['publisherRows']
+        pages={(page['url'],page['sha256']):page.get('language') for page in scope['pages']}
         locators=[party['locator'] for party in publisher_rows]
         source_rows={party['record']['sourceRowId'] for party in publisher_rows}
         gallery=original['galleryCitations']
@@ -226,7 +228,7 @@ def marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_re
                 not 0<=x<x1<=px[0] or not 0<=y<y1<=px[1] or
                 not legend.current(db,version,proof)):
             return None
-    except (TypeError,KeyError,IndexError,ZeroDivisionError):
+    except (TypeError,KeyError,IndexError,ZeroDivisionError,AttributeError):
         return None
     evidence=mark['statement']['evidenceIds']
     if len(evidence)!=1:

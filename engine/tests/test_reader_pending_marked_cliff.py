@@ -93,6 +93,13 @@ class MarkedCliffPending(unittest.TestCase):
         root['fields']['climb']['processing']=[result['statement']]
         payload={'climbId':ROOT,'records':deepcopy(sample['records'])}
         self.assertEqual(reader.pending_assessment_bindings(sample,payload)[0]['key'],result['statement']['key'])
+        for mutation in ('parent','point','missing_relation'):
+            crossed=deepcopy(payload)
+            if mutation=='parent': crossed['records'][0]['fields']['parentId']=ident(99)
+            if mutation=='point': crossed['records'][1]['fields']['spatial']['point']=[1,2]
+            if mutation=='missing_relation': crossed['records'][1]['evidenceIds'].remove(ident(10))
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError,'reader_pending_assessment_binding_changed'):
+                reader.pending_assessment_bindings(sample,crossed)
         with patch.object(reader,'automatic_source',return_value=True), patch.object(pending.sector,'current',return_value=scope), patch.object(pending,'roster',return_value=result['originals']):
             self.assertTrue(reader.recheck(db,VERSION,sample,rows,self.owner))
             no_mark=deepcopy(sample);no_mark['records'][0].pop('unverified')
