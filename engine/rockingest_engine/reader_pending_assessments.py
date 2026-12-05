@@ -301,16 +301,24 @@ def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False,clif
         subject=candidate['subjectId']; row=current_inventory(db,version,scope['section'],subject)
         proof=(row or {}).get('websiteLocationProof') or {}
         marked=None
-        if (proof.get('scopeSha256')!=scope['evidenceSha256'] or proof.get('rockSubjectId')!=same_source(cliff,version) or
-                proof.get('routeName')!=fields.get('name') or proof.get('proofSha256')!=digest({k:v for k,v in proof.items() if k!='proofSha256'})):
-            marked=marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_record,row,accepted,cliff_owner)
-            if not marked:
-                return None
+        independent_position_scope=(proof.get('scopeSha256')==scope['evidenceSha256'] and proof.get('rockSubjectId')==same_source(cliff,version) and
+                proof.get('routeName')==fields.get('name') and proof.get('proofSha256')==digest({k:v for k,v in proof.items() if k!='proofSha256'}))
+        if proof and not independent_position_scope:
+            return None
         relation=[str(r['revision_id']) for r in raw_rows if canonical_source_fact(r,version,subject)
                   and r['payload'].get('field')=='subject_relation' and not r['payload'].get('uncertain')
                   and (r['payload'].get('value') or {}).get('relation')=='parent'
                   and (r['payload'].get('value') or {}).get('targetSourceSubjectId')==same_source(cliff,version)
                   and str(r['revision_id']) in accepted and str(r['revision_id']) in root['evidenceIds']]
+        if not independent_position_scope:
+            if relation:
+                from .reader_local_cliff_pending import bind as local_bound
+                if len(set(relation))!=1 or not local_bound(db,version,candidate,raw_rows,scope,row,cliff,accepted,relation[0]):
+                    return None
+            else:
+                marked=marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_record,row,accepted,cliff_owner)
+                if not marked:
+                    return None
         if marked:
             if relation: # never exchange a verified relation for a doubtful one
                 return None

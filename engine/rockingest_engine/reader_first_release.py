@@ -41,7 +41,7 @@ def potential_marked_cliff(entry,scope,source_id,edition_id):
         return False
 
 
-def held(entry,scope,*,marked=False,source_id=None,edition_id=None):
+def held(entry,scope,*,marked=False,local_panel=False,source_id=None,edition_id=None):
     """Only ordinary independently bound location/map work becomes re-assessable."""
     errors=entry.get('assemblyErrors') or []
     proof=entry.get('websiteLocationProof') or {}
@@ -51,10 +51,14 @@ def held(entry,scope,*,marked=False,source_id=None,edition_id=None):
             and entry.get('subjectId') and proof.get('scopeSha256')==scope['evidenceSha256'] and
             proof.get('proofSha256')==digest({k:v for k,v in proof.items() if k!='proofSha256'})):
         return True
+    if local_panel and not entry.get('ownerReceipt') and 'pending_work:location' in errors and not proof:
+        from .reader_local_cliff_pending import panel_source
+        if panel_source(scope,entry,edition_id):
+            return True
     return marked and potential_marked_cliff(entry,scope,source_id,edition_id)
 
 
-def eligible(row,installed,*,marked=False):
+def eligible(row,installed,*,marked=False,local_panel=False):
     """No change, no job; a missing/incomplete original remains held."""
     data=row['inventory'];source=row['source_sha'];scope=data.get('captureScope') or {}
     if (row['input'].get('reader')==installed or row['input'].get('readerApproval') or
@@ -64,10 +68,10 @@ def eligible(row,installed,*,marked=False):
             scope.get('originalSha256')!=source or scope.get('evidenceSha256')!=digest({k:v for k,v in scope.items() if k!='evidenceSha256'}) or
             data.get('stage')!=3):
         return False
-    return any(held(entry,scope,marked=marked,source_id=row.get('source_id'),edition_id=row['version_id']) for entry in data.get('entries',()))
+    return any(held(entry,scope,marked=marked,local_panel=local_panel,source_id=row.get('source_id'),edition_id=row['version_id']) for entry in data.get('entries',()))
 
 
-def admit(db,*,commissioned=None,marked_commissioned=False):
+def admit(db,*,commissioned=None,marked_commissioned=False,local_panel_commissioned=False):
     """Only one compatible current job per sector; never write a verdict or a receipt."""
     from . import reader_delivery_capabilities as caps,source_imports
     if commissioned is None:
@@ -76,6 +80,7 @@ def admit(db,*,commissioned=None,marked_commissioned=False):
         flags=caps.available()
         commissioned=caps.ASSESSMENT_FLAG in flags
         marked_commissioned=commissioned and caps.FLAGS<=flags
+        local_panel_commissioned=commissioned and 'pendingSourceLines' in flags
     if not commissioned:
         return []
     source_imports.check_lane(db)
@@ -105,12 +110,14 @@ def admit(db,*,commissioned=None,marked_commissioned=False):
                        AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(entry->'assemblyErrors')='array' THEN entry->'assemblyErrors' ELSE '[]'::jsonb END) error
                                    WHERE starts_with(error,'container_map_assessment_pending:')))
                        OR (%s AND entry ? 'websiteCliffAssociation' AND entry->'assemblyErrors' ?|
-                            ARRAY['physical_rock_unresolved','pending_work:location','pending_work:line','awaiting_unverified_marking']))
+                            ARRAY['physical_rock_unresolved','pending_work:location','pending_work:line','awaiting_unverified_marking'])
+                       OR (%s AND entry#>>'{rock,citation,locator,photographedCliff,recipe}'='publisher-described-numbered-cliff-v1'
+                            AND entry->'assemblyErrors' ? 'pending_work:location'))
          AND NOT EXISTS (SELECT 1 FROM source_import_runs competing WHERE competing.version_id=j.version_id
                          AND competing.input->>'step'=j.input->>'step' AND competing.id<>j.id
                          AND competing.state<>'superseded')
         ORDER BY j.updated_at,j.id LIMIT %s""",
-        (installed,scope,scope,section,section,marked_commissioned,BATCH)).fetchall()
+        (installed,scope,scope,section,section,marked_commissioned,local_panel_commissioned,BATCH)).fetchall()
     result=[]
     for row in rows:
         cut=str(row['version_id'])+row['input']['step']
@@ -125,7 +132,7 @@ def admit(db,*,commissioned=None,marked_commissioned=False):
               AND NOT EXISTS (SELECT 1 FROM source_import_runs rival WHERE rival.version_id=j.version_id
                        AND rival.input->>'step'=j.input->>'step' AND rival.id<>j.id AND rival.state<>'superseded')
             FOR UPDATE OF j""",(row['section'],row['inventory_id'],row['source_sha'],row['id'])).fetchone()
-        if not now or any(now[key]!=row[key] for key in ('input','basis','inventory')) or not eligible(row,installed,marked=marked_commissioned):
+        if not now or any(now[key]!=row[key] for key in ('input','basis','inventory')) or not eligible(row,installed,marked=marked_commissioned,local_panel=local_panel_commissioned):
             continue
         inputs={k:v for k,v in row['input'].items() if k not in ('step','reader','sha256','readerFirstAssessmentRecheck')}
         admission={'policy':POLICY,'candidateReader':installed,'baselineReader':row['input']['reader'],
