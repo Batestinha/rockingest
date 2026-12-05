@@ -43,6 +43,17 @@ class ExpandedGate(unittest.TestCase):
             self.assertEqual(blocked.exception.issue['code'],code)
             f.git('reset','--hard',f.baseline)
 
+    def test_historical_source_number_helper_addition_preserves_delivery_verifier(self):
+        f=self.f;path='engine/rockingest_engine/reader_delivery.py'
+        before='def missing_line(a):\n    return a\n\ndef recheck(a):\n    return bool(a)\n'
+        after='def source_number_evidence(a):\n    return a\n\n'+before.replace('return a','return source_number_evidence(a)',1)
+        candidate=self.changed(path,before,after)
+        diff=gate.git_changes(f.repo/'.git',f.baseline,candidate,['website'])
+        self.assertEqual(diff['qualification'],gate.FULL_REPLAY)
+        f.git('reset','--hard',f.baseline);(f.repo/path).write_text(after.replace('return bool(a)','return True'))
+        with self.assertRaises(gate.GateError):
+            gate.git_changes(f.repo/'.git',f.baseline,f.commit(),['website'])
+
     def test_file_addition_narrow_and_no_protected_new_file(self):
         f=self.f;path='scripts/qualification/website_effective_grades.py'
         candidate=self.changed(path,None,'def source_grade(value):\n    return value\n')

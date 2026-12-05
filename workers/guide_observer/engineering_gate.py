@@ -49,7 +49,11 @@ EXTENDED_PY={
     'scripts/qualification/foreground_website_rows.py': frozenset(('printed_grade_fields','stage_printed_table_grade','stage_printed_caption_grade',
         'corrected_grade_finding','row_parent','row_facts','gallery_subject','prepare_pending_gallery_frames','delivery_photos')),
     'engine/rockingest_engine/climb_approach_routing.py': frozenset(('pin_physical_revisions','prepare_traces','route_connectors','prepare')),
-}
+    'engine/rockingest_engine/reader_delivery.py': frozenset(('source_number_evidence','missing_line','gallery_projection','blocked_appearances','marked_cliff')),
+} 
+# Explicitly permitted new pure helper in an older mixed historical module.
+NEW_MIXED_HELPERS={'engine/rockingest_engine/reader_delivery.py':frozenset(('source_number_evidence',))}
+
 # Two pure source mapping modules, and bounded assembler production body.
 EXTENDED_TS={
     'packages/climb-assembly/src/source-record.ts': None,
@@ -318,7 +322,7 @@ def extended_paths(format_name):
     return shared | (website | NEW_READER_FILES if format_name=='website' else set())
 
 
-def python_protected(raw,allowed):
+def python_protected(raw,allowed,new_helpers=(),missing_helpers=()):
     # Preserve the exact complete text outside existing authorized top-level
     # functions, including imports, signatures, decorators and all verifier/
     # dispatch dependencies. No addition or duplicate function can hide them.
@@ -333,12 +337,22 @@ def python_protected(raw,allowed):
             if first<=node.lineno-1:
                 raise GateError('engineering_function_scope_requires_body_lines')
             selected[node.name]=(first,node.end_lineno)
+            if node.name in missing_helpers and node.name in new_helpers:
+                # The whole explicitly named new helper is additive; no
+                # existing function signature or verifier can be modified.
+                if node.decorator_list:raise GateError('new_engineering_helper_decorator_forbidden')
+                selected[node.name]=(node.lineno-1,node.end_lineno)
     # A missing function in an old pre-fix baseline isn't implicitly writable.
     result=[]
     cursor=0
     for name,(start,end) in sorted(selected.items(),key=lambda kv:kv[1]):
-        result.extend(lines[cursor:start]);result.append(('<editable-body:'+name+'>\n').encode())
-        cursor=end
+        result.extend(lines[cursor:start])
+        if name not in missing_helpers:
+            result.append(('<editable-body:'+name+'>\n').encode());cursor=end
+        else:
+            # The new helper has no baseline extent. Strip at most one
+            # separating empty line introduced with the definition.
+            cursor=end+1 if end<len(lines) and not lines[end].strip() else end
     result.extend(lines[cursor:])
     return b''.join(result)
 
@@ -429,8 +443,13 @@ def git_changes(repo,baseline,candidate,formats,blocked=()):
                 introduced+=extended_python_risks(current)-extended_python_risks(previous)
                 if path in extended:
                     allowed_functions=EXTENDED_PY.get(path)
-                    if allowed_functions and python_protected(previous,allowed_functions)!=python_protected(current,allowed_functions):
-                        raise GateError('protected_engineering_function_or_dependency_changed',path=path)
+                    if allowed_functions:
+                        new_helpers=NEW_MIXED_HELPERS.get(path,())
+                        old_names={node.name for node in ast.parse(previous).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
+                        new_names={node.name for node in ast.parse(current).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
+                        missing=set(new_helpers)-old_names
+                        if (new_names-old_names)-missing or python_protected(previous,allowed_functions)!=python_protected(current,allowed_functions,new_helpers,missing):
+                            raise GateError('protected_engineering_function_or_dependency_changed',path=path)
             else:
                 introduced=extended_ts_risks(current,blocked)-extended_ts_risks(previous,blocked)
                 if ts_protected(previous,EXTENDED_TS[path])!=ts_protected(current,EXTENDED_TS[path]):
