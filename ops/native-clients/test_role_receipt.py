@@ -33,7 +33,7 @@ class Controls(unittest.TestCase):
             ref='169.254.74.1:5055/topomare/rockingest-'+role+'-qualified@sha256:'+char*64
             img='sha256:'+char*64;self.refs[role]=ref
             pkg=['codex','claude','gemini']+(['grok'] if role=='engine' else [])
-            obj={'imageId':img,'reference':ref,'commit':C,'tree':T,'activated':False,'buildReceipt':{'role':role,'noNetwork':True,'uid':62005 if role=='engine' else 62010,'pinSha256':H,'providerPackages':{p:{'sha256':H,'nativePackageProofCount':1} for p in pkg}}}
+            obj={'imageId':img,'reference':ref,'commit':C,'tree':T,'activated':False,'buildReceipt':{'role':('engine' if role=='engine' else 'auto_patch'),'noNetwork':True,'uid':62005 if role=='engine' else 62010,'pinSha256':H,'providerPackages':{p:{'sha256':H,'nativePackageProofCount':1} for p in pkg}}}
             pin=self.write(self.stage/(role+'-qualified.json'),obj)
             self.roles[role]={**obj,'receiptSha256':pin}
             self.images[ref]={'Id':img,'RepoDigests':[ref],'Config':{'Labels':{'org.opencontainers.image.revision':C,'de.topomare.rockingest.native-client-pins-sha256':H}}}
@@ -64,6 +64,26 @@ class Controls(unittest.TestCase):
         self.assertEqual(m.preserve(root,rows,uid=self.uid),first)
         obj,raw=rows['engine']
         with self.assertRaisesRegex(ValueError,'existing_receipt_conflict'):m.preserve(root,{'engine':(obj,raw+b' ')},uid=self.uid)
+    def test_native_automation_receipt_uses_stock_auto_patch_role(self):
+        rows,_=self.validate()
+        self.assertEqual(rows['automation'][0]['buildReceipt']['role'],'auto_patch')
+        wrong=dict(self.roles['automation'])
+        wrong['buildReceipt']={**wrong['buildReceipt'],'role':'automation'}
+        raw={k:v for k,v in wrong.items() if k!='receiptSha256'}
+        wrong['receiptSha256']=self.write(self.stage/'automation-qualified.json',raw)
+        self.q['roles']['automation']=wrong
+        self.qsha=self.write(self.stage/'qualification.json',self.q)
+        self.active['qualificationSha256']=self.qsha
+        self.asha=self.write(self.stage/'active.json',self.active)
+        rows,_=self.validate()
+        self.assertEqual(rows['automation'][0]['buildReceipt']['role'],'automation')
+        wrong['buildReceipt']['role']='engine';raw={k:v for k,v in wrong.items() if k!='receiptSha256'}
+        wrong['receiptSha256']=self.write(self.stage/'automation-qualified.json',raw)
+        self.q['roles']['automation']=wrong;self.qsha=self.write(self.stage/'qualification.json',self.q)
+        self.active['qualificationSha256']=self.qsha;self.asha=self.write(self.stage/'active.json',self.active)
+        with self.assertRaisesRegex(ValueError,'role_build_proof_invalid'):self.validate()
+        self.assertFalse(m.native_build_role_matches('engine','auto_patch'))
+        self.assertFalse(m.native_build_role_matches('engine','automation'))
     def test_actual_current_image_both_roles_and_none_if_wrong(self):
         self.container['Image']=self.roles['automation']['imageId']
         with self.assertRaisesRegex(ValueError,'live_engine_changed'):self.validate()
@@ -224,6 +244,7 @@ class FollowOnControls(Controls):
     # Inherited baseline controls run only in Controls, not against the
     # deliberately distinct follow-on receiver contract.
     test_exact_original_role_bytes_and_future_reuse_no_overwrite=None
+    test_native_automation_receipt_uses_stock_auto_patch_role=None
     test_actual_current_image_both_roles_and_none_if_wrong=None
     test_changed_activation_stock_receipt_or_registered_corpus_refused=None
 

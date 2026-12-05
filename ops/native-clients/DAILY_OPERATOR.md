@@ -562,3 +562,9 @@ ordinary immutable native role qualification and successful activation; V9
 never authorizes a role or predecessor. Follow-on and inherited role indexing
 reopen those original receipts without rereading the large package. Missing,
 crossed or replaced evidence keeps the daily role unqualified.
+
+The stock Docker role key is `automation`, while its unchanged native
+package/runtime receipt uses `auto_patch` with UID 62010. Role indexing
+checks that actual package role name and retains the previously admitted
+`automation` alias only with the same immutable image, UID and three-client
+roster (also on inherited verification). It never rewrites the original receipt or treats it as an engine receipt.

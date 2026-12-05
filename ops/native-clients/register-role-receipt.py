@@ -33,6 +33,14 @@ def need(value,reason):
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 
+def native_build_role_matches(role,observed):
+    # Real stock native package name is auto_patch. Retain the previously
+    # accepted external automation receipt alias, only under its exact
+    # immutable image/UID/provider roster verification; never cross roles.
+    return (role=='engine' and observed=='engine' or
+            role=='automation' and observed in ('auto_patch','automation'))
+
+
 def direct(path,expected=None,*,uid=0,cap=4*1024*1024):
     path=Path(path);st=path.lstat()
     need(path.is_absolute() and path.resolve()==path and stat.S_ISREG(st.st_mode) and st.st_uid==uid and not st.st_mode&0o022
@@ -209,7 +217,7 @@ def validate_stage(stage,qualification_sha,active_sha,*,stage_root=STAGES,curren
         need(IMAGE.fullmatch(img) and REF.fullmatch(ref) and ('rockingest-'+role+'-qualified@') in ref and img not in ids and
              OID.fullmatch(obj['commit']) and OID.fullmatch(obj['tree']) and obj['activated'] is False,'native_role_index_role_identity_invalid')
         w=obj['buildReceipt'];names={'codex','claude','gemini','grok'} if role=='engine' else {'codex','claude','gemini'}
-        need(w['role']==role and w['noNetwork'] is True and w['uid']==(62005 if role=='engine' else 62010) and HEX.fullmatch(w['pinSha256']) and
+        need(native_build_role_matches(role,w['role']) and w['noNetwork'] is True and w['uid']==(62005 if role=='engine' else 62010) and HEX.fullmatch(w['pinSha256']) and
              set(w['providerPackages'])==names and all(HEX.fullmatch(v['sha256']) and type(v['nativePackageProofCount']) is int and v['nativePackageProofCount']>0 for v in w['providerPackages'].values()),'native_role_index_role_build_proof_invalid')
         actual=inspect_runtime('image',ref);labels=actual['Config']['Labels']
         need(actual['Id']==img and ref in actual['RepoDigests'] and labels['org.opencontainers.image.revision']==obj['commit'],'native_role_index_image_provenance_changed')
@@ -277,7 +285,7 @@ def validate_followon(stage,qualification_sha,active_sha,prior_stage,*,stage_roo
              obj['tree']==plan['priorTree'] and obj['activated'] is False and IMAGE.fullmatch(obj['imageId']) and REF.fullmatch(obj['reference']),
              'native_role_index_followon_prior_role_changed')
         w=obj['buildReceipt'];names={'codex','claude','gemini','grok'} if role=='engine' else {'codex','claude','gemini'}
-        need(w['role']==role and w['pinSha256']==pins and w['noNetwork'] is True and w['uid']==(62005 if role=='engine' else 62010) and
+        need(native_build_role_matches(role,w['role']) and w['pinSha256']==pins and w['noNetwork'] is True and w['uid']==(62005 if role=='engine' else 62010) and
              HEX.fullmatch(w['buildReceiptSha256']) and set(w['providerPackages'])==names and
              all(HEX.fullmatch(v['sha256']) and type(v['nativePackageProofCount']) is int and v['nativePackageProofCount']>0 for v in w['providerPackages'].values()),
              'native_role_index_followon_prior_native_proof_invalid')
