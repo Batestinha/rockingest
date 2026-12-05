@@ -18,194 +18,8 @@ from read_website_photos import body, inspect_original, photo_holds
 from numbered_web_photo import verified_number
 
 
-def stored_reading(version,kind,basis):
-    with connect() as db:
-        row=db.execute('SELECT receipt FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
-                       (version,kind,digest(basis))).fetchone()
-    return json.loads(blobs.read(row['receipt']['sha256'])) if row and row['receipt'] else None
-
-
-def retain_reading(version,kind,basis,reading):
-    sha=blobs.put(canonical(reading))
-    with connect() as db:
-        unit=foreground_unit(db,version,kind,digest(basis),basis)
-        db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND receipt IS NULL',
-                   (Jsonb({'sha256':sha}),unit))
-        if db.execute('SELECT receipt FROM units WHERE id=%s',(unit,)).fetchone()['receipt']['sha256']!=sha:
-            raise ValueError('Identical photo inputs produced different readings')
-
-
-def supplement_images(archive, source_sha, evidence_sha):
-    if archive is None:
-        return {}
-    with Path(archive.filename).open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
-    meta = json.loads(archive.read("manifest.json"))
-    if (actual != evidence_sha or meta["schema"] != "rockingest.cabo-gallery-supplement.v1"
-            or meta["sourceArchiveSha256"] != source_sha):
-        raise ValueError("Photo supplement does not match the selected archive and digest")
-    items = {item["slot"]: item for item in meta["images"]}
-    if len(items) != len(meta["images"]):
-        raise ValueError("Photo supplement repeats a gallery placement")
-    return items
-
-
-def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
-                   audit_directory=None, entries=(), version=None, documentary_errors=None):
-    manifest_sha, records = manifest
-    originals = {}
-    original_urls = {}
-    for i,o in enumerate(records["originals"],1):
-        if o.get("image"):
-            originals.setdefault(media_slug(o["url"]),[]).append((i,o))
-            original_urls.setdefault(o["url"],[]).append((i,o))
-    extra = supplement_images(supplement, source_sha, supplement_sha)
-    result = {}
-    type_specimens = {}
-    single_by_slot = {}
-    for entry in entries:
-        if entry.get("table") and all(row["fields"]["Type"].strip().casefold()=="single" for row in entry["table"]):
-            for link in entry["legends"]:
-                single_by_slot.setdefault(link["slot"],set()).add(link["label"])
-    if audit_directory:
-        (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
-    cached = None
-    if version:
-        from rockingest_engine.source_imports import module_revision, reader_revision
-        basis={"reader":reader_revision('application/zip'),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
-               "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
-               "entries":digest(entries)}
-        cached=stored_reading(version,'verified_gallery_reading',basis)
-        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels','website_composite_strokes',
-            'website_description_sheets','website_overlaid_key','website_side_legend','numbered_web_photo','numbered_photo_lines',
-            'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
-            'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
-            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals','website_aid_stations','website_arrow_stations',
-            'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
-            'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
-
-    def save_crop(data):
-        sha = blobs.put(data)
-        if audit_directory:
-            (audit_directory/"crops"/(sha+".png")).write_bytes(data)
-        return sha
-
-    for b in document["blocks"]:
-        g = b.get("galleryItem")
-        if not g:
-            continue
-        slot = g["index"] + 1
-        reading = {"slot":slot,"slug":g["slug"],"title":g["title"],"caption":g["caption"],
-                   "sourceUrl":document["url"],"frozenManifestSha256":manifest_sha}
-        provenance = None
-        try:
-            optional = documentary_errors is not None and slot in documentary_errors
-            if members := original_urls.get(g.get("assetUrl")) or originals.get(g["slug"]):
-                index, original = members[0]
-                if optional and (item := extra.pop(slot,None)) and (
-                        item["slug"],item["title"],item["sha256"])!=(g["slug"],g["title"],original["original"]):
-                    raise ValueError("Frozen and supplemental originals disagree for the cited photograph")
-                if optional and not 0<archive.getinfo("sha256/"+original["original"]).file_size<=MAX_IMAGE:
-                    raise ValueError("Documentary original exceeds its byte limit")
-                raw = body(archive,original["original"])
-                source = "frozen"
-            elif item := extra.pop(slot,None):
-                if (item["slug"],item["title"]) != (g["slug"],g["title"]):
-                    raise ValueError("Supplemental photo does not match its published gallery placement")
-                if optional and not 0<item["bytes"]<=MAX_IMAGE:
-                    raise ValueError("Documentary original exceeds its byte limit")
-                raw = body(supplement, item["sha256"])
-                if len(raw) != item["bytes"] or media_slug(item["url"]) != g["slug"]:
-                    raise ValueError("Supplemental photo differs from the capture receipt")
-                index = len(records["originals"]) + slot
-                original = {"url": item["url"], "original": item["sha256"], "image": item["sha256"]}
-                provenance = {"supplementSha256": supplement_sha, "fetchedAtUtc": item["fetchedAtUtc"],
-                              "gallerySlot": slot, "sectorUrl": document["url"]}
-                source = "supplement"
-            else:
-                continue
-        except (KeyError,ValueError,OSError,BadZipFile) as error:
-            if not optional:
-                raise
-            documentary_errors[slot] = str(error)
-            continue
-        reading.update(evidenceSource=source, imageUrl=original["url"],originalSha256=original["original"])
-        if directory:
-            previous = json.loads((Path(directory) / f"slot-{slot:02d}.json").read_bytes())
-            if any(previous.get(k) != v for k,v in reading.items()):
-                raise ValueError("Photo reading does not cite its source gallery placement")
-        saved=cached.get(str(slot)) if cached is not None else None
-        if saved is None and version:
-            photo_basis={'reader':photo_reader,'original':original['original'],'caption':g['caption'],'slug':g['slug'],
-                         'title':g['title'],
-                         'singlePitchNumbers':sorted(single_by_slot.get(slot,()))}
-            visual=stored_reading(version,'source_photo_reading',photo_basis)
-            if visual is not None:
-                saved={**reading,**visual}
-        if saved is None:
-            metadata=set(reading)
-            try:
-                reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens,
-                                                single_pitch_labels=single_by_slot.get(slot,())))
-            except (ValueError,OSError,Image.DecompressionBombError) as error:
-                if not optional:
-                    raise
-                documentary_errors[slot] = str(error)
-                continue
-            if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
-                from website_single_pitch import verify_paths
-                with Image.open(io.BytesIO(raw)) as photo:
-                    verify_paths(np.asarray(photo.convert("RGB")),reading,single_by_slot[slot])
-            reading["sourceHolds"] = photo_holds(reading,raw,save_crop)
-            # Panoramas share printed-type specimens across the gallery. Their
-            # readings are reusable together, after cross-photo registration.
-            if version and not reading.get("panorama"):
-                retain_reading(version,'source_photo_reading',photo_basis,{k:v for k,v in reading.items() if k not in metadata})
-        else:
-            if any(saved.get(k)!=v for k,v in reading.items()):
-                raise ValueError("Verified reading cites another placement")
-            reading=saved
-            if audit_directory:
-                for issue in reading.get("sourceHolds",[]):
-                    if crop:=issue.get("crop"):
-                        sha=crop["sha256"]
-                        data=blobs.read(sha)
-                        if hashlib.sha256(data).hexdigest()!=sha:
-                            raise ValueError("Stored source crop differs from its receipt")
-                        (audit_directory/"crops"/(sha+".png")).write_bytes(data)
-        if audit_directory:
-            (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
-        if source == "supplement" and reading["pixels"] != item["pixels"]:
-            raise ValueError("Supplemental photo frame differs from its sealed receipt")
-        result[slot] = {"reading": reading, "original": original, "gallery": g, "block": b,
-                        "pageNumber":len(records["documents"])+index, "supplementReceipt": provenance}
-    if extra:
-        raise ValueError("Photo supplement contains images outside the checked sector placements")
-    if entries and cached is None:
-        from website_pitch_views import register_pitch_views
-        def original_rgb(slot):
-            plate=result[slot]
-            selected=supplement if plate["supplementReceipt"] else archive
-            with Image.open(io.BytesIO(body(selected,plate["original"]["original"]))) as im:
-                return np.asarray(im.convert("RGB"))
-        register_pitch_views(entries,{s:p for s,p in result.items() if not p["reading"].get("compositePanels")},original_rgb)
-        for plate in result.values():
-            reading=plate["reading"]
-            proven={line["label"] for line in reading.get("lines",[]) if line.get("registration") and line.get("pitchSegments")}
-            pending=[item for item in reading.pop("registrationHolds",[]) if item["label"] not in proven]
-            if pending:
-                selected=supplement if plate["supplementReceipt"] else archive
-                photo=body(selected,plate["original"]["original"])
-                reading["sourceHolds"].extend(photo_holds({"held":pending,"originalSha256":reading["originalSha256"],
-                                                           "marks":reading["marks"]},photo,save_crop))
-            reading["sourceHolds"]=[h for h in reading["sourceHolds"] if not
-                                    (h["code"]=="unresolved_pitch_sequence" and h.get("label") in proven)]
-        if audit_directory:
-            for slot,plate in result.items():
-                (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
-    if version and cached is None:
-        retain_reading(version,"verified_gallery_reading",basis,{str(slot):p["reading"] for slot,p in result.items()})
-    return result
+# Public import seams used by the existing downstream readers and fixtures.
+from website_gallery_cache import checked_plates, retain_reading, stored_reading, supplement_images
 
 
 def reliable_marks(plate, label):
@@ -221,11 +35,71 @@ def reliable_marks(plate, label):
     return legacy
 
 
+def swatch_photo_membership(entry,plate,src,variants,languages):
+    """Scoped source photograph, independent from any complete route ink."""
+    from rockingest_engine.web_sector_reading import caption_rows,normalized
+    from website_cross_view_wall import foreign_wall_mark
+    from website_swatch_numbers import RECIPE,same_disc
+    reading=plate['reading'];number=entry['label'];name=entry.get('name')
+    if (not name or src.get('label')!=number or plate.get('renumbered') or src.get('embeddedKey') or
+            not reading.get('panorama') or reading.get('originalSha256')!=plate.get('original',{}).get('original') or
+            len(variants)!=len(languages) or len(languages)<2 or len(entry.get('table',()))!=len(languages)):
+        return None
+    table=entry['table']; urls={row['citation']['sourceUrl'] for row in table}
+    if ({row['citation']['language'] for row in table}!=languages or
+            {ref['citation']['sourceUrl'] for ref in variants}!=urls or
+            any(normalized(ref.get('name') or '')!=normalized(name) or ref['label']!=number or ref.get('embeddedKey')
+                for ref in variants) or
+            any(normalized(row['fields'].get('Route Name') or '')!=normalized(name) for row in table)):
+        return None
+    captions=[v for v in caption_rows(reading.get('caption') or '') if v['label']==number]
+    if (len(captions)!=1 or captions[0]['quote']!=src.get('quote') or captions[0]['grade']!=src.get('grade') or
+            normalized(captions[0]['name'] or '')!=normalized(name)):
+        return None
+    original=reading['originalSha256']
+    numerals=[m for m in reading.get('swatchNumerals',()) if m.get('label')==number and
+              m.get('originalSha256')==original and m.get('recipe')==RECIPE and not foreign_wall_mark(reading,m)]
+    if (not 2<=len(numerals)<=8 or any(not isinstance(m.get('colour'),str) for m in numerals)
+            or len({m['colour'] for m in numerals})!=1):
+        return None
+    width,height=reading['pixels']
+    if any(not isinstance(m.get('centre'),list) or len(m['centre'])!=2 or
+           not all(type(v) in (int,float) for v in m['centre']) or
+           not all(type(m.get(k)) in (int,float) for k in ('x','y','radiusPixels','rimAgreement','outerPaintFraction')) or
+           not 0<m['x']<1 or not 0<m['y']<1 or not 4<=m['radiusPixels']<=90 or
+           abs(m['x']*width-m['centre'][0])>1 or abs(m['y']*height-m['centre'][1])>1
+           for m in numerals):
+        return None
+    for mark in numerals:
+        if (mark.get('legend')!={'label':number,'name':captions[0]['name'],'grade':captions[0]['grade']} or
+                not .77<=mark['rimAgreement']<=1 or not 0<=mark['outerPaintFraction']<=.29 or
+                not isinstance(mark.get('inkContinuations'),list) or not 1<=len(mark['inkContinuations'])<=3 or
+                any(same_disc(mark,other) for other in numerals if other is not mark)):
+            return None
+        observations=mark.get('observations',())
+        # Preserve the same independent printed numeral votes, not the expected
+        # catalogue string as an OCR hint.
+        if (not isinstance(observations,list) or not 2<=len(observations)<=8 or
+                any(not isinstance(v,dict) or type(v.get('confidence')) not in (int,float) or
+                    v.get('glyphScore') is not None and type(v['glyphScore']) not in (int,float) for v in observations) or
+                sum(v.get('ocr')==number and v['confidence']>=60 for v in observations)<2 or
+                sum(v.get('glyph')==number for v in observations)<2 or
+                any(v.get('ocr')!=number and v['confidence']>=75 or
+                    v.get('glyph')!=number and (v.get('glyphScore') or 0)>=.84 for v in observations)):
+            return None
+    if any(issue.get('label')==number and issue.get('code')=='panorama_swatch_number_ambiguous'
+           for issue in reading.get('held',())):
+        return None
+    return {'recipe':'paired-captioned-swatch-photo-membership-v1','originalSha256':original,
+            'number':number,'name':name,'captionCitations':[ref['citation'] for ref in variants],
+            'tableCitations':[row['citation'] for row in table],'numerals':numerals}
+
+
 def matched_views(entry, plates, primary, languages):
     refs = {}
     for ref in entry["legends"]:
         refs.setdefault((ref["slot"], ref["label"], ref["name"], ref["grade"]), []).append(ref)
-    result = []
+    result, photo_only = [], []
     for (slot, label, _, _), variants in refs.items():
         if slot not in plates or {r["citation"]["language"] for r in variants} != languages:
             continue
@@ -256,6 +130,17 @@ def matched_views(entry, plates, primary, languages):
             marks=[m for m in marks if math.dist(anchor,(m["x"],m["y"]))<.002]
         if src and marks:
             result.append((slot, src, marks))
+        elif src and (proof:=swatch_photo_membership(entry,plate,src,variants,languages)):
+            photo_only.append((slot,{**src,'swatchPhotoMembership':proof},proof['numerals']))
+    # Never add incidental photos to already-attributed routes through this
+    # new fallback. A completely missing photo needs paired independent
+    # originals before the ordinary source-photo approval/asset path.
+    if not result and len(photo_only)>=2 and len({slot for slot,_,_ in photo_only})==len(photo_only):
+        originals={ref['swatchPhotoMembership']['originalSha256'] for _,ref,_ in photo_only}
+        if len(originals)==len(photo_only):
+            for _,ref,_ in photo_only:
+                ref['swatchPhotoMembership']['pairedOriginals']=sorted(originals)
+            return photo_only
     return result
 
 
@@ -385,6 +270,14 @@ def visual_fields(photo, plate, ref, marks, rgb):
                            sourceOriginalSha256=reading["originalSha256"], numeralEvidence=marks)
     value = {"imageSha256": photo["image_blob"], "meaning": reading["title"], "label": ref["label"]}
     fields = {"rock_photo": {**value, "geometry": {"type": "box", "points": [{"x":0,"y":0},{"x":1,"y":1}]}}}
+    if proof:=ref.get("swatchPhotoMembership"):
+        if (proof["originalSha256"]!=photo["sha256"] or proof["originalSha256"]!=reading["originalSha256"] or
+                proof["number"]!=ref["label"] or proof["numerals"]!=marks or
+                ref["citation"] not in proof["captionCitations"] or len(set(proof["pairedOriginals"]))<2 or
+                photo["sha256"] not in proof["pairedOriginals"]):
+            raise ValueError("Swatch photo membership no longer binds the original")
+        cite["locator"]["swatchPhotoMembership"]=proof
+        return cite,fields
     found = [l for l in reading["lines"] if l["label"] == ref["label"]]
     if len(found) == 1:
         line = found[0]

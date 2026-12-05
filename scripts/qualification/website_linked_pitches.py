@@ -362,6 +362,8 @@ def read_linked_pitches(archive, manifest, documents, entries, *, layouts=None):
     for entry in entries:
         entry.pop('linkedPitchReadings', None)
         entry.pop('linkedPitchHolds', None)
+        entry.pop('linkedHistoryReadings', None)
+        entry.pop('linkedHistoryHolds', None)
     if not links:
         return []
     assets = defaultdict(list)
@@ -398,6 +400,9 @@ def read_linked_pitches(archive, manifest, documents, entries, *, layouts=None):
                     entry.setdefault('linkedPitchHolds', []).append({**hold, 'publisherLinks': reference['links']})
             continue
         reference = {key: item[key] for key in ('requestedUrl', 'finalUrl', 'sha256', 'sizeBytes', 'pages')}
+        if item.get('supplementSha256'):
+            reference.update({key:item[key] for key in ('supplementSha256','httpStatus','capturedAt')})
+
         if layouts is not None and reference['sha256'] not in layouts:
             if blobs.put(raw)!=reference['sha256']:
                 raise ValueError('linked_pitch_document_storage_digest_mismatch')
@@ -407,4 +412,8 @@ def read_linked_pitches(archive, manifest, documents, entries, *, layouts=None):
             layouts[reference['sha256']] = {'title':title,'pageText':{page:'\n'.join(text) for page,text in by_page.items()}}
         for entry, proof in bound:
             entry.setdefault('linkedPitchReadings', []).append({'recipe': RECIPE, 'document': reference, **proof})
+        from website_linked_history import observations as development_observations
+        for entry,proof,verified in development_observations(lines,bound):
+            entry.setdefault('linkedHistoryReadings' if verified else 'linkedHistoryHolds',[]).append(
+                {'recipe':'publisher-route-development-v1','document':reference,**proof})
     return holds

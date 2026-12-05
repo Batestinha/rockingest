@@ -148,12 +148,52 @@ def stage_linked_detail(db,version,entity,child,reading,pitch,ordinal,grade,layo
     return evidence if ordinal_without_name(pitch) else []
 
 
-def stage(db,version,unit,routes,proofs,counts,fields_for,*,linked_layouts=None,linked_documents=()):
+def document_indices(documents,supplementary=()):
+    original=set(documents)-set(supplementary)
+    # An appended registered PDF cannot change the page-number identity of
+    # previously imported linked originals.
+    return {key:i for i,key in enumerate([*sorted(original),*sorted(set(supplementary))])}
+
+
+def stage_development(db,version,entity,subject,entry,layouts,indices,retained,counts,fields_for):
+    selected=entry.get('linkedHistoryReadings') or []
+    if len(selected)!=1:
+        return
+    history=selected[0];document=history['document'];sha=document['sha256']
+    identity=sha,urldefrag(document['finalUrl'])[0]
+    if (identity not in indices or sha not in layouts or history['kind']!='DEVELOPMENT' or
+            history['page'] not in layouts[sha]['pageText']):
+        raise ValueError('linked_history_document_receipt_missing')
+    page_no=history['page'];key=identity,page_no
+    if key not in retained:
+        retained[key]=register_linked_pdf_page(db,version,document,layouts[sha],page_no,indices[identity])
+    page,pdf_unit=retained[key]
+    siblings=history['lines'];quote='\n'.join(line['text'] for line in siblings)
+    if (' '.join(quote.split())!=' '.join(history['text'].split()) or
+            not history['text'] or ' '.join(quote.split()) not in ' '.join(page['text'].split())):
+        raise ValueError('linked_history_source_literal_changed')
+    boxes=[line['boxPoints'] for line in siblings]
+    cite=semantics.citation(page,quote)
+    cite['locator'].update(linkedPitchDocument=document,sourcePdfPage=page_no,
+        pdfRegionPoints=[min(x[0] for x in boxes),min(x[1] for x in boxes),max(x[2] for x in boxes),max(x[3] for x in boxes)],
+        pdfPageSizePoints=siblings[0]['pageSizePoints'],pdfTextLines=siblings,
+        catalogueRoute=history['routeIdentity'],publisherLinks=history['publisherLinks'],
+        catalogueCitations=history['catalogueCitations'],routeHeading=history['routeHeading'],
+        developmentHeading=history['heading'],nextChapterHeading=history['nextHeading'])
+    cite['evidenceSha256']=semantics.digest({k:v for k,v in cite.items() if k!='evidenceSha256'})
+    fields_for(db,version,pdf_unit,entity,subject,cite,{'record_information':{'schemaVersion':1,'history':[
+        {'id':'development:'+digest([sha,history['routeIdentity']['sourceRowId']]),'kind':'DEVELOPMENT','text':history['text']}]}},
+        counts,placement='linked-pdf-development:'+sha+':'+str(page_no))
+
+
+def stage(db,version,unit,routes,proofs,counts,fields_for,*,linked_layouts=None,linked_documents=(),supplementary_documents=()):
     children,absences={},{}
     layouts = linked_layouts or {}
-    document_indices = {key:index for index,key in enumerate(sorted(set(linked_documents)))}
+    indices = document_indices(linked_documents,supplementary_documents)
     retained = {}
     for subject,(entity,entry) in routes.items():
+        if layouts:
+            stage_development(db,version,entity,subject,entry,layouts,indices,retained,counts,fields_for)
         table=entry["table"][0]["fields"]
         views=proofs.get(subject,[])
         contact=any(v[3].get("aidStationProof",{}).get("lowerContact") for v in views)
@@ -208,7 +248,7 @@ def stage(db,version,unit,routes,proofs,counts,fields_for,*,linked_layouts=None,
                 if detail := descriptions.get(i):
                     sha = linked['document']['sha256']
                     linked_numbering = stage_linked_detail(db,version,e,child,linked,detail,i,grade,layouts,
-                                                           document_indices,retained,counts,fields_for)
+                                                           indices,retained,counts,fields_for)
                     if linked_numbering:
                         absences[child]['originals'] = sorted({*absences[child]['originals'],sha})
                         absences[child]['linkedNumberedPages'] = linked_numbering

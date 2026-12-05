@@ -134,3 +134,18 @@ references, file types and paths require a separate reviewed process.
 Static checks reject recognizable embedded fixtures, protected literal
 fingerprints and dynamic loading additions. Independent withheld tests and
 inspection remain necessary to evaluate deceptive reader behavior.
+
+### Standard-library regular-expression constructors
+
+The `dynamic_reader_or_embedded_payload` rule continues to reject new
+Python `compile`, executable/dynamic imports and unknown `.compile` calls.
+The trusted verifier distinguishes a narrowly proved regular-expression
+constructor: an unconditional single module-level `import re`, no alias,
+shadow, mutation or indirect module/namespace access, and a direct
+module-level assignment `re.compile(pattern)` with one literal string or
+static interpolation of uniquely bound earlier literal pattern strings.
+The verifier does not execute/import the reader or evaluate the regex.
+Other literal, hard-coded reference, coordinate, path, tree and independent
+semantic checks are unchanged. Aliased, scoped, rebound, unknown/dynamic
+pattern or flag constructions remain conservative refusals. The automated
+reader allowlist does not include this verifier or the recheck tool.

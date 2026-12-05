@@ -251,7 +251,7 @@ def exact_mark(records,climb,revision,value):
                        for mark in record.get('unverified',[])) for record in records)==1
 
 
-def apply(db, version, candidate, rows, *, cliff_owner=None):
+def apply(db, version, candidate, rows, *, cliff_owner=None, literal_owner=None):
     """Stamp marks and the review flag. No-op unless automatic mode is delivering doubts."""
     from .climb_proposals import CORRECTION_PENDING, UNVERIFIED_HELD
     from . import guide_marked_reconciliation
@@ -281,6 +281,17 @@ def apply(db, version, candidate, rows, *, cliff_owner=None):
         candidate['errors'] = sorted(errors)
     if candidate.get('errors'):
         return
+    if literals:
+        from .reader_delivery import public_literal_binding
+        try:
+            binding=public_literal_binding(db,version,candidate,rows,literal_owner)
+        except ValueError as error:
+            candidate['errors']=sorted({*candidate.get('errors',[]),str(error)})
+            return
+        if binding:
+            candidate.setdefault('readerDelivery',{})['literal']=binding
+            candidate['humanReview']='REQUIRED'
+            return
     if cliff:
         from .reader_delivery import record_cliff_mark
         record_cliff_mark(candidate,cliff)

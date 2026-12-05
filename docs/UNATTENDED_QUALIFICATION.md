@@ -1571,3 +1571,149 @@ their source commit and hash, execute the committed source inside the existing
 engine image, and keep the application revision and original observation clock.
 This avoids restarting ingestion to change a measurement tool. Retain that
 source and its receipt with the observation until the outcome is reviewed.
+
+### Scoped website grade system correction on retained W sources
+
+A later authenticated sector read also exposed a separate omission. Some
+current source contributions already held an exact photographic scalar grade,
+but the resulting route had no effective grade: the contribution's system
+was UNSPECIFIED. The existing roped-grade rule interprets French notation on
+a verified roped climb without guessing what a Roman numeral means. The
+website foreground now runs the same French-notation test on its current
+approved photographic grade revisions in the current sector, after ordinary
+grade approval. It checks the source subject, original/registered image and
+region, native publisher row, all captured table/caption readings, current
+fact revision and approval; a disputed grade or any existing grade-system
+history is left alone. The derived system is an ordinary, separately cited
+fact; only the normal approval and owner path can publish it. New and retained
+grade readings use the same route. No effective grade is made from a table
+alone. A second automatic approval pass is needed only when new scale facts
+were staged; an unchanged replay does not stage or reapprove them. The
+effective grade still does not establish a multipitch count, sequence or
+drawing.
+
+The exact retained approved-reading ledger distinguishes a corrected
+photographic reading from a concurrent disagreement. Only the direct,
+same-observation approved successor marking the same photographed literal
+as a misread retires an earlier unclear revision for this derivation. A
+different observation, different source original or not-yet-approved
+correction leaves the conflict open, including if the older raw row still
+exists. Its old history is not deleted or changed.
+
+The W backport declines cross-view wall grade proofs because the newer independent helper
+is not part of this earlier reader. No grade-reading semantics are changed.
+
+### Complete optical gallery generations
+
+A website fact/approval-only change previously invalidated the aggregate
+gallery receipt through the entire website reader revision. An additive
+panorama-membership observation also invalidated each unrelated photo
+because the cache included the foreground photo-source module as a whole.
+The optical call now owns a separate source generation: the complete gallery
+input still names the edition/archive, manifest and companion, publisher
+URL, full gallery placements and catalogue entry digest. Its exact optical
+module tuple and installed runtime/tool versions cover native extraction,
+labels, grade regions, holds and cross-photo pitch registration. Downstream
+fact assembly, membership selection and output policy do not evict it.
+
+A finite reviewed predecessor compatibility bridge reconstructs the
+previous full generation with its complete module tuple, compiler and
+runtime metadata. Historical code hashes are compatibility inputs, not
+source identities or trusted answers. Installed extraction bytes and
+previously untracked optical dependencies must match before looking up that
+exact old generation. Only a complete same-edition, same-input gallery
+receipt, reopened by its content hash and checked against every current
+publisher placement and original frame, can migrate. An old per-photo
+receipt alone is not an admissible compatibility substitute. Missing or
+partial predecessors follow the normal cold reader; the new per-photo
+generation retains completed independent photos after interruption. Neither
+old receipts nor old optical output are rewritten.
+
+The additive repeated-ink observation is computed from the current original
+and final local numbered marks after the existing expensive native geometry
+steps. It is not part of the optical aggregate or the downstream refinement
+input digest, never certifies a completed trace, and remains subject to the
+ordinary source and delivery gates. Optional bounded
+`ROCKINGEST_GALLERY_PROFILE=1` logs stage counts and monotonic elapsed
+times without publisher data, credentials or row-level diagnostics.
+### Website optical progress across interrupted reader refreshes
+
+A real private sector reader interruption replaced the current full optical
+inventory (102 catalogue subjects, 210 appearances) with the newer
+catalogue-only preview (102 subjects, 172 appearances). The independent
+observer then correctly refused unsupported work from that current preview:
+237 holds, but no original-bound optical reader task. This was not an
+observer authentication or pagination defect.
+
+For the ordinary website foreground, inventory units now carry a separate
+`sourceEvidenceBasis` for the immutable source capture selected by that
+read: exact archive and manifest, selected section and overview inventory
+and page bytes, gallery and linked-map companions, capture closure and
+scoped capture/attachment evidence. It is distinct from `basis`, which
+continues to include the actual reader generation. Stage-zero new reader
+previews remain immutable stored units, but a stage-zero refresh over
+exactly that proven source basis cannot replace the currently committed
+stage-one or later optical inventory. Newly staged optical facts and their
+stage-one inventory advance normally; subsequent processing and receipt
+stages also advance normally. No old reader result is relabeled as a new
+reader result. The running reader/job and its checkpoint are independent
+of the committed current source evidence.
+
+An unmatched archive, companion, section, missing or changed original page,
+unproven capture scope, or old inventory lacking the new evidence-basis
+field is not eligible. Such new/partial capture previews retain the existing
+honest stage-zero publication behavior. This does not retroactively restore
+a demoted pointer from immutable history, backfill old provenance, grant
+access to historical evidence, or change the numbered PDF inventory path.
+A fresh source also exposes its first preview as before. A real changed
+capture must be qualified on its own current evidence.
+
+### Resume after deterministic website source facts have committed
+
+A same-source retry should not need to repeat native station, wall and
+geometry registration merely because an ordinary worker was interrupted
+while approving staged facts, preparing media, or assembling current owner
+records. Stage one itself is intentionally an inventory, not a serialization
+of all photo-cleaning, grade and parent context: a legacy stage-one unit is
+not sufficient to authorize skipping the reader.
+
+On the forward path the website foreground stores a content-addressed,
+size-bounded compressed JSON continuation in the *same transaction* as
+all source facts, linked pitches, map facts and the precise stage-one
+inventory. It records explicit source-only context, preserving the types
+of numeric/tuple placement keys, registered pages, and known subject IDs;
+no source image arrays, credentials, provider answers, approval receipts or
+owner state are serialized. It is keyed by the immutable source scope,
+exact installed reader generation and current delivery-capability set.
+The current source section pointer must still belong to that scope and
+reader generation at stage one or later. Its immutable stage-one unit is
+reopened and compared to the exact context entries and holds; corrupt,
+missing, unsupported, unmatched or oversized checkpoints decline reuse.
+The old checkpoint is never overwritten. Diagnostic/supplied-readings
+and explicitly marked cliff runs do not use this ordinary optimization.
+
+Only already materialized canonical pending-photo projections reenter the
+render cache, after the registered source occurrence and exact Catalog
+projection unit/asset binding have been independently reopened through
+existing functions. The ordinary current approval, grade scale decision,
+media associations, verified cleanup, location/name assessments, owner
+snapshot and receipt/reconciliation steps execute again. Actual source
+facts and source optical work are not restaged on a checkpoint hit; a
+new owner revision still requires the ordinary changed-content checks.
+`ROCKINGEST_GALLERY_PROFILE=1` exposes the retained/resumed boundary; the
+normal result reports `sourceFactsResumed` separately from publication.
+
+The earlier private W interruption happened after a full fact transaction
+but before this continuation existed. Its 102 entries, 210 original-bound
+appearances and 71 grade-system facts were retained, but were not
+retroactively fabricated into a complete checkpoint. A real first ordinary
+staging transaction with the new reader is required to use this recovery.
+
+Late, captured publisher PDFs can use the ordinary [edition-scoped PDF
+companion](GUIDE_LINKED_PDF_SUPPLEMENTS.md). Proven Route development prose
+is staged as cited DEVELOPMENT history; unsupported extent stays visible,
+and a deterministic event is not an AI marked revision qualification.
+Scoped AI-assisted public PDF literal revisions use the separately opt-in
+[ordinary marked description lane](GUIDE_MARKED_PUBLIC_LITERAL.md). Reader
+qualification comes first; an acknowledged hidden legacy receipt is not a
+public marked revision, and already verified values remain protected.
