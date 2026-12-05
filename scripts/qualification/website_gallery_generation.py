@@ -15,7 +15,7 @@ from pathlib import Path
 from rockingest_engine.db import digest
 from rockingest_engine.source_imports import module_revision
 
-CORE_MODULES = ('climbing_ingest_worker.evidence',
+PRE_STORAGE_CORE_MODULES = ('climbing_ingest_worker.evidence',
  'climbing_ingest_worker.numbered_topo',
  'climbing_ingest_worker.topo_extraction',
  'dashed_line_graph',
@@ -74,6 +74,8 @@ CORE_MODULES = ('climbing_ingest_worker.evidence',
  'website_station_symbols',
  'website_swatch_numbers',
  'website_wall_paint')
+
+CORE_MODULES = (*PRE_STORAGE_CORE_MODULES, 'website_storage_equivalence')
 
 # Exact predecessor tuple from the pre-enrichment full website reader.
 LEGACY_MODULES = ('rockingest_engine.source_readers',
@@ -211,3 +213,8 @@ def legacy_gallery_revision():
     with BUNDLE.open('rb') as stream:
         compiler=file_digest(stream,'sha256').hexdigest()
     return digest([compiler,module_revision(LEGACY_MODULES,LEGACY_HASH_OVERRIDES)])
+
+
+def storage_predecessor_core_revisions():
+    from website_storage_equivalence import reviewed
+    return reviewed(PRE_STORAGE_CORE_MODULES,module_revision)

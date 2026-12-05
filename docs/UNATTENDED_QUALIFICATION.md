@@ -1791,3 +1791,21 @@ serialization counts (including scalar types), and size when available. No
 field contents, source pixels, tokens or arbitrary exception strings are logged.
 A missing or invalid checkpoint leaves ordinary deterministic work eligible;
 approved facts and owner receipts retain their existing authority.
+The subsequent generic content-addressed store transition applies the same
+verified existing-inode path to ordinary `blobs.put` callers, including
+concurrent link winners and existing unsynchronized streams. The website
+scoped caller retains only its transaction-local verified inode cache.
+Changing the storage implementation changes the optical module digest;
+this release does not silently ignore that hash. The explicit storage-only
+bridge pins all 59 historical and current optical module bytes and the
+ordinary module/runtime/tool tuple. The reviewed storage transition changes blob storage and gallery cache selection; the exact
+schema 76 to 77 db.py change consists solely of the migration version and
+conditional migration execution. Both distinct pre-storage core generation
+keys are admissible only from a complete exact current optical tuple; if
+two old complete outputs differ, neither is reused.
+The new equivalence registry is included in the new optical generation.
+It attempts only the exact previous complete-core receipt for the same
+source/edition/manifest/gallery/catalogue input and verifies every current
+placement and original as before. Incomplete previous aggregates or any
+different installed code/runtime identity cannot be promoted by this
+bridge. Old receipts remain immutable.
