@@ -76,9 +76,14 @@ def validate_receipt(a,v):
     elif state=='released':need(isinstance(a['boardLineSha256'],str) and HEX.fullmatch(a['boardLineSha256']) and a['deadlineAt'] is None and a['reason'] is None and a['observation'] is None,'relay_release_not_bound')
     elif state=='observed':
         o=a['observation'];need(a['boardLineSha256'] is None and a['deadlineAt'] is None and a['reason'] is None and o['contract']==OBSERVATION and HEX.fullmatch(o['boardSha256']) and o['host']=='fedora' and o['accountIdentityBinding']=='not_proven' and type(o['conflicts']) is int and 0<=o['conflicts']<=1024 and set(o['providers'])=={'openai','anthropic','google','xai'},'relay_observation_invalid')
+        commands={'openai':'codex','anthropic':'claude','google':'gemini','xai':'grok'}
+        visibility={'catalog_not_probed','client_not_installed','version_probe_unavailable','fresh_local_model_cache','stale_or_client_mismatched_cache','model_cache_unavailable'}
         for name,x in o['providers'].items():
             need(set(x)<={'command','reportedVersion','installed','visibility','executableBytes','executableMtimeNs','installedLocation','catalogSha256','fetchedAt','cacheClientVersion','identityConfidence','models'} and isinstance(x.get('models'),list) and len(x['models'])<=128,'relay_observation_provider_fields_invalid')
-            need(all(set(m)=={'model','reasoningEfforts'} and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['model']) for m in x['models']),'relay_observation_model_fields_invalid')
+            need(x['command']==commands[name] and type(x['installed']) is bool and x['visibility'] in visibility and x['identityConfidence'] in ('unknown','cache_declared_unverified') and (x['reportedVersion'] is None or re.fullmatch(r'\d+\.\d+\.\d+',x['reportedVersion'])),'relay_observation_provider_identity_invalid')
+            if 'catalogSha256' in x:
+                need(name=='openai' and HEX.fullmatch(x['catalogSha256']) and re.fullmatch(r'\d+\.\d+\.\d+',x['cacheClientVersion']),'relay_observation_cache_identity_invalid');parse(x['fetchedAt'])
+            need(all(set(m)=={'model','reasoningEfforts'} and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['model']) and isinstance(m['reasoningEfforts'],list) and len(m['reasoningEfforts'])<=12 and all(re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',s) for s in m['reasoningEfforts']) for m in x['models']),'relay_observation_model_fields_invalid')
     else:need(isinstance(a['reason'],str) and re.fullmatch('[a-z0-9_]{1,80}',a['reason']) and a['deadlineAt'] is None and a['observation'] is None and (a['boardLineSha256'] is None or isinstance(a['boardLineSha256'],str) and HEX.fullmatch(a['boardLineSha256'])),'relay_refusal_invalid')
     return a
 class Queue:

@@ -112,12 +112,20 @@ def source_meta(src,commit=None,tree=None,origin=True):
     commit,tree=source_identity(src,commit,tree,origin=origin);files=changes(src,commit)
     raw=git_file(src,commit,PINS);pins=parse_pins(raw)
     return {'commit':commit,'tree':tree,'nativePinsSha256':sha(raw),'officialLatestSha256':pins['officialLatestReceiptSha256'],'changedPaths':files,'versions':{p['command']:p['version'] for p in pins['providers']},'stockDeploySha256':sha(git_file(src,commit,'ops/direct-release/deploy.py'))}
-def active(m,commit,tree,engine_ref,ident,automation,readers):
+def active(m,commit,tree,engine_ref,ident,automation,readers,initial=False):
     m.SCHEMA_VERSION=schema_version(Path(ACTIVE_PRIOR_SOURCE),OLD)
     m.TREES[commit]=tree;m.REGISTRY[commit]=engine_ref;m.IMAGE[commit]=ident
     snap=m.snapshot(commit,verify_caps=True);env=dict(line.split('=',1) for line in direct(m.ENV).decode().splitlines() if '=' in line)
     require(env['ROCKINGEST_AUTOMATION_IMAGE']==automation,'configured_automation_ref_changed')
-    return {'live':snap,'automationReference':automation,'signedReaders':m.reader_health(readers)}
+    current=m.current_signed_set()
+    if initial:require(current==readers,'signed_plan_observation_changed')
+    return {'live':snap,'automationReference':automation,'signedReaders':m.reader_health(current)}
+def relevant_readers(value):
+    x=dict(value);x.pop('observedSignedSetSha256',None);return x
+def same_baseline(before,after):
+    a=dict(before);b=dict(after)
+    a['signedReaders']=relevant_readers(a['signedReaders']);b['signedReaders']=relevant_readers(b['signedReaders'])
+    return a==b
 def immutable_ref(repo,ref):
     require(ref.startswith(repo+'@') and DIGEST.fullmatch(ref.split('@')[-1]),'registry_reference_not_immutable')
     return ref
@@ -147,13 +155,15 @@ def plan(args):
     prior_pins=parse_pins(git_file(args.prior_source,OLD,PINS))
     old_versions={p['command']:p['version'] for p in prior_pins['providers']}
     require(old_versions!=s['versions'] and all(tuple(map(int,s['versions'][k].split('.')))>=tuple(map(int,v.split('.'))) for k,v in old_versions.items()),'native_versions_unchanged_or_regressed')
-    before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha)
+    before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha,initial=not (args.root/'plan.json').exists())
     result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'pinned-native-dependency-overlay'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
     set_runtime(result)
     require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
     args.root.mkdir(mode=0o700,exist_ok=True);require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
     p=args.root/'plan.json'
-    if p.exists():require(json.loads(direct(p))==result,'prior_plan_or_live_basis_changed');pin=sha(direct(p))
+    if p.exists():
+        prior_plan=json.loads(direct(p));require(same_baseline(prior_plan['before'],result['before']) and {k:v for k,v in prior_plan.items() if k!='before'}=={k:v for k,v in result.items() if k!='before'},'prior_plan_or_live_basis_changed')
+        result=prior_plan;pin=sha(direct(p))
     else:pin=write(p,result)
     print(json.dumps({'planSha256':pin,'planPath':str(args.root/'plan.json'),**result},sort_keys=True))
 def plan_open(args):
@@ -218,8 +228,8 @@ def engine_dockerfile(source,meta):
     # A same-layer move avoids another gigabyte-scale dependency copy.
     return (start+'\n'
       'COPY --chmod=0644 '+INSTALLER+' '+PINS+' /native-install/\n'
-      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/app && NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /payload'+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
-      +' && '.join('ln -s '+PREFIX+'/bin/'+p+' /payload/usr/local/bin/'+p for p in VERSIONS)+'\n'
+      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/usr/local/lib/node_modules /payload/app && NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /payload'+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
+      +' && '.join(['ln -s '+PREFIX+'/bin/'+p+' /payload/usr/local/bin/'+p for p in VERSIONS]+['ln -s '+PREFIX+'/lib/node_modules/'+p+' /payload/usr/local/lib/node_modules/'+p for p in ('@openai','@anthropic-ai','@google','@xai-official')])+'\n'
       'FROM '+BASE_REF+'\n'
       'ENV ROCKINGEST_ENGINE_REVISION='+meta['commit']+'\n'
       'COPY --link --from=clients /payload/ /\n').encode()
@@ -322,7 +332,16 @@ with tempfile.TemporaryDirectory(dir='/tmp') as home:
   name=entry['command'];path=pathlib.Path(shutil.which(name,path=env['PATH'])).resolve()
   assert path==prefix/entry['actualBin'] and path.is_relative_to(prefix/'lib/node_modules') and h(path)==entry['executableSha256']
   direct=pathlib.Path('/usr/local/bin')/name
-  if direct.exists():assert direct.resolve()==path
+  assert direct.exists() and direct.resolve()==path
+  canonical_package=pathlib.Path('/usr/local/lib/node_modules')/entry['package']
+  expected_package=prefix/'lib/node_modules'/entry['package']
+  assert canonical_package.resolve()==expected_package.resolve()
+  package=load(canonical_package/'package.json')
+  assert package['name']==entry['package'] and package['version']==entry['version'] and package['bin'][name]==entry['declaredBin']
+  assert (canonical_package/entry['declaredBin']).resolve()==path
+  if p['role']=='engine':
+   scope=entry['package'].split('/')[0]
+   assert (pathlib.Path('/usr/local/lib/node_modules')/scope).resolve()==(prefix/'lib/node_modules'/scope).resolve()
   actual=subprocess.check_output([str(path),'--version'],env=env,text=True,stderr=subprocess.PIPE,timeout=30).strip()
   assert re.search(r'(?<![0-9.])'+re.escape(expected[name])+r'(?![0-9.])',actual),name
   out[name]={'version':expected[name],'sha256':entry['executableSha256'],'nativePackageProofCount':len(entry['platformPackages'])}
@@ -359,7 +378,7 @@ def qualify_role(args,x,role,ref):
 def build(args):
     x,src=plan_open(args);role=args.role;p=args.root/(role+'-qualified.json')
     m=module();m.pressure()
-    require(active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,x['readersSha256'])==x['before'],'live_base_changed_before_build')
+    require(same_baseline(active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,x['readersSha256']),x['before']),'live_base_changed_before_build')
     if p.exists():
         proof=validate_role_receipt(p,role,x);pin=proof.pop('receiptSha256')
         print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True));return
@@ -399,7 +418,7 @@ def rollback_refs(x,qualified):
 def qualify(args):
     x,src=plan_open(args);m=module();m.pressure()
     before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,x['readersSha256'])
-    require(before==x['before'],'live_baseline_changed_since_build_plan')
+    require(same_baseline(before,x['before']),'live_baseline_changed_since_build_plan')
     qualified={role:validate_role_receipt(args.root/(role+'-qualified.json'),role,x) for role in ('engine','automation')}
     refs={r:q['reference'] for r,q in qualified.items()}
     rollback,expected_auto=rollback_refs(x,qualified)
@@ -410,7 +429,9 @@ def qualify(args):
       'rollbackAutomationReferenceAfterRollback':expected_auto,'rollbackAutomation':x['rollbackAutomation'],
       'actualProviderCalls':0,'actualRouteQualification':'pending_independent','retiredProcessingRemainOff':True,'before':before}
     target=args.root/'qualification.json'
-    if target.exists():require(json.loads(direct(target))==result,'qualification_evidence_changed');pin=sha(direct(target))
+    if target.exists():
+        prior=json.loads(direct(target));require(same_baseline(prior['before'],result['before']) and {k:v for k,v in prior.items() if k!='before'}=={k:v for k,v in result.items() if k!='before'},'qualification_evidence_changed')
+        result=prior;pin=sha(direct(target))
     else:pin=write(target,result)
     print(json.dumps({'qualificationSha256':pin,**result},sort_keys=True))
 def route_key(v):
@@ -480,7 +501,7 @@ def approve(args,x,q):
     return doc
 def same_after(before,after):
     a,b=before['live'],after['live']
-    require(a['schema']==b['schema'] and a['retired']==b['retired'] and before['signedReaders']==after['signedReaders'],'release_changed_schema_settings_retirement_or_signed_readers')
+    require(a['schema']==b['schema'] and a['retired']==b['retired'] and relevant_readers(before['signedReaders'])==relevant_readers(after['signedReaders']),'release_changed_schema_settings_retirement_or_signed_readers')
     # The standard Compose lifecycle may recreate unchanged API; exact image
     # and health is authoritative, not the incidental container ID.
     require(all(a['services'][r]['imageId']==b['services'][r]['imageId'] for r in a['services'] if r!='engine'),'unrelated_live_service_image_changed')
@@ -512,7 +533,7 @@ def activate(args,rollback=False):
             expect=q['stockRollbackPlan'];phase='rollback'
         else:
             old=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,reader)
-            require(old==q['before'],'live_state_changed_after_review')
+            require(same_baseline(old,q['before']),'live_state_changed_after_review')
             dest=src;info=new;refs={r:q['roles'][r]['reference'] for r in q['roles']};auto=aut['reference'];oldcommit=OLD
             destref=e['reference'];destid=e['imageId'];expect=q['stockPromotionPlan'];phase='active'
         if not rollback:source_identity(dest,info['commit'],info['tree'],origin=True)

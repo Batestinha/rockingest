@@ -92,5 +92,12 @@ class NativeReleaseTest(unittest.TestCase):
   m.validate_benchmark_evidence(b,'r','p','q',{})
   b['assignmentDecision']='assign_stronger'
   with self.assertRaises(ValueError):m.validate_benchmark_evidence(b,'r','p','q',{})
+ def test_signed_wabp_only_rebase_preserves_actual_reader_scope(self):
+  original={'live':{'schema':75,'services':{'engine':'id'}},'automationReference':'old','signedReaders':{'observedSignedSetSha256':'a'*64,'roles':{'rockdb-api':{'imageId':'same'}},'toolSha256':{'release-manager':'same'},'relevantSignedServicesSha256':{'rockdb':'same','rockdev':'same'}}}
+  next_set=json.loads(json.dumps(original));next_set['signedReaders']['observedSignedSetSha256']='b'*64
+  self.assertTrue(m.same_baseline(original,next_set))
+  for mutation in ('roles','toolSha256','relevantSignedServicesSha256'):
+   altered=json.loads(json.dumps(next_set));altered['signedReaders'][mutation]={'changed':'not same'}
+   self.assertFalse(m.same_baseline(original,altered))
  def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
 if __name__=='__main__':unittest.main()

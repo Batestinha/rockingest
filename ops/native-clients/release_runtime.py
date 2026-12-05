@@ -55,6 +55,11 @@ def peer(name):
     p=json.loads(run('docker','inspect','--format','{{json .}}',name))
     need(p['State']['Running'] and not p['State']['Paused'] and p['State'].get('Health',{}).get('Status','healthy')=='healthy','unhealthy_role:'+name)
     return {'id':p['Id'],'imageId':p['Image']}
+def current_signed_set():
+    path=(CONFIG/'enabled-release-set.json').resolve(strict=True)
+    pin=path.parent.name
+    need(re.fullmatch('[a-f0-9]{64}',pin) and path==CONFIG/'release-sets'/pin/'release.json' and sha(direct(path))==pin,'current_signed_set_invalid')
+    return pin
 def reader_health(pin):
     need(re.fullmatch('[a-f0-9]{64}',pin),'exact_current_signed_release_required')
     tools={n:sha(direct(TOOLS/n)) for n in TOOL_FILES}
@@ -69,8 +74,9 @@ const r=await verifySignedRelease(process.argv[1],profile);
 console.log(JSON.stringify({sha:r.releaseSha256,services:r.release.services}));
 """
     verified=json.loads(run('node','--input-type=module','-e',script,path,timeout=30));need(verified['sha']==pin,'signed_verification_mismatch')
-    app={r['name']:r for r in verified['services'] if r['name'] in ('rockdb','rockdev')}
-    need(set(app)=={'rockdb','rockdev'} and all(r['enabled'] is True for r in app.values()),'signed_readers_not_enabled')
+    app={r['name']:r for r in verified['services'] if r['name'] in ('rockdb','rockdev','rockexplorer')}
+    need({'rockdb','rockdev'}<=set(app) and all(r['enabled'] is True for r in app.values()),'signed_readers_not_enabled')
+    relevant={name:sha((json.dumps(value,sort_keys=True,separators=(',',':'))+'\n').encode()) for name,value in app.items()}
     out={}
     for role,(a,key,name) in APP_ROLES.items():
         refs={v['name']:v['reference'] for v in app[a]['images']};ref=refs[key]
@@ -81,7 +87,7 @@ console.log(JSON.stringify({sha:r.releaseSha256,services:r.release.services}));
             p=peer(name);need(p['imageId']==i['Id'],'signed_active_container_mismatch');out[role]['containerId']=p['id']
     for a in app:run('node',TOOLS/'cli.mjs','verify-containers','--profile',CONFIG/'host-profile.json','--service',a,timeout=60)
     need((CONFIG/'enabled-release-set.json').resolve()==path,'signed_active_release_changed_during_checks')
-    return {'roles':out,'toolSha256':tools}
+    return {'roles':out,'toolSha256':tools,'relevantSignedServicesSha256':relevant,'observedSignedSetSha256':pin}
 def exec_commands(value):
     # systemctl show serializes each effective ExecCommand as a bounded brace
     # entry. Only execution fields matter; diagnostic PID/time/status are

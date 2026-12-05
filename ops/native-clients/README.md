@@ -159,3 +159,14 @@ subscription. Other clients lacking a genuine local cache report unknown,
 not “no available models.” This observation is not a billing/provider
 assignment or vision/schema commission. The native account route check remains
 independently mandatory.
+
+A fresh unrelated WABP/global signed release-set pointer need not invalidate
+completed native image packaging. Re-read and authenticate the entire new
+global set and its stock validators, then compare exact RockDB, RockDev and
+(if explicitly present in the signed set) Rockexplorer service descriptors,
+all relevant canonical image identities and active container observations,
+and the installed signing tool bytes. Only the global-set SHA itself may
+differ; any relevant image, layout/config/owner service or tool difference
+holds the existing plan. The observed new signed-set SHA is retained in the
+next actual qualification/activation witness. No bypass of WABP board or
+application pressure priority.
