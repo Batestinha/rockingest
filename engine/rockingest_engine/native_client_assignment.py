@@ -63,7 +63,11 @@ def exact_catalogs(routes,accounts):
         ref=value['accountRef'];a=accounts.get(ref)
         need(a is not None and ref not in by_ref and a['provider']==value['provider'] and
              a['access_type']==value['accessType'] and fresh(value['checkedAt']) and
-             value['source']==('subscription_client' if a['access_type']=='subscription' else 'provider_api') and
+             (value['source']==('subscription_client' if a['access_type']=='subscription' else 'provider_api') or
+              a['provider']=='anthropic' and a['access_type']=='subscription' and value['source']=='claude_control_initialize' and
+              value.get('accountBinding')=='registered_credential_login_confirmed' and value.get('concreteIdsAccountBound') is True and
+              value.get('complete') is True and HEX.fullmatch(value.get('profileAccountSha256','')) and
+              value.get('credentialGenerationSha256')==stable(generation(a))) and
              stable(value['models'])==value['catalogSha256'] and 0<len(value['models'])<=500 and
              all(isinstance(e,dict) and isinstance(e.get('model'),str) and 0<len(e['model'])<=160 for e in value['models']),
              'native_client_settings_catalog_unbound')
@@ -100,6 +104,21 @@ def qualified_candidate(routes,benchmark,accounts):
              'native_client_settings_candidate_canary_unbound')
     old=next((x for x in routes['assignedRoutes'] if x['routeKey']==candidate['oldRouteKey']),None)
     need(old and old['tasks']==r['tasks'],'native_client_settings_prior_route_unbound')
+    if candidate.get('comparisonKind')=='cross_provider_existing_routes':
+        independent=next((x for x in routes['assignedRoutes'] if x['routeKey']==candidate.get('candidateRouteKey')),None)
+        need(benchmark.get('crossProviderComparisonEligible') is True and benchmark.get('crossProviderSelection')==candidate and
+             independent==r and old['accountRef']!=r['accountRef'] and {old['provider'],r['provider']}=={'openai','anthropic'} and
+             old['roles']==r['roles'] and old['tasks']==r['tasks'],'native_client_settings_cross_provider_route_unbound')
+        for role in r['roles']:
+            for arm in (old,r):
+                hits=[x for x in routes['roles'][role]['routes'] if x['routeKey']==arm['routeKey']]
+                need(len(hits)==1 and hits[0]['passed'] is True and all(hits[0].get(k)==arm[k] for k in arm)
+                    and fresh(hits[0]['checkedAt']) and HEX.fullmatch(hits[0].get('quotaBeforeSha256','')) and
+                    stable(hits[0]['quotaBefore'])==hits[0]['quotaBeforeSha256'] and hits[0]['quotaBefore'].get('reserveSatisfied') is True,
+                    'native_client_settings_cross_provider_arm_unbound')
+    else:
+        need(all(r[k]==old[k] for k in ('accountRef','provider')),'native_client_settings_account_rebind_refused')
+
     return a,old,r
 
 def active_accounts(config,routes):
@@ -121,12 +140,51 @@ def refresh_catalogs(routes,active):
                'stale':False,'errorCode':None,'source':value['source']}
         account['capabilities']['modelCatalog']=enrich_catalog(account['provider'],patch,account['capabilities'].get('modelCatalog'))
         account['capabilities']['models']=patch['models']
+def cross_provider_order(config, old, candidate, active):
+    """Only reorder exact two already-present singleton routes, never rebind.
+
+    The caller holds the normal settings CAS; this helper returns normal
+    choice-ID edit bodies, and refuses partial task/ambiguous account matches.
+    """
+    need({old['provider'],candidate['provider']}=={'openai','anthropic'} and old['accountRef']!=candidate['accountRef']
+         and old['roles']==candidate['roles'] and old['tasks']==candidate['tasks'] and bool(old['tasks']),
+         'native_client_settings_cross_provider_route_unbound')
+    bodies=[]
+    for task in old['tasks']:
+        policy=config['routing']['tasks'][task]
+        ordered=[policy['primary'],*policy.get('fallbacks',[])]
+        def index(route):
+            acct=active[route['accountRef']]
+            need(acct['enabled'] is True and acct['access_type']=='subscription' and acct['provider']==route['provider'],
+                 'native_client_settings_cross_provider_account_unbound')
+            found=[i for i,item in enumerate(ordered) if item and
+                item.get('accountPreferences')==[acct['id']] and item.get('accessType')=='subscription' and
+                item.get('provider')==route['provider'] and item.get('model')==route['model'] and
+                item.get('reasoningSettings',{})==route['reasoningSettings'] and item.get('endpoint')==acct.get('endpoint')]
+            need(len(found)==1,'native_client_settings_cross_provider_choice_not_exact')
+            return found[0]
+        x,y=index(old),index(candidate);n=policy.get('primaryCount',1)
+        # If both already primary peers, there is no order promotion to make.
+        # Reverse or ambiguous incumbent direction is not evidence to demote a choice.
+        need(x<n and x!=y,'native_client_settings_cross_provider_incumbent_changed')
+        if y<n:continue
+        ids=[choice_key(item) for item in ordered];ids[x],ids[y]=ids[y],ids[x]
+        need(len(set(ids))==len(ids),'native_client_settings_cross_provider_duplicate_choice')
+        bodies.append({'task':task,'primary':ids[:n],'backups':ids[n:],'preferredAccountId':config['routing'].get('preferredAccountId'),
+             'adaptive':adaptive_policy(policy)})
+    return bodies
+
 def build_change(config,routes,benchmark):
     active=active_accounts(config,routes)
     candidate=qualified_candidate(routes,benchmark,active)
     refresh_catalogs(routes,active)
     if candidate is None:return []
     a,old,new=candidate
+    if benchmark['candidateAssignment'].get('comparisonKind')=='cross_provider_existing_routes':
+        edits=cross_provider_order(config,old,new,active);changed=[]
+        for body in edits:
+            if change_routing(config,body):changed.append(body['task'])
+        return changed
     cap=a['capabilities'];record={'model':new['model'],'reasoningSettings':new['reasoningSettings'],
         'vision':True,'nativeContract':'2026-10-06.1','verifiedAt':benchmark['candidateCommissioning']['roles']['engine']['routes'][0]['checkedAt']}
     # Reuse normal account commissioning shape, only the exact new

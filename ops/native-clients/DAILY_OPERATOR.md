@@ -767,3 +767,16 @@ to preserve the exact incumbent provider, opaque account and reasoning
 settings. A new provider/account/effort is not measured as a same-scope
 stronger model merely by giving it a different route key. This does not
 alter the ordinary client-only update or commission an unassigned route.
+
+An eventual approved cross-provider settings transition is an order change,
+not a replacement of an incumbent credential. The normal owner will accept
+only an explicitly selected already-existing pair, with the independently
+qualified six-case result, fresh two-role receipts on both routes, the still
+current exact account generations, and both concrete singleton account choices
+already present in every affected task. It swaps only the incumbent primary
+and selected existing backup, retaining the entire prior choice set and other
+preferences. An already-primary peer is a no-op; ambiguous/generic account
+choices, changed task scopes, reverse direction, missing proof, and duplicate
+choices hold. The current release comparator reports score-only evidence;
+automatic cross-provider ordering remains off until the release validator
+independently admits this new tagged transition against the active policy.
