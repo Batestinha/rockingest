@@ -33,7 +33,7 @@ def pinned_file(spec,root=None,cap=32*1024**2):
 def trusted_authority(spec,expected):
     path=pinned_file({'path':str(spec),'sha256':expected},cap=65536)
     authority=doc(path)
-    if not isinstance(authority,dict) or set(authority)!={'contract','checker','artifactRoot','checkerId','runnerId','cases'} or authority['contract']!='rockingest.independent-historical-checker-authority.v1':
+    if not isinstance(authority,dict) or set(authority)-{'semanticChecker'}!={'contract','checker','artifactRoot','checkerId','runnerId','cases'} or authority['contract']!='rockingest.independent-historical-checker-authority.v1':
         raise ValueError('independent_checker_authority_invalid')
     root=Path(authority['artifactRoot']).absolute()
     if root.resolve(strict=True)!=root or not root.is_dir() or root.stat().st_mode&0o022:
@@ -59,6 +59,27 @@ def native_declaration(stage,report):
         targets.append({'scope':hold['scope'],'row':row,'view':hold['view'],'code':hold['code']})
     return {'contract':'rockingest.reader-engineering-gate.v1','baseline':request['baseline'],'candidate':report['candidate'],
             'formats':[request['format']],'affectedSectors':sorted({t['scope'] for t in targets}),'targets':targets}
+
+def semantic_verdict(case,request,trust,trust_path,pin,root,gate,authority):
+    """A generic replay pass is necessary but not the case-specific score."""
+    if not authority.get('semanticChecker') or not pin.get('semantic'):
+        return {'independentStatus':'independent_case_semantics_not_provided','qualified':False}
+    path=pinned_file(authority['semanticChecker'],cap=1024*1024)
+    if path.is_relative_to(root):
+        raise ValueError('semantic_checker_must_be_separately_trusted')
+    spec=importlib.util.spec_from_file_location('_historical_semantic_gate',path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    semantic=pin['semantic']
+    receipt=module.evaluate(case,request,trust,trust_path.parent,semantic,root,gate)
+    retained=module.pinned(root,semantic['report'])
+    if retained!=receipt:
+        raise ValueError('independent_semantic_result_bytes_changed')
+    passed=(receipt['decision']=='passed' and not receipt['failures'] and not receipt['missingEvidence']
+            and receipt['case']==case and receipt['baseline']==request['baseline']
+            and receipt['candidate']==request['candidate'])
+    return {'independentStatus':'case_semantics_'+receipt['decision'],
+            'independentSemanticReportSha256':semantic['report']['sha256'],'qualified':passed}
 
 def independent_verdict(case,stage,report,judgement,authority_bundle):
     if judgement is None or authority_bundle is None:
@@ -100,8 +121,11 @@ def independent_verdict(case,stage,report,judgement,authority_bundle):
         expected={(h,side) for h in gate.FULL_ORIGINALS for side in ('baseline','candidate')}
         complete=len(rows)==len(expected) and {(x['originalSha256'],x['side']) for x in rows}==expected
         passed=actual['decision']=='passed' and not actual['failures'] and not actual['missingEvidence'] and complete and bool(actual['targets'])
-        return {'independentStatus':('full_replay_passed' if passed else 'full_replay_'+actual['decision']),
+        result={'independentStatus':('full_replay_passed' if passed else 'full_replay_'+actual['decision']),
             'independentReportSha256':pin['report']['sha256'],'qualified':passed}
+        if passed and case in ORIGINAL:
+            result.update(semantic_verdict(case,request,trust,trust_path,pin,root,gate,authority))
+        return result
     except (OSError,ValueError,TypeError,KeyError,AttributeError,RuntimeError) as error:
         return {'independentStatus':'independent_artifacts_refused','qualified':False,
                 'independentReason':str(error) if re.fullmatch('[a-z0-9_]+',str(error)) else type(error).__name__}
