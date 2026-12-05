@@ -29,6 +29,22 @@ class BenchmarkScoreControls(unittest.TestCase):
                'trust':{'path':str(self.root/'absent-source-manifest.json'),'sha256':'2'*64}}
         result=self.decision(entry)
         self.assertFalse(result['qualified']);self.assertEqual(result['independentStatus'],'independent_artifacts_refused')
+    def test_generic_pass_is_not_case_semantics_and_bare_semantic_report_refused(self):
+        module=Path(__file__).parent/'references/semantic_checks.py'
+        request={'baseline':'b'*40,'candidate':'c'*40}
+        result=scoreboard.semantic_verdict('source-number',request,{},self.root/'trust.json',{},self.root,None,{})
+        self.assertEqual(result['independentStatus'],'independent_case_semantics_not_provided')
+        self.assertFalse(result['qualified'])
+        from types import SimpleNamespace
+        # Real checker, trusted executable, incomplete required evidence:
+        # matching an arbitrary alleged pass cannot score.
+        gate=SimpleNamespace(digest=lambda x:'0'*64)
+        report=self.write('semantic.json',{'decision':'passed','failures':[],'missingEvidence':[],
+            'case':'source-number','baseline':'b'*40,'candidate':'c'*40})
+        authority={'semanticChecker':{'path':str(module.absolute()),'sha256':scoreboard.sha(module)}}
+        with self.assertRaisesRegex(ValueError,'independent_semantic_result_bytes_changed'):
+            scoreboard.semantic_verdict('source-number',request,{},self.root/'trust.json',
+                {'semantic':{'report':report}},self.root,gate,authority)
     def test_ordinary_regression_is_negative_never_full_qualification(self):
         entry={**self.report,'kind':'ordinary_regression','report':self.write('regression.json',{
             'contract':'rockingest.independent.native-historical-tests.v1','case':'source-number',

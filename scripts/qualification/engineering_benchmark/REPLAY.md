@@ -193,3 +193,12 @@ client package named by `ROCKINGEST_HISTORICAL_DEFERRED_RUNTIME` in an isolated
 subprocess. It checks the original source/work binding, exact receipt/request
 digests and deferred-file anchors against the frozen historical repository,
 without native dispatch.
+
+For each original six case, a generic full-replay pass alone is insufficient.
+The independently pinned checker authority must also name `semanticChecker`
+({path,sha256}, outside the artifact/candidate root) and the same case/request
+pin must provide `semantic` with the separately retained case-specific
+witness/expectation/reference and report descriptors. See
+`references/SEMANTIC_CHECKS.md`. The scorer recomputes the semantic result,
+reopens the report bytes, and requires exact equality and no missing evidence
+or failures; missing or falsely asserted semantic results confer no score.
