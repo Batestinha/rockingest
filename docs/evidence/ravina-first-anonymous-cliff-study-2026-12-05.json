@@ -1,0 +1,76 @@
+{
+  "scope": "Private read-only Ravina source. One ordinary eligible physical-cliff hold, selected from the current source API by stable item order.",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "inventoryId": "3cffeb67-4ee4-56f1-9605-df7daa08dbd3",
+  "sourceSubjectId": "1f381f43-9ff0-5466-8526-68ff2ee751f5",
+  "routeName": "Pfeiffer syndrome",
+  "printedNumber": "7",
+  "reader": "dc51520b9ea90365cac9863f5e4dddce76755832",
+  "currentPhysicalHolds": 12,
+  "eligibleStudySubjects": 8,
+  "questionsSampled": 1,
+  "subscriptionModel": "gpt-6.1-sol",
+  "calls": [
+    {
+      "kind": "website_assessment_canary",
+      "seconds": 13.989
+    },
+    {
+      "kind": "proposal",
+      "seconds": 46.514
+    }
+  ],
+  "evidence": {
+    "sourceRefs": 9,
+    "sourcePages": 5,
+    "photographs": 3,
+    "scopeManifests": 1,
+    "sourcePhotos": [
+      {
+        "slot": 1,
+        "originalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+        "pixels": [
+          3711,
+          2750
+        ]
+      },
+      {
+        "slot": 2,
+        "originalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+        "pixels": [
+          720,
+          540
+        ]
+      },
+      {
+        "slot": 3,
+        "originalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+        "pixels": [
+          959,
+          719
+        ]
+      }
+    ]
+  },
+  "modelDecision": {
+    "decision": "abstain",
+    "views": []
+  },
+  "independentObservation": "Number 7 is legible on the modern topo. The historical sector sheet labels multiple routes across the photograph, and the neighboring titled panel identifies route 1 on Placa do ricochete. Those observations alone do not establish an individual physical-cliff boundary for route 7. The source remains open to stronger evidence.",
+  "accuracyDenominator": "One abstention, zero proposed cliff assignments. Positive assignment precision is unmeasured.",
+  "acceptedClimbs": 4,
+  "totalClimbs": 16,
+  "historicalReceipts": 5,
+  "sourceWrites": 0,
+  "ownerPosts": 0,
+  "earlierSourceAndOwnerWitnessIdentical": true,
+  "removedPrivatePeers": 3,
+  "archive": {
+    "archiveName": "rockingest-ravina-first-anonymous-cliff-study-2026-12-05.tar.gz",
+    "sha256": "89b8da070121002f731c286d4044044fe97d6f6c0064495a5f6ecb460ddd0be8",
+    "bytes": 2134291,
+    "custodian": "Rockingest qualification campaign",
+    "retention": "Until the frozen source qualification and independent audit have been completed."
+  }
+}

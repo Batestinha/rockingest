@@ -1,0 +1,128 @@
+{
+  "scope": "Private Espinhaço URL edition, engineering study, independently checked against one original photograph and current receiver evidence.",
+  "readerState": {
+    "actualOcrTokensCompared": 188,
+    "baseline": "b681aebb7383a27f1ce606baa35af690e77d948a",
+    "candidate": "165adc86880a29e692a68aa4644a92c2b8390661",
+    "changedAnnotationTokens": [
+      "A2",
+      "A2+",
+      "A3",
+      "A4"
+    ],
+    "changedReaderFiles": [
+      "scripts/qualification/website_printed_grades.py"
+    ],
+    "climbId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+    "earlyIssue": "disconnected_numbered_markers",
+    "earlyIssuesAfter": 3,
+    "earlyIssuesBefore": 3,
+    "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "exactDetectorOutputSha256": "b5261c1ba49155afd828746e77bf9f1ef313f021e814d2ffc6d79c483c61bde4",
+    "finalTraceRequirementId": "86c2c1b0-188d-5aa5-846c-a1495c3f62bc",
+    "gallerySlot": 7,
+    "inventoryId": "1fffd7be-24b2-5ac7-b71f-93827ddd7cf0",
+    "lineVertices": 87,
+    "matchedCleanPhotoAsset": "b1f7248f-8d70-5604-bea3-a8dfaadc9f0d",
+    "matchedNumerals": [
+      {
+        "discRadiusPixels": 30.84,
+        "distanceToReceivedLinePixels": 9.55,
+        "photographCropSha256": "b0612182ba1da61e85f36557402cd2b5243f6aa08fe425e0bfcc78c3000a5d4f",
+        "point": [
+          0.18,
+          0.2905526
+        ]
+      },
+      {
+        "discRadiusPixels": 30.84,
+        "distanceToReceivedLinePixels": 12.583,
+        "photographCropSha256": "0aeb9f4ba50c2ca73e48187938e45213efa9e11defe5c205230ba698188dee89",
+        "point": [
+          0.3714286,
+          0.5641711
+        ]
+      },
+      {
+        "discRadiusPixels": 30.84,
+        "distanceToReceivedLinePixels": 1.318,
+        "photographCropSha256": "c9f04c6e93f4c5fe31dd06759633e9d7b0e032b0576d7f9658971d8b458d01e3",
+        "point": [
+          0.4464286,
+          0.9420677
+        ]
+      }
+    ],
+    "name": "Mancha branca",
+    "newModelCalls": 0,
+    "otherUnresolvedView": {
+      "code": "overlaid_photo_key_glyph_unlocated",
+      "slot": 42,
+      "trace": "blocked"
+    },
+    "ownerPosts": 0,
+    "photoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+    "printedNumber": "8",
+    "promotionEligible": false,
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "sourceSubjectId": "61e424a2-4ef8-574d-919e-86fc38bfd927",
+    "targetCorrectedByCandidate": false,
+    "unchangedEarlyDetectorPaths": [
+      "workers/ingestion/src/climbing_ingest_worker/numbered_topo.py",
+      "workers/ingestion/src/climbing_ingest_worker/topo_extraction.py",
+      "workers/ingestion/src/climbing_ingest_worker/evidence.py",
+      "scripts/qualification/solid_web_lines.py",
+      "scripts/qualification/numbered_web_photo.py"
+    ],
+    "verifiedGeometrySha256": "a50d33648d6ba3d220887fcb2cde96e4ec7201e9f3a81f6079967d5ffc8c840e",
+    "workId": "02e83b7283509c62a3dc2afdd1de2f4c3db8af5c7625177598c6387eb0a7f26c"
+  },
+  "nativeWorker": {
+    "provider": "OpenAI subscription",
+    "model": "gpt-6.1-sol",
+    "reasoning": "high",
+    "selection": "Ordinary FIFO item from the recovered 210-appearance sector inventory.",
+    "workId": "02e83b7283509c62a3dc2afdd1de2f4c3db8af5c7625177598c6387eb0a7f26c",
+    "requestKey": "f5eafef6c31827200764bc460b4ecbee08681c1c817bd2ac755d9f2b94ae6145",
+    "planReferences": 5,
+    "distinctPlanPhotoOriginals": 1,
+    "result": "candidate",
+    "initialConsumerResult": {
+      "outcome": "no_code",
+      "reason": "reader_candidate_failed_static_gate_policy",
+      "reviewStatus": "no_code",
+      "workId": "02e83b7283509c62a3dc2afdd1de2f4c3db8af5c7625177598c6387eb0a7f26c"
+    },
+    "studyReservationsBefore": 4,
+    "studyReservationsAfter": 6,
+    "canaries": 1,
+    "engineeringRequests": 1,
+    "originalAnswerSha256": "954a765d9005536de192f6351aa42ef808d8ed4a45e6289da9a14e20b91b93df"
+  },
+  "externalStaticRecheck": {
+    "oldGate": {
+      "code": "dynamic_reader_or_embedded_payload",
+      "path": "scripts/qualification/website_printed_grades.py"
+    },
+    "newGate": null,
+    "newDispatches": 0,
+    "reviewHandoffSha256": "43f21135f17d6f5393e751d4da53338f0abc6ad6216ff999d44137d622c6bd30",
+    "reportSha256": "9cad4523e5b6b7dc91f8c71853aa48cbb562165821cd7757331eab7d16e97365",
+    "branchCommit": "165adc86880a29e692a68aa4644a92c2b8390661",
+    "promotion": false
+  },
+  "receiptHistory": {
+    "priorOwnerEnvelopesChecked": 869,
+    "changed": 0,
+    "privatePeersRemoved": 3,
+    "ownerPosts": 0
+  },
+  "conclusion": "The proposed pattern widened recognition of some source annotations. It did not clear the three targeted optical observations. The same three numbered discs are already covered by an accepted, independently matched line. The separate missing-number view remains held.",
+  "evidence": {
+    "archiveName": "rockingest-espinhaco-first-native-reader-edit-2026-12-05.tar.gz",
+    "sha256": "6b66b59a7e51f3337b032935b312b9a325ba82ba1103dbd29c02d690a89f901d",
+    "bytes": 11820,
+    "custodian": "Rockingest qualification campaign",
+    "retention": "Until the frozen source qualification and independent audit have been completed."
+  }
+}

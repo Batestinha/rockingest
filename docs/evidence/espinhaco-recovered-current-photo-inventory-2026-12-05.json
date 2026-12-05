@@ -1,0 +1,175 @@
+{
+  "scope": "Private Espinhaço ordinary reader continuation after the catalogue-only interruption",
+  "candidate": "be9b4c521e314de765e36ccacae764b36fe70816",
+  "workerDispatchesInResume": 0,
+  "readerState": "Stopped by the operator at kernel full I/O avg10 9.41 after source facts were staged. The qualification threshold was 8.",
+  "exit": {
+    "result": null,
+    "witness": {
+      "reason": "operator_stop",
+      "returnCode": -15,
+      "token": "m41-v5-reader-2dd16b95994d45f0ad8b5a207c7e86b1"
+    }
+  },
+  "currentSection": {
+    "basis": "44cb3aca04dcc446a289a898c4ad1c1e04e907fc59d4f1dfe79110756bbcee5d",
+    "bound": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "bytes": 1497916,
+    "entries": 102,
+    "id": "1fffd7be-24b2-5ac7-b71f-93827ddd7cf0",
+    "input_hash": "7f241169cb6c0481e434cee8a07c13baa7cded3525a798022b6d9e3747c79057",
+    "key": "6e9c2a95f9c2c55cef594cb9a838c798fd13e061e8eac52db229395d3747c35d",
+    "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "stage": "1"
+  },
+  "unchangedSiblingSections": 20,
+  "sourceRoutesCheckedAgainstPreviousRoster": 102,
+  "appearancesCompared": 210,
+  "traceStates": {
+    "verified": 125,
+    "blocked": 76,
+    "absent": 9
+  },
+  "unchangedVerifiedTraceRequirementIds": 125,
+  "galleryCore": {
+    "aggregate": "reviewed_predecessor",
+    "elapsedSeconds": 0.532,
+    "phase": "optical_core_settled",
+    "photoCacheHits": 43,
+    "photoReads": 0,
+    "sourceSlots": 43,
+    "stage": "website_optical_gallery"
+  },
+  "readerProfile": [
+    {
+      "elapsedSeconds": 0.0,
+      "phase": "gallery_started",
+      "stage": "website_foreground_reader"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.082,
+      "phase": "admitted",
+      "photoCacheHits": 0,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.21,
+      "phase": "placed",
+      "photoCacheHits": 8,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.293,
+      "phase": "placed",
+      "photoCacheHits": 16,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.446,
+      "phase": "placed",
+      "photoCacheHits": 24,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.458,
+      "phase": "placed",
+      "photoCacheHits": 32,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.479,
+      "phase": "placed",
+      "photoCacheHits": 40,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "aggregate": "reviewed_predecessor",
+      "elapsedSeconds": 0.532,
+      "phase": "optical_core_settled",
+      "photoCacheHits": 43,
+      "photoReads": 0,
+      "sourceSlots": 43,
+      "stage": "website_optical_gallery"
+    },
+    {
+      "elapsedSeconds": 0.573,
+      "phase": "gallery_core_returned",
+      "slots": 43,
+      "stage": "website_foreground_reader"
+    },
+    {
+      "elapsedSeconds": 27.937,
+      "phase": "station_refinements_returned",
+      "stage": "website_foreground_reader"
+    },
+    {
+      "elapsedSeconds": 64.453,
+      "phase": "wall_registration_returned",
+      "stage": "website_foreground_reader"
+    },
+    {
+      "elapsedSeconds": 72.541,
+      "phase": "geometry_settled",
+      "stage": "website_foreground_reader"
+    },
+    {
+      "elapsedSeconds": 74.259,
+      "panoramas": 3,
+      "phase": "pending_observations_returned",
+      "stage": "website_foreground_reader"
+    },
+    {
+      "elapsedSeconds": 93.463,
+      "phase": "source_facts_staged",
+      "stage": "website_foreground_reader"
+    }
+  ],
+  "ownerEnvelopes": 869,
+  "previousOwnerHistoryMatched": true,
+  "ownerReceiptSha256": "c993734a44abcdf79ecab544dca8a08924c6f6ee8e3f979a8444d7ffe029a822",
+  "outboxStates": {
+    "delivered": 869,
+    "superseded": 276
+  },
+  "distinctGuideClimbsWithOwnerReceipt": 93,
+  "gradeSystemSourceFacts": [
+    {
+      "field": "grade_system",
+      "rows": 71
+    }
+  ],
+  "activeQualificationOrPromotion": false,
+  "retention": {
+    "exactSourceInput": "/home/sidecar/work/import-controls/baia-campaign.l8rXtA9w/parent-reader-first-acceptance-20261205/esp-sourcewide-93/W-current-after-existing-child-stop.json",
+    "inputSha256": "2954487702e49db88e3acaae0003387971ea2e2aaef4722ea1ad31eaa9cb9e95",
+    "resultRoot": "/srv/topomare-hot/staging/rk-esp-rules8-golden-v1/results",
+    "resultPrefix": "W-follow-existing-2dd16b95994d45f0-",
+    "recovery": "recovery-1796456515605942503.json",
+    "recoverySha256": "bc3a745b712d9fdf832e441df190015b89469c63342db61363f9c3f54489e26e",
+    "parkedPeers": 15,
+    "owner": "Rockingest qualification",
+    "retainUntil": "End of independent source recovery and receipt audit."
+  },
+  "limits": [
+    "The inventory contains current original references for all 210 appearances. It does not by itself establish public photo, line or grade correctness.",
+    "The existing child resumed in a private engineering trial. This is separate from the unattended qualification window."
+  ]
+}

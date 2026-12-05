@@ -1,0 +1,109 @@
+{
+  "scope": "Private current Ravina scope using released RockDB and RockDev browser assets and the actual receiver responses",
+  "sourceEvidence": "ravina-four-ordinary-owner-receipts-2026-12-05.json",
+  "releasedCommits": {
+    "rockdb": "1aba4aa33261e19b2fbb255ab25f64e93c5bc76c",
+    "rockdev": "b6207490d100356a8221824fbe3d6f7369fb9097",
+    "rockexplorer": "471bdada60d1541d9cc835d0d37a0cf5349e955d"
+  },
+  "fourBrowserCases": [
+    {
+      "applicationAndSize": "chromium-rockdb-desktop",
+      "passed": true,
+      "unavailableMediaRequests": 13
+    },
+    {
+      "applicationAndSize": "chromium-rockdev-desktop",
+      "passed": true,
+      "unavailableMediaRequests": 13
+    },
+    {
+      "applicationAndSize": "chromium-rockdb-mobile",
+      "passed": true,
+      "unavailableMediaRequests": 13
+    },
+    {
+      "applicationAndSize": "chromium-rockdev-mobile",
+      "passed": true,
+      "unavailableMediaRequests": 13
+    }
+  ],
+  "newRouteDetails": {
+    "Revelação": {
+      "id": "adaaf041-347f-515d-a583-e3548bd24e2d",
+      "receipt": "e19d765f-01af-4962-8258-dc0cd74521f7",
+      "sourceLineHolds": 2,
+      "gradeReadings": [
+        "6c",
+        "6c"
+      ],
+      "drawings": 0,
+      "cliff": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "pendingElements": [
+        "line",
+        "line",
+        "container_maps",
+        "location"
+      ]
+    },
+    "Gendarme": {
+      "id": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+      "receipt": "8150c436-956e-4b2d-a1e8-79f7733db99e",
+      "sourceLineHolds": 2,
+      "gradeReadings": [
+        "6b, V+.",
+        "6b, V+."
+      ],
+      "drawings": 0,
+      "cliff": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "pendingElements": [
+        "line",
+        "line",
+        "container_maps",
+        "location"
+      ]
+    }
+  },
+  "priorRouteControls": {
+    "firstDrawing": 1,
+    "previousMarkedCliffDisplayed": true
+  },
+  "mapControls": {
+    "realParkingCoordinateRetained": true,
+    "cliffOrRoutePointInvented": false,
+    "parkingPixelsMeasured": false
+  },
+  "scopeControls": {
+    "detail": 200,
+    "sectorMap": 200,
+    "anonymous": 401,
+    "unrelated": 403
+  },
+  "closure": {
+    "allOriginalsParked": true,
+    "cleanupHeld": [],
+    "distinctReceived": 4,
+    "failure": null,
+    "historyUnchanged": true,
+    "newReadersRemoved": true,
+    "ownerPosts": 0,
+    "receipts": 5,
+    "sourceWrites": 0
+  },
+  "evidence": {
+    "archive": "rockingest-ravina-four-private-application-reads-2026-12-05.tar.gz",
+    "bytes": 4673600,
+    "sha256": "287528c45c34f71c2da6b50618b60fefc1d3bb81388fdc4eb38e433560ebdbb9",
+    "actualResponsesSha256": "b5626f29b587b43d189f41dbca01ac303fab284c7a9f02295f3adcabd8570503",
+    "browserInputSha256": "977ed7b234a5c762b7a29afff68b031b710941c83605af20e42a687813e8cb00",
+    "browserReportSha256": "1f9c74888e6482f9a861d6a5d65a506aa5db642e8eb86ca2f1115bd4008f339f",
+    "screenshotCount": 32,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep through the independent complete-source audit."
+  },
+  "limitations": [
+    "The local browser used actual authenticated application responses from a private PUBLIC-only audience. Framework and map tiles were fixture responses.",
+    "The browser requested two source photo digests that the media replay did not provide. Image content and ordinary media download remain separate checks.",
+    "These four owner heads included incomplete receipts. This was an engineering continuation."
+  ]
+}

@@ -1,0 +1,367 @@
+{
+  "scope": "Four existing private Ravina owner heads, released application media routes, and desktop/mobile Chromium against the released web bundles.",
+  "applicationImages": {
+    "rockdevImage": "sha256:bac1b7b2605bccdb894615da7ca1a1ba8624c311bd625907894ec2c726054fcd",
+    "catalogImage": "sha256:1d2b918150ece927de66d8a0a4e93cfa86697c9f3be654543694c241340eaedc",
+    "ownerImage": "sha256:800d786aa6ba0014e3537d52fcb1fa7dd08c596306fa395452c96d9872d0e213"
+  },
+  "distinctAccepted": 4,
+  "sourceRoster": 16,
+  "historicalEnvelopes": 5,
+  "assets": [
+    {
+      "assetId": "a89eb4a3-286a-5175-81ff-2ec6a564030d",
+      "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+      "byteSize": 58917,
+      "pixels": [
+        312,
+        439
+      ],
+      "httpStatus": {
+        "catalog": 200,
+        "rockdev": 200,
+        "projection": 200
+      }
+    },
+    {
+      "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+      "sha256": "75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced",
+      "byteSize": 2022048,
+      "pixels": [
+        2400,
+        1778
+      ],
+      "httpStatus": {
+        "catalog": 200,
+        "rockdev": 200,
+        "projection": 200
+      }
+    },
+    {
+      "assetId": "f7b64d21-9cd8-565c-886b-d50c39545056",
+      "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+      "byteSize": 1374053,
+      "pixels": [
+        2400,
+        1778
+      ],
+      "httpStatus": {
+        "catalog": 200,
+        "rockdev": 200,
+        "projection": 200
+      }
+    }
+  ],
+  "bodyChecks": "Each authorized RockDB and RockDev media response matched its registered Catalog bytes and MIME type. The scoped Catalog projection was checked separately.",
+  "authorizationControls": {
+    "catalog-anonymous-2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e": 401,
+    "catalog-anonymous-75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced": 401,
+    "catalog-anonymous-a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d": 401,
+    "catalog-foreign-2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e": 401,
+    "catalog-foreign-75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced": 401,
+    "catalog-foreign-a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d": 401,
+    "projection-anonymous": 401,
+    "projection-crossed": 404,
+    "projection-foreign": 401,
+    "projection-viewer": 401,
+    "rockdev-anonymous-2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e": 401,
+    "rockdev-anonymous-75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced": 401,
+    "rockdev-anonymous-a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d": 401,
+    "rockdev-foreign-2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e": 401,
+    "rockdev-foreign-75d5b446094cb08f50ad5ba2ae09c648ad5456d09d0cd039eab158e8d9229ced": 401,
+    "rockdev-foreign-a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d": 401,
+    "unowned-catalog": 404,
+    "unowned-ownerCatalog": 404,
+    "unowned-ownerRockdev": 404,
+    "unowned-rockdev": 404
+  },
+  "browser": [
+    {
+      "browser": "chromium-rockdb-desktop",
+      "passed": true,
+      "naturalImages": [
+        {
+          "id": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "adaaf041-347f-515d-a583-e3548bd24e2d",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        },
+        {
+          "id": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        }
+      ],
+      "actualRequestedDigests": [
+        "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d"
+      ]
+    },
+    {
+      "browser": "chromium-rockdev-desktop",
+      "passed": true,
+      "naturalImages": [
+        {
+          "id": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "adaaf041-347f-515d-a583-e3548bd24e2d",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        },
+        {
+          "id": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        }
+      ],
+      "actualRequestedDigests": [
+        "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d"
+      ]
+    },
+    {
+      "browser": "chromium-rockdb-mobile",
+      "passed": true,
+      "naturalImages": [
+        {
+          "id": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "adaaf041-347f-515d-a583-e3548bd24e2d",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        },
+        {
+          "id": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        }
+      ],
+      "actualRequestedDigests": [
+        "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d"
+      ]
+    },
+    {
+      "browser": "chromium-rockdev-mobile",
+      "passed": true,
+      "naturalImages": [
+        {
+          "id": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            }
+          ]
+        },
+        {
+          "id": "adaaf041-347f-515d-a583-e3548bd24e2d",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        },
+        {
+          "id": "eaaf7574-c65a-5275-afa4-6dda74bce206",
+          "images": [
+            {
+              "sha256": "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d",
+              "complete": true,
+              "width": 2400,
+              "height": 1778
+            },
+            {
+              "sha256": "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+              "complete": true,
+              "width": 312,
+              "height": 439
+            }
+          ]
+        }
+      ],
+      "actualRequestedDigests": [
+        "2231da2ec53bdeedf7ff5f01f7d49a881fab09f2818c5fb3b3cd4370ed726a0e",
+        "a33a63b63f960e90d79db7f5128ebd66bbb74776d0d48daf234288bea9e61b4d"
+      ]
+    }
+  ],
+  "browserScope": "Chromium replayed the actual private HTTP responses and photograph bodies. It requested the panorama and the 312 by 439 historical photo. The cleaned panorama was independently read over HTTP. The production guide was not published.",
+  "firstReadFailure": "private_media_database_path_changed",
+  "currentClosure": {
+    "allOriginalsParked": true,
+    "cleanupHeld": [],
+    "distinctReceived": 4,
+    "failure": null,
+    "historyUnchanged": true,
+    "newReadersRemoved": true,
+    "ownerPosts": 0,
+    "receipts": 5,
+    "sourceWrites": 0
+  },
+  "mediaManifestSha256": "ff920c9d15193b2255bf7d4878bb1f864dff863f63cf32c36b76f146e897b650",
+  "browserReportSha256": "c4abf0ec35ec8175dbe348e567b7b08bbb829d1287d3f24185932166e544dba2",
+  "screenshots": 32,
+  "evidence": {
+    "archiveName": "rockingest-ravina-real-media-and-browser-2026-12-05.tar.gz",
+    "sha256": "37d67aedb0af3d5647eba78582f75bcc173f17e458894b4c1f98b4bfb21438a6",
+    "bytes": 8748657,
+    "custodian": "Rockingest qualification campaign",
+    "retention": "Until the frozen source qualification and independent audit have been completed."
+  }
+}
