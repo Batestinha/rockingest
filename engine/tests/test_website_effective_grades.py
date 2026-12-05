@@ -72,6 +72,31 @@ class ScopedEffectiveGradeTests(TestCase):
         self.assertFalse(selected([row,{**row,'field':'grade_system','value':'UIAA','removed':True}],
                                   approved,entries,entities,v,photos))
 
+    def test_only_exact_approved_successor_retires_old_unclear_finding(self):
+        v,entries,entities,photos,grade=self.fixture('7a+')
+        old={**grade,'field':'source_grade_finding','delivery_revision_id':'old-unclear',
+             'value':{'kind':'unclear','entryGrade':'7a+','printed':'7a','page':3},
+             'observation_id':'finding','revision':1}
+        corrected={**old,'delivery_revision_id':'accepted-misread','revision':2,'revision_previous':'old-unclear',
+                   'value':{**old['value'],'kind':'misread'},'revision_field':'source_grade_finding'}
+        corrected['revision_value']=deepcopy(corrected['value'])
+        corrected['revision_citation']=deepcopy(corrected['citation'])
+        args=(entries,entities,v,photos)
+        approved={'grade-revision','accepted-misread'}
+        self.assertTrue(selected([grade,old,corrected],approved,*args))
+        self.assertFalse(selected([grade,old,corrected],{'grade-revision'},*args))
+        self.assertFalse(selected([grade,old,corrected],approved|{'old-unclear'},*args))
+        for changes in ({'observation_id':'other'},{'revision_previous':'other'},{'revision':3},
+                        {'revision_subject':'another'},{'revision_citation':{}},{'human_rejected':True},
+                        {'value':{**corrected['value'],'printed':'6a'}},{'page_id':'another'}):
+            self.assertFalse(selected([grade,old,{**corrected,**changes}],approved,*args),changes)
+
+    def test_foreground_release_proof_includes_the_new_reader_and_existing_notation_rule(self):
+        from rockingest_engine.source_imports import WEB_MODULES, PDF_MODULES
+        self.assertIn('website_effective_grades', WEB_MODULES)
+        self.assertIn('rockingest_engine.roped_grades', WEB_MODULES)
+        self.assertNotIn('website_effective_grades', PDF_MODULES)
+
     def test_existing_approval_selection_and_ordinary_writer_noop_on_replay(self):
         version,entries,entities,photos,row=self.fixture()
         db=MagicMock()

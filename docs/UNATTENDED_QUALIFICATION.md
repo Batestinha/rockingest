@@ -1525,3 +1525,34 @@ their source commit and hash, execute the committed source inside the existing
 engine image, and keep the application revision and original observation clock.
 This avoids restarting ingestion to change a measurement tool. Retain that
 source and its receipt with the observation until the outcome is reviewed.
+
+### Scoped website grade system correction on retained W sources
+
+A later authenticated sector read also exposed a separate omission. Some
+current source contributions already held an exact photographic scalar grade,
+but the resulting route had no effective grade: the contribution's system
+was UNSPECIFIED. The existing roped-grade rule interprets French notation on
+a verified roped climb without guessing what a Roman numeral means. The
+website foreground now runs the same French-notation test on its current
+approved photographic grade revisions in the current sector, after ordinary
+grade approval. It checks the source subject, original/registered image and
+region, native publisher row, all captured table/caption readings, current
+fact revision and approval; a disputed grade or any existing grade-system
+history is left alone. The derived system is an ordinary, separately cited
+fact; only the normal approval and owner path can publish it. New and retained
+grade readings use the same route. No effective grade is made from a table
+alone. A second automatic approval pass is needed only when new scale facts
+were staged; an unchanged replay does not stage or reapprove them. The
+effective grade still does not establish a multipitch count, sequence or
+drawing.
+
+The exact retained approved-reading ledger distinguishes a corrected
+photographic reading from a concurrent disagreement. Only the direct,
+same-observation approved successor marking the same photographed literal
+as a misread retires an earlier unclear revision for this derivation. A
+different observation, different source original or not-yet-approved
+correction leaves the conflict open, including if the older raw row still
+exists. Its old history is not deleted or changed.
+
+The W backport declines cross-view wall grade proofs because the newer independent helper
+is not part of this earlier reader. No grade-reading semantics are changed.

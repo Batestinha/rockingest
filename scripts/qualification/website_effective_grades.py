@@ -69,6 +69,43 @@ def source_grade(entry, entity, version, row, plates):
     return roped_grades.SYSTEM
 
 
+def current_grade_conflict(active, approved, grade):
+    """An older unclear finding is history only after its exact approved correction.
+
+    The normal reviewed-input selection treats revisions of one source
+    observation as a chain; multiple raw fact rows can remain on disk. Do
+    not treat a new unapproved disagreement or a separate observation as
+    superseded by some unrelated accepted correction.
+    """
+    findings = [r for r in active if r['field']=='source_grade_finding' and isinstance(r['value'],dict)]
+    for unclear in (r for r in findings if r['value'].get('kind')=='unclear'):
+        old = str(unclear['delivery_revision_id'])
+        # The only permitted retirement here is the already approved
+        # successor marking the same photographed reading as misread.
+        if old in approved or old == 'None' or not unclear.get('observation_id'):
+            return True
+        def replaces(row):
+            cite = row['citation']; prior = unclear['citation']
+            return (str(row['delivery_revision_id']) in approved and
+                    str(row.get('observation_id'))==str(unclear.get('observation_id')) and
+                    str(row.get('revision_previous'))==old and
+                    row.get('revision')==(unclear.get('revision') or 0)+1 and
+                    row['value']=={**unclear['value'],'kind':'misread'} and
+                    row['value'].get('entryGrade')==grade and
+                    row['revision_field']=='source_grade_finding' and row['revision_operation']=='upsert' and
+                    row['revision_value']==row['value'] and row['revision_citation']==cite and
+                    row['revision_sha256']==row['fact_sha256'] and
+                    str(row['revision_subject'])==str(unclear['source_subject_id']) and
+                    str(row['revision_version'])==str(unclear['version_id']) and row['revision_uncertain'] is False and
+                    str(row['page_id'])==str(unclear['page_id']) and
+                    bool(cite['locator'].get('sourceOriginalSha256')) and
+                    cite['locator'].get('sourceOriginalSha256')==prior['locator'].get('sourceOriginalSha256') and
+                    cite['sourceText'].strip().casefold()==grade and not row['human_rejected'])
+        if sum(replaces(row) for row in findings if row is not unclear)!=1:
+            return True
+    return False
+
+
 def selected(rows, approved, entries, entities, version, plates):
     """One deterministic eligible prior/current source fact per subject."""
     grouped = defaultdict(list)
@@ -83,12 +120,11 @@ def selected(rows, approved, entries, entities, version, plates):
         if any(r['field']=='grade_system' for r in group):
             continue
         active = [r for r in group if r['ready'] and not r['removed'] and not r['superseded']]
-        if any(r['field']=='source_grade_finding' and isinstance(r['value'], dict) and
-               r['value'].get('kind')=='unclear' for r in active):
-            continue
         grades = [r for r in active if r['field']=='grade']
         if (not grades or any(r['uncertain'] or r['human_rejected'] or not isinstance(r['value'],str)
                               for r in grades) or len({r['value'] for r in grades}) != 1):
+            continue
+        if current_grade_conflict(active,approved,grades[0]['value']):
             continue
         for row in grades:
             revision = str(row['delivery_revision_id'])
@@ -119,7 +155,8 @@ def stage(db, version, entries, entities, plates, counts, fields_for):
         return []
     from rockingest_engine.current_publications import active_sql
     rows=db.execute(f"""SELECT f.*,p.sha256 AS page_sha256,b.source_subject_id,
-         r.sha256 AS revision_sha256,r.payload->>'operation' AS revision_operation,
+         r.sha256 AS revision_sha256,r.observation_id,r.revision,r.previous_revision_id AS revision_previous,
+         r.payload->>'operation' AS revision_operation,
          r.payload->>'sourceSubjectId' AS revision_subject,r.payload->>'sourceVersionId' AS revision_version,
          r.payload->'value' AS revision_value,r.payload->'citation' AS revision_citation,
          r.payload->>'field' AS revision_field,r.payload->>'subjectKind' AS revision_kind,
