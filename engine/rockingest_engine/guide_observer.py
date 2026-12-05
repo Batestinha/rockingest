@@ -685,6 +685,28 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
             'total':len(found),'nextOffset':stop if stop<len(found) else None}
 
 
+@router.get(ITEMS + '/anonymous-face-study/{subject}')
+def anonymous_face_study(request: Request, source: UUID, edition: UUID, inventory: UUID, subject: UUID):
+    """Explicit opt-in, read-only study; not automatically enumerated as native work."""
+    from .guide_anonymous_face import packets
+    from .guide_capture_coverage import website
+    with reading() as db:
+        row = current(db,request,source,edition)
+        bound = bound_inventory(db,edition,inventory)
+        if row['media_type']!='application/zip':
+            raise HTTPException(409,'anonymous_face_scope_unavailable')
+        found = website(row,bound['section'],db)
+        entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
+                             (inventory,edition)).fetchone()['entries']
+        proposed = packets(row,inventory,bound['section'],found,entries,str(subject))
+        if len(proposed)!=1:
+            raise HTTPException(409,'anonymous_face_scope_unavailable')
+        item,specs,_ = proposed[0]
+        item['evidence'] = [{'id':digest([item['key'],spec]),**spec} for spec in specs]
+        expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW
+        return {'snapshot':item['scopeSha256'],'item':signed_item(request,row,inventory,item['scopeSha256'],item,expires=expires)}
+
+
 @router.get(ITEMS + '/evidence/{evidence_id}')
 def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evidence_id: str,
              item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
@@ -696,10 +718,20 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         spec = value['evidence']
-        if packet := spec.get('websiteItem') or spec.get('physicalRockItem'):
+        if packet := spec.get('websiteItem') or spec.get('physicalRockItem') or spec.get('anonymousFaceItem'):
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
-            if spec.get('physicalRockItem'):
+            if spec.get('anonymousFaceItem'):
+                from .guide_capture_coverage import website
+                from .guide_anonymous_face import read
+                bound = bound_inventory(db,edition,inventory)
+                if row['media_type']!='application/zip':
+                    raise HTTPException(409,'anonymous_face_scope_unavailable')
+                found = website(row,bound['section'],db)
+                entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
+                                     (inventory,edition)).fetchone()['entries']
+                data,mime,source_digest = read(row,inventory,bound['section'],item,spec,entries,found,snapshot)
+            elif spec.get('physicalRockItem'):
                 from .guide_capture_coverage import website
                 from .guide_physical_rock import read
                 bound = bound_inventory(db,edition,inventory)

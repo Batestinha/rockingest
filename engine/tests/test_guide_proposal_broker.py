@@ -1021,6 +1021,83 @@ class ProposalBroker(unittest.TestCase):
             self.assertNotIn('rejection',valid['checks'])
             self.assertEqual(calls,['canary','proposal','proposal','canary','proposal','proposal'])
 
+    def test_anonymous_face_native_requires_own_canary_and_never_issues_mark(self):
+        from rockingest_guide_observer import anonymous_face as face
+        case={**SCOPE,'field':face.FIELD,'slot':1,'holdCode':'physical_rock_unresolved',
+              'sourceLocation':{'captureItemKey':REF['itemKey'],'accountingKey':'4'*64}}
+        rows=[{'subjectId':uid(40),'number':'4','name':'Moon','itemKey':'1'*64,
+               'locator':{'domPath':'native row four'},'publisherRecord':{
+                   'collection':'climbs','sourceSectorId':'one','sourceRowId':'four','datasetShas':['7'*64]}},
+              {'subjectId':uid(50),'number':'5','name':'Sun','itemKey':'2'*64,
+               'locator':{'domPath':'native row five'},'publisherRecord':{
+                   'collection':'climbs','sourceSectorId':'one','sourceRowId':'five','datasetShas':['7'*64]}}]
+        photos=[{'itemKey':'3'*64,'originalSha256':'8'*64,'slot':1,'role':face.PRIMARY,
+                 'object':['exact','publisher-one'],'directSubjects':[uid(40),uid(50)]}]
+        parts=[{'archiveItemKey':r['itemKey'],'kind':website.TEXT,'role':face.ROW,'page':None,'sha256':'5'*64}
+               for r in rows]+[{'archiveItemKey':'3'*64,'kind':website.IMAGE,'role':face.PRIMARY,'page':None,'sha256':'8'*64}]
+        parts=[{**r,'anonymousFaceItem':REF['itemKey'],'targetSubjectId':uid(40)} for r in parts]
+        specs=[{**r,'id':protocol.digest([REF['itemKey'],r])} for r in parts]
+        identity={k:case[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
+        manifest={**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':'4'*64,'questionKey':'4'*64,
+                  'originals':specs,'originalsSha256':protocol.digest(parts),'sourceProof':{
+                      'strategy':face.STRATEGY,'targetSubjectId':uid(40),'rows':rows,'photos':photos}}
+        selector={r['id']:r for r in [*specs,{'id':'9'*64,'kind':website.MANIFEST,'role':'inspectionScope',
+                                               'page':None,'sha256':'4'*64}]}
+        refs=[{**REF,'evidenceId':key} for key in selector]
+        request={'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+        with BytesIO() as raw:
+            Image.new('RGB',(400,300),'tan').save(raw,format='PNG')
+            jpg=raw.getvalue()
+        calls=[]
+        changed=False
+        def reopen(source,edition,inventory,item,evidence,snapshot,capability):
+            spec=selector[evidence]
+            if spec['kind']==website.IMAGE:
+                content=jpg
+            elif spec['kind']==website.TEXT:
+                row=next(r for r in rows if r['itemKey']==spec['archiveItemKey'])
+                content=protocol.canonical({**{k:row[k] for k in ('number','name','locator')},
+                                            'kind':'tableRow','place':case['place']})
+            else:
+                content=protocol.canonical(manifest)
+            return content,PageHeaders({'Content-Type':'image/png' if spec['kind']==website.IMAGE else 'application/json',
+                'X-Evidence-Edition-Sha256':SOURCE_SHA,'X-Evidence-Source-Sha256':spec['sha256'],
+                'X-Evidence-Representation':spec['kind'],'X-Evidence-Role':'wrong' if changed and spec['kind']==website.IMAGE else spec['role'],
+                'X-Evidence-Page':'0'})
+        def native(route,prompt,schema,images,config,identifier):
+            self.assertEqual(schema,face.SCHEMA)
+            self.assertEqual(len(images),1)
+            if 'six-digit numeral' in prompt:
+                calls.append('canary')
+                key='a'*64
+                labels=('112345','2')
+            else:
+                calls.append('proposal')
+                key=specs[-1]['id']
+                labels=('4','5')
+            answer={'decision':'propose','views':[{'evidenceId':key,'region':[50,65,665,930],'members':[
+                {'number':labels[0],'numeralBox':[85,125,215,180],'stroke':[[150,250],[150,800]]},
+                {'number':labels[1],'numeralBox':[365,125,415,180],'stroke':[[425,250],[425,800]]}]}]}
+            return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
+        with (patch.object(self,'evidence',side_effect=reopen),patch.object(broker,'native',side_effect=native),
+              patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('owner mark path entered'))):
+            refusal=self.post(request)
+            self.assertEqual(refusal.status_code,503)
+            self.assertEqual(calls,[])
+            with closing(broker.db_state(self.config)) as db:
+                route=broker.routing(broker.commissioned(self.config,broker.time()),'0'*64)[0]
+                broker.canary(db,self.config,'commissioning',route,website_field=face.FIELD)
+            result=self.post(request)
+            self.assertEqual(result.status_code,200,result.text)
+            receipt=result.json()
+            self.assertEqual(receipt['status'],'website_assessment_observed')
+            self.assertEqual(receipt['checks']['ownerRefusal'],face.REASON)
+            self.assertNotIn('markedOffer',receipt)
+            self.assertEqual(self.post(request).json(),receipt)
+            changed=True
+            self.assertEqual(self.post(request).json()['status'],'evidence_changed_before_replay')
+            self.assertEqual(calls,['canary','proposal'])
+
     def test_generic_website_physical_read_reopens_separate_row_and_original_before_proposing(self):
         case = {**SCOPE,'field':'physicalRock','holdCode':'physical_rock_unresolved'}
         photo_ref = {**REF,'evidenceId':'9'*64}

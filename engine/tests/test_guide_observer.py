@@ -581,6 +581,42 @@ class GuideObserverAPI(unittest.TestCase):
                                  'receipt':{'originalSha256':original,'geometrySha256':'f'*64}}]
         return original,panel,stroke,cite
 
+    def test_anonymous_face_study_scope_uses_current_signed_originals_not_ordinary_capture(self):
+        from rockingest_guide_observer import anonymous_face as face
+        archive=os.environ.get('ROCKINGEST_ANONYMOUS_FACE_ARCHIVE')
+        holds=os.environ.get('ROCKINGEST_ANONYMOUS_FACE_HOLDS')
+        if not archive or not holds:
+            self.skipTest('optional frozen retained source read-only transport')
+        archive=Path(archive)
+        self.website_sha=sha256(archive.read_bytes()).hexdigest()
+        self.website_section='https://www.cabodaroca.pt/sectores/ravina-do-abrigo'
+        self.physical_entries=json.loads(Path(holds).read_bytes())['entries']
+        subject=next(r['subjectId'] for r in self.physical_entries if r['number']=='4')
+        root=self.section+f'/{INVENTORY}'
+        endpoint=root+'/anonymous-face-study/'+subject
+        with patch('rockingest_engine.blobs.path',return_value=archive):
+            self.assertEqual(self.client.get(endpoint).status_code,403)
+            plan=self.get(endpoint)
+            self.assertEqual(plan.status_code,200,plan.text)
+            item=plan.json()['item']
+            snapshot=plan.json()['snapshot']
+            self.assertEqual(item['field'],face.FIELD)
+            self.assertEqual(item['sourceSubjectId'],subject)
+            scope=next(ref for ref in item['evidence'] if ref['role']=='inspectionScope')
+            target=root+'/evidence/'+scope['id']
+            reopened=self.evidence(target,scope,item['key'],snapshot)
+            self.assertEqual(reopened.status_code,200,reopened.text)
+            self.assertEqual(reopened.json()['sourceProof']['targetSubjectId'],subject)
+            self.assertEqual(self.evidence(target,scope,item['key'],'0'*64).status_code,404)
+            self.assertEqual(self.evidence(target,scope,item['key'],snapshot,scope['capability']+'0').status_code,403)
+            with patch.object(guide_observer.time,'time',return_value=time()+3*guide_observer.WEBSITE_CAPABILITY_WINDOW):
+                self.assertEqual(self.evidence(target,scope,item['key'],snapshot).status_code,403)
+            coverage=self.get(root+'/coverage',limit=32).json()
+            self.assertNotIn(face.FIELD,{i.get('field') for i in coverage['items']})
+            row=next(r for r in self.physical_entries if r['subjectId']==subject)
+            row['assemblyErrors']=[]
+            self.assertEqual(self.evidence(target,scope,item['key'],snapshot).status_code,409)
+
     def test_physical_rock_packet_attests_native_row_and_exact_numbered_panel(self):
         from rockingest_engine import guide_physical_rock as physical
 
