@@ -1006,12 +1006,30 @@ def run(args):
         for entry in inventory:
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
+        from rockingest_engine import guide_legend_cliff,reader_delivery_capabilities
+        from website_legend_association import association
+        capabilities = reader_delivery_capabilities.available()
+        eligible_associations = []
+        catalogued = {(entry['place'],entry['label'],entry['name']):entry for entry in checked}
+        for row in inventory:
+            key = row['place'],row['number'],row['name']
+            if (row.get('subjectId') in route_entities and (entry:=catalogued.get(key)) and
+                    (placed:=association(row,entry,composite_plates,[doc for _,doc in docs],context,sector_id))):
+                reading,rock = placed
+                proof = guide_legend_cliff.bound_proof(version,args.sector_url,reading)
+                row['websiteCliffAssociation'] = proof
+                eligible_associations.append((proof,rock))
         marked_subject = None
         if selection:=getattr(args,'marked_cliff_placement',None):
             from rockingest_engine.guide_cliff_admission import stage as stage_marked_cliff
             marked_subject = stage_marked_cliff(db,version,selection,context,sector_id,inventory,
                                                {**plates,**composite_plates},route_entities,photo_archive,counts)
         save_inventory(db,1)
+        if not marked_subject and {'markedCliffPlacement','markedPublicReview'}<=capabilities:
+            for proof,rock in eligible_associations:
+                plate = composite_plates[proof['original']['slot']]
+                photo,_ = register_photo(db,version,photo_archive(plate),plate)
+                guide_legend_cliff.stage(db,version,proof,rock,photo,route_entities[proof['sourceSubjectId']])
         linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments', [])
                             if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
                             re.fullmatch(r'[0-9a-f]{64}',item['sha256']) and isinstance(item.get('finalUrl'),str)]
@@ -1062,8 +1080,7 @@ def run(args):
                 for i, r in enumerate(rows, 1)]
     routing, name_checks, location_checks = {}, {}, {}
     section_subjects = {marked_subject} if marked_subject else set(subjects) | set(gallery_subjects) | set(pitch_parents)
-    from rockingest_engine import reader_delivery_capabilities
-    reader_scope = {'reader_section':args.sector_url,'reader_capabilities':reader_delivery_capabilities.available()}
+    reader_scope = {'reader_section':args.sector_url,'reader_capabilities':capabilities}
     while True:
         candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending,
                                        section_subjects=section_subjects,**reader_scope)

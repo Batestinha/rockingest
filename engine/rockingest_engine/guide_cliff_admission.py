@@ -222,7 +222,7 @@ def owner_receipt(db,version,unit):
 
 def stage(db,version,selection,context,sector_id,inventory,plates,entities,archive_for,counts):
     """Materialize exactly the signed relation through the existing revision and approval model."""
-    from . import blobs, fact_revisions, place_positions, semantics
+    from . import semantics
     from .db import stable_id
     from .web_sector_reading import normalized
     from foreground_verified_text import register_entities
@@ -284,24 +284,32 @@ def stage(db,version,selection,context,sector_id,inventory,plates,entities,archi
         cliff['sourceSubjectId'] = register_entities(db,{'entities':[cliff]},version)[key]
         fields_for(db,version,photo_unit,cliff,cliff['sourceSubjectId'],cite,
                    {'name':title,'subject_relation':parent_relation(sector)},counts)
-    entity = entities[subject]
+    return record_relation(db,version,unit['id'],page,entities[subject],subject,cliff,cite,
+                           recipe=RECIPE,note=NOTE,expected_original=photo['sourceSha256'])
+
+
+def record_relation(db,version,unit_id,page,entity,subject,cliff,cite,*,recipe,note,expected_original):
+    from . import blobs, fact_revisions, place_positions
+    from .db import stable_id
+    from foreground_website_rows import RECIPE as WEBSITE_RECIPE, parent_relation
+
     value = parent_relation(cliff)
     cite['evidenceSha256'] = digest({k:v for k,v in cite.items() if k!='evidenceSha256'})
-    fact_id = stable_id(version['id'],RECIPE,unit['id'],subject)
+    fact_id = stable_id(version['id'],recipe,unit_id,subject)
     choice_key = fact_revisions.observation_id(db,str(version['source_id']),subject,WEBSITE_RECIPE+':subject_relation')
     observed = db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
     if not observed:
         observed = db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,
              field,value,citation,fact_sha256,evidence_sha256,uncertain,ready,recipe,verification_note)
              VALUES(%s,%s,%s,%s,%s,'route',%s,'subject_relation',%s,%s,%s,%s,true,true,%s,%s) RETURNING *''',
-             (fact_id,version['id'],page['id'],unit['id'],entity['key'],entity['name'],Jsonb(value),Jsonb(cite),
-              digest([fact_id,value,cite]),cite['evidenceSha256'],RECIPE,NOTE)).fetchone()
+             (fact_id,version['id'],page['id'],unit_id,entity['key'],entity['name'],Jsonb(value),Jsonb(cite),
+              digest([fact_id,value,cite]),cite['evidenceSha256'],recipe,note)).fetchone()
         fact_revisions.materialize(db,observed,subject_id=subject,observation=choice_key,visibility='MEMBERS')
         observed = db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
     if (observed['value']!=value or observed['citation']!=cite or not observed['uncertain'] or
-            observed['recipe']!=RECIPE or sha256(blobs.read(photo['sourceSha256'])).hexdigest()!=photo['sourceSha256']):
+            observed['recipe']!=recipe or sha256(blobs.read(expected_original)).hexdigest()!=expected_original):
         fail('guide_marked_cliff_approval_evidence_changed')
-    place_positions.deliver(db,version,[observed],NOTE,request_assembly=False)
+    place_positions.deliver(db,version,[observed],note,request_assembly=False)
     return subject
 
 

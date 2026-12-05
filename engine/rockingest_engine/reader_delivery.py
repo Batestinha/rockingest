@@ -67,9 +67,26 @@ def blocked_appearances(db,version,row):
     views = row.get('appearances') or []
     if len(views)>80:
         return []
+    association = row.get('websiteCliffAssociation')
+    original = None
+    if association:
+        from .guide_legend_cliff import current
+        if current(db,version,association):
+            original = association['original']
+
+    def held_extent(view):
+        if view.get('extent')=='partial' and not view.get('panel'):
+            return True
+        panel = view.get('panel') or {}
+        return bool(original and original['trace']=='blocked' and view.get('originalSha256')==original['originalSha256'] and
+                    view.get('slot')==original['slot'] and view.get('traceRequirementId')==original['traceRequirementId'] and
+                    panel.get('panelId')==original['panelId'] and not panel.get('solidStroke') and
+                    any(issue.get('code')=='composite_panel_trace_unverified' and issue.get('panelId')==original['panelId']
+                        for issue in view.get('issues',())))
+
     # A true sibling absence does not erase the visible, unfinished placement.
     held = [v for v in views if v.get('trace')=='blocked' and v.get('visibility')=='visible' and
-            v.get('extent')=='partial' and not v.get('panel') and v.get('traceRequirementId') and
+            held_extent(v) and v.get('traceRequirementId') and
             v.get('number')==row.get('number') and isinstance(v.get('originalSha256'),str) and
             HEX.fullmatch(v['originalSha256']) and type(v.get('slot')) is int and v['slot']>0 and
             isinstance(v.get('source'),dict) and v['source'] and v.get('issues')]
@@ -85,7 +102,7 @@ def blocked_appearances(db,version,row):
                 all(req['input'].get(k)==v for k,v in expected.items()) and
                 (frame:=registered_frame(db,version,view['originalSha256']))):
             accepted.append({'traceRequirementId':str(view['traceRequirementId']),'frame':frame,
-                             'view':{k:view[k] for k in ('slot','originalSha256','number','source','issues','extent')}})
+                             'view':{k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}})
     return accepted
 
 
