@@ -33,6 +33,7 @@ from rockingest_guide_observer import proposal_protocol as protocol, supervision
 from rockingest_guide_observer import anonymous_face, grade_conflict, website_assessment as website
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
+from . import guide_qualification_fence as qualification
 from .subscription_client import openai_subscription
 
 CONFIG = 'GUIDE_PROPOSAL_BROKER_CONFIG_FILE'
@@ -65,7 +66,7 @@ CREATE TABLE IF NOT EXISTS source_derivations(job TEXT NOT NULL,policy TEXT NOT 
     PRIMARY KEY(job,policy));
 CREATE TABLE IF NOT EXISTS proposal_deferrals(job TEXT NOT NULL,sha256 TEXT NOT NULL,receipt TEXT NOT NULL,
     PRIMARY KEY(job,sha256));
-"""
+"""+qualification.SCHEMA
 app = FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
 _WORK = Lock()
 
@@ -97,7 +98,7 @@ def configuration():
     config = bounded_json(path,24_000)
     required={'token','feedOrigin','feedTokenFile','state','commissionedFile',
               'credentialDirectory','callSeconds','outputTokens','dailyAttempts'}
-    if not isinstance(config,dict) or not required<=set(config)<=required|{'feedTimeoutSeconds'}:
+    if not isinstance(config,dict) or not required<=set(config)<=required|{'feedTimeoutSeconds','qualificationWindow'}:
         raise ValueError('proposal_broker_configuration_invalid')
     if not isinstance(config['token'],str) or not re.fullmatch(r'[!-~]{32,256}',config['token']):
         raise ValueError('proposal_broker_configuration_invalid')
@@ -107,6 +108,7 @@ def configuration():
     timeout=config.get('feedTimeoutSeconds',DEFAULT_FEED_TIMEOUT)
     if type(timeout) is not int or not 1<=timeout<=MAX_FEED_TIMEOUT:
         raise ValueError('proposal_broker_configuration_invalid')
+    qualification.validate(config.get('qualificationWindow'))
     return config
 
 
@@ -170,7 +172,7 @@ def commissioned(config,now,*,task='topo_verification',policy_sha256=None):
             result.append({'credential':{**account,'credential_file':str(credential),'endpoint':official if access=='api' else None},
                            'provider':provider,'model':model,'access':access,'route':route,'commissionedAt':verified,
                            'settings':settings,'order':preference,'connectionId':identity,'task':task})
-    return result
+    return qualification.routes(config,result)
 
 
 def routing(routes, key):
@@ -186,6 +188,11 @@ def db_state(config):
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA journal_mode=WAL')
     db.executescript(SCHEMA)
+    try:
+        qualification.admitted(db,config,int(time()))
+    except qualification.FenceError as error:
+        db.close()
+        raise Refusal(409,error.reason) from None
     return db
 
 
@@ -317,6 +324,9 @@ def budget_full(db,config,now):
 
 def call(db,config,job,route,prompt,schema,images,kind):
     now = int(time())
+    fence=config.get('qualificationWindow')
+    if blocked:=qualification.reason(db,fence,now):
+        raise Refusal(429,blocked)
     if budget_full(db,config,now):
         raise Refusal(429,protocol.BUDGET_REASON)
     if route['access']=='api':
@@ -327,6 +337,10 @@ def call(db,config,job,route,prompt,schema,images,kind):
     meta = {key:route[key] for key in ('provider','model','access','route','connectionId','commissionedAt')}
     meta.update(attemptId=identifier,kind=kind,startedAt=now)
     with db:
+        try:
+            qualification.reserve(db,fence,route,identifier,now,kind)
+        except qualification.FenceError as error:
+            raise Refusal(429,error.reason) from None
         db.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES(?,?,?,?,?,?)',
                    (identifier,job,route['route'],now,kind,0))
     start = monotonic()
@@ -373,7 +387,7 @@ def profile_route(route,line=False,historical=False,website_field=None):
         key=protocol.digest([LINE_CANARY_VERSION,route['route'],route['provider'],route['model'],line_protocol.SCHEMA])
     else:
         return route
-    return {**route,'route':key}
+    return {**route,'baseRoute':route.get('baseRoute',route['route']),'route':key}
 
 
 def grade_conflict_legacy_profile(route):
@@ -387,6 +401,20 @@ def grade_conflict_route_wait(db,route,now):
     row=db.execute('SELECT max(next_at) AS deadline FROM route_wait WHERE route IN (?,?,?) AND next_at>?',
                    (route['route'],grade_conflict_legacy_profile(route),current,now)).fetchone()
     return row['deadline']
+
+
+def qualification_cooldown(db,config,choices,now,*,line=False,historical=False,website_field=None):
+    """An approved finite study cannot rotate a peer to evade a provider cooldown."""
+    if not config.get('qualificationWindow'):return None
+    deadlines=[]
+    for route in choices:
+        current=profile_route(route,line,historical,website_field)['route']
+        found=db.execute('SELECT max(next_at) FROM route_wait WHERE route IN (?,?) AND next_at>?',
+                         (route['route'],current,now)).fetchone()[0]
+        if found:deadlines.append(found)
+        if website_field==grade_conflict.FIELD:
+            if previous:=grade_conflict_route_wait(db,route,now):deadlines.append(previous)
+    return max(deadlines,default=None)
 
 
 def line_canary_prompt(number):
@@ -892,6 +920,57 @@ def save_deferral(db,key,now,input_sha,records,reason,next_at,metadata):
     return receipt
 
 
+def retained_face_group(db,config,case,key,manifest,records):
+    """Reopen current signed group identities before suppressing a duplicate study."""
+    from .guide_observer_evidence import sha
+    if not config.get('qualificationWindow'):
+        return None
+    read=Feed(config['feedOrigin'],Path(config['feedTokenFile']),config.get('feedTimeoutSeconds',DEFAULT_FEED_TIMEOUT))
+    endpoint=(f"/editions/{case['sourceId']}/{case['editionId']}/sections/{case['inventoryId']}/"
+              f"anonymous-face-equivalents/{case['sourceLocation']['captureItemKey']}")
+    try:
+        raw,_=read.request(endpoint,{},16*1024)
+        group=strict_json(raw.decode())
+        expected=protocol.digest(['anonymous-face-scope-roster-v1',
+            {k:v for k,v in manifest['sourceProof'].items() if k!='targetSubjectId'}])
+        aliases=group['aliases']
+        if (group.get('groupKey')!=expected or group.get('sourceId')!=case['sourceId']
+                or group.get('editionId')!=case['editionId'] or group.get('originalSha256')!=case['editionSha256']
+                or group.get('inventoryId')!=case['inventoryId'] or not isinstance(aliases,list) or not 1<=len(aliases)<=5
+                or any(set(a)!={'itemKey','subjectId','jobKey'} or not sha(a['itemKey']) or not sha(a['jobKey'])
+                       for a in aliases)
+                or len({a['jobKey'] for a in aliases})!=len(aliases)
+                or sum(a['jobKey']==key and a['itemKey']==case['sourceLocation']['captureItemKey'] for a in aliases)!=1):
+            raise ValueError('group')
+    except (FeedError,AgentError,ValueError,TypeError,KeyError,AttributeError):
+        raise Refusal(409,'anonymous_face_equivalent_scope_unavailable') from None
+    for alias in sorted({row['jobKey'] for row in aliases}-{key}):
+        previous=db.execute('SELECT * FROM jobs WHERE key=?',(alias,)).fetchone()
+        if not previous:continue
+        attempts=job_attempts(db,alias)
+        if previous['status']==protocol.DEFERRED and all(protocol.successful_canary(c) for c in attempts):continue
+        if previous['receipt']:
+            receipt=json.loads(previous['receipt'])
+            if receipt.get('key')!=alias or receipt.get('inputSha256')!=previous['input_sha']:
+                raise Refusal(409,'anonymous_face_retained_scope_unverified')
+        else:receipt=None
+        detail={'groupKey':expected,'previousJobKey':alias,'previousStatus':previous['status'],
+                'previousReceiptSha256':protocol.digest(receipt) if receipt else None,
+                'previousAttemptIds':[c['attemptId'] for c in attempts]}
+        status='website_assessment_shared_scope_retained'
+        input_sha=protocol.digest([manifest,evidence_identity(records)])
+        result={'key':key,'status':status,'inputSha256':input_sha,'provider':None,'attempts':[],
+                'output':None,'evidence':evidence_receipt(records),'skippedEvidence':[],
+                'checks':{'status':status,'ownerDisposition':'refused','ownerRefusal':'previous_same_scope_review_retained',
+                          'physicalParentPending':True},'anonymousFaceStrategy':anonymous_face.STRATEGY,
+                'websiteAssessment':website.CONTRACT,'retainedScopeReview':detail}
+        with db:
+            db.execute('INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)',
+                       (key,int(time()),input_sha,status,protocol.canonical(result).decode()))
+        return result
+    return None
+
+
 def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade_of=None):
     key = protocol.proposal_key(case,refs)
     line=case['field']==line_protocol.FIELD
@@ -908,6 +987,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
         raise Refusal(429,'proposal_broker_busy')
     try:
         with closing(db_state(config)) as db:
+            try:
+                qualification.scope_check(config.get('qualificationWindow'),case)
+            except qualification.FenceError as error:
+                raise Refusal(403,error.reason) from None
             prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
             physical_upgrade = None
             legacy = None
@@ -1007,6 +1090,9 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                         'checks':physical_rock.pending('source_inspection_scope_unavailable') if physical else
                         {'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_unavailable'},
                         'skippedEvidence':skips}
+            if website_field==anonymous_face.FIELD and not prior:
+                if retained:=retained_face_group(db,config,case,key,website_manifest,records):
+                    return retained
             if physical and website_manifest['sourceProof']['panel']['trace']['state']!='confined_to_panel':
                 return park_physical_rock(db,key,website_manifest,records)
             physical_inputs = physical_rock.native_inputs(case,website_manifest,records) if physical else None
@@ -1085,17 +1171,29 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 return save_deferral(db,key,now,input_sha,records,reason,next_at,{**metadata,**scope})
 
             available = routing(commissioned(config,time()),key)
+            if config.get('qualificationWindow') and len(available)!=len(config['qualificationWindow']['routes']):
+                raise Refusal(503,'proposal_qualification_commissioned_routes_changed')
+            if until:=qualification_cooldown(db,config,available,now,line=line,historical=numbered_visual,website_field=website_field):
+                if receipt:=defer(protocol.ROUTE_WAIT_REASON,until):return receipt
+                raise Refusal(503,'proposal_qualification_route_cooldown')
             rested = {row['route']:row['next_at'] for row in
                       db.execute('SELECT route,next_at FROM route_wait WHERE next_at>?',(now,))}
             if website_field==grade_conflict.FIELD:
                 for candidate in available:
                     if deadline:=grade_conflict_route_wait(db,candidate,now):
                         rested[profile_route(candidate,website_field=website_field)['route']]=deadline
+            auto_commission=False
             if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
                 commissioned_profiles = {row['route'] for row in db.execute('SELECT route FROM canaries WHERE expires>?',(now,))}
-                available = [route for route in available if profile_route(route,website_field=website_field)['route']
-                             in commissioned_profiles]
-                if not available:
+                ready = [route for route in available if profile_route(route,website_field=website_field)['route']
+                         in commissioned_profiles]
+                if ready:
+                    available=ready
+                elif config.get('qualificationWindow') and not physical_upgrade:
+                    # Explicit finite qualification authorizes at most its own
+                    # synthetic canary reservations; no generic broker behavior changes.
+                    auto_commission=True
+                else:
                     raise Refusal(503,'proposal_grade_conflict_strategy_uncommissioned' if website_field==grade_conflict.FIELD
                                   else 'proposal_anonymous_face_strategy_uncommissioned' if website_field==anonymous_face.FIELD
                                   else 'proposal_physical_strategy_uncommissioned')
@@ -1109,6 +1207,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 if deadlines and (receipt:=defer(protocol.ROUTE_WAIT_REASON,min(deadlines))):
                     return receipt
                 raise Refusal(503,'proposal_commissioned_route_unavailable')
+            if blocked:=qualification.reason(db,config.get('qualificationWindow'),now):
+                raise Refusal(429,blocked)
             if budget_full(db,config,now):
                 if receipt:=defer(protocol.BUDGET_REASON,protocol.budget_reset(now)):
                     return receipt
@@ -1127,7 +1227,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 active=profile_route(route,line,numbered_visual,website_field)
                 try:
                     route_options={'website_field':website_field} if website_field else {}
-                    if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
+                    if physical_upgrade or (website_field in (anonymous_face.FIELD,grade_conflict.FIELD) and not auto_commission):
                         route_options['require_commissioned'] = True
                     canary_id = canary(db,config,key,route,line=line,historical=numbered_visual,**route_options)
                     if (numbered_visual or physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD)) and not started:
@@ -1139,7 +1239,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     failures.append({'route':active['route'],'reason':error.reason})
                     # The reservation still counts. This refusal cannot attest
                     # that a started client did no work or had no usage.
-                    if (error.reason in (protocol.BUDGET_REASON,'subscription_rate_limited') or
+                    if (error.reason in (protocol.BUDGET_REASON,'subscription_rate_limited',qualification.EXHAUSTED,qualification.EXPIRED,qualification.CANARIES) or
                             isinstance(error,NativeAttemptFailed) and not error.not_dispatched):
                         break
                     continue
@@ -1222,6 +1322,20 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                            'evidence':evidence_receipt(records),'skippedEvidence':skips,'provider':{**meta,'canaryId':canary_id}}
                 break
             if receipt is None:
+                if (any(f['reason'] in (qualification.EXHAUSTED,qualification.EXPIRED,qualification.CANARIES) for f in failures)
+                        and all(protocol.successful_canary(a) for a in job_attempts(db,key))):
+                    # No source attempt, but retain the canary and sealed evidence.
+                    blocked=qualification.reason(db,config.get('qualificationWindow'),int(time())) or qualification.CANARIES
+                    if blocked:
+                        value={'key':key,'status':'proposal_qualification_window_held','reason':blocked,
+                               'inputSha256':input_sha,'provider':None,'output':None,
+                               'attempts':job_attempts(db,key),'evidence':evidence_receipt(records),
+                               'skippedEvidence':skips,**metadata}
+                        with db:
+                            db.execute("""INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)
+                                ON CONFLICT(key) DO UPDATE SET status=excluded.status,receipt=excluded.receipt""",
+                                (key,now,input_sha,value['status'],protocol.canonical(value).decode()))
+                        return value
                 if (budget_full(db,config,int(time())) and any(f['reason']==protocol.BUDGET_REASON for f in failures)
                         and (receipt:=defer(protocol.BUDGET_REASON,protocol.budget_reset(int(time()))))):
                     return receipt
@@ -1400,7 +1514,16 @@ def run_canary_cli(config,options):
     checked = []
     with closing(db_state(config)) as db:
         field=getattr(options,'website_assessment',None)
+        if fence:=config.get('qualificationWindow'):
+            required={field} if field else ({line_protocol.FIELD} if options.line else set(historical_protocol.FIELDS) if options.historical
+                                             else set(protocol.FIELDS)-set(website.FIELDS)-set(historical_protocol.FIELDS)-{line_protocol.FIELD})
+            if not required.intersection(fence['fields']):
+                return [{'reason':qualification.FIELD}]
         choices=routing(commissioned(config,time()),'0'*64)
+        if config.get('qualificationWindow') and len(choices)!=len(config['qualificationWindow']['routes']):
+            return [{'reason':'proposal_qualification_commissioned_routes_changed'}]
+        if until:=qualification_cooldown(db,config,choices,int(time()),line=options.line,historical=options.historical,website_field=field):
+            return [{'reason':'proposal_qualification_route_cooldown','nextEligibleAt':until}]
         if field==grade_conflict.FIELD:
             ready=[r for r in choices if not grade_conflict_route_wait(db,r,int(time()))]
             if not ready and choices:

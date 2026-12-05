@@ -305,7 +305,7 @@ def website_placements(db,row,now):
     return placements
 
 
-def choose_targets(db,now,seed,samples):
+def choose_targets(db,now,seed,samples,fields=None):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
          WHERE s.status='active' AND h.state='open' AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
              AND json_extract(t.case_json,'$.inventoryId')=s.inventory)
@@ -364,7 +364,7 @@ def choose_targets(db,now,seed,samples):
             key = protocol.digest(['unmatched-capture-row-v1',seed,*scope(row),item['key']])
             target(db,candidate(item,*scope(row),kind='sample',field='sourceCoverage',key=key,inventory=inventory),now)
         break
-    admission.refill(db,now,samples,target)
+    admission.refill(db,now,samples,target,fields)
 
 
 def capture_targets(db,row,items,now,seed,samples,*,scoped_website=()):
@@ -619,7 +619,8 @@ class Broker(Feed):
         return result
 
 
-def fair_target(db,now):
+def fair_target(db,now,fields=None):
+    selected=packed(sorted(fields)) if fields else None
     return db.execute("""WITH activity AS (
         SELECT source,edition,section,max(last_attempt) AS last_attempt FROM proposal_targets GROUP BY source,edition,section)
         SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,h.seen_snapshot AS hold_snapshot
@@ -628,6 +629,7 @@ def fair_target(db,now):
         LEFT JOIN capture_scans c USING(source,edition,section)
         LEFT JOIN holds h ON h.key=p.key
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
+          AND (? IS NULL OR json_extract(p.case_json,'$.field') IN (SELECT value FROM json_each(?)))
           AND NOT (json_extract(p.case_json,'$.field') IN ('panelHeadingForNumber','legendRowForNumber')
                    AND p.evidence_state IS 'provider_structured_output_invalid')
           AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS(
@@ -642,7 +644,7 @@ def fair_target(db,now):
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
                       'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict','websiteAnonymousFace'),
-                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
+                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,selected,selected)).fetchone()
 
 
 def unavailable(db,row,reason):
@@ -923,7 +925,10 @@ def transport_deferral(error,now,interval):
         return None
     if error.status==429 and error.reason==protocol.BUDGET_REASON:
         return protocol.budget_reset(now)
-    if error.status==503 and error.reason in ('proposal_grade_conflict_strategy_uncommissioned','proposal_anonymous_face_strategy_uncommissioned'):
+    if error.status==429 and error.reason in ('proposal_qualification_attempt_cap_exhausted','proposal_qualification_window_expired','proposal_qualification_canary_cap_exhausted'):
+        return now+max(3600,interval)
+    if error.status==503 and error.reason in ('proposal_grade_conflict_strategy_uncommissioned','proposal_anonymous_face_strategy_uncommissioned',
+                                              'proposal_qualification_commissioned_routes_changed','proposal_qualification_route_cooldown'):
         # The broker refused before begin_job/native reservation. Preserve
         # its first age and run budget until ordinary field commissioning.
         return now+max(900,interval)
@@ -971,17 +976,18 @@ def retained_cliff_offer(db,broker,now):
     return reason
 
 
-def run_one(db,broker,now,interval,*,retain_marked=False):
-    if recheck_one(db,broker,now,interval,retain_marked):
+def run_one(db,broker,now,interval,*,retain_marked=False,fields=None):
+    if (not fields or 'pdfDescription' in fields) and recheck_one(db,broker,now,interval,retain_marked):
         return 'retained_attempt_rechecked'
-    if result:=historical_upgrade_one(db,broker,now,interval):
-        return result
-    physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked)
+    if not fields or set(fields)&set(historical_protocol.FIELDS):
+        if result:=historical_upgrade_one(db,broker,now,interval):
+            return result
+    physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked) if not fields or physical_rock.FIELD in fields else None
     if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
         return physical_upgrade
-    if retain_marked and (attested:=retained_cliff_offer(db,broker,now)):
+    if retain_marked and (not fields or physical_rock.FIELD in fields) and (attested:=retained_cliff_offer(db,broker,now)):
         return attested
-    row = fair_target(db,now)
+    row = fair_target(db,now,fields)
     if not row:
         return physical_upgrade
     case = json.loads(row['case_json'])
@@ -1223,6 +1229,9 @@ def main():
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--export',action='store_true')
     parser.add_argument('--review-only',action='store_true',help='Compare scoped coverage and output without a provider')
+    parser.add_argument('--plan-only',action='store_true',help='Perform ordinary evidence admission planning without a provider or owner delivery')
+    parser.add_argument('--native-field',choices=sorted(protocol.FIELDS),action='append',help='Optional global finite native profile selection; ordinary holds/accounting remain unfiltered')
+    parser.add_argument('--retain-marked-offers',action='store_true',help='Retain sealed broker offers locally, never send without a distinct delivery origin/token')
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--limit',type=bounded(1,100),default=30)
     parser.add_argument('--admission-after',type=bounded(0,2**31-1),default=0)
@@ -1236,7 +1245,9 @@ def main():
         return
     if not all((args.feed_origin,args.feed_token_file)):
         parser.error('independent coverage requires its read-only origin and token file')
-    if args.review_only and any((args.broker_origin,args.broker_token_file,args.marked_delivery_origin,args.marked_delivery_token_file)):
+    if args.plan_only:
+        args.review_only=True
+    if args.review_only and any((args.broker_origin,args.broker_token_file,args.marked_delivery_origin,args.marked_delivery_token_file,args.retain_marked_offers)):
         parser.error('--review-only uses only the read-only feed')
     if not args.review_only and not all((args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
@@ -1270,9 +1281,9 @@ def main():
                     install_pending_scans(db)
                 now = int(time.time())
                 result = scan_step(db,feed,now,args.poll_seconds,warm_due)
-                if broker:
+                if broker or args.plan_only:
                     with db:
-                        choose_targets(db,now,args.seed,args.samples_per_section)
+                        choose_targets(db,now,args.seed,args.samples_per_section,args.native_field)
                 return result
 
             def compare_acknowledged_output():
@@ -1286,7 +1297,7 @@ def main():
                         lambda: marked_delivery.step(db,submitter,int(time.time())))
                 if admitted and broker and not stop.is_set():
                     admitted = supervision.perform(runtime,'proposing',lambda: run_one(
-                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter)))
+                        db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter) or args.retain_marked_offers,fields=args.native_field))
                 if admitted and not stop.is_set():
                     supervision.perform(runtime,'reviewing',compare_acknowledged_output)
                 if args.once:

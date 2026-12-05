@@ -258,24 +258,27 @@ def sample_choices(placements,seed,budget):
     return {p.identity for p in islice(candidates,budget)}
 
 
-def refill(db,now,budget,enqueue):
+def refill(db,now,budget,enqueue,fields=None):
     """Release one section batch when its admitted held questions got attention."""
+    selected=packed(sorted(fields)) if fields else None
     row=db.execute("""SELECT s.source,s.edition,s.section,s.inventory,c.complete_snapshot
         FROM sections s JOIN capture_scans c USING(source,edition,section)
         WHERE s.status='active' AND s.last_complete IS NOT NULL AND c.inventory=s.inventory
           AND EXISTS (SELECT 1 FROM proposal_admission b
               WHERE (b.source,b.edition,b.section,b.inventory,b.capture_snapshot)=
-                    (s.source,s.edition,s.section,s.inventory,c.complete_snapshot) AND b.state='held_not_selected')
+                    (s.source,s.edition,s.section,s.inventory,c.complete_snapshot) AND b.state='held_not_selected' AND (? IS NULL OR json_extract(b.case_json,'$.field') IN (SELECT value FROM json_each(?))))
           AND NOT EXISTS (SELECT 1 FROM proposal_admission a JOIN proposal_targets t ON t.key=a.target_key
               WHERE (a.source,a.edition,a.section,a.inventory,a.capture_snapshot)=
                     (s.source,s.edition,s.section,s.inventory,c.complete_snapshot) AND a.state='eligible'
-                AND t.kind='held' AND t.runs=0 AND t.result_key IS NULL AND t.evidence_state IS NULL)
-        ORDER BY s.source,s.edition,s.section LIMIT 1""").fetchone()
+                AND t.kind='held' AND t.runs=0 AND t.result_key IS NULL AND t.evidence_state IS NULL
+                AND (? IS NULL OR json_extract(a.case_json,'$.field') IN (SELECT value FROM json_each(?))))
+        ORDER BY s.source,s.edition,s.section LIMIT 1""",(selected,selected,selected,selected)).fetchone()
     if not row:
         return
     ready=db.execute("""SELECT key,case_json FROM proposal_admission
         WHERE (source,edition,section,inventory,capture_snapshot)=(?,?,?,?,?) AND state='held_not_selected'
-        ORDER BY first_seen,key LIMIT ?""",(*scope(row),row['inventory'],row['complete_snapshot'],max(1,budget))).fetchall()
+        AND (? IS NULL OR json_extract(case_json,'$.field') IN (SELECT value FROM json_each(?)))
+        ORDER BY first_seen,key LIMIT ?""",(*scope(row),row['inventory'],row['complete_snapshot'],selected,selected,max(1,budget))).fetchall()
     for placement in ready:
         enqueue(db,json.loads(placement['case_json']),now,capture_snapshot=row['complete_snapshot'])
         db.execute("""UPDATE proposal_admission SET state='eligible',reason='held_with_source_evidence'

@@ -100,6 +100,16 @@ class RetainedSource(TestCase):
                 manual,=plans[selected['number']]
                 self.assertEqual(({k:v for k,v in selected.items() if k!='sharedReviewScope'},specs,manifest),manual)
                 self.assertIn(selected['sourceSubjectId'],selected['sharedReviewScope']['subjectIds'])
+                aliases=producer.ordinary_equivalents(edition,inventory,section,found,current['entries'],selected['key'])
+                self.assertEqual(aliases['groupKey'],selected['sharedReviewScope']['key'])
+                self.assertIn(producer.packet_job_key({k:v for k,v in selected.items() if k!='sharedReviewScope'},specs),
+                              [a['jobKey'] for a in aliases['aliases']])
+            if prior:=os.environ.get('ROCKINGEST_ANONYMOUS_FACE_PRIOR_PLAN'):
+                previous=json.loads(Path(prior).read_bytes())
+                group=producer.ordinary_equivalents(edition,inventory,section,found,current['entries'],previous['case']['targetKey'])
+                self.assertIn(previous['key'],[a['jobKey'] for a in group['aliases']])
+                self.assertEqual(group['groupKey'],protocol.digest(['anonymous-face-scope-roster-v1',
+                    {k:v for k,v in previous['sourceProof'].items() if k!='targetSubjectId'}]))
         item,selectors,manifest=plans['4'][0]
         self.assertEqual([p['slot'] for p in manifest['sourceProof']['photos']],[1,2,3])
         self.assertEqual({p['role'] for p in manifest['sourceProof']['photos']},{face.PRIMARY,face.CONTEXT})

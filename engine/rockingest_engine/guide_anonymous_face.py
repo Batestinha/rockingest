@@ -236,17 +236,12 @@ def target_packets(edition,inventory,section,indexed,target):
     return sorted(output,key=lambda p:p[0]['key'])
 
 
-def ordinary_packets(edition,inventory,section,found,entries):
-    """Enumerate the existing exact study questions from ordinary source holds.
-
-    One representative per identical printed-row/primary/context roster is
-    sufficient for proposed common surface; members remain individual holds.
-    Exact field admission and later independent review remain separate.
-    """
+def ordinary_groups(edition,inventory,section,found,entries):
+    """Exact shared roster; keep each member's existing packet identity."""
     if not ordinary_enabled() or not (indexed:=packet_inputs(edition,found,entries)):
-        return []
+        return {}
     rows,direct,witnesses,galleries=indexed
-    groups={}
+    groups=defaultdict(list)
     for target in sorted(rows):
         for item,selectors,manifest in target_packets(edition,inventory,section,indexed,target):
             if len(selectors)>protocol.MAX_REFS:
@@ -254,21 +249,43 @@ def ordinary_packets(edition,inventory,section,found,entries):
             proof=manifest['sourceProof']
             identity=digest(['anonymous-face-scope-roster-v1',
                              {k:v for k,v in proof.items() if k!='targetSubjectId'}])
-            # Different exact scope/roster is different evidence, not a
-            # duplicate. The representative is independent of input order.
-            previous=groups.get(identity)
-            if previous is None or item['key']<previous[0]['key']:
-                groups[identity]=(item,selectors,manifest)
+            groups[identity].append((item,selectors,manifest))
     if len(groups)>MAX_ORDINARY_PACKETS:
         raise HTTPException(422,'anonymous_face_packet_roster_limit')
+    return {key:sorted(group,key=lambda packet:packet[0]['key']) for key,group in groups.items()}
+
+
+def ordinary_packets(edition,inventory,section,found,entries):
+    """Enumerate the existing exact study questions from ordinary source holds.
+
+    One representative per identical printed-row/primary/context roster is
+    sufficient for proposed common surface; members remain individual holds.
+    Exact field admission and later independent review remain separate.
+    """
     output=[]
-    for identity,(item,selectors,manifest) in groups.items():
-        # This metadata explains why the other physical holds did not get
-        # redundant native jobs. It creates no new source facts or verdict.
+    for identity,group in ordinary_groups(edition,inventory,section,found,entries).items():
+        item,selectors,manifest=group[0]
         item={**item,'sharedReviewScope':{'key':identity,'subjectIds':sorted(
             r['subjectId'] for r in manifest['sourceProof']['rows'])}}
         output.append((item,selectors,manifest))
     return sorted(output,key=lambda p:p[0]['key'])
+
+
+def packet_job_key(item,selectors):
+    """Exact previous manual/ordinary broker key, without transport authority."""
+    case={k:item[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place','slot')}
+    case.update(page=None,panelId=None,kind='held',holdCode='physical_rock_unresolved',targetKey=item['key'],
+                sourceLocation={'captureItemKey':item['key'],'accountingKey':item['questionKey']})
+    from rockingest_guide_observer.proposal_protocol import proposal_key
+    return proposal_key(case,[{'itemKey':item['key'],'evidenceId':digest([item['key'],spec])} for spec in selectors])
+
+
+def ordinary_equivalents(edition,inventory,section,found,entries,item_key):
+    for identity,group in ordinary_groups(edition,inventory,section,found,entries).items():
+        if not any(item['key']==item_key for item,_,_ in group):continue
+        return {'groupKey':identity,'aliases':[{'itemKey':item['key'],'subjectId':item['sourceSubjectId'],
+            'jobKey':packet_job_key(item,selectors)} for item,selectors,_ in group]}
+    return None
 
 
 def read(edition,inventory,section,item,spec,entries,found,snapshot,*,ordinary=False):
