@@ -330,3 +330,31 @@ class IntegratedObservationTests(unittest.TestCase):
         items,proof=route.fetch_api_pages('anthropic',fetch)
         self.assertEqual(items,[{'id':'a'},{'id':'b'}]);self.assertEqual(proof['pageCount'],2)
         with self.assertRaises(ValueError):route.fetch_api_pages('anthropic',lambda _:fetch(None))
+
+class EgressPolicyTests(unittest.TestCase):
+    def test_exact_stock_agent_controller_and_labels(self):
+        import os,json,subprocess
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            env=root/'current.env';env.write_text('ROCKINGEST_AGENT_EGRESS_NETWORK=topomare-rockingest-agent-egress-v1\n')
+            installed=root/'installed';reviewed=root/'reviewed'
+            for item in (installed,reviewed):item.write_bytes(b'reviewed controller');item.chmod(0o700)
+            payload={'Name':'topomare-rockingest-agent-egress-v1','Driver':'bridge','Labels':{
+                'topomare.owner':'rockingest','topomare.network-policy':'restricted-egress-v1','topomare.egress-class':'agent'}}
+            calls=[]
+            def run(argv,**kwargs):
+                calls.append(argv)
+                if argv[0]==str(installed):
+                    return subprocess.CompletedProcess(argv,0,b'Rockingest restricted-egress firewall and networks validated.\n')
+                return subprocess.CompletedProcess(argv,0,json.dumps(payload).encode())
+            def check():return route.provider_network(env_path=env,installed=installed,reviewed=reviewed,execute=run,owner_uid=os.getuid())
+            self.assertEqual(check(),payload['Name'])
+            self.assertEqual(calls,[[str(installed),'validate'],['docker','network','inspect','--format','{{json .}}',payload['Name']]])
+            payload['Labels']['topomare.egress-class']='automation'
+            with self.assertRaisesRegex(ValueError,'egress_policy_changed'):check()
+            reviewed.write_bytes(b'unreviewed')
+            count=len(calls)
+            with self.assertRaisesRegex(ValueError,'egress_controller_changed'):check()
+            self.assertEqual(len(calls),count)
+            env.write_text('OTHER_NETWORK=wrong\n')
+            with self.assertRaisesRegex(ValueError,'egress_unavailable'):check()

@@ -443,27 +443,28 @@ def peer(scope_path,out,role,metadata_only=False):
          'native_client_assigned_model_without_candidate_canary')
     return {'scopeSha256':scope_sha,'routes':routes,'unavailableRoutes':unavailable,'catalogs':catalogs,'providerCalls':len(routes)}
 
-def provider_network():
+def provider_network(*,env_path=Path('/etc/topomare/rockingest/direct-releases/current.env'),
+                     installed=Path('/usr/local/libexec/topomare-rockingest-restricted-egress'),
+                     reviewed=Path('/opt/topomare/rockingest/direct-current/ops/production/restricted-egress-firewall'),
+                     execute=subprocess.run,owner_uid=0):
     # Exact current direct-release declaration, reviewed stock controller,
     # and live read-only validation. The agent-class label contract is
     # deliberately different from narrow Codex-only networks.
     env={}
-    for line in Path('/etc/topomare/rockingest/direct-releases/current.env').read_text().splitlines():
+    for line in env_path.read_text().splitlines():
         if not line or line.startswith('#'):continue
         key,sep,value=line.partition('=')
         if sep:env[key]=value
     name=env.get('ROCKINGEST_AGENT_EGRESS_NETWORK')
     need(name=='topomare-rockingest-agent-egress-v1','native_client_reviewed_egress_unavailable')
-    installed=Path('/usr/local/libexec/topomare-rockingest-restricted-egress')
-    reviewed=Path('/opt/topomare/rockingest/direct-current/ops/production/restricted-egress-firewall')
     st=installed.lstat()
-    need(stat.S_ISREG(st.st_mode) and st.st_uid==0 and st.st_mode&0o022==0 and installed.resolve()==installed and
+    need(stat.S_ISREG(st.st_mode) and st.st_uid==owner_uid and st.st_mode&0o022==0 and installed.resolve()==installed and
          sha256(installed.read_bytes()).digest()==sha256(reviewed.read_bytes()).digest(),
          'native_client_reviewed_egress_controller_changed')
-    validation=subprocess.run([str(installed),'validate'],capture_output=True,timeout=40)
+    validation=execute([str(installed),'validate'],capture_output=True,timeout=40)
     need(validation.returncode==0 and validation.stdout.strip()==b'Rockingest restricted-egress firewall and networks validated.',
          'native_client_reviewed_live_firewall_unvalidated')
-    result=subprocess.run(['docker','network','inspect','--format','{{json .}}',name],
+    result=execute(['docker','network','inspect','--format','{{json .}}',name],
                           capture_output=True,timeout=12)
     need(result.returncode==0 and 0<len(result.stdout)<=256*1024,'native_client_reviewed_egress_unavailable')
     value=json.loads(result.stdout);labels=value.get('Labels',{})

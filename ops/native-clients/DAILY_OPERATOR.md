@@ -228,3 +228,19 @@ reinterpret an early metadata observation as a native vision/schema canary.
 Executable hashing uses bounded streaming chunks and pacing; all 17 stock
 environment tests (including the two actual privileged native controls)
 must run without skips.
+
+Native qualification uses only the effective agent network declared by
+`/etc/topomare/rockingest/direct-releases/current.env`. Before opening any
+credential-bearing candidate operation it verifies installed restricted-egress
+controller bytes against the reviewed direct-current source, invokes the stock
+read-only `validate` operation, and checks the exact agent network's owner,
+network-policy and egress-class labels. It never modifies Docker networks or
+firewall rules or substitutes a different class.
+
+The existing authorized RockDev import-provider settings GET also projects the
+bounded updater status. Its separately released Imports administration panel
+shows Portuguese blocked, stale, catalogue discrepancy and affected-model
+notices. The route requires the normal configure permission; no account
+credentials or raw diagnostics are returned. The retired Rockingest web is not
+reactivated. This operator-facing path does not require deployment of a new
+Prometheus service.
