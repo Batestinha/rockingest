@@ -105,3 +105,57 @@ topomare-guarded-build and a realistic independent expected growth. Watch
 exact buildx child PID; at a protected pressure deferral or >8 kernel full
 admit no next step. No direct owner or source writes and no source import
 activation arise from the adapter.
+
+## Actual workstation board relay
+
+The canonical inter-agent board and installed host CLI/cache evidence are on
+Fedora, not on Strongsidecar. The scheduler must call the stock
+ops/native-clients/board-relay.py commands on Strongsidecar:
+
+    acquire --attempt <64hex> --expected-end <ISO-8601 UTC>
+    heartbeat --attempt <64hex>
+    release --attempt <64hex> --outcome completed|blocked
+    observe --attempt <64hex>
+
+Each command waits for an exact durable acknowledgment from the real Fedora
+workstation (up to 75 seconds). Root-only Strongsidecar queue is
+/var/lib/topomare/rockingest/native-client-update/board-relay/queue.sqlite.
+Each acquired/heartbeat reply carries actual board line SHA and deadline;
+never treat a timeout, stale board, missing relay, unclear active line or WABP
+release as permission. Renew before each stage and do not start further work
+on a blocked/stale lease. If presently running a guarded or paid operation,
+finish/stop it at its normal safe boundary; never remove another lease.
+Release removes only the exact updater line under the shared flock and moves
+it to Done; no other active or done lines are edited. Ambiguous or stale other
+agent lines are not presumed inactive. The Strongsidecar heavy/pressure/storage
+leases remain mandatory even with a valid board claim.
+
+Fedora installation (normal workstation user, not root):
+
+    install -d -m 0700 "$HOME/.local/libexec" "$HOME/.local/state/topomare-native-client-relay"
+    install -d -m 0700 "$HOME/.config/systemd/user"
+    install -m 0700 ops/native-clients/board-relay.py "$HOME/.local/libexec/topomare-native-client-board-relay.py"
+    install -m 0644 ops/native-clients/topomare-native-client-board-relay.service "$HOME/.config/systemd/user/"
+    systemctl --user daemon-reload
+    systemctl --user enable --now topomare-native-client-board-relay.service
+
+The existing workstation SSH alias strongsidecar must pass noninteractive
+BatchMode and strict pinned host-key checks. The relay only invokes the exact
+root-owned deployed stock script path through sudo -n, with pull or ack and
+bounded JSON on stdin; no provider connection material is transferred. The
+workstation stores one root-scoped request/receipt pair per actual event in
+its private state directory for ack retry. To keep relay alive when logged
+out, use the workstation's approved systemd user lingering policy if not
+already configured. An absent or incompatible host script safely defers the
+relay. The only authoritative plan is the actual board under
+/home/sidecar/agent-guidelines/.agent-board.lock.
+
+Observe records Fedora's actual available CLI versions in empty private
+HOME and no account token, plus the known bounded native Codex model cache
+if fresh and from the installed client version. It emits only listed model
+identifiers/reasoning efforts, freshness, digest, and explicit identity
+confidence: cache-declared but not independently bound to a Strongsidecar
+subscription. Other clients lacking a genuine local cache report unknown,
+not “no available models.” This observation is not a billing/provider
+assignment or vision/schema commission. The native account route check remains
+independently mandatory.

@@ -1,0 +1,20 @@
+[Unit]
+Description=Rockingest native client update agent-board relay to Strongsidecar
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/libexec/topomare-native-client-board-relay.py relay-loop
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+UMask=0077
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/agent-guidelines %h/.local/state/topomare-native-client-relay
+# SSH uses the already installed workstation host identity and pinned
+# known_hosts; provider account material is neither read nor copied.
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
