@@ -1,6 +1,7 @@
 """Content-addressed immutable evidence. A receipt is never committed before fsync."""
 import hashlib
 import os
+import stat
 from pathlib import Path
 from uuid import uuid4
 import zipfile
@@ -16,9 +17,49 @@ def path(sha):
     return root() / 'sha256' / sha[:2] / sha
 
 
+def retained_identity(info):
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def ensure_retained(sha, size, verified=None):
+    """Verify the actual regular inode and make it durable, without a duplicate write.
+
+    A caller-scoped identity may avoid reheashing only the exact already
+    synchronized inode. A missing file is the caller's normal fresh path.
+    """
+    target=path(sha)
+    fd=os.open(target,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+    with os.fdopen(fd,'rb') as stream:
+        before=os.fstat(stream.fileno());identity=retained_identity(before)
+        if not stat.S_ISREG(before.st_mode) or before.st_size!=size:
+            raise RuntimeError('evidence_integrity_failure')
+        if identity==verified:
+            if retained_identity(target.lstat())!=identity:
+                raise RuntimeError('evidence_integrity_failure')
+            return identity
+        hasher=hashlib.sha256()
+        while chunk:=stream.read(1024*1024):hasher.update(chunk)
+        if (hasher.hexdigest()!=sha or retained_identity(os.fstat(stream.fileno()))!=identity or
+                retained_identity(target.lstat())!=identity):
+            raise RuntimeError('evidence_integrity_failure')
+        # A prior put_stream(..., sync=False) may have linked this inode.
+        os.fsync(stream.fileno())
+    descriptor=os.open(target.parent,os.O_DIRECTORY)
+    try:os.fsync(descriptor)
+    finally:os.close(descriptor)
+    if retained_identity(target.lstat())!=identity:
+        raise RuntimeError('evidence_integrity_failure')
+    return identity
+
+
 def put(data: bytes):
     sha = hashlib.sha256(data).hexdigest()
     destination = path(sha)
+    try:
+        ensure_retained(sha,len(data))
+        return sha
+    except FileNotFoundError:
+        pass
     destination.parent.mkdir(parents=True, exist_ok=True)
     scratch = destination.with_name('.' + str(uuid4()))
     try:
@@ -29,13 +70,15 @@ def put(data: bytes):
         try:
             os.link(scratch, destination)
         except FileExistsError:
-            if hashlib.sha256(destination.read_bytes()).hexdigest() != sha:
-                raise RuntimeError('evidence_integrity_failure')
-        descriptor = os.open(destination.parent, os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+            # The winner can be an unsynced streamed import. Synchronize the
+            # actual content-addressed inode, never a scratch substitute.
+            ensure_retained(sha,len(data))
+        else:
+            descriptor = os.open(destination.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
     finally:
         scratch.unlink(missing_ok=True)
     return sha

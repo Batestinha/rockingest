@@ -1775,3 +1775,43 @@ reuse; the former wrote a full duplicate on every member, the latter
 performed zero scratch writes and still reopened all exact bodies. The
 full-source host resource and delivery outcome remains a separate
 qualification, not a consequence of that local measurement.
+
+### Website continuation checkpoints: typed native measurements
+
+The complete optical/fact stages share an explicitly bounded, data-only
+checkpoint codec. Finite fixed-width NumPy numeric/Boolean scalars retain their
+exact type and value; the native itinerary's normalized NumPy float64 anchors
+and station coordinates no longer cause silent non-persistence. Arrays, image
+buffers, nonfinite values, unknown objects, overflow, invalid scalar tags and
+excessive node/depth/raw/compressed sizes are refused. A checkpoint is not an
+approval or independent source proof. The original archive, edition, section,
+reader generation, immutable inventory and current image projection remain
+the distinct ordinary acceptance boundaries. Existing receipts are immutable;
+an exact unfinished unit can be finished, but conflicted or errored units
+cannot be replaced.
+
+With ROCKINGEST_GALLERY_PROFILE=1 the ordinary foreground entries
+source_checkpoint_lookup, pre_facts_optical_checkpoint and
+source_facts_checkpoint_retained include a closed-vocabulary checkpoint reason,
+serialization counts (including scalar types), and size when available. No
+field contents, source pixels, tokens or arbitrary exception strings are logged.
+A missing or invalid checkpoint leaves ordinary deterministic work eligible;
+approved facts and owner receipts retain their existing authority.
+The subsequent generic content-addressed store transition applies the same
+verified existing-inode path to ordinary `blobs.put` callers, including
+concurrent link winners and existing unsynchronized streams. The website
+scoped caller retains only its transaction-local verified inode cache.
+Changing the storage implementation changes the optical module digest;
+this release does not silently ignore that hash. The explicit storage-only
+bridge pins all 59 historical and current optical module bytes and the
+ordinary module/runtime/tool tuple. The reviewed storage transition changes blob storage and gallery cache selection; the exact
+schema 76 to 77 db.py change consists solely of the migration version and
+conditional migration execution. Both distinct pre-storage core generation
+keys are admissible only from a complete exact current optical tuple; if
+two old complete outputs differ, neither is reused.
+The new equivalence registry is included in the new optical generation.
+It attempts only the exact previous complete-core receipt for the same
+source/edition/manifest/gallery/catalogue input and verifies every current
+placement and original as before. Incomplete previous aggregates or any
+different installed code/runtime identity cannot be promoted by this
+bridge. Old receipts remain immutable.

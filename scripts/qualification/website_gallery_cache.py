@@ -91,7 +91,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 single_by_slot.setdefault(link["slot"],set()).add(link["label"])
     if audit_directory:
         (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
-    from website_gallery_generation import legacy_gallery_revision
+    from website_gallery_generation import legacy_gallery_revision, storage_predecessor_core_revisions
     started=time.monotonic()
     stats={'sourceSlots':0,'aggregate':'cold','photoCacheHits':0,'photoReads':0}
     def profile(phase):
@@ -121,11 +121,20 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             cached=candidate;origin='current'
         elif candidate is not None:
             raise ValueError('Incomplete retained optical gallery generation')
-        elif prior:=legacy_gallery_revision():
-            legacy_basis={**basis,'reader':prior}
-            candidate=stored_reading(version,'verified_gallery_reading',legacy_basis)
-            if complete(candidate):
-                cached=candidate;origin='reviewed_predecessor'
+        else:
+            for previous in storage_predecessor_core_revisions():
+                candidate=stored_reading(version,'verified_gallery_core_reading',{**basis,'reader':previous})
+                if complete(candidate):
+                    if cached is not None and digest(cached)!=digest(candidate):
+                        raise ValueError('Conflicting retained storage-predecessor optical generations')
+                    cached=candidate;origin='reviewed_storage_predecessor'
+                elif candidate is not None:
+                    raise ValueError('Incomplete retained storage-predecessor optical generation')
+            if cached is None and (prior:=legacy_gallery_revision()):
+                legacy_basis={**basis,'reader':prior}
+                candidate=stored_reading(version,'verified_gallery_reading',legacy_basis)
+                if complete(candidate):
+                    cached=candidate;origin='reviewed_predecessor'
         stats['aggregate']=origin or 'cold'
         photo_reader=basis['reader']
     profile('admitted')

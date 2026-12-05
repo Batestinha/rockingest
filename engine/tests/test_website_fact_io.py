@@ -74,7 +74,7 @@ class Checkpoint(TestCase):
         with TemporaryDirectory() as directory,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=directory):
             store=io_layer.EvidenceBytes()
             packed=pre.pack(value);expected={'sha256':sha256(packed).hexdigest(),'compressedBytes':len(packed)}
-            db.execute.return_value.fetchone.side_effect=[None,{'receipt':expected}]
+            db.execute.return_value.fetchone.side_effect=[{'present':1},None,{'receipt':expected}]
             with patch.object(pre,'foreground_unit',return_value='unit'):
                 self.assertTrue(pre.save(db,scope,value,store.put))
             db.reset_mock();db.execute.return_value.fetchone.side_effect=None
@@ -98,3 +98,25 @@ class RowChecks(TestCase):
         check.assert_called_once_with(scope,entry,None,None,parent)
         self.assertEqual(drawings,{('subject',12):{'2':[(.2,.9),(.2,.1)]}})
         self.assertEqual(rows,{('Wall','2','Route'):{'websiteLocationProof':verified},('Other','2','Route'):{}})
+
+class GenericBlobStore(TestCase):
+    def test_ordinary_put_reuses_existing_streamed_inode_and_refuses_corruption(self):
+        with TemporaryDirectory() as directory,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=directory):
+            data=b'source body'*1024;key=blobs.put_stream(io.BytesIO(data),len(data),sync=False);p=blobs.path(key)
+            original=p.stat().st_ino
+            with patch.object(blobs,'uuid4',side_effect=AssertionError('unexpected scratch')),                    patch.object(os,'fsync',wraps=os.fsync) as sync:
+                self.assertEqual(blobs.put(data),key);self.assertEqual(sync.call_count,2)
+                self.assertEqual(p.stat().st_ino,original)
+                p.write_bytes(b'x'*len(data))
+                with self.assertRaisesRegex(RuntimeError,'evidence_integrity_failure'):blobs.put(data)
+    def test_concurrent_link_winner_reopens_actual_unsynced_inode(self):
+        with TemporaryDirectory() as directory,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=directory):
+            data=b'original';sha=sha256(data).hexdigest();target=blobs.path(sha)
+            original=os.link
+            def racing(src,dest):
+                target.write_bytes(data)
+                raise FileExistsError
+            with patch.object(os,'link',side_effect=racing),patch.object(os,'fsync',wraps=os.fsync) as sync:
+                self.assertEqual(blobs.put(data),sha)
+                self.assertEqual(sync.call_count,3) # scratch, actual winner inode, directory
+            self.assertEqual(blobs.read(sha),data)

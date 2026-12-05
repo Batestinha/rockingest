@@ -1,7 +1,6 @@
 """Per-transaction verified source photo staging, without rewriting existing evidence."""
 from collections import Counter,OrderedDict
 from hashlib import sha256
-import os,stat
 from rockingest_engine import blobs
 from rockingest_engine.db import digest
 
@@ -9,42 +8,18 @@ class EvidenceBytes:
     def __init__(self):
         self.verified={};self.stats=Counter()
 
-    @staticmethod
-    def identity(s):
-        return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns)
-
     def put(self,data):
-        wanted=sha256(data).hexdigest();p=blobs.path(wanted)
+        wanted=sha256(data).hexdigest();previous=self.verified.get(wanted)
         try:
-            fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            identity=blobs.ensure_retained(wanted,len(data),previous)
         except FileNotFoundError:
-            value=blobs.put(data)
-            if value!=wanted:raise RuntimeError('evidence_integrity_failure')
+            if blobs.put(data)!=wanted:raise RuntimeError('evidence_integrity_failure')
+            identity=blobs.ensure_retained(wanted,len(data))
             self.stats.update(newBlobWrites=1,newBlobBytes=len(data))
-            # A concurrent put_stream(sync=False) could win the link race.
-            # Always synchronize the actual retained inode after the write.
-            fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-        with os.fdopen(fd,'rb') as f:
-            before=os.fstat(f.fileno());ident=self.identity(before)
-            if not stat.S_ISREG(before.st_mode) or before.st_size!=len(data):
-                raise RuntimeError('evidence_integrity_failure')
-            if self.verified.get(wanted)==ident:
-                if self.identity(p.lstat())!=ident:raise RuntimeError('evidence_integrity_failure')
-                self.stats.update(reusedBlobChecks=1,reusedBlobBytes=len(data));return wanted
-            # Existing verified source bytes are authoritative only after an
-            # exact streamed read. The actual inode (not a duplicate scratch
-            # file) and directory are still synchronized before receipt.
-            hasher=sha256()
-            while chunk:=f.read(1024*1024):hasher.update(chunk)
-            if hasher.hexdigest()!=wanted or self.identity(os.fstat(f.fileno()))!=ident or self.identity(p.lstat())!=ident:
-                raise RuntimeError('evidence_integrity_failure')
-            os.fsync(f.fileno())
-        directory=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY)
-        try:os.fsync(directory)
-        finally:os.close(directory)
-        if self.identity(p.lstat())!=ident:raise RuntimeError('evidence_integrity_failure')
-        self.verified[wanted]=ident
-        self.stats.update(existingBlobChecks=1,existingBlobBytes=len(data))
+        else:
+            self.stats.update(**({'reusedBlobChecks':1,'reusedBlobBytes':len(data)} if previous==identity else
+                                {'existingBlobChecks':1,'existingBlobBytes':len(data)}))
+        self.verified[wanted]=identity
         return wanted
 
 
