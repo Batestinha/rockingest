@@ -10,6 +10,7 @@ import sys
 import freeze
 from update import CURRENT,active_identity,read,dump,need,now
 import observe
+import work_lane
 
 def seal(manifest,active):
     need(manifest.get('status')=='qualified_run' and manifest.get('deadlineHours')==48 and
@@ -44,7 +45,10 @@ def main():
     p.add_argument('--manifest-sha256',required=True);p.add_argument('--output',type=Path,required=True);a=p.parse_args()
     need(os.geteuid()==0,'unattended_native_client_host_root_required')
     manifest=freeze.read_pin(a.manifest,a.manifest_sha256,cap=4*1024*1024)
-    result=seal(manifest,CURRENT.resolve(strict=True));d=dump(a.output,result,immutable=True)
+    try:result=seal(manifest,CURRENT.resolve(strict=True))
+    except work_lane.LaneDeferred as error:
+        print(json.dumps(error.receipt));raise SystemExit(75)
+    d=dump(a.output,result,immutable=True)
     print(json.dumps({'contract':'rockingest.unattended-client-witness-receipt.v1','manifestSha256':d,
                       'windowId':result['nativeClientFreeze']['windowId']}))
 if __name__=='__main__':main()

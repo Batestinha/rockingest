@@ -823,3 +823,9 @@ The credential-free, networkless immutable role version probe runs in
 topomare-work-light.slice with CPU shares 128, in addition to its
 existing memory/PID/time caps and the caller's real heavy-work lock.
 The role's installed verifier lineage and observed bytes remain unchanged.
+Both daily observation and unattended baseline sealing enter that same
+single slot inside the role probe and use the shared host start-pressure
+guard (current kernel PSI, fresh protected pressure and WABP) before
+even inspecting Docker metadata. A busy or failed start guard returns
+the ordinary no-start lane-deferral receipt (exit 75) and does not
+seal a partial unattended manifest.

@@ -14,6 +14,7 @@ from update import need,read,dump,command,now
 import native_client_drift as drift
 import freeze
 import work_lane
+import release_runtime
 
 def env_current():
     values={}
@@ -45,6 +46,19 @@ def installed_verifier_lineage(current,role,release,commit,observed):
     return {'installedVerifierSha256':observed,'installedVerifierStatus':'retained_bba_automation_source_bytes','installedVerifierRoleSourceRevision':release}
 
 def role_versions(current,pins,role,reference,commit):
+    # A single common boundary for both daily observation and sealing the
+    # 48h baseline. The stock start guard checks fresh protected pressure,
+    # WABP and kernel PSI under the actual host slot, before even inspect.
+    with work_lane.heavy_slot():
+        try:release_runtime.pressure()
+        except (ValueError,OSError,KeyError,TypeError,StopIteration) as error:
+            reason=str(error)
+            if reason not in ('kernel_io_pressure_refused','pressure_witness_stale','io_pressure_refused','wabp_refused'):
+                reason='native_client_guard_unavailable'
+            raise work_lane.LaneDeferred(reason) from None
+        return _role_versions(current,pins,role,reference,commit)
+
+def _role_versions(current,pins,role,reference,commit):
     image=json.loads(command(['docker','image','inspect',reference,'--format','{{json .}}']))
     identity=image['Id'];need(freeze.IMAGE.fullmatch(identity),'native_client_live_image_invalid')
     labels=image.get('Config',{}).get('Labels',{}) or {}
@@ -157,8 +171,7 @@ def collect(root,current):
     host=project_workstation(workstation)
     observations={'contract':drift.OBS,'observedAt':now(),'host':{'providers':host},'images':{}}
     for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
-        with work_lane.heavy_slot():
-            observations['images'][role]=role_versions(current,pins,role,env[key],commit)
+        observations['images'][role]=role_versions(current,pins,role,env[key],commit)
     # Fresh authenticated model visibility reads for each enabled account.
     # Credential material stays with the existing host controller / isolated
     # exact role; only opaque account references and model metadata survive.

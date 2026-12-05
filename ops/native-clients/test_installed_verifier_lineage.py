@@ -3,6 +3,7 @@ import importlib.util,json,tempfile,unittest
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
+from contextlib import contextmanager
 import observe as O
 p=Path(__file__).with_name('register-role-receipt.py')
 s=importlib.util.spec_from_file_location('role_index',p);R=importlib.util.module_from_spec(s);s.loader.exec_module(R)
@@ -48,7 +49,14 @@ class Controls(unittest.TestCase):
                     'de.topomare.rockingest.native-client-pins-sha256':pin}}}
                 result={'providers':{},'embeddedPinSha256':pin,'embeddedReceiptSha256':receipt,
                     'embeddedRolePinsSha256':pin,'embeddedInstallerSha256':installer}
+                events=[]
+                @contextmanager
+                def slot():
+                    events.append('lock');yield
+                def pressure():
+                    events.append('pressure')
                 def fake(argv,**kwargs):
+                    events.append('docker')
                     if argv[:2]==['docker','run']:
                         self.assertEqual(kwargs['timeout'],60)
                         for flag,value in (('--cgroup-parent','topomare-work-light.slice'),('--cpu-shares','128'),
@@ -59,8 +67,50 @@ class Controls(unittest.TestCase):
                     if argv[:3]==['docker','image','inspect']:return json.dumps(image).encode()
                     if argv[:2]==['docker','inspect'] and role=='engine':return identity.encode()
                     self.fail('unexpected command')
-                with patch.object(O,'command',side_effect=fake) as run:
+                with patch.object(O,'command',side_effect=fake) as run,patch.object(O.work_lane,'heavy_slot',side_effect=slot) as admitted,patch.object(O.release_runtime,'pressure',side_effect=pressure) as guard:
                     proof=O.role_versions(current,{},role,'immutable-reference',commit)
                     self.assertEqual(proof['installedVerifierSha256'],installer)
                     self.assertEqual(sum(c.args[0][:2]==['docker','run'] for c in run.call_args_list),1)
+                    admitted.assert_called_once_with();guard.assert_called_once_with()
+                    self.assertEqual(events[:3],['lock','pressure','docker'])
+    def test_role_versions_stock_kernel_pressure_defers_before_any_docker_metadata(self):
+        @contextmanager
+        def slot():yield
+        # Actual shared pressure() parses kernel PSI. No other host state
+        # is needed because the existing start threshold refuses at 5.
+        with patch.object(O.work_lane,'heavy_slot',side_effect=slot) as admitted,patch.object(Path,'read_text',return_value='full avg10=5.00 avg60=0.00 avg300=0.00 total=1\n'),patch.object(O,'command') as run:
+            for role in ('engine','auto_patch'):
+                with self.subTest(role=role):
+                    with self.assertRaises(O.work_lane.LaneDeferred) as error:
+                        O.role_versions(Path('/unused'),{},role,'immutable-reference','a'*40)
+                    self.assertEqual(error.exception.receipt,{'contract':O.work_lane.CONTRACT,'reason':'kernel_io_pressure_refused','started':False})
+            self.assertEqual(admitted.call_count,2);run.assert_not_called()
+    def test_role_versions_slot_busy_or_missing_pressure_starts_nothing(self):
+        @contextmanager
+        def slot():yield
+        with patch.object(O.work_lane,'heavy_slot',side_effect=O.work_lane.LaneDeferred()) as admitted,patch.object(O.release_runtime,'pressure') as guard,patch.object(O,'command') as run:
+            with self.assertRaises(O.work_lane.LaneDeferred):
+                O.role_versions(Path('/unused'),{},'engine','immutable-reference','a'*40)
+            admitted.assert_called_once_with();guard.assert_not_called();run.assert_not_called()
+        with patch.object(O.work_lane,'heavy_slot',side_effect=slot),patch.object(O.release_runtime,'pressure',side_effect=FileNotFoundError),patch.object(O,'command') as run:
+            with self.assertRaises(O.work_lane.LaneDeferred) as error:
+                O.role_versions(Path('/unused'),{},'engine','immutable-reference','a'*40)
+            self.assertEqual(error.exception.receipt['reason'],'native_client_guard_unavailable');run.assert_not_called()
+    def test_unattended_seal_emits_same_preprobe_deferral_without_manifest(self):
+        import sys,io
+        from contextlib import redirect_stdout
+        path=Path(__file__).with_name('seal-unattended.py')
+        spec=importlib.util.spec_from_file_location('seal_control',path)
+        seal=importlib.util.module_from_spec(spec);spec.loader.exec_module(seal)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);commit='a'*40;tree='b'*40
+            manifest={'status':'qualified_run','deadlineHours':48,'sources':[{}, {}, {}],'completeSourceGoldSha256':'c'*64}
+            env={'ROCKINGEST_RELEASE_COMMIT':commit,'ROCKINGEST_RELEASE_TREE':tree,'ROCKINGEST_ENGINE_IMAGE':'immutable'}
+            @contextmanager
+            def slot():yield
+            with patch.object(seal,'CURRENT',root),patch.object(seal.freeze,'read_pin',return_value=manifest),patch.object(seal,'active_identity',return_value=(commit,tree)),patch.object(seal,'read',return_value=({},'d'*64)),patch.object(O,'env_current',return_value=env),patch.object(O.work_lane,'heavy_slot',side_effect=slot) as admitted,patch.object(O.release_runtime,'pressure',side_effect=ValueError('wabp_refused')),patch.object(O,'command') as run,patch.object(seal,'dump') as dump,patch.object(seal.os,'geteuid',return_value=0),patch.object(sys,'argv',['seal','--manifest',str(root/'input.json'),'--manifest-sha256','e'*64,'--output',str(root/'output.json')]),redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(SystemExit) as stopped:seal.main()
+                self.assertEqual(stopped.exception.code,75)
+                self.assertEqual(json.loads(out.getvalue()),{'contract':O.work_lane.CONTRACT,'reason':'wabp_refused','started':False})
+                admitted.assert_called_once_with();run.assert_not_called();dump.assert_not_called()
 if __name__=='__main__':unittest.main()
