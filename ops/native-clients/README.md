@@ -212,3 +212,28 @@ roster, emits only concrete model IDs (reasoning effort unknown), and does
 not bind the workstation login to any remote provider account. The user unit
 is ordered by the normal default target dependency, never After=default.target
 while also WantedBy it.
+
+### Low-I/O native engine packaging
+
+The daily engine adapter installs the four signed-off packages once into a
+new pins-digest-specific final directory using the exact official Node base
+from the stock Dockerfile. The sole guarded RUN bind-mounts the already
+reviewed installer and pin roster and publishes the actual resulting Node
+runtime manifest. The independent registry composer checks the exact five
+official Node layer descriptors/diff IDs and the inherited metadata, streams
+the new tar layer at a bounded rate without extraction, rejects unrelated
+paths/whiteouts and escaping links, and checks the installed pin/installer,
+native build receipt and executable hashes. It then attaches only that
+new filesystem layer to the exact active engine manifest; the older
+engine layers are authenticated by descriptor and HEAD only. Runtime
+configuration, other layers and history are preserved except the intended
+release label/engine revision. Canonical global command/package links
+point to the new pinned prefix. Previous isolated pins-digest prefixes
+are part of the retained base history; these are not canonical entrypoints
+or a claim that historic layer bytes have been removed. Current pins and
+execution are still re-opened from the final immutable image in the stock
+network-disabled non-root check. The normal cold automation recipe remains
+separate. A published pending payload may resume its composition without
+repeating a native install; an unproven prior push or differing tag is a
+hold, not a force overwrite. A stock Node base update also requires
+independently refreshed raw manifest/config, not a floating base assumption.

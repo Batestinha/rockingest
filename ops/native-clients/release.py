@@ -161,7 +161,7 @@ def plan(args):
     old_versions={p['command']:p['version'] for p in prior_pins['providers']}
     require(old_versions!=s['versions'] and all(tuple(map(int,s['versions'][k].split('.')))>=tuple(map(int,v.split('.'))) for k,v in old_versions.items()),'native_versions_unchanged_or_regressed')
     before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha,initial=not (args.root/'plan.json').exists())
-    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'pinned-native-dependency-overlay'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
+    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'guarded-final-path-native-run-and-registry-rebase'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
     set_runtime(result)
     require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
     args.root.mkdir(mode=0o700,exist_ok=True);require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
@@ -222,22 +222,17 @@ def guarded(args,role,expected,body):
     write(args.root/(role+'-build-exit.json'),report)
     require(child.returncode==0 and not cancelled,'guarded_build_incomplete_requires_reconcile')
 INSTALLER='ops/native-clients/install.mjs'
+COMPOSE_HELPERS=('native-layer.py','registry-base.py','node-base-manifest.json','node-base-config.json')
+NODE_TOOLCHAIN='sha256:a05717adfe7289e2a0fa36a694dc430a510adab6467c7036e51551198935abef'
 def engine_dockerfile(source,meta):
-    # Stock installer is used in the same exact Node toolchain as the normal
-    # engine Dockerfile. No full-base unpack or claim of unchanged dependencies.
-    normal=git_file(source,meta['commit'],'engine/Dockerfile').decode().splitlines()
-    start=normal[0]
-    require(re.fullmatch(r'FROM node@sha256:[a-f0-9]{64} AS clients',start),'engine_node_toolchain_changed')
-    # Dedicated prefix is fresh, not a merge of stale npm package trees.
-    # /usr/local/bin symlinks are replaced, including direct script callers.
-    # A same-layer move avoids another gigabyte-scale dependency copy.
+    start=git_file(source,meta['commit'],'engine/Dockerfile').decode().splitlines()[0]
+    require(start=='FROM node@'+NODE_TOOLCHAIN+' AS clients','engine_node_toolchain_changed')
     return (start+'\n'
-      'COPY --chmod=0644 '+INSTALLER+' '+PINS+' /native-install/\n'
-      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/usr/local/lib/node_modules /payload/app && NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /payload'+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
-      +' && '.join(['ln -s '+PREFIX+'/bin/'+p+' /payload/usr/local/bin/'+p for p in VERSIONS]+['ln -s '+PREFIX+'/lib/node_modules/'+p+' /payload/usr/local/lib/node_modules/'+p for p in ('@openai','@anthropic-ai','@google','@xai-official')])+'\n'
-      'FROM '+BASE_REF+'\n'
-      'ENV ROCKINGEST_ENGINE_REVISION='+meta['commit']+'\n'
-      'COPY --link --from=clients /payload/ /\n').encode()
+      'RUN --mount=type=bind,source=ops/native-clients,target=/native-install,readonly mkdir -p /opt /app /usr/local/lib/node_modules && TMPDIR='+PREFIX+' NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine '+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /app/native-client-install.mjs && cp /native-install/pins.json /app/native-client-pins.json && chmod 0644 /app/native-client-install.mjs /app/native-client-pins.json && '
+      +' && '.join(['ln -s '+PREFIX+'/bin/'+v+' /usr/local/bin/'+v for v in VERSIONS]+['ln -s '+PREFIX+'/lib/node_modules/'+v+' /usr/local/lib/node_modules/'+v for v in ('@openai','@anthropic-ai','@google','@xai-official')])+'\n').encode()
+def payload_tag(commit):return ENGINE_REPO+':native-run-payload-'+commit[:16]
+def payload_labels(x):
+    s=x['source'];return {'de.topomare.native-client.payload.commit':s['commit'],'de.topomare.native-client.payload.tree':s['tree'],'de.topomare.native-client.payload.pins-sha256':s['nativePinsSha256']}
 def role_tag(role,commit):
     return (ENGINE_REPO if role=='engine' else AUTOMATION_REPO)+':native-clients-'+commit[:16]
 def engine_labels(x):
@@ -263,25 +258,41 @@ def registry_lookup(tag,allow_absent=False):
 def registry_ref(tag):
     return registry_lookup(tag)
 def engine_build(args,x,src):
-    m=module();base=engine_base(m);s=x['source'];tag=role_tag('engine',s['commit']);context=args.root/'engine-context'
-    require(not (args.root/'engine-build.log').exists(),'engine_prior_attempt_needs_reconcile')
-    require(registry_lookup(tag,allow_absent=True) is None,'engine_candidate_tag_already_exists_without_receipt')
-    context.mkdir(mode=0o700,exist_ok=True)
-    for name in (INSTALLER,PINS):
-        dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True);raw=git_file(src,s['commit'],name)
-        if dest.exists():require(direct(dest)==raw,'partial_engine_context_changed')
-        else:write(dest,raw)
-        dest.chmod(0o644)
-    df=context/'Dockerfile';raw=engine_dockerfile(src,s)
-    if df.exists():require(direct(df)==raw,'partial_engine_dockerfile_changed')
-    else:write(df,raw)
-
-    receipt=args.root/'engine-buildkit.json'
-    build=['docker','buildx','build','--builder','topomare-guarded','--platform','linux/amd64','--pull=false','--push','--provenance=false','--metadata-file',receipt,'--progress','plain','--file',df,'--tag',tag]
-    for k,v in engine_labels(x).items():build+=['--label',k+'='+v]
-    guarded(args,'engine',tag,[*build,context])
-    d=json.loads(direct(receipt));digest=d['containerimage.digest'];require(DIGEST.fullmatch(digest),'engine_buildkit_digest_invalid')
-    ref=ENGINE_REPO+'@'+digest;require(registry_ref(tag)==ref,'engine_registry_tag_not_build_receipt')
+    m=module();base=engine_base(m);s=x['source'];tag=role_tag('engine',s['commit']);payload=payload_tag(s['commit']);context=args.root/'engine-context'
+    receipt=args.root/'engine-payload-buildkit.json'
+    helpers=Path(__file__).resolve().parent
+    for name in COMPOSE_HELPERS:require(direct(helpers/name)==git_file(src,s['commit'],'ops/native-clients/'+name),'native_compose_helper_changed:'+name)
+    if not receipt.exists():
+        cmd('python3','-B',helpers/'native-layer.py','--check-empty',payload)
+        require(not context.exists(),'engine_payload_prior_build_requires_reconcile')
+        context.mkdir(mode=0o700)
+        for name in (INSTALLER,PINS):
+            dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True)
+            write(dest,git_file(src,s['commit'],name));dest.chmod(0o644)
+        df=context/'Dockerfile';write(df,engine_dockerfile(src,s))
+        build=['docker','buildx','build','--builder','topomare-guarded','--platform','linux/amd64','--pull=false','--output','type=image,push=true,oci-mediatypes=true','--provenance=false','--metadata-file',receipt,'--progress','plain','--file',df,'--tag',payload]
+        for k,v in payload_labels(x).items():build+=['--label',k+'='+v]
+        guarded(args,'engine',payload,[*build,context])
+    # For known published payload, do not recompile. Even when compose was
+    # refused later, pressure clears on a subsequent invocation and the
+    # immutable payload registry reference is independently reopened.
+    d=json.loads(direct(receipt));digest=d['containerimage.digest'];require(DIGEST.fullmatch(digest),'engine_payload_buildkit_digest_invalid')
+    require(registry_ref(payload)==ENGINE_REPO+'@'+digest,'engine_payload_registry_tag_not_build_receipt')
+    spec={'base':BASE_REF,'payload':ENGINE_REPO+'@'+digest,'target':tag,'payload_labels':payload_labels(x),'labels':engine_labels(x),'commit':s['commit'],'base_id':BASE_ID,'prefix':PREFIX,'pins':parse_pins(git_file(src,s['commit'],PINS)),'files':{'app/native-client-pins.json':s['nativePinsSha256'],'app/native-client-install.mjs':sha(git_file(src,s['commit'],INSTALLER))}}
+    checkpoint=args.root/'engine-compose-input.json'
+    if checkpoint.exists():require(direct(checkpoint)==canonical(spec),'engine_payload_compose_receipt_changed')
+    else:write(checkpoint,spec)
+    final=args.root/'engine-buildkit.json'
+    if not final.exists():
+        m.pressure()
+        helper=helpers/'native-layer.py'
+        # A single opaque registry stream and bounded manifest/config writes,
+        # never a second copy/upack of payload or retained base layers.
+        result=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','1','--label','rockingest native one-layer registry composition','--','python3','-B',helper,checkpoint,timeout=1800)
+        d2=json.loads(result);require(d2['payloadReference']==spec['payload'] and d2['baseImageId']==BASE_ID and DIGEST.fullmatch(d2['containerimage.digest']),'engine_composed_native_receipt_changed')
+        write(final,d2)
+    d2=json.loads(direct(final));ref=ENGINE_REPO+'@'+d2['containerimage.digest']
+    require(d2['payloadReference']==spec['payload'] and registry_ref(tag)==ref,'engine_registry_composition_receipt_changed')
     return ref
 def automation_build(args,x,src):
     s=x['source'];local='rockingest-direct/automation:'+s['commit']

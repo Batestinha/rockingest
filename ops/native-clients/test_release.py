@@ -43,11 +43,11 @@ class NativeReleaseTest(unittest.TestCase):
  def test_dynamic_engine_descriptor_and_preserved_config(self):
   with patch.object(m,'git_file',return_value=(here.parent.parent/'engine/Dockerfile').read_bytes()):
    x=m.engine_dockerfile(here,self.plan['source']).decode()
-  self.assertIn('FROM '+self.prior['engineReference'],x)
-  self.assertIn('install.mjs engine /payload'+m.PREFIX,x)
-  self.assertIn('COPY --chmod=0644',x)
-  self.assertIn('COPY --link --from=clients /payload/ /',x)
-  for n in m.VERSIONS:self.assertIn(m.PREFIX+'/bin/'+n+' /payload/usr/local/bin/'+n,x)
+  self.assertNotIn(self.prior['engineReference'],x);self.assertIn('FROM node@'+m.NODE_TOOLCHAIN,x)
+  self.assertIn('install.mjs engine '+m.PREFIX,x)
+  self.assertNotIn('COPY ',x)
+  self.assertEqual(x.count('\nRUN '),1)
+  for n in m.VERSIONS:self.assertIn(m.PREFIX+'/bin/'+n+' /usr/local/bin/'+n,x)
   a={'RootFS':{'Layers':['prior']},'Config':{'Env':['PATH=x','ROCKINGEST_ENGINE_REVISION=old'],'Labels':{'old':'old'},'User':'62005','Cmd':['python']}}
   b={'RootFS':{'Layers':['prior','new']},'Config':{'Env':['PATH=x','ROCKINGEST_ENGINE_REVISION='+'7'*40],'Labels':{**a['Config']['Labels'],**m.engine_labels(self.plan)},'User':'62005','Cmd':['python']}}
   m.verify_engine_config(a,b,self.plan)
