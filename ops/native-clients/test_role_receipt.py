@@ -2,6 +2,8 @@ import importlib.util,json,os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+import sys
 
 here=Path(__file__).resolve().parent
 spec=importlib.util.spec_from_file_location('role_receipt',here/'register-role-receipt.py')
@@ -76,5 +78,124 @@ class Controls(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'receipt_changed'):self.validate()
         self.write(self.reg/'corpus-registration.json',{})
         with self.assertRaisesRegex(ValueError,'receipt_changed'):m.index_directory(self.manifest,self.root,self.uid)
+
+class FollowOnControls(Controls):
+    def setUp(self):
+        super().setUp()
+        self.prior=self.stages/'rockingest-native-release-bba46bfd-v9';self.stage.rename(self.prior)
+        self.target='1'*40;self.target_tree='2'*40
+        self.pins_body=b'actual-shaped native pins\n';self.pins=m.digest(self.pins_body)
+        for role,old in self.roles.items():
+            old['buildReceipt'].update(pinSha256=self.pins,buildReceiptSha256=H)
+            obj={k:v for k,v in old.items() if k!='receiptSha256'}
+            old['receiptSha256']=self.write(self.prior/(role+'-qualified.json'),obj)
+            self.images[old['reference']]['Config']['Labels']['de.topomare.rockingest.native-client-pins-sha256']=self.pins
+        self.qsha=self.write(self.prior/'qualification.json',self.q)
+        before=self.active['after'];before['live'].update(schema={'schema':75},retired=['unit'])
+        self.active['qualificationSha256']=self.qsha
+        self.asha=self.write(self.prior/'active.json',self.active)
+        self.stage=self.stages/'rockingest-native-daily-runtime-target';self.stage.mkdir(mode=0o700)
+        self.capsule=self.base/'capsule';self.capsule.mkdir()
+        self.material={'contract':'rockingest.native-client-daily-runtime-materialization.v1','baseCommit':C,'targetCommit':self.target,'targetTree':self.target_tree,
+                       'nativePinsSha256':self.pins,'schema':75,'automationRoleRuntimeUnchangedAndRetired':True,'engineDelta':{'file':{}}}
+        self.material_sha=self.write(self.capsule/'manifest.json',self.material)
+        self.plan={'contract':'rockingest.native-client-daily-runtime-plan.v1','capsule':str(self.capsule),'manifestSha256':self.material_sha,
+                   'target':self.target,'tree':self.target_tree,'nativePinsSha256':self.pins,'priorTree':T,'initialQualificationSha256':self.qsha,
+                   'initialActiveSha256':self.asha,'engine':self.roles['engine'],'automation':self.roles['automation']}
+        self.plan_sha=self.write(self.stage/'plan.json',self.plan)
+        parent=self.roles['engine'];old_image=self.images[parent['reference']]
+        old_image['RootFS']={'Layers':['layer-base','layer-native']};old_image['Config'].update(Env=['X=1','ROCKINGEST_ENGINE_REVISION='+C],User='62005:62005')
+        self.followroles={};self.followrefs={};self.followcontainers={}
+        for role,char in [('engine','f'),('api','9')]:
+            ref='169.254.74.1:5055/topomare/rockingest-'+role+'-qualified@sha256:'+char*64;img='sha256:'+char*64
+            base_ref=parent['reference'] if role=='engine' else 'api-base'
+            base_img=parent['imageId'] if role=='engine' else 'sha256:'+'7'*64
+            probe={'verifiedInheritedNativeClientBytesByLayerLineage':True,'nativePinsSha256':self.pins,'nativeBuildReceiptSha256':H,'schema':75,'uid':62005,'verifiedEngineDelta':1}
+            runtime=(dict(probe,candidateImports=True) if role=='engine' else {'verifiedExactRuntime':True,'mountedStatusFixture':True,'uid':62005})
+            obj={'contract':'rockingest.native-client-daily-runtime-role.v1','planSha256':self.plan_sha,'role':role,'commit':self.target,'tree':self.target_tree,
+                 'baseReference':base_ref,'baseImageId':base_img,'reference':ref,'imageId':img,'baseRuntime':dict(probe,candidateImports=False),
+                 'candidateRuntime':runtime,'activated':False}
+            self.followroles[role]={**obj,'receiptSha256':self.write(self.stage/(role+'-qualified.json'),obj)}
+            original_labels=old_image['Config']['Labels'] if role=='engine' else {}
+            labels={**original_labels,'org.opencontainers.image.revision':self.target,'de.topomare.source.tree':self.target_tree,'de.topomare.daily-runtime.base':base_ref,
+                    'de.topomare.daily-runtime.materialization-sha256':self.material_sha}
+            self.images[ref]={'Id':img,'RepoDigests':[ref],'Config':{'Labels':labels,'Env':['X=1','ROCKINGEST_ENGINE_REVISION='+self.target],'User':'62005:62005'},
+                              'RootFS':{'Layers':['layer-base','layer-native','layer-runtime']}}
+            self.followrefs[role]=ref;self.followcontainers[role]={'State':{'Running':True},'Image':img}
+        self.follow_q={'contract':'rockingest.native-client-daily-runtime-qualification.v1','planSha256':self.plan_sha,'manifestSha256':self.material_sha,
+                       'providerCalls':0,'schemaMigration':False,'roles':self.followroles,
+                       'automation':{'reference':self.roles['automation']['reference'],'imageId':self.roles['automation']['imageId'],'sourceRevision':C},
+                       'promotion':{'commit':self.target,'tree':self.target_tree,'build':[],'reuse':self.followrefs,'runtimeBases':{},'migrate':False}}
+        self.follow_qsha=self.write(self.stage/'qualification.json',self.follow_q)
+        (self.stock/self.target).mkdir();stock=self.write(self.stock/self.target/'active.json',{'commit':self.target,'tree':self.target_tree,'images':self.followrefs})
+        live={'commit':self.target,'schema':{'schema':75},'retired':['unit'],'services':{r:{'imageId':self.followroles[r]['imageId']} for r in ('engine','api')}}
+        self.follow_active={'contract':'rockingest.native-client-daily-runtime-transition.v1','planSha256':self.plan_sha,'qualificationSha256':self.follow_qsha,
+                            'automaticImportsResumed':False,'schemaMigration':False,'retiredAutomaticUnits':['unit'],'stockActiveReceiptSha256':stock,
+                            'after':{'live':live,'automationReference':self.roles['automation']['reference'],'automationImageId':self.roles['automation']['imageId'],'apiReference':self.followrefs['api']}}
+        self.follow_asha=self.write(self.stage/'active.json',self.follow_active)
+        new=self.base/self.target;new.mkdir();self.current.unlink();self.current.symlink_to(new)
+        self.write(new/'.direct-source.json',{'commit':self.target,'tree':self.target_tree})
+        (new/'ops/native-clients').mkdir(parents=True);(new/'ops/native-clients/pins.json').write_bytes(self.pins_body)
+        self.env.write_text('ROCKINGEST_RELEASE_COMMIT='+self.target+'\nROCKINGEST_RELEASE_TREE='+self.target_tree+'\nROCKINGEST_ENGINE_IMAGE='+self.followrefs['engine']+'\nROCKINGEST_API_IMAGE='+self.followrefs['api']+'\nROCKINGEST_AUTOMATION_IMAGE='+self.roles['automation']['reference']+'\n')
+    def inspect_followon(self,kind,value):
+        if kind=='image':return self.images[value]
+        return self.followcontainers[value.removeprefix('rockingest-').removesuffix('-1')]
+    def validate_followon(self):
+        return m.validate_followon(self.stage,self.follow_qsha,self.follow_asha,self.prior,stage_root=self.stages,current=self.current,envfile=self.env,
+                                   stock_root=self.stock,uid=self.uid,inspect_runtime=self.inspect_followon,prior_commit=C)
+    def test_followon_inherited_engine_admission_retains_original_automation(self):
+        rows,meta=self.validate_followon();engine,raw=rows['engine']
+        self.assertTrue(meta['inheritedNativeRoleProof']);self.assertEqual(engine['contract'],'rockingest.native-client-inherited-role-index.v1')
+        self.assertEqual(engine['buildReceipt'],self.roles['engine']['buildReceipt'])
+        self.assertEqual(engine['imageId'],self.followroles['engine']['imageId']);self.assertEqual(engine['commit'],self.target)
+        self.assertEqual(engine['inheritedProof']['followOnRoleReceiptSha256'],self.followroles['engine']['receiptSha256'])
+        self.assertEqual(rows['automation'][1],(self.prior/'automation-qualified.json').read_bytes())
+        self.assertEqual(set(m.preserve(self.index,rows,uid=self.uid)),set(m.ROLES))
+        self.assertEqual((self.index/(engine['imageId'][7:]+'.json')).read_bytes(),raw)
+    @unittest.skipUnless(os.environ.get('ROCKINGEST_REGISTERED_V3_SOURCE'),'requires independent exact registered runner checkout')
+    def test_actual_registered_v3_role_admission_reaches_git_boundary(self):
+        # Use the actual independently pinned checker/runner. The local test
+        # supplies synthetic inspect output and stops at the real Git-toolchain
+        # boundary; it does not claim the runtime subprocess was exercised.
+        root=Path(os.environ['ROCKINGEST_REGISTERED_V3_SOURCE'])
+        source=root/'registered_run.py'
+        self.assertEqual(m.digest(source.read_bytes()),'6a0488ac07f2491596535258fb4a8181a219a33645dfd5d3ffd7ef52a2aed67e')
+        sys.path.insert(0,str(root))
+        try:
+            import registered_run as runner
+            rows,_=self.validate_followon();m.preserve(self.index,rows,uid=self.uid)
+            engine=rows['engine'][0];r={'imageId':engine['imageId'],'reference':engine['reference']}
+            model=self.base/'model-study';model.mkdir();out=model/'pair';out.mkdir()
+            witness=self.write(model/'current-role-witness.json',{'contract':'rockingest.native-client-current-image-study.v1','roles':{'engine':r}})
+            evidence={'roles':{'engine':r},'qualificationSha256':witness}
+            git=Path('/srv/topomare-hot/staging/rk-benchmark-broker-git-20261205/git')
+            orig=Path.lstat
+            def stop(path):
+                if path==git:raise RuntimeError('independent_git_supply_boundary')
+                return orig(path)
+            def inspect(argv,timeout):
+                self.assertEqual(argv,['docker','image','inspect',engine['imageId']])
+                return json.dumps([self.images[engine['reference']]]).encode()
+            with patch.object(Path,'lstat',stop),patch.object(runner.subprocess,'check_output',side_effect=inspect):
+                with self.assertRaisesRegex(RuntimeError,'independent_git_supply_boundary'):
+                    runner.actual_image_admission({'qualifiedImagesRoot':str(self.index)},evidence,out)
+        finally:sys.path.remove(str(root))
+    def test_followon_refuses_changed_layer_live_api_and_native_pins(self):
+        layer=self.images[self.followrefs['engine']]['RootFS']['Layers'];layer[1]='different-native'
+        with self.assertRaisesRegex(ValueError,'lineage_changed'):self.validate_followon()
+        layer[1]='layer-native'
+        self.followcontainers['api']['State']['Running']=False
+        with self.assertRaisesRegex(ValueError,'live_role_changed'):self.validate_followon()
+        self.followcontainers['api']['State']['Running']=True
+        (self.current.resolve()/'ops/native-clients/pins.json').write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError,'current_source_changed'):self.validate_followon()
+    def test_followon_refuses_replaced_actual_old_receipt(self):
+        (self.prior/'engine-qualified.json').write_bytes(b'{}')
+        with self.assertRaisesRegex(ValueError,'receipt_changed'):self.validate_followon()
+    # Inherited baseline controls run only in Controls, not against the
+    # deliberately distinct follow-on receiver contract.
+    test_exact_original_role_bytes_and_future_reuse_no_overwrite=None
+    test_actual_current_image_both_roles_and_none_if_wrong=None
+    test_changed_activation_stock_receipt_or_registered_corpus_refused=None
 
 if __name__=='__main__':unittest.main()

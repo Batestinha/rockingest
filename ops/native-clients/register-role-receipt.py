@@ -23,6 +23,9 @@ OID=re.compile(r'[0-9a-f]{40}\Z')
 IMAGE=re.compile(r'sha256:[0-9a-f]{64}\Z')
 REF=re.compile(r'169\.254\.74\.1:5055/topomare/rockingest-(?:engine|automation)-qualified@sha256:[0-9a-f]{64}\Z')
 ROLES=('engine','automation')
+FIRST_COMMIT='bba46bfd710fec762443a732e4550e288cc1377d'
+FIRST_STAGE=STAGES/'rockingest-native-release-bba46bfd-v9'
+API_REF=re.compile(r'169\.254\.74\.1:5055/topomare/rockingest-api-qualified@sha256:[0-9a-f]{64}\Z')
 
 def need(value,reason):
     if not value:raise ValueError(reason)
@@ -122,6 +125,135 @@ def validate_stage(stage,qualification_sha,active_sha,*,stage_root=STAGES,curren
     return result,{'commit':commit,'tree':tree,'qualificationSha256':digest(q_raw),'activationSha256':digest(active_raw),
                    'stockActiveReceiptSha256':active['stockActiveReceiptSha256']}
 
+def validate_followon(stage,qualification_sha,active_sha,prior_stage,*,stage_root=STAGES,current=CURRENT,
+                      envfile=ENV,stock_root=STOCK,uid=0,inspect_runtime=inspect,prior_commit=FIRST_COMMIT):
+    """Verify actual code-only successor, and index old native proof as inherited."""
+    need(stage.parent==stage_root and stage.name.startswith('rockingest-native-daily-runtime-') and
+         prior_stage.parent==stage_root and prior_stage.name=='rockingest-native-release-bba46bfd-v9',
+         'native_role_index_followon_stage_scope')
+    private_dir(stage,uid);private_dir(prior_stage,uid)
+    active,araw=json_file(stage/'active.json',active_sha,uid=uid)
+    q,qraw=json_file(stage/'qualification.json',qualification_sha,uid=uid)
+    need(active['contract']=='rockingest.native-client-daily-runtime-transition.v1' and
+         q['contract']=='rockingest.native-client-daily-runtime-qualification.v1' and active['qualificationSha256']==qualification_sha and
+         active['planSha256']==q['planSha256'] and active['automaticImportsResumed'] is False and
+         active['schemaMigration'] is q['schemaMigration'] is False and q['providerCalls']==0 and set(q['roles'])=={'engine','api'},
+         'native_role_index_followon_transition_invalid')
+    plan,praw=json_file(stage/'plan.json',q['planSha256'],uid=uid)
+    need(plan['contract']=='rockingest.native-client-daily-runtime-plan.v1' and
+         plan['manifestSha256']==q['manifestSha256'] and OID.fullmatch(plan['target']) and OID.fullmatch(plan['tree']),
+         'native_role_index_followon_plan_invalid')
+    manifest,mraw=json_file(Path(plan['capsule'])/'manifest.json',plan['manifestSha256'],uid=uid)
+    commit,tree,pins=plan['target'],plan['tree'],plan['nativePinsSha256']
+    need(manifest['contract']=='rockingest.native-client-daily-runtime-materialization.v1' and
+         (manifest['baseCommit'],manifest['targetCommit'],manifest['targetTree'],manifest['nativePinsSha256'],manifest['schema'])==
+         (prior_commit,commit,tree,pins,75) and manifest['automationRoleRuntimeUnchangedAndRetired'] is True,
+         'native_role_index_followon_materialization_changed')
+    # The follow-on plan itself pins the actual, independently activated V9
+    # package release. Reopen its original package proofs and stock receipt,
+    # not a guessed package build for the new thin engine.
+    old,oldraw=json_file(prior_stage/'active.json',plan['initialActiveSha256'],uid=uid)
+    oq,oqraw=json_file(prior_stage/'qualification.json',plan['initialQualificationSha256'],uid=uid)
+    need(old['contract']=='rockingest.native-client-direct-release.v1' and
+         old['qualificationSha256']==digest(oqraw) and old['automaticImportResumed'] is False and old['schemaMigration'] is False and
+         old['automaticUnitsRemainRetired'] is True and oq['contract']=='rockingest.native-client-packaging-qualification.v1' and
+         oq['planSha256']==old['planSha256'] and oq['retiredProcessingRemainOff'] is True and set(oq['roles'])==set(ROLES),
+         'native_role_index_followon_prior_unqualified')
+    parents={};prior_images={}
+    for role in ROLES:
+        r=oq['roles'][role];obj,raw=json_file(prior_stage/(role+'-qualified.json'),r['receiptSha256'],uid=uid)
+        need(obj=={k:v for k,v in r.items() if k!='receiptSha256'} and plan[role]==r and obj['commit']==prior_commit and
+             obj['tree']==plan['priorTree'] and obj['activated'] is False and IMAGE.fullmatch(obj['imageId']) and REF.fullmatch(obj['reference']),
+             'native_role_index_followon_prior_role_changed')
+        w=obj['buildReceipt'];names={'codex','claude','gemini','grok'} if role=='engine' else {'codex','claude','gemini'}
+        need(w['role']==role and w['pinSha256']==pins and w['noNetwork'] is True and w['uid']==(62005 if role=='engine' else 62010) and
+             HEX.fullmatch(w['buildReceiptSha256']) and set(w['providerPackages'])==names and
+             all(HEX.fullmatch(v['sha256']) and type(v['nativePackageProofCount']) is int and v['nativePackageProofCount']>0 for v in w['providerPackages'].values()),
+             'native_role_index_followon_prior_native_proof_invalid')
+        actual=inspect_runtime('image',obj['reference'])
+        need(actual['Id']==obj['imageId'] and obj['reference'] in actual['RepoDigests'] and
+             actual['Config']['Labels']['org.opencontainers.image.revision']==prior_commit,'native_role_index_followon_prior_image_changed')
+        if role=='engine':need(actual['Config']['Labels']['de.topomare.rockingest.native-client-pins-sha256']==pins,'native_role_index_followon_prior_pins_changed')
+        parents[role]=(obj,raw);prior_images[role]=actual
+    oldstock,_=json_file(stock_root/prior_commit/'active.json',old['stockActiveReceiptSha256'],uid=uid)
+    need(oldstock=={'commit':prior_commit,'tree':plan['priorTree'],'images':{r:parents[r][0]['reference'] for r in ROLES}} and
+         old['after']['live']['commit']==prior_commit and old['after']['live']['services']['engine']['imageId']==parents['engine'][0]['imageId'] and
+         old['after']['automationReference']==parents['automation'][0]['reference'],'native_role_index_followon_prior_activation_changed')
+
+    roles={};images={}
+    for role in ('engine','api'):
+        r=q['roles'][role];obj,raw=json_file(stage/(role+'-qualified.json'),r['receiptSha256'],uid=uid)
+        ref=obj['reference'];img=obj['imageId']
+        need(obj=={k:v for k,v in r.items() if k!='receiptSha256'} and obj['contract']=='rockingest.native-client-daily-runtime-role.v1' and
+             obj['planSha256']==q['planSha256'] and obj['role']==role and obj['commit']==commit and obj['tree']==tree and obj['activated'] is False and
+             IMAGE.fullmatch(img) and (REF.fullmatch(ref) and 'rockingest-engine-qualified@' in ref if role=='engine' else API_REF.fullmatch(ref)),
+             'native_role_index_followon_role_changed')
+        actual=inspect_runtime('image',ref);labels=actual['Config']['Labels']
+        need(actual['Id']==img and ref in actual['RepoDigests'] and labels['org.opencontainers.image.revision']==commit and
+             labels['de.topomare.source.tree']==tree and labels['de.topomare.daily-runtime.materialization-sha256']==plan['manifestSha256'] and
+             labels['de.topomare.daily-runtime.base']==obj['baseReference'],'native_role_index_followon_image_changed')
+        roles[role]=(obj,raw);images[role]=actual
+    engine=roles['engine'][0];base=parents['engine'][0];build=base['buildReceipt'];new=images['engine'];oldimg=prior_images['engine']
+    need(engine['baseReference']==base['reference'] and engine['baseImageId']==base['imageId'] and
+         new['RootFS']['Layers'][:-1]==oldimg['RootFS']['Layers'] and len(new['RootFS']['Layers'])==len(oldimg['RootFS']['Layers'])+1,
+         'native_role_index_followon_native_layer_lineage_changed')
+    patch={'org.opencontainers.image.revision':commit,'de.topomare.source.tree':tree,
+           'de.topomare.daily-runtime.base':base['reference'],'de.topomare.daily-runtime.materialization-sha256':plan['manifestSha256'],
+           'de.topomare.rockingest.native-client-pins-sha256':pins}
+    before=dict(oldimg['Config']);after=dict(new['Config'])
+    need(after.pop('Labels')==(before.pop('Labels') or {})|patch,'native_role_index_followon_engine_labels_changed')
+    key='ROCKINGEST_ENGINE_REVISION=';before_env=before.pop('Env');after_env=after.pop('Env')
+    need(before==after and [x for x in before_env if not x.startswith(key)]==[x for x in after_env if not x.startswith(key)] and
+         after_env.count(key+commit)==1,'native_role_index_followon_engine_config_changed')
+    for field,candidate in [('baseRuntime',False),('candidateRuntime',True)]:
+        proof=engine[field]
+        need(proof['verifiedInheritedNativeClientBytesByLayerLineage'] is True and proof['candidateImports'] is candidate and
+             proof['nativePinsSha256']==pins and proof['nativeBuildReceiptSha256']==build['buildReceiptSha256'] and
+             proof['schema']==75 and proof['uid']==62005 and proof['verifiedEngineDelta']==len(manifest['engineDelta']),
+             'native_role_index_followon_engine_probe_changed')
+    api=roles['api'][0];need(api['candidateRuntime']['verifiedExactRuntime'] is True and
+                            api['candidateRuntime']['mountedStatusFixture'] is True and api['candidateRuntime']['uid']==62005,
+                            'native_role_index_followon_api_probe_changed')
+    auto=parents['automation'][0]
+    need(q['automation']['reference']==auto['reference'] and q['automation']['imageId']==auto['imageId'] and
+         q['automation']['sourceRevision']==prior_commit and active['after']['automationReference']==auto['reference'] and
+         active['after']['automationImageId']==auto['imageId'],'native_role_index_followon_retained_automation_changed')
+    # Actual follow-on stock receipt selects engine+API; automation remains
+    # dormant from the first package release, not a newly built third role.
+    roles_refs={r:roles[r][0]['reference'] for r in ('engine','api')}
+    need(q['promotion']=={'commit':commit,'tree':tree,'build':[],'reuse':roles_refs,'runtimeBases':{},'migrate':False},'native_role_index_followon_promotion_changed')
+    stock,_=json_file(stock_root/commit/'active.json',active['stockActiveReceiptSha256'],uid=uid)
+    need(stock=={'commit':commit,'tree':tree,'images':roles_refs},'native_role_index_followon_stock_active_changed')
+    source=current.resolve();actual_source,_=json_file(source/'.direct-source.json',uid=uid)
+    need(source.name==commit and actual_source=={'commit':commit,'tree':tree} and
+         digest(direct(source/'ops/native-clients/pins.json',uid=uid))==pins,'native_role_index_followon_current_source_changed')
+    env=read_environment(envfile,uid)
+    need((env['ROCKINGEST_RELEASE_COMMIT'],env['ROCKINGEST_RELEASE_TREE'],env['ROCKINGEST_ENGINE_IMAGE'],env['ROCKINGEST_API_IMAGE'],env['ROCKINGEST_AUTOMATION_IMAGE'])==
+         (commit,tree,roles_refs['engine'],roles_refs['api'],auto['reference']),'native_role_index_followon_live_env_changed')
+    live=active['after']['live'];retired=old['after']['live']['retired']
+    need(live['commit']==commit and live['retired']==active['retiredAutomaticUnits']==retired and
+         live['schema']==old['after']['live']['schema'] and active['after']['apiReference']==roles_refs['api'],
+         'native_role_index_followon_live_receipt_changed')
+    for role in ('engine','api'):
+        container=inspect_runtime('container','rockingest-'+role+'-1')
+        need(container['State']['Running'] is True and container['Image']==roles[role][0]['imageId']==live['services'][role]['imageId'],
+             'native_role_index_followon_live_role_changed')
+    need(current.resolve()==source and read_environment(envfile,uid)==env,'native_role_index_followon_live_env_changed')
+    # Compatibility index for the registered native runner. The package
+    # object is copied byte-for-byte semantically from V9. Explicit lineage
+    # receipts say it is inherited, not a new package build or canary.
+    converted={'contract':'rockingest.native-client-inherited-role-index.v1','imageId':engine['imageId'],'reference':engine['reference'],
+               'commit':commit,'tree':tree,'activated':True,'buildReceipt':build,
+               'inheritedProof':{'priorImageId':base['imageId'],'priorRoleReceiptSha256':digest(parents['engine'][1]),
+                   'priorQualificationSha256':digest(oqraw),'priorActivationSha256':digest(oldraw),
+                   'followOnRoleReceiptSha256':digest(roles['engine'][1]),'followOnQualificationSha256':digest(qraw),
+                   'followOnActivationSha256':digest(araw),'followOnPlanSha256':digest(praw),'materializationSha256':digest(mraw),
+                   'candidateRuntime':engine['candidateRuntime'],'stockActiveReceiptSha256':active['stockActiveReceiptSha256']}}
+    raw=json.dumps(converted,sort_keys=True,indent=2,allow_nan=False).encode()+b'\n'
+    return {'engine':(converted,raw),'automation':parents['automation']},{
+        'commit':commit,'tree':tree,'qualificationSha256':digest(qraw),'activationSha256':digest(araw),
+        'stockActiveReceiptSha256':active['stockActiveReceiptSha256'],'inheritedNativeRoleProof':True}
+
 def preserve(root,roles,*,uid=0):
     for role,(obj,raw) in roles.items():
         path=root/(obj['imageId'].removeprefix('sha256:')+'.json')
@@ -143,10 +275,16 @@ def preserve(root,roles,*,uid=0):
         finally:os.close(dfd)
     return {role:{'imageId':obj['imageId'],'reference':obj['reference'],'receiptSha256':digest(raw)} for role,(obj,raw) in roles.items()}
 
-def register(stage,manifest,qualification_sha,activation_sha):
+def register(stage,manifest,qualification_sha,activation_sha,prior_stage=None):
     need(os.geteuid()==0,'native_role_index_root_required')
     root=index_directory(manifest)
-    rows,meta=validate_stage(stage,qualification_sha,activation_sha)
+    q,_=json_file(stage/'qualification.json',qualification_sha)
+    if q['contract']=='rockingest.native-client-daily-runtime-qualification.v1':
+        need(prior_stage is not None and prior_stage==FIRST_STAGE,'native_role_index_actual_prior_stage_required')
+        rows,meta=validate_followon(stage,qualification_sha,activation_sha,prior_stage)
+    else:
+        need(prior_stage is None,'native_role_index_unexpected_prior_stage')
+        rows,meta=validate_stage(stage,qualification_sha,activation_sha)
     saved=preserve(root,rows)
     return {'contract':'rockingest.native-client-qualified-role-index.v1','registered':True,**meta,'roles':saved,'ownerWrites':0,'providerCalls':0}
 
@@ -154,6 +292,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--stage',type=Path,required=True);p.add_argument('--manifest',type=Path,required=True)
     p.add_argument('--qualification-sha',required=True);p.add_argument('--activation-sha',required=True)
+    p.add_argument('--prior-stage',type=Path)
     a=p.parse_args();os.umask(0o077)
-    print(json.dumps(register(a.stage,a.manifest,a.qualification_sha,a.activation_sha),sort_keys=True))
+    print(json.dumps(register(a.stage,a.manifest,a.qualification_sha,a.activation_sha,a.prior_stage),sort_keys=True))
 if __name__=='__main__':main()

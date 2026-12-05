@@ -410,6 +410,28 @@ the same index. A corpus without a full independently measured three-source
 physical replay registration cannot give candidates credit for unmeasured
 checks, and cannot authorize stronger assignment on missing/held evidence.
 
+The initial daily-runtime code follow-on has a distinct actual engine+API
+activation receipt, with the already-qualified BBA automation role
+retained (dormant). Its engine inherits the original BBA native package
+layers. Index it using the same command with:
+
+    --prior-stage /srv/topomare-hot/staging/rockingest-native-release-bba46bfd-v9
+
+The helper reopens the follow-on plan, materialization, qualification,
+role receipts and actual active stock engine+API receipt; it also reopens
+the exact predecessor V9 activation and both original native package
+qualifications pinned by that plan. It checks the actual immutable image
+IDs and engine inherited layer/config/label lineage, current source and
+pins, both independent engine runtime probes and unchanged old native
+package hash, actual API proof and live engine/API, and retained old
+automation. The indexed new engine is explicitly an inherited role proof
+with original buildReceipt, source/image identities and all provenance
+hashes, not a newly invented native package build/canary. BBA automation's
+original bytes remain exact. The stock registered engine admission can
+then reopen that proof and independently check actual image and Git
+toolchain as usual. Missing prior/candidate receipts, mismatched lineage
+or activation remain held.
+
 ### Pending provider comparison is not "no stronger model"
 
 Registered corpus selectors may return `candidate_pending` when a concrete
