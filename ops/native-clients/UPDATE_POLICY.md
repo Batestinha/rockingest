@@ -52,7 +52,25 @@ It does not claim model visibility. The authorized normal subscription client
 or provider API catalog collector supplies the optional model observations
 with the same actual account reference. Static provider documentation,
 incomplete/truncated list, missing CLI, stale or mismatched account never
-proves a model is hidden. An established alert remains held rather than
+proves a model is hidden for the same account.
+
+Separate **informational** host-versus-pipeline catalogue discrepancy:
+`pipelineCatalogs` in observations binds the independent enabled roster
+`accounts:[{accountRef,provider,accessType,roles}]` and every actual observed
+catalogue `catalogs:[{role,accountRef,provider,accessType,source,checkedAt,models,complete:true}]`.
+Do not infer the roster from successful reads. A fresh, complete subscription
+client listing (or explicitly labelled `subscription_client_cache`) on the
+host can use null accountRef; a provider API list is compared only with API
+access catalogues. A model missing from the union of **all** independently
+listed enabled account/role catalogues of that provider/access type opens a
+`catalogue-discrepancy:<provider>:<model>` signal. It carries identity confidence,
+access type, source label, coverage counts, possible entitlement difference
+and `clientPinCauseProven:false`. It is not evidence the pin caused the
+difference, not routing authorization, not an automatic rebuild, and does
+not block an otherwise valid client-only update. Missing, incomplete or stale
+catalogues hold any existing signal without falsely clearing it; actual
+visibility on any enabled account resolves it. The same-account native
+visibility alarm remains separate; a cache does not prove same-account hiding. An established alert remains held rather than
 silently disappearing when a later observation is unavailable.
 
 ```sh

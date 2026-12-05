@@ -56,6 +56,35 @@ class Drift(unittest.TestCase):
             self.assertEqual(report['nextState']['alerts'][key]['firstSeen'],first['nextState']['alerts'][key]['firstSeen'])
         ob['images']['engine']['providers']['openai']['models'].append('model-b')
         self.assertEqual(self.plan(ob,first['nextState'])['nextState']['alerts'][key]['state'],'resolved')
+    def test_fedora_unbound_catalogue_discrepancy_requires_all_enabled_accounts(self):
+        ob=obs()
+        host=ob['host']['providers']['openai']
+        host.update(models=['gpt-6.2-astra','gpt-6.1-sol'],accountRef=None,modelsSource='subscription_client_cache')
+        accounts=[{'accountRef':a*12,'provider':'openai','accessType':'subscription','roles':['engine']} for a in ('c','d')]
+        catalogue=[{'role':'engine','accountRef':a['accountRef'],'provider':'openai','accessType':'subscription',
+                    'source':'subscription_client','checkedAt':d.iso(NOW),'models':['gpt-6.1-sol'],'complete':True} for a in accounts]
+        ob['pipelineCatalogs']={'accounts':accounts,'catalogs':catalogue}
+        first=self.plan(ob);key='catalogue-discrepancy:openai:gpt-6.2-astra'
+        detail=first['nextState']['alerts'][key]['detail']
+        self.assertEqual(first['decision'],'no_change')
+        self.assertEqual(detail['hostIdentityConfidence'],'unbound');self.assertEqual(detail['enabledAccountCount'],2)
+        self.assertTrue(detail['possibleEntitlementDifference']);self.assertFalse(detail['clientPinCauseProven'])
+        self.assertNotIn('visibility:engine:openai:gpt-6.2-astra',first['nextState']['alerts'])
+        for mode in ('missing','stale','incomplete','docs','unknown_host'):
+            partial=deepcopy(ob)
+            if mode=='missing':partial['pipelineCatalogs']['catalogs'].pop()
+            elif mode=='stale':partial['pipelineCatalogs']['catalogs'][1]['checkedAt']=d.iso(NOW-timedelta(days=3))
+            elif mode=='incomplete':partial['pipelineCatalogs']['catalogs'][1]['complete']=False
+            elif mode=='docs':partial['pipelineCatalogs']['catalogs'][1]['source']='provider_documentation'
+            else:partial['host']['providers']['openai']['modelsComplete']=False
+            self.assertNotIn(key,self.plan(partial)['nextState']['alerts'])
+            self.assertEqual(self.plan(partial,first['nextState'])['nextState']['alerts'][key]['state'],'held')
+        ob['pipelineCatalogs']['catalogs'][1]['models'].append('gpt-6.2-astra')
+        self.assertEqual(self.plan(ob,first['nextState'])['nextState']['alerts'][key]['state'],'resolved')
+        ob['pipelineCatalogs']['catalogs'][1]['models'].pop()
+        host['accountRef']='e'*12
+        self.assertEqual(self.plan(ob)['nextState']['alerts'][key]['detail']['hostIdentityConfidence'],'different_account')
+
     def test_host_missing_is_not_image_hidden_or_blocking(self):
         ob=obs();ob['host']['providers']['google'].update(versionStatus='not_installed',version=None,modelsStatus='not_requested',models=None,accountRef=None,modelsObservedAt=None)
         report=self.plan(ob);self.assertEqual(report['decision'],'no_change')

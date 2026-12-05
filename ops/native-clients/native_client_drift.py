@@ -174,18 +174,48 @@ def propose_pins(pins,official,linux,latest_sha,linux_sha,now):
 
 def _observation(value,now):
     expected='versionStatus version observedAt modelsStatus models modelsObservedAt accountRef'
-    if not isinstance(value,dict) or set(value)-{'modelsSource','modelsComplete'}!=set(expected.split()):return None
+    if not isinstance(value,dict) or set(value)-{'modelsSource','modelsComplete','modelsAccessType'}!=set(expected.split()):return None
     status=value['versionStatus'];v=value['version']
     if status not in ('observed','unavailable','not_installed','unsupported') or not fresh(value['observedAt'],now):return None
     if status=='observed' and not matches(VERSION,v) or status!='observed' and v is not None:return None
     ms=value['modelsStatus'];models=value['models'];ref=value['accountRef']
     if ms not in ('observed','not_requested','unavailable','unsupported'):return None
-    complete=(ms=='observed' and value.get('modelsComplete') is True and value.get('modelsSource') in ('subscription_client','provider_api','runtime_native') and isinstance(models,list) and len(models)<=512 and len(set(models))==len(models) and
-              all(matches(SAFE_MODEL,x) for x in models) and matches(ACCOUNT,ref) and value['modelsObservedAt'] is not None and fresh(value['modelsObservedAt'],now))
-    return {'version':v,'versionStatus':status,'models':set(models) if complete else None,'accountRef':ref if complete else None}
+    source=value.get('modelsSource')
+    access=value.get('modelsAccessType',{'subscription_client':'subscription','subscription_client_cache':'subscription','provider_api':'api'}.get(source))
+    complete=(ms=='observed' and value.get('modelsComplete') is True and source in ('subscription_client','subscription_client_cache','provider_api','runtime_native') and isinstance(models,list) and len(models)<=512 and len(set(models))==len(models) and
+              all(matches(SAFE_MODEL,x) for x in models) and (ref is None or matches(ACCOUNT,ref)) and value['modelsObservedAt'] is not None and fresh(value['modelsObservedAt'],now))
+    return {'version':v,'versionStatus':status,'models':set(models) if complete else None,'accountRef':ref if complete else None,'modelsSource':source,'accessType':access}
 
 def observation(value,now):
     try:return _observation(value,now)
+    except (ValueError,KeyError,TypeError,AttributeError):return None
+
+
+def complete_pipeline_catalogs(value,provider,access,now,runtime):
+    """Return every enabled account/role's fresh actual catalogue or unknown.
+
+    A complete roster is supplied by the independent runtime collector, never
+    inferred from one configured route or from the subset of successful reads.
+    """
+    try:
+        need(fields(value,'accounts catalogs') and isinstance(value['accounts'],list) and isinstance(value['catalogs'],list) and 0<len(value['accounts'])<=128 and len(value['catalogs'])<=256,'pipeline_catalogue_invalid')
+        expected=set()
+        for row in value['accounts']:
+            need(fields(row,'accountRef provider accessType roles') and matches(ACCOUNT,row['accountRef']) and row['provider'] in PROVIDERS and row['accessType'] in ('subscription','api') and isinstance(row['roles'],list) and 0<len(row['roles'])<=len(ROLES) and len(set(row['roles']))==len(row['roles']) and all(r in ROLES and row['provider'] in ROLES[r] for r in row['roles']),'pipeline_catalogue_roster_invalid')
+            if row['provider']==provider and row['accessType']==access:
+                for role in row['roles']:
+                    item=(role,row['accountRef'])
+                    need(item not in expected,'pipeline_catalogue_roster_duplicate');expected.add(item)
+        need(expected and all(role in runtime for role,_ in expected),'pipeline_catalogue_runtime_unknown')
+        covered={}
+        for row in value['catalogs']:
+            if row.get('provider')!=provider or row.get('accessType')!=access:continue
+            item=(row.get('role'),row.get('accountRef'))
+            models=row.get('models')
+            need(fields(row,'role accountRef provider accessType source checkedAt models complete') and item in expected and item not in covered and row['source'] in ('subscription_client','provider_api','runtime_native') and row['complete'] is True and fresh(row['checkedAt'],now) and isinstance(models,list) and len(models)<=512 and len(set(models))==len(models) and all(matches(SAFE_MODEL,m) for m in models),'pipeline_catalogue_incomplete')
+            covered[item]=set(models)
+        need(set(covered)==expected,'pipeline_catalogue_incomplete')
+        return set.union(*covered.values()),{account for _,account in expected},len(expected)
     except (ValueError,KeyError,TypeError,AttributeError):return None
 
 
@@ -257,7 +287,7 @@ def plan(pins,pin_sha,official,official_sha,linux,linux_sha,observations,control
     try:current_observations=isinstance(observations,dict) and observations.get('contract')==OBS and fresh(observations.get('observedAt'),now)
     except ValueError:current_observations=False
     if not current_observations:
-        blocking.append('native_runtime_observations_unavailable');unknown.update({'image:','host:','visibility:'});observations={}
+        blocking.append('native_runtime_observations_unavailable');unknown.update({'image:','host:','visibility:','catalogue-discrepancy:'});observations={}
     host=observations.get('host',{}).get('providers',{})
     image=observations.get('images',{})
     for role,expected in ROLES.items():
@@ -276,7 +306,7 @@ def plan(pins,pin_sha,official,official_sha,linux,linux_sha,observations,control
             elif i['version']!=pp[p]['version'] or not (row.get('pinsSha256')==pin_sha or row.get('rolePinsSha256')==role_pin_sha(pins,role)):
                 signal(key,'installed_source_pin_mismatch',p,role,{'installed':i['version'],'pinned':pp[p]['version'],'manifestMatched':row.get('pinsSha256')==pin_sha or row.get('rolePinsSha256')==role_pin_sha(pins,role)})
             compare=f'visibility:{role}:{p}:'
-            if not h or not i or h['versionStatus']!='observed' or i['versionStatus']!='observed' or h['models'] is None or i['models'] is None or h['accountRef']!=i['accountRef']:
+            if not h or not i or h['versionStatus']!='observed' or i['versionStatus']!='observed' or h['models'] is None or i['models'] is None or not h['accountRef'] or h['accountRef']!=i['accountRef'] or h['modelsSource']=='subscription_client_cache' or i['modelsSource']=='subscription_client_cache' or h['accessType']!=i['accessType']:
                 unknown.add(compare)
             else:
                 for model in sorted(h['models']-i['models']):
@@ -289,6 +319,18 @@ def plan(pins,pin_sha,official,official_sha,linux,linux_sha,observations,control
             unknown.add(key)
         elif h['version']!=pp[p]['version']:
             signal(key,'host_source_pin_mismatch',p,'host',{'host':h['version'],'pinned':pp[p]['version']})
+        compare=f'catalogue-discrepancy:{p}:'
+        if h and h['versionStatus']=='observed' and h['models'] is not None and h['accessType'] in ('subscription','api'):
+            catalogues=complete_pipeline_catalogs(observations.get('pipelineCatalogs'),p,h['accessType'],now,runtime)
+        else:catalogues=None
+        if catalogues is None:unknown.add(compare)
+        else:
+            models,accounts,count=catalogues
+            for model in sorted(h['models']-models):
+                signal(compare+model,'host_model_catalogue_discrepancy',p,'pipeline',
+                    {'model':model,'hostIdentityConfidence':'unbound' if h['accountRef'] is None else 'matched_account_among_enabled' if h['accountRef'] in accounts else 'different_account',
+                    'accessType':h['accessType'],'hostCatalogueSource':h['modelsSource'],'enabledAccountCount':len(accounts),'completeAccountRoleCount':count,
+                    'possibleEntitlementDifference':True,'clientPinCauseProven':False,'informational':True})
     changed=bool(updates or any(k.startswith('image:') for k in signals))
     if changed and not updates:target=pins;target_sha=pin_sha
     # A model visibility difference with equal current client pins is a
