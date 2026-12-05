@@ -64,9 +64,10 @@ def independent_verdict(case,stage,report,judgement,authority_bundle):
         return {'independentStatus':'independent_full_replay_not_provided','qualified':False}
     try:
         authority,root,gate=authority_bundle
-        pin=authority['cases'][case]
+        pins=authority['cases'][case]
+        pin=next((x for x in pins if x.get('requestKey')==report['requestKey']),None) if isinstance(pins,list) else pins
         # A result cannot authorize its own inputs or merely claim passed.
-        if judgement!=pin or pin.get('requestKey')!=report['requestKey'] or pin.get('candidate')!=report['candidate'] or pin.get('baseline')!=report['baseline']:
+        if pin is None or judgement!=pin or pin.get('requestKey')!=report['requestKey'] or pin.get('candidate')!=report['candidate'] or pin.get('baseline')!=report['baseline']:
             raise ValueError('independent_candidate_or_authority_pin_mismatch')
         if pin.get('kind')=='ordinary_regression':
             path=pinned_file(pin['report'],root);value=doc(path)
@@ -108,58 +109,137 @@ def independent_verdict(case,stage,report,judgement,authority_bundle):
         # a malformed trust bundle never grants acceptance.
         return {'independentStatus':'independent_gate_refused','qualified':False}
 
-def summarize(case,stage,judgement,authority_bundle=None):
+def per_request(values,key):
+    if isinstance(values,list):return next((x for x in values if isinstance(x,dict) and x.get('requestKey')==key),None)
+    return values
+
+def shared_source(path,expected,campaign_path,campaign_sha):
+    db=pinned_file({'path':str(path),'sha256':expected},cap=32*1024**2)
+    campaign_file=pinned_file({'path':str(campaign_path),'sha256':campaign_sha},cap=65536)
+    campaign=doc(campaign_file)
+    if campaign.get('contract')!='rockingest.shared-historical-meter.v1' or db.parent!=campaign_file.parent or (Path(str(db)+'-wal').exists() and Path(str(db)+'-wal').stat().st_size):
+        raise ValueError('shared_score_meter_not_closed')
+    with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True) as store:
+        count=store.execute('SELECT count(*) FROM calls').fetchone()[0]
+        if count>campaign['maxCumulativeAttempts']:raise ValueError('shared_score_budget_exceeded')
+    return {'db':db,'sha256':expected,'campaignSha256':campaign_sha,'totalReservations':count,
+            'maxCumulativeAttempts':campaign['maxCumulativeAttempts']}
+
+def recovered_candidate(case,stage,report,authority_bundle,actual_reply):
+    if authority_bundle is None:return None
+    try:
+        authority,root,_=authority_bundle
+        pin=per_request(authority['cases'].get(case),report['requestKey'])
+        if not pin or not pin.get('storedResolution'):return None
+        path=pinned_file(pin['storedResolution'],root);value=doc(path)
+        if not value or value.get('requestKey')!=report['requestKey'] or value.get('baseline')!=report['baseline'] or value.get('candidate')!=pin.get('candidate'):
+            raise ValueError
+        if value.get('contract')=='rockingest.stored-native-materialization.v1':
+            valid=value.get('nativeCalls')==0 and value.get('status')=='candidate' and value.get('replyFileSha256')==report['nativeReplySha256']
+        elif value.get('contract')=='rockingest.independently-resolved-stored-historical-candidate.v1':
+            valid=value.get('additionalNativeCalls')==0 and value.get('ownerWrites')==0 and value.get('static')=='passed' and value.get('withRepository')=='confirmed' and value.get('brokerReplySha256')==report['nativeReplySha256']
+        else:valid=False
+        if not valid or actual_reply.get('status')!='candidate':raise ValueError
+        return {'candidate':value['candidate'],'storedResolutionSha256':pin['storedResolution']['sha256'],'additionalNativeCalls':0}
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return None
+
+def summarize(case,stage,judgement,authority_bundle=None,shared=None):
     if stage is None:return {'case':case,'status':'not_run','engineeringAttempts':0,'qualified':False}
     p=Path(stage).absolute();prep=doc(p/'prepared.json');plan=doc(p/'client/plan.json');out=doc(p/'client/native-outcome.json')
     prior=doc(p/'predecessor-no-spend.json')
     closure=doc(p/'closure.json');uncertain=doc(p/'client/native-uncertain.json')
     report={'case':case,'historicalReplay':True,'preparedSha256':sha(p/'prepared.json') if prep else None,
         'baseline':prep.get('baseline') if prep else None,'requestKey':plan.get('requestKey') if plan else None,
+        'responseContract':plan.get('responseContract') if plan else None,
         'closed':bool(closure and closure.get('allPeersRemoved')),'priorZeroReservationReceipt':bool(prior),'qualified':False}
-    db=p/'journal/history.sqlite'
-    if not db.is_file() or (Path(str(db)+'-wal').exists() and Path(str(db)+'-wal').stat().st_size):
+    db=p/'journal/history.sqlite';meter_receipt=doc(p/'shared-meter-readback.json')
+    if meter_receipt is not None:
+        if shared is None or meter_receipt['requestKey']!=report['requestKey'] or meter_receipt['closure']!=closure:
+            return {**report,'status':'shared_journal_receipt_unavailable','engineeringAttempts':None}
+        db=shared['db'];report['sharedMeterCampaignSha256']=shared['campaignSha256']
+    if not report['closed'] or not db.is_file() or (Path(str(db)+'-wal').exists() and Path(str(db)+'-wal').stat().st_size):
         return {**report,'status':'journal_unavailable_or_not_closed','engineeringAttempts':None}
     with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True) as store:
-        rows=store.execute('SELECT id,job,kind,receipt FROM calls ORDER BY started,id').fetchall()
-        jobs=store.execute('SELECT key,status FROM jobs ORDER BY key').fetchall()
+        rows=store.execute('SELECT id,job,kind,receipt FROM calls WHERE job=? ORDER BY started,id',(report['requestKey'],)).fetchall()
+        jobs=store.execute('SELECT key,status,receipt FROM jobs WHERE key=?',(report['requestKey'],)).fetchall()
+        if meter_receipt is not None:
+            receipts=[{'id':id,'kind':kind,'receiptSha256':sha256(raw.encode()).hexdigest() if raw else None} for id,_,kind,raw in rows]
+            run=store.execute('SELECT case_sha,profile,prepared_sha,baseline,status,closure FROM benchmark_runs WHERE request_key=?',(report['requestKey'],)).fetchone()
+            if not run or tuple(run[:4])!=(prep['caseSha256'],plan['responseContract'],report['preparedSha256'],report['baseline']) or run[4]!=meter_receipt['status'] or not run[5] or json.loads(run[5])!=meter_receipt or receipts!=meter_receipt['calls']:
+                return {**report,'status':'shared_journal_receipt_changed','engineeringAttempts':None}
+        elif store.execute('SELECT count(*) FROM calls').fetchone()[0]!=len(rows):
+            return {**report,'status':'historical_journal_unrelated_calls','engineeringAttempts':None}
     calls=[]
     for identifier,job,kind,raw in rows:
         receipt=json.loads(raw) if raw else {}
         calls.append({'reservationId':identifier,'job':job,'kind':kind,'settledReceipt':raw is not None,
             **{k:receipt[k] for k in SAFE if k in receipt}})
-    attempts=[call for call in calls if call['kind']=='reader_engineering' and call['job']==report['requestKey']]
+    attempts=[call for call in calls if call['kind']=='reader_engineering']
     canaries=[call for call in calls if call['kind']=='engineering_canary']
     response_attempts=sum(bool(call.get('nativeResponseSha256')) for call in attempts)
     uncertainty=sum(not call.get('nativeResponseSha256') and call.get('dispatch')!='not_dispatched' for call in attempts)
     report.update(journalSha256=sha(db),canaryReservations=len(canaries),engineeringReservations=len(attempts),
         engineeringAttempts=response_attempts+uncertainty,settledEngineeringResponses=response_attempts,uncertainEngineeringAttempts=uncertainty,
-        calls=calls,jobs=[{'key':k,'state':v} for k,v in jobs])
+        calls=calls,jobs=[{'key':k,'state':v} for k,v,_ in jobs])
+    reply=doc(p/'client/native-reply.json')
+    settled=jobs[0] if len(jobs)==1 else None
+    broker_reply=json.loads(settled[2]) if settled and settled[2] else None
+    if reply is not None and broker_reply!=reply:
+        return {**report,'status':'native_receipt_journal_mismatch'}
+    if reply is not None:report['nativeReplySha256']=sha(p/'client/native-reply.json')
     if out is None:
-        status='uncertain_native_result' if attempts or uncertain else 'refused_before_native_dispatch'
-    elif out.get('requestKey')!=report['requestKey']:
+        if not rows and not jobs:status='refused_before_native_dispatch'
+        elif settled and settled[1]=='candidate' and broker_reply is not None and response_attempts and not uncertainty:
+            status='settled_broker_candidate_local_materialization_unavailable'
+        elif settled and settled[1]=='no_code' and broker_reply is not None:
+            status='settled_broker_no_code_local_result_unavailable'
+        else:status='uncertain_native_result' if attempts or uncertain else 'refused_before_native_dispatch'
+    elif out.get('requestKey')!=report['requestKey'] or reply is not None and out.get('resultSha256',report['nativeReplySha256'])!=report['nativeReplySha256']:
         status='native_receipt_request_mismatch'
     else:
         status=out.get('status','unavailable')
         report['nativeOutcome']=status;report['nativeReason']=out.get('reason')
         report['staticReason']=out.get('staticReason');report['candidate']=out.get('candidate')
-        report['nativeReplySha256']=out.get('resultSha256')
-        if status=='candidate' and response_attempts:
-            report.update(independent_verdict(case,p,report,judgement,authority_bundle))
+    if settled and settled[1]=='candidate' and reply is not None and response_attempts and not uncertainty:
+        if status!='candidate':
+            restored=recovered_candidate(case,p,report,authority_bundle,reply)
+            if restored is not None:
+                report.update(restored);status='recovered_candidate'
+        if status in ('candidate','recovered_candidate'):
+            report.update(independent_verdict(case,p,report,per_request(judgement,report['requestKey']),authority_bundle))
     report['status']=status
     return report
 
+def summarize_case(case,stages,judgements,authority,shared):
+    if stages is None:return summarize(case,None,judgements,authority,shared)
+    if isinstance(stages,str):stages=[stages]
+    if not isinstance(stages,list) or not 1<=len(stages)<=4 or len(set(stages))!=len(stages):raise ValueError('historical_score_round_roster_invalid')
+    rounds=[summarize(case,stage,judgements,authority,shared) for stage in stages]
+    keys=[r['requestKey'] for r in rounds if r.get('requestKey')]
+    if len(keys)!=len(set(keys)):raise ValueError('historical_score_duplicate_round_identity')
+    result={**rounds[-1],'rounds':rounds}
+    result['engineeringAttempts']=sum(r.get('engineeringAttempts') or 0 for r in rounds)
+    result['qualified']=any(r['qualified'] for r in rounds)
+    return result
+
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runs',type=Path,required=True,help='Parent-owned JSON map case ID -> retained closed stage')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runs',type=Path,required=True,help='Parent-owned JSON case ID to stage or ordered immutable rounds')
     p.add_argument('--independent-results',type=Path,help='Exact independent checker input pin map (not a pass claim)')
     p.add_argument('--checker-authority',type=Path);p.add_argument('--checker-authority-sha')
+    p.add_argument('--shared-ledger',type=Path);p.add_argument('--shared-ledger-sha');p.add_argument('--shared-campaign',type=Path);p.add_argument('--shared-campaign-sha')
     a=p.parse_args();runs=doc(a.runs) or {};scores=doc(a.independent_results) or {}
-    authority=None
+    authority=None;shared=None
     if a.checker_authority is not None and a.checker_authority_sha is not None:
         authority=trusted_authority(a.checker_authority,a.checker_authority_sha)
-    original=[summarize(c,runs.get(c),scores.get(c),authority) for c in ORIGINAL]
-    additional=[summarize(c,runs.get(c),scores.get(c),authority) for c in ADDITIONAL]
+    if any((a.shared_ledger,a.shared_ledger_sha,a.shared_campaign,a.shared_campaign_sha)):
+        if not all((a.shared_ledger,a.shared_ledger_sha,a.shared_campaign,a.shared_campaign_sha)):raise ValueError('shared_score_meter_pin_required')
+        shared=shared_source(a.shared_ledger,a.shared_ledger_sha,a.shared_campaign,a.shared_campaign_sha)
+    original=[summarize_case(c,runs.get(c),scores.get(c),authority,shared) for c in ORIGINAL]
+    additional=[summarize_case(c,runs.get(c),scores.get(c),authority,shared) for c in ADDITIONAL]
+    meter={k:v for k,v in shared.items() if k!='db'} if shared else None
     print(json.dumps({'contract':'rockingest.historical-native-benchmark-accounting.v1','historicalSix':original,
      'additionalCases':additional,'historicalSixAttempts':sum(bool(x.get('engineeringAttempts')) for x in original),
      'historicalSixQualified':sum(x['qualified'] for x in original),'historicalSixDenominator':len(ORIGINAL),
-     'additionalQualified':sum(x['qualified'] for x in additional),'nativeCandidateIsNotIndependentPass':True},sort_keys=True))
+     'additionalQualified':sum(x['qualified'] for x in additional),'sharedMeter':meter,'nativeCandidateIsNotIndependentPass':True},sort_keys=True))
 if __name__=='__main__':main()
