@@ -722,7 +722,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
 @router.get(ITEMS + '/anonymous-face-study/{subject}')
 def anonymous_face_study(request: Request, source: UUID, edition: UUID, inventory: UUID, subject: UUID):
     """Explicit opt-in, read-only study; not automatically enumerated as native work."""
-    from .guide_anonymous_face import packets
+    from .guide_anonymous_face import packets,unavailable_reason
     from .guide_capture_coverage import website
     with reading() as db:
         row = current(db,request,source,edition)
@@ -734,7 +734,7 @@ def anonymous_face_study(request: Request, source: UUID, edition: UUID, inventor
                              (inventory,edition)).fetchone()['entries']
         proposed = packets(row,inventory,bound['section'],found,entries,str(subject))
         if len(proposed)!=1:
-            raise HTTPException(409,'anonymous_face_scope_unavailable')
+            raise HTTPException(409,unavailable_reason(entries,str(subject)))
         item,specs,_ = proposed[0]
         item['evidence'] = [{'id':digest([item['key'],spec]),**spec} for spec in specs]
         expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW

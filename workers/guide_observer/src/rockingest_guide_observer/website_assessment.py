@@ -179,9 +179,13 @@ def context(case, manifest, records):
             data['sourceExcerpt'] = protocol.sanitized(json.dumps(record['websiteData'],ensure_ascii=False))
         originals.append(data)
     if case['field']==anonymous_face.FIELD:
-        return {'question':FIELDS[case['field']],'targetNumber':case['number'],'climb':protocol.sanitized(case['name']),
-                'sourceRows':[{'number':r['number'],'name':protocol.sanitized(r['name'])} for r in manifest['sourceProof']['rows']],
-                'originals':originals}
+        return {'question':FIELDS[case['field']],'targetNumber':case['number'],'climb':protocol.sanitized(case['name']) if case['name'] is not None else None,
+                'sourceRows':[{'number':r['number'],'name':protocol.sanitized(r['name']) if r['name'] is not None else None,
+                               **({'literalNameOmission':r['printedName']} if r.get('printedName') else {})} for r in manifest['sourceProof']['rows']],
+                'originals':originals,
+                **({'comparisonContext':'Alternative existing-rock views only; do not attribute the target labels to these views. '
+                                        'The primary view may support a same-surface proposal, not a unique physical identity.'}
+                    if 'comparisonRoster' in manifest['sourceProof'] else {})}
     return {'question':FIELDS[case['field']],'sector':case['place'],'climb':case['name'],'number':case['number'],
             'rock':(manifest.get('sourceProof') or {}).get('rockName'),'originals':originals}
 

@@ -165,6 +165,35 @@ owner-attestation path. The source evidence endpoint rechecks the exact
 inventory and question and reopens archived bytes under its existing
 short-lived capability.
 
+An explicitly omitted climb name can be represented as null, rather than
+turning a publisher question mark into a proper name. This requires the
+current source-name omission proof and exactly matched, re-opened native
+publisher rows from both captured languages for the same publisher row ID,
+both literally printing the omission. The alternate row remains a separate
+signed text reference. In a retained shared-photographed-face observation, the
+study can select comparison originals from the recorded existing-rock
+alternative roster instead of unrelated sector photographs. A comparison
+group label is only a coverage selector, not a physical identity. Every
+candidate occurrence remains listed, including unselected views. The
+comparison images are review context: the model cannot add a second
+numbered occurrence on one where the source did not bind the target labels.
+A singleton with a current source physical-identity hold returns
+`anonymous_face_single_number_existing_identity_unresolved` without native
+dispatch. A separately obtained camera view must be genuinely admitted and
+source-bound; unrelated article text, image similarity or an unmatched view
+must not turn this into proof of a distinct rock.
+
+An offline retained Espinhaço study of the 93-received, 102-entry cut reopened
+exact bilingual catalogue bodies and selected native gallery originals. The
+two climbs on one common original can now both produce the same pair's
+review-only packet (one deliberate native request is sufficient); the
+three literal omitted names remain null. Two singleton holds are still
+refused. The several comparison photographs are not evidence of
+non-duplication, individual coordinates, or a new physical parent. The
+small local replay archive is not the live registered original and gives
+no current owner or publication claim. See
+[evidence of the four retained physical identities](evidence/espinhaco-moedinhas-four-physical-identities-2026-12-05.json).
+
 A native response can abstain or propose one clipped image region, with
 individual numeral boxes and source stroke fragments for at least two exact
 members, including the held target. Additional views must independently

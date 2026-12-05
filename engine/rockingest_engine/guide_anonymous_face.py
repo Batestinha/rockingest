@@ -11,27 +11,102 @@ from .guide_physical_rock import gallery_key,HOLD
 from .guide_observer_evidence import preview
 
 
+def row_name_witness(row,item,all_rows):
+    """A literal publisher '?' is not an invented route name.
+
+    Accept only the already held source-name omission, corroborated by the
+    same unique publisher dataset row in both archived languages.
+    """
+    if row.get('name'):
+        return [] if row['name']==item.get('name') else None
+    omission=row.get('sourceNameOmission') or {}
+    publisher=accounting.publisher_id(item.get('publisherRecord'))
+    if (row.get('name') is not None or not publisher or
+            (omission.get('place'),omission.get('label'),omission.get('sourceRowId'))!=
+            (row.get('place'),row.get('number'),publisher[2]) or omission.get('catalogueRoster') is not True or
+            item.get('name')!='?' or not all(coverage.sha(omission.get(language)) for language in ('pt','en'))):
+        return None
+    pairs=[]
+    for language in ('pt','en'):
+        matches=[(entry,specs) for entry,specs in all_rows if
+                 accounting.publisher_id(entry.get('publisherRecord'))==publisher and
+                 entry['locator'].get('language')==language and
+                 entry['locator'].get('sourceSha256')==omission[language]]
+        if len(matches)!=1:return None
+        entry,specs=matches[0]
+        literal=[c for c in entry.get('cells',[]) if c.get('label') in ('Route Name','Name')]
+        if (entry['status']!='captured' or entry.get('place')!=row['place'] or entry.get('number')!=row['number'] or
+                entry.get('name')!='?' or len(literal)!=1 or literal[0].get('status')!='captured' or literal[0].get('text')!='?' or
+                not entry['publisherRecord'].get('datasetShas') or len(specs)!=1 or specs[0]['kind']!='capture-block'):
+            return None
+        pairs.append((entry,specs[0]))
+    if item['key'] not in {entry['key'] for entry,_ in pairs}:return None
+    return [(entry,spec) for entry,spec in pairs if entry['key']!=item['key']]
+
+
+def comparison_roster(row,chosen_rows,primary):
+    # A shared observation can identify comparison opportunities, never
+    # prove non-duplication. Each candidate must still be an authenticated
+    # source image. Do not choose arbitrary early sector/gallery pictures.
+    observation=row.get('sharedRockObservation')
+    if not observation:return None
+    if (not isinstance(observation,dict) or observation.get('samePhotographedFace') is not True or
+            observation.get('subsection')!=row.get('place') or
+            (observation.get('slot'),observation.get('originalSha256'))!=(primary['slot'],primary['originalSha256']) or
+            any(other.get('sharedRockObservation')!=observation for other,_,_ in chosen_rows) or
+            set(observation.get('routes',[]))!={other['number'] for other,_,_ in chosen_rows}):
+        return []
+    candidates=observation.get('comparisons')
+    if not isinstance(candidates,list) or not 1<=len(candidates)<=16:return []
+    roster=[]
+    for candidate in candidates:
+        if (not isinstance(candidate,dict) or not isinstance(candidate.get('name'),str) or not candidate['name'] or
+                type(candidate.get('slot')) is not int or candidate['slot']<=0 or not coverage.sha(candidate.get('originalSha256'))):
+            return []
+        roster.append({k:candidate[k] for k in ('name','slot','originalSha256')})
+    if len({(p['slot'],p['originalSha256']) for p in roster})!=len(roster):return []
+    return sorted(roster,key=lambda p:(p['slot'],p['originalSha256']))
+
+
+def unavailable_reason(entries,target):
+    """Specific no-call reason for a current single-trace physical hold.
+
+    No inference that the occurrence belongs to a unique or new boulder.
+    A separately captured camera view must be independently admitted first.
+    """
+    rows=[r for r in entries if r.get('subjectId')==target]
+    if len(rows)!=1:return 'anonymous_face_scope_unavailable'
+    row,=rows
+    if HOLD not in row.get('assemblyErrors',[]) or row.get('rock'):
+        return 'anonymous_face_scope_unavailable'
+    views=[v for v in row.get('appearances',[]) if v.get('visibility')=='visible' and
+           v.get('trace')=='verified' and v.get('number')==row.get('number') and coverage.sha(v.get('originalSha256'))]
+    if len(views)==1 and (views[0].get('physicalRockObservation') or {}).get('hold')=='single_number_physical_identity_unresolved':
+        return 'anonymous_face_single_number_existing_identity_unresolved'
+    return 'anonymous_face_scope_unavailable'
+
+
 def packets(edition,inventory,section,found,entries,target):
     if edition['media_type']!='application/zip' or edition['sha256']!=edition.get('original_blob'):
         return []
-    tables=defaultdict(list); galleries=defaultdict(list)
+    tables=defaultdict(list); galleries=defaultdict(list); all_rows=[]
     for item,specs in found:
         if item['kind']=='tableRow' and (key:=accounting.native_key(item['locator'])):
-            tables[key].append((item,specs))
+            tables[key].append((item,specs)); all_rows.append((item,specs))
         if item['kind']=='gallery' and item.get('originalStatus')=='bound' and item.get('originalProvenance'):
             specs=[spec for spec in specs if spec['kind']=='source-preview' and
                    spec.get('galleryProvenance')==item['originalProvenance'] and
                    spec.get('representation',{}).get('frame')=='full-original']
             if len(specs)==1:
                 galleries[gallery_key(item['locator'])].append((item,specs[0]))
-    subjects=defaultdict(list); rows={}; direct=defaultdict(list)
+    subjects=defaultdict(list); rows={}; direct=defaultdict(list); witnesses={}
     for entry in entries:
         subjects[entry.get('subjectId')].append(entry)
     for subject,values in subjects.items():
         if not subject or len(values)!=1:
             continue
         row,=values
-        if HOLD not in row.get('assemblyErrors',[]) or not row.get('name') or row.get('rock'):
+        if HOLD not in row.get('assemblyErrors',[]) or row.get('rock'):
             continue
         match=tables[accounting.native_key(row.get('source') or {})]
         if len(match)!=1:
@@ -40,8 +115,11 @@ def packets(edition,inventory,section,found,entries,target):
         publisher=item.get('publisherRecord') or {}
         if (not accounting.publisher_id(publisher) or not publisher.get('datasetShas') or
                 item['status']!='captured' or len(specs)!=1 or specs[0]['kind']!='capture-block' or
-                tuple(item.get(k) for k in ('place','number','name'))!=tuple(row.get(k) for k in ('place','number','name'))):
+                tuple(item.get(k) for k in ('place','number'))!=tuple(row.get(k) for k in ('place','number'))):
             continue
+        extra=row_name_witness(row,item,all_rows)
+        if extra is None:continue
+        witnesses[subject]=extra
         rows[subject]=(row,item,specs[0])
         for view in row.get('appearances',[]):
             pairs=galleries[gallery_key(view.get('source') or {})]
@@ -77,14 +155,28 @@ def packets(edition,inventory,section,found,entries,target):
         if None in unique:
             continue
         photos=[(face.PRIMARY,primary,primary_spec,sorted(chosen))]
-        for image,spec in sorted((pairs[0] for pairs in galleries.values() if len(pairs)==1),
-                                 key=lambda p:(p[0]['slot'],p[0]['key'])):
+        roster=comparison_roster(row,chosen_rows,primary)
+        if roster==[]:continue
+        candidates=sorted((pairs[0] for pairs in galleries.values() if len(pairs)==1),
+                          key=lambda p:(p[0]['slot'],p[0]['key']))
+        if roster is not None:
+            # Pick one occurrence per *source-stated comparison group* first.
+            # The group name is not a physical identity, only a diversity
+            # selector; unchosen occurrences remain explicitly in the roster.
+            placements={(r['slot'],r['originalSha256']):r['name'] for r in roster}
+            candidates=[(i,s) for i,s in candidates if (i['slot'],i['originalSha256']) in placements]
+            candidates=[(i,s) for i,s in candidates if i['locator'].get('language')==primary['locator'].get('language')]
+        groups=set()
+        for image,spec in candidates:
+            group=placements[(image['slot'],image['originalSha256'])] if roster is not None else None
+            if group is not None and group in groups:continue
             object_key=object_id(image)
             if (not object_key or object_key in unique or image['originalSha256'] in bodies or image['slot'] in slots or
                     image.get('binding')!=primary.get('binding')):
                 continue
             unique.add(object_key); bodies.add(image['originalSha256']); slots.add(image['slot'])
             photos.append((face.CONTEXT,image,spec,[]))
+            if group is not None:groups.add(group)
             if len(photos)==3:
                 break
         proof={'strategy':face.STRATEGY,'targetSubjectId':target,
@@ -94,10 +186,21 @@ def packets(edition,inventory,section,found,entries,target):
                'photos':[{'role':role,'itemKey':image['key'],'slot':image['slot'],
                           'originalSha256':image['originalSha256'],'object':list(object_id(image)),
                           'directSubjects':peers} for role,image,_,peers in photos]}
+        if roster is not None:
+            proof['comparisonRoster']=[{**candidate,'selected':any(
+                (image['slot'],image['originalSha256'])==(candidate['slot'],candidate['originalSha256'])
+                for role,image,_,_ in photos if role==face.CONTEXT)} for candidate in roster]
+        row_proofs={r['subjectId']:r for r in proof['rows']}
+        for member in chosen:
+            if witnesses[member]:
+                row_proofs[member]['printedName']='?'
+                row_proofs[member]['omissionWitnesses']=[{'itemKey':i['key'],'locator':i['locator'],
+                    'publisherRecord':i['publisherRecord']} for i,_ in witnesses[member]]
         common={'contract':protocol.CONTRACT,'sourceId':str(edition['source_id']),'editionId':str(edition['id']),
                 'editionSha256':edition['sha256'],'inventoryId':str(inventory),'section':section,'field':face.FIELD,
                 'name':row['name'],'number':row['number'],'place':row['place']}
         parts=[*((website.TEXT,face.ROW,i,s) for _,i,s in sorted(chosen_rows,key=lambda triple:triple[1]['key'])),
+               *((website.TEXT,face.OMISSION_ROW,i,s) for member in sorted(chosen) for i,s in witnesses[member]),
                *((website.IMAGE,role,i,s) for role,i,s,_ in photos)]
         question=digest([face.STRATEGY,common,proof,parts])
         key=digest([face.STRATEGY,question])
