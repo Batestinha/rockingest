@@ -67,6 +67,19 @@ class TestCold(unittest.TestCase):
     with self.assertRaisesRegex(ValueError,'wrong_source'):cold.opened_layout(stock,root,manifest['digest'],'c'*40)
     (blobs/config['digest'][7:]).write_bytes(b'x'*config['size'])
     with self.assertRaisesRegex(ValueError,'metadata_digest_changed'):cold.opened_layout(stock,root,manifest['digest'],commit)
+ def test_dispatched_final_export_never_retries_from_output_absence(self):
+  with tempfile.TemporaryDirectory() as t:
+   p=Path(t);log=p/'automation-build.log'
+   R=SimpleNamespace(direct=lambda q:q.read_bytes(),admission_pressure_refusal=lambda raw:raw==b'exact no dispatch')
+   canceled={'returncode':130,'cancelledByGuard':True}
+   log.write_bytes(b'stock client canceled, output not created')
+   self.assertTrue(cold.retryable_attempt(R,'http-03',p,canceled))
+   self.assertFalse(cold.retryable_attempt(R,'publish',p,canceled))
+   log.write_bytes(b'exact no dispatch')
+   refused={'returncode':1,'cancelledByGuard':False}
+   self.assertTrue(cold.retryable_attempt(R,'publish',p,refused))
+   (p/'oci').mkdir()
+   self.assertFalse(cold.retryable_attempt(R,'publish',p,refused))
  def test_genuine_terminal_seed_pressure_selects_distinct_recovery(self):
   with tempfile.TemporaryDirectory() as t:
    root=Path(t);stage=root/'attempt';stage.mkdir();src=HERE.parent.parent

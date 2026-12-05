@@ -102,7 +102,7 @@ def opened_layout(stock,layout,expected,commit):
     need(0<len(layers)<=127 and len(layers)==len(config['rootfs']['diff_ids']) and sum(x['size'] for x in layers)<=TOTAL,'automation_oci_layer_roster_invalid')
     for x in config['rootfs']['diff_ids']:stock.checked_digest(x)
     # No raw layer data is read by this metadata admission.
-    for x in layers: 
+    for x in layers:
         f,_,_=blob(x);f.close()
     manifests=[(manifest_desc,manifest_raw)]
     if top['digest']!=manifest_desc['digest']:manifests.append((top,raw))
@@ -129,6 +129,14 @@ def guard_argv(stage,recipe,seed,root,attempt,target,source,bundle,commit,local_
     if local_adds is not None:argv+=['--build-context','rockingest-remote-adds='+str(local_adds)]
     argv+=['--file',str(recipe),str(root/'empty' if seed else source)]
     return tag,argv
+
+def retryable_attempt(R,stage,attempt,outcome):
+    # Output absence is not proof a dispatched final exporter settled.
+    # Only an explicit stock no-dispatch admission refusal may retry the
+    # final solve; an actually cancelled final exporter needs reconciliation.
+    if outcome['returncode']==0 or (attempt/'metadata.json').exists() or (attempt/'oci').exists():return False
+    if outcome['cancelledByGuard']:return stage!='publish'
+    return R.admission_pressure_refusal(R.direct(attempt/'automation-build.log'))
 
 def pressure(R,checkpoint):
     try:R.module().pressure()
@@ -215,13 +223,16 @@ def build(R,args,x,src,stock_plan):
         if completed.exists():
             value=json.loads(R.direct(completed));prior=directory/value['attempt']
             need(prior in attempts and value['phase']==stage and value['recipeSha256']==sha(raw) and value['guardExitSha256']==sha(R.direct(prior/'automation-build-exit.json')),'automation_cold_completed_changed')
+            outcome=json.loads(R.direct(prior/'automation-build-exit.json'))
+            need(outcome['returncode']==0 and outcome['cancelledByGuard'] is False,'automation_cold_completed_not_successful')
             continue
         for old in attempts:
             if (old/'not-dispatched.json').exists():
                 need(not (old/'automation-build.log').exists() and json.loads(R.direct(old/'not-dispatched.json'))=={'reason':'pressure_before_guard'},'automation_cold_dispatch_conflict')
                 continue
+            need((old/'automation-build-exit.json').exists(),'automation_cold_attempt_unconfirmed')
             outcome=json.loads(R.direct(old/'automation-build-exit.json'))
-            need(outcome['returncode']!=0 and (outcome['cancelledByGuard'] or R.admission_pressure_refusal(R.direct(old/'automation-build.log'))) and not (old/'metadata.json').exists() and not (old/'oci').exists(),'automation_cold_attempt_unconfirmed')
+            need(retryable_attempt(R,stage,old,outcome),'automation_cold_final_export_requires_reconciliation' if stage=='publish' else 'automation_cold_attempt_unconfirmed')
             if seed and outcome['cancelledByGuard'] is True and outcome['maxKernelIoFullAvg10']>=8:
                 write_same(R,fallback,{'contract':'rockingest.automation-remote-source-pressure-fallback.v1','attempt':str(old),'checkpointSha256':sha(R.direct(checkpoint)),'exitSha256':sha(R.direct(old/'automation-build-exit.json'))})
                 deferred(R,checkpoint,'guarded_engine_build_pressure_refused')
@@ -237,7 +248,9 @@ def build(R,args,x,src,stock_plan):
                 deferred(R,checkpoint,str(e))
             if exit_path.exists():
                 outcome=json.loads(R.direct(exit_path))
-                if outcome['returncode']!=0 and (outcome['cancelledByGuard'] or R.admission_pressure_refusal(R.direct(log))) and not (attempt/'metadata.json').exists() and not (attempt/'oci').exists():
+                if stage=='publish' and not retryable_attempt(R,stage,attempt,outcome):
+                    raise ValueError('automation_cold_final_export_requires_reconciliation') from None
+                if retryable_attempt(R,stage,attempt,outcome):
                     if seed and outcome['cancelledByGuard'] is True and outcome['maxKernelIoFullAvg10']>=8 and local_adds is None:
                         write_same(R,fallback,{'contract':'rockingest.automation-remote-source-pressure-fallback.v1','attempt':str(attempt),'checkpointSha256':sha(R.direct(checkpoint)),'exitSha256':sha(R.direct(exit_path))})
                     deferred(R,checkpoint,'guarded_engine_build_pressure_refused')
