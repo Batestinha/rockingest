@@ -46,7 +46,7 @@ class ExpandedGate(unittest.TestCase):
     def test_historical_source_number_helper_addition_preserves_delivery_verifier(self):
         f=self.f;path='engine/rockingest_engine/reader_delivery.py'
         before='def missing_line(a):\n    return a\n\ndef recheck(a):\n    return bool(a)\n'
-        after='def source_number_evidence(a):\n    return a\n\n'+before.replace('return a','return source_number_evidence(a)',1)
+        after='def unrelated_literal_helper(a):\n    return a\n\n'+before.replace('return a','return unrelated_literal_helper(a)',1)
         candidate=self.changed(path,before,after)
         diff=gate.git_changes(f.repo/'.git',f.baseline,candidate,['website'])
         self.assertEqual(diff['qualification'],gate.FULL_REPLAY)
@@ -55,7 +55,7 @@ class ExpandedGate(unittest.TestCase):
             gate.git_changes(f.repo/'.git',f.baseline,f.commit(),['website'])
 
     def test_file_addition_narrow_and_no_protected_new_file(self):
-        f=self.f;path='scripts/qualification/website_effective_grades.py'
+        f=self.f;path='scripts/qualification/reader_extension_fixture.py'
         candidate=self.changed(path,None,'def source_grade(value):\n    return value\n')
         diff=gate.git_changes(f.repo/'.git',f.baseline,candidate,['website'])
         self.assertTrue(diff['files'][0]['added'])
@@ -85,7 +85,7 @@ class ExpandedGate(unittest.TestCase):
 
     def full_fixture(self):
         f=self.f
-        f.request['candidate']=self.changed('scripts/qualification/website_effective_grades.py',None,
+        f.request['candidate']=self.changed('scripts/qualification/reader_extension_fixture.py',None,
                                             'def source_grade(value):\n    return value\n')
         f.stage()
         template=deepcopy(f.scope);f.trust['sectors']=[]
@@ -169,14 +169,15 @@ class ExpandedWorker(unittest.TestCase):
         from test_engineering_consumer import FakeBroker
         f,repo,worker,wire=self.fixture()
         f.observe([f.hold(1)])
-        path='scripts/qualification/website_effective_grades.py'
+        path='scripts/qualification/reader_extension_fixture.py'
 
         class AddModule(FakeBroker):
             def propose(self,request):
                 reply=super().propose(request)
-                item=next(reader for reader in request['readers'] if reader['path']==path)
+                self_case=next((reader for reader in request['readers'] if reader['path']==path),None)
+                if self_case is not None:raise AssertionError('future new-file name disclosed')
                 reply['output']['reads']=[]
-                reply['output']['edits']=[{'path':path,'baseSha256':item['sha256'],
+                reply['output']['edits']=[{'path':path,'baseSha256':wire.hexsum(b''),
                     'before':'','after':'def source_grade(value):\n    return value\n'}]
                 return reply
         broker=AddModule()

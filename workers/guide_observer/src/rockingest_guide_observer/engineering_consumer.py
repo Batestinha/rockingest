@@ -514,8 +514,6 @@ class CandidateRepo:
                 except UnicodeDecodeError:
                     raise WorkBlocked('reader_baseline_metadata_invalid') from None
                 readers.append({'path':path,'sha256':wire.hexsum(raw),'content':content})
-            elif self.access_profile and path in self.gate.NEW_READER_FILES:
-                readers.append({'path':path,'sha256':wire.hexsum(b''),'content':''})
         return readers
 
     def stage(self, request, answer, first_seen):
@@ -529,14 +527,15 @@ class CandidateRepo:
             self.git('read-tree',self.baseline,env=env)
             for path,new in sorted(replacements.items()):
                 found=self.base_file(path)
-                supplied = next(row for row in request['readers'] if row['path']==path)
+                supplied = next((row for row in request['readers'] if row['path']==path),None)
                 if found is None:
-                    if self.access_profile!=wire.EXTENDED_PROFILE or path not in self.gate.NEW_READER_FILES or supplied['content']:
+                    if self.access_profile!=wire.EXTENDED_PROFILE or not self.gate.new_reader_path(path) or supplied is not None:
                         raise WorkBlocked('reader_baseline_bytes_differ')
                     mode,base='100644',b''
+                    supplied={'sha256':wire.hexsum(b''),'content':''}
                 else:
                     mode,base=found
-                if wire.hexsum(base)!=supplied['sha256'] or base!=supplied['content'].encode():
+                if supplied is None or wire.hexsum(base)!=supplied['sha256'] or base!=supplied['content'].encode():
                     raise WorkBlocked('reader_baseline_bytes_differ')
                 blob = self.git('hash-object','-w','--stdin',raw=new,env=env).decode('ascii')
                 self.git('update-index',*(['--add'] if found is None else []),'--cacheinfo',f'{mode},{blob},{path}',env=env)
@@ -565,7 +564,10 @@ def exact_replacements(request,answer):
     for edit in answer['edits']:
         path = edit['path']
         before,after = edit['before'].encode(),edit['after'].encode()
-        original = readers[path]
+        original = readers.get(path)
+        if original is None and request.get('accessProfile')==wire.EXTENDED_PROFILE and wire.new_reader_path(path):
+            original=b'';readers[path]=original
+        if original is None:raise WorkBlocked('reader_edit_path_unavailable')
         if request.get('accessProfile')==wire.EXTENDED_PROFILE and not original and not before:
             if path in offsets or not after:raise WorkBlocked('reader_edit_anchor_missing_or_ambiguous')
             offsets[path]=[(0,0,after)];continue

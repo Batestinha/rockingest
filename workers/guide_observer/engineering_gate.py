@@ -51,8 +51,6 @@ EXTENDED_PY={
     'engine/rockingest_engine/climb_approach_routing.py': frozenset(('pin_physical_revisions','prepare_traces','route_connectors','prepare')),
     'engine/rockingest_engine/reader_delivery.py': frozenset(('source_number_evidence','missing_line','gallery_projection','blocked_appearances','marked_cliff')),
 } 
-# Explicitly permitted new pure helper in an older mixed historical module.
-NEW_MIXED_HELPERS={'engine/rockingest_engine/reader_delivery.py':frozenset(('source_number_evidence',))}
 
 # Two pure source mapping modules, and bounded assembler production body.
 EXTENDED_TS={
@@ -61,11 +59,10 @@ EXTENDED_TS={
     'packages/climb-assembly/src/source-access.ts': None,
     'packages/climb-assembly/src/assemble.ts': ('export function assemble(raw:', '/** A caller supplies only this climb'),
 }
-NEW_READER_FILES=frozenset((
-    'scripts/qualification/website_effective_grades.py','scripts/qualification/website_legend_association.py',
-    'scripts/qualification/website_authored_cliff.py',
-    'scripts/qualification/website_historical_sheet_key.py',
-))
+def new_reader_path(path):
+    # Generic namespace, deliberately no future benchmark implementation names.
+    return isinstance(path,str) and re.fullmatch(r'(?:scripts/qualification|engine/rockingest_engine)/reader_extension_[a-z][a-z0-9_]{0,60}\.py',path) is not None
+
 SHA=re.compile(r'[a-f0-9]{64}\Z')
 OID=re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 STATIC_ID=re.compile(r'(?i)\b(?:[a-f0-9]{64}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\b')
@@ -319,10 +316,10 @@ def extended_paths(format_name):
         raise GateError('reader_format_outside_gate')
     shared=set(EXTENDED_TS) | {'engine/rockingest_engine/climb_approach_routing.py'}
     website=set(EXTENDED_PY)-{'engine/rockingest_engine/climb_approach_routing.py'}
-    return shared | (website | NEW_READER_FILES if format_name=='website' else set())
+    return shared | (website if format_name=='website' else set())
 
 
-def python_protected(raw,allowed,new_helpers=(),missing_helpers=()):
+def python_protected(raw,allowed,new_helpers=()):
     # Preserve the exact complete text outside existing authorized top-level
     # functions, including imports, signatures, decorators and all verifier/
     # dispatch dependencies. No addition or duplicate function can hide them.
@@ -330,24 +327,25 @@ def python_protected(raw,allowed,new_helpers=(),missing_helpers=()):
     lines=raw.splitlines(keepends=True)
     selected={}
     for node in tree.body:
-        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in allowed:
+        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in set(allowed)|set(new_helpers):
             if node.name in selected or not node.body:
                 raise GateError('ambiguous_engineering_function_scope')
             first=node.body[0].lineno-1
             if first<=node.lineno-1:
                 raise GateError('engineering_function_scope_requires_body_lines')
             selected[node.name]=(first,node.end_lineno)
-            if node.name in missing_helpers and node.name in new_helpers:
+            if node.name in new_helpers:
                 # The whole explicitly named new helper is additive; no
                 # existing function signature or verifier can be modified.
-                if node.decorator_list:raise GateError('new_engineering_helper_decorator_forbidden')
+                if node.decorator_list or any(isinstance(n,ast.Call) for n in ast.walk(node.args)):
+                    raise GateError('new_engineering_helper_decorator_or_default_forbidden')
                 selected[node.name]=(node.lineno-1,node.end_lineno)
     # A missing function in an old pre-fix baseline isn't implicitly writable.
     result=[]
     cursor=0
     for name,(start,end) in sorted(selected.items(),key=lambda kv:kv[1]):
         result.extend(lines[cursor:start])
-        if name not in missing_helpers:
+        if name not in new_helpers:
             result.append(('<editable-body:'+name+'>\n').encode());cursor=end
         else:
             # The new helper has no baseline extent. Strip at most one
@@ -385,8 +383,8 @@ def extended_python_risks(raw):
     for node in ast.walk(tree):
         if isinstance(node,(ast.Import,ast.ImportFrom)):
             names=[x.name.split('.')[0] for x in node.names] if isinstance(node,ast.Import) else [(node.module or '').split('.')[0]]
-            if (any(name in forbidden for name in names) or any(x.name=='*' for x in node.names) or
-                isinstance(node,ast.ImportFrom) and any(piece in ('db','delivery','review','verification','approval','source_imports','climb_assets') for piece in (node.module or '').split('.'))):
+            if (any(name in forbidden for name in names) or any(x.name=='*' for x in node.names) or any(any(part in ('db','delivery','review','verification','approval','source_imports','climb_assets') for part in alias.name.split('.')) for alias in node.names) or
+                isinstance(node,ast.ImportFrom) and any(piece in ('db','delivery','review','verification','approval','source_imports','climb_assets') for piece in [*(node.module or '').split('.'),*(alias.name for alias in node.names)])):
                 found[('expanded_reader_authority_import',ast.dump(node,include_attributes=False))]+=1
         elif isinstance(node,ast.Call):
             name=node.func.id if isinstance(node.func,ast.Name) else node.func.attr if isinstance(node.func,ast.Attribute) else ''
@@ -428,9 +426,10 @@ def git_changes(repo,baseline,candidate,formats,blocked=()):
     for metadata,rawpath in zip(parts[:-1:2],parts[1:-1:2],strict=True):
         before_mode,after_mode,before,after,change=metadata.decode('ascii').removeprefix(':').split()
         path=rawpath.decode('utf-8')
-        if path not in allowed and path not in extended:
+        generic_reader=new_reader_path(path)
+        if path not in allowed and path not in extended and not generic_reader:
             raise GateError('path_outside_reader_allowlist',path=path)
-        added=change=='A' and path in NEW_READER_FILES and before_mode=='000000' and after_mode=='100644'
+        added=change=='A' and generic_reader and before_mode=='000000' and after_mode=='100644'
         if not added and (change!='M' or before_mode!=after_mode or before_mode not in ('100644','100755')):
             raise GateError('reader_file_add_remove_rename_or_mode_change',path=path)
         previous=b'' if added else git(repo,'cat-file','blob',before)
@@ -441,14 +440,29 @@ def git_changes(repo,baseline,candidate,formats,blocked=()):
                 # Broader reader code must not acquire new execution, network
                 # or DB authority, even where previous reviewed helpers have it.
                 introduced+=extended_python_risks(current)-extended_python_risks(previous)
+                if generic_reader:
+                    for node in ast.parse(current).body:
+                        if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and not node.decorator_list and not any(isinstance(n,ast.Call) for n in ast.walk(node.args)):
+                            continue
+                        if isinstance(node,(ast.Import,ast.ImportFrom)) or isinstance(node,ast.Expr) and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):continue
+                        if isinstance(node,(ast.Assign,ast.AnnAssign)) and isinstance(node.value,(ast.Constant,ast.Tuple,ast.List,ast.Dict)):
+                            try:ast.literal_eval(node.value);continue
+                            except (ValueError,TypeError):pass
+                        raise GateError('new_reader_module_not_declarative',path=path)
                 if path in extended:
                     allowed_functions=EXTENDED_PY.get(path)
                     if allowed_functions:
-                        new_helpers=NEW_MIXED_HELPERS.get(path,())
-                        old_names={node.name for node in ast.parse(previous).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
-                        new_names={node.name for node in ast.parse(current).body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
-                        missing=set(new_helpers)-old_names
-                        if (new_names-old_names)-missing or python_protected(previous,allowed_functions)!=python_protected(current,allowed_functions,new_helpers,missing):
+                        old_tree,new_tree=ast.parse(previous),ast.parse(current)
+                        old_names={node.name for node in old_tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
+                        new_names={node.name for node in new_tree.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
+                        additions=new_names-old_names
+                        # No new helper may shadow any baseline namespace, including
+                        # imported verification modules, constants or existing names.
+                        occupied={node.id for node in ast.walk(old_tree) if isinstance(node,ast.Name)}
+                        occupied.update(alias.asname or alias.name.split('.')[0] for node in ast.walk(old_tree)
+                            if isinstance(node,(ast.Import,ast.ImportFrom)) for alias in node.names)
+                        if (additions&occupied or any(not re.fullmatch(r'_?[a-z][a-z0-9_]{0,80}',name) for name in additions) or
+                                python_protected(previous,allowed_functions)!=python_protected(current,allowed_functions,additions)):
                             raise GateError('protected_engineering_function_or_dependency_changed',path=path)
             else:
                 introduced=extended_ts_risks(current,blocked)-extended_ts_risks(previous,blocked)
@@ -461,7 +475,7 @@ def git_changes(repo,baseline,candidate,formats,blocked=()):
         item={'path':path,'beforeBlob':before,'afterBlob':after}
         if added:item['added']=True
         changes.append(item)
-        broadened|=path in extended or added
+        broadened|=path in extended or generic_reader or added
     result={'baselineTree':base_tree,'candidateTree':candidate_tree,'files':changes}
     if broadened or len(changes)>1:
         result['qualification']=FULL_REPLAY

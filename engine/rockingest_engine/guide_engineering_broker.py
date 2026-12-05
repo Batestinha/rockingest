@@ -428,12 +428,42 @@ def diagnostic_receipts(db,key):
         'SELECT summary FROM engineering_diagnostic_turns WHERE job=? ORDER BY ordinal',(key,))]
 
 
-def code_page(gate,config,request,selection):
+def read_repository(gate,config,request):
     repo=Path(config['readRepository']).absolute()
     if (repo!=repo.resolve(strict=True) or not repo.is_dir() or config['readBaseline']!=request['baseline'] or
-            gate.git(repo,'rev-parse','--is-bare-repository').strip()!=b'true'):
+            gate.git(repo,'rev-parse','--is-bare-repository').strip()!=b'true' or gate.git(repo,'remote').strip()):
         raise ValueError('reader_diagnostic_repository_binding')
     gate.git_commit(repo,request['baseline'])
+    return repo
+
+
+def initial_baseline(gate,config,request):
+    repo=read_repository(gate,config,request)
+    catalog=[]
+    for line in gate.git(repo,'ls-tree','-r','-l','-z',request['baseline']).split(b'\0'):
+        if not line:continue
+        head,rawpath=line.split(b'\t',1)
+        mode,kind,oid,size=head.decode('ascii').split()
+        try:path=rawpath.decode('utf-8')
+        except UnicodeDecodeError:continue
+        if not gate.code_path(path):continue
+        if kind!='blob' or mode not in ('100644','100755') or not gate.valid_oid(oid):
+            raise ValueError('reader_diagnostic_code_binding')
+        catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
+    catalog.sort(key=lambda row:row['path'])
+    if catalog!=request['sourceIndex']:raise ValueError('reader_diagnostic_code_catalog_changed')
+    by_path={row['path']:row for row in catalog}
+    for reader in request['readers']:
+        if previous:=by_path.get(reader['path']):
+            raw=gate.git(repo,'cat-file','blob',previous['blob'])
+            if raw!=reader['content'].encode() or wire.hexsum(raw)!=reader['sha256']:
+                raise ValueError('reader_diagnostic_baseline_bytes_changed')
+        else:
+            raise ValueError('reader_diagnostic_baseline_bytes_changed')
+
+
+def code_page(gate,config,request,selection):
+    repo=read_repository(gate,config,request)
     path=selection['key']
     if not gate.code_path(path):raise ValueError('reader_diagnostic_code_scope')
     offered=next((item for item in request['sourceIndex'] if item['path']==path),None)
@@ -553,9 +583,12 @@ def propose(db,config,runtime,request,gate=None):
         raise runtime.Refusal(409,reason)
     if campaign!=request.get('policySha256') or config.get('accessProfile')!=request.get('accessProfile'):
         raise runtime.Refusal(409,wire.PIN_MISMATCH)
-    if request.get('accessProfile')==wire.EXTENDED_PROFILE and (gate is None or
-            config.get('readBaseline')!=request['baseline']):
-        raise runtime.Refusal(409,wire.PIN_MISMATCH)
+    if request.get('accessProfile')==wire.EXTENDED_PROFILE:
+        if gate is None or config.get('readBaseline')!=request['baseline']:
+            raise runtime.Refusal(409,wire.PIN_MISMATCH)
+        try:initial_baseline(gate,config,request)
+        except (OSError,ValueError,TypeError,KeyError,gate.GateError):
+            raise runtime.Refusal(409,'reader_diagnostic_baseline_binding_changed') from None
     prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
     if prior and prior['receipt']:
         saved = json.loads(prior['receipt'])
@@ -627,7 +660,7 @@ def propose(db,config,runtime,request,gate=None):
             .replace('Keep the change limited to these readers.','Keep the change within the supplied editable files. Shared files have protected functions and signatures. Do not change any verifier, checker, gate, frozen reference, owner rule, generic auth, or acquire process/network/database authority.')+
             ' The supplied source catalogue identifies additional read-only baseline code, not edit permissions. '
             'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes only the bounded requested pages with provenance. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
-            'An explicitly listed absent new module uses an empty before and nonempty after; no other empty anchor is allowed. '
+            'A new declarative pure module may use a novel name scripts/qualification/reader_extension_<identifier>.py or engine/rockingest_engine/reader_extension_<identifier>.py, empty before, SHA-256 of empty bytes and nonempty after; no other empty anchor is allowed. '
             'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
     if response_contract:
         schema = wire.scoped_schema(request,evidence)

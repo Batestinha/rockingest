@@ -127,9 +127,17 @@ def response_schema(work_ids,evidence_ids,paths,digests,*,canary=False):
     })
 
 
+def new_reader_path(path):
+    return isinstance(path,str) and re.fullmatch(r'(?:scripts/qualification|engine/rockingest_engine)/reader_extension_[a-z][a-z0-9_]{0,60}\.py',path) is not None
+
+
 def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False):
-    schema=response_schema(work_ids,evidence_ids,paths,digests,canary=canary)
-    if not canary:schema['properties']['decision']=enum(['candidate','no_code','read_context'])
+    schema=response_schema(work_ids,evidence_ids,paths,[*digests,hexsum(b'')],canary=canary)
+    if not canary:
+        schema['properties']['decision']=enum(['candidate','no_code','read_context'])
+        # New pure modules use a generic namespace, not a future implementation
+        # name. Exact path/base/snippet validation happens against the pinned repo.
+        schema['properties']['edits']['items']['properties']['path']=TEXT
     schema['properties']['reads']=array(schema_object({'kind':enum(READ_KINDS),'key':TEXT,'page':{'type':'integer'}}))
     schema['required'].append('reads')
     return schema
@@ -327,7 +335,7 @@ def parse_request(gate,value):
         if expanded:
             known=index.get(reader['path'])
             if (reader['content'] and (not known or known['byteSize']!=len(reader['content'].encode())) or
-                    not reader['content'] and (known is not None or reader['path'] not in gate.NEW_READER_FILES)):
+                    not reader['content']):
                 raise ValueError('reader_model_baseline_file_invalid')
         total += len(reader['content'].encode())
         paths.add(reader['path'])
@@ -451,9 +459,15 @@ def parse_answer(answer, request, evidence):
     for edit in answer['edits']:
         if not fields(edit,'path baseSha256 before after'):
             raise AnswerInvalid('edit_shape')
-        if not isinstance(edit['path'],str) or edit['path'] not in readers:
-            raise AnswerInvalid('edit_path')
-        reader = readers[edit['path']]
+        path=edit['path']
+        if not isinstance(path,str):raise AnswerInvalid('edit_path')
+        reader=readers.get(path)
+        if reader is None:
+            if (not extended or not new_reader_path(path) or any(row['path']==path for row in request['sourceIndex']) or
+                    edit['before']!='' or edit['baseSha256']!=hexsum(b'')):
+                raise AnswerInvalid('edit_path')
+            reader={'path':path,'sha256':hexsum(b''),'content':''}
+            readers[path]=reader
         if edit['baseSha256']!=reader['sha256']:
             raise AnswerInvalid('edit_base_digest')
         new_file=(request.get('accessProfile')==EXTENDED_PROFILE and reader['content']=='')
