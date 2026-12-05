@@ -616,9 +616,9 @@ operator file by old/new digest and the verified qualification source commit;
 it does not represent the overlays as the original historical commit.
 Cross-provider opportunities are separately visible; a candidate that is not
 independently commissioned for the same role/tasks cannot replace an incumbent
-by changing its credential or provider label. The V4 enrollment is a
-within-account route upgrade, not authority to silently rewrite cross-provider
-assignments, and does not alter the separately controlled human benchmark.
+by changing its credential or provider label. The original V4 same-account enrollment was not authority to silently rewrite
+cross-provider assignments. The explicit successor below adds a distinct
+existing-route order proof; it does not alter the separate controlled human benchmark.
 
 The explicitly tagged `cross_provider_existing_routes` comparison is a
 different schedule opportunity. Both members must already be commissioned
@@ -631,16 +631,6 @@ one credential. Measured nonregression yields
 the normal settings owner and release validator recognize an independently
 authorized order transition. Current live assigned roster is OpenAI only, so
 the cross-provider pair is unattempted, not a failure or an entitlement.
-The first package role now comes only from the actual V10 streamed OCI
-publication. Its normal immutable role qualification/activation and the exact
-publication, stream and checkpoint receipts are mutually bound to the running
-engine image ID, registry manifest and actual final diff ID. V9 was a failed
-export/cache source only; it never authorizes a role index or predecessor
-activation. Follow-on plans pin all three V10 stream receipt hashes and
-reopen their original bytes before deriving an inherited package proof. This
-does not reread the large checkpoint or create a new native package/canary
-receipt. Missing or replaced V10 evidence keeps the daily engine unqualified.
-
 ### Durable official package units (new daily plans)
 
 The normal timer, exact current source/role plan, frozen window and
@@ -762,9 +752,9 @@ test_resume_upload from this
 directory, plus normal updater tests in its existing Python environment.
 They do not install native packages or exercise production host/inference.
 
-The independent release verifier also requires a changed model comparison
-to preserve the exact incumbent provider, opaque account and reasoning
-settings. A new provider/account/effort is not measured as a same-scope
+The independent release verifier and ordinary settings owner require a
+within-account changed-model comparison to preserve the exact incumbent
+provider, opaque account and reasoning settings. A new provider/account/effort is not measured as a same-scope
 stronger model merely by giving it a different route key. This does not
 alter the ordinary client-only update or commission an unassigned route.
 
@@ -778,7 +768,7 @@ and selected existing backup, retaining the entire prior choice set and other
 preferences. An already-primary peer is a no-op; ambiguous/generic account
 choices, changed task scopes, reverse direction, missing proof, and duplicate
 choices hold. The current release comparator reports score-only evidence;
-automatic cross-provider ordering remains off until the release validator
+this early score-only enrollment remains off until the release validator
 independently admits this new tagged transition against the active policy.
 
 ### Explicit cross-provider ordering authority (successor)

@@ -120,7 +120,8 @@ def qualified_candidate(routes,benchmark,accounts):
                     stable(hits[0]['quotaBefore'])==hits[0]['quotaBeforeSha256'] and hits[0]['quotaBefore'].get('reserveSatisfied') is True,
                     'native_client_settings_cross_provider_arm_unbound')
     else:
-        need(all(r[k]==old[k] for k in ('accountRef','provider')),'native_client_settings_account_rebind_refused')
+        need(all(r[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and r['model']!=old['model'],
+             'native_client_settings_account_or_effort_rebind_refused')
 
     return a,old,r
 

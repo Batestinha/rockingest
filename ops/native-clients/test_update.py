@@ -196,7 +196,7 @@ class SettingsTests(unittest.TestCase):
         fixture['routing']['tasks']['runtime_review'].update(fallbacks=[fallback],primaryCount=1)
         conf={'connections':[a],'routing':fixture['routing']}
         public,_=route.assigned({'revision':17,'connections':[a],'routing':fixture['routing'],'health':[]})
-        old=public['assignedRoutes'][0];new={'accountRef':old['accountRef'],'provider':'openai','model':'gpt-6.2-astra','reasoningSettings':{'reasoning.effort':'ultra'}}
+        old=public['assignedRoutes'][0];new={'accountRef':old['accountRef'],'provider':'openai','model':'gpt-6.2-astra','reasoningSettings':old['reasoningSettings']}
         new_route={**new,'roles':['engine','automation'],'tasks':old['tasks'],'routeKey':T}
         catalog=[{'model':choice['model'],'inputModalities':['image']},{'model':new['model'],'inputModalities':['image']}]
         cats=[{'accountRef':old['accountRef'],'provider':'openai','accessType':'subscription','source':'subscription_client',
@@ -218,6 +218,11 @@ class SettingsTests(unittest.TestCase):
         result=copy.deepcopy(conf);settings.build_change(result,routes,benchmark)
         self.assertEqual(result['routing']['tasks']['runtime_review']['primary']['model'],new['model'])
         self.assertEqual(result['routing']['tasks']['runtime_review']['fallbacks'],[fallback])
+        effort=copy.deepcopy(benchmark);different={'reasoning.effort':'ultra'}
+        effort['candidateAssignment']['new']['reasoningSettings']=different
+        effort['candidateCommissioning']['newRoute']['reasoningSettings']=different
+        for r in effort['candidateCommissioning']['roles'].values():r['routes'][0]['reasoningSettings']=different
+        with self.assertRaisesRegex(ValueError,'effort_rebind_refused'):settings.build_change(copy.deepcopy(conf),routes,effort)
         incomplete={**benchmark,'independentChecks':reports[:-1]}
         with self.assertRaises(ValueError):settings.build_change(copy.deepcopy(conf),routes,incomplete)
         stale=copy.deepcopy(conf);stale['connections'][0]['capabilities']['credentialGeneration']='rotated'
