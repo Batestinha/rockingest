@@ -1,0 +1,126 @@
+{
+  "scope": "Private ordinary full-sector continuation over the retained Ravina source. Production has a separate rollout gate.",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "candidate": "2ee466846500498c350b314545f27490a1e135f7",
+  "identified": 16,
+  "distinctClimbsReceived": 2,
+  "historicalReceipts": 3,
+  "previousReceiptCountPreserved": 2,
+  "previousClimbHeadPreserved": true,
+  "newClimb": {
+    "name": "Sultão do swing",
+    "climbId": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+    "ownerReceipt": {
+      "climbId": "02ed6edb-6ccc-5b7e-acf2-7dd456611a70",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "5633fd64-4b48-496f-9b72-d0fbb65ed7c4",
+      "idempotencyKey": "02d57c0d-c62d-53a1-9217-a43412731e21",
+      "operation": "UPSERT",
+      "payloadSha256": "0e98ef0c59ae3868a3d3b4cdb0e682e3a7d88ae6f10b5742e1a4309016741f8f",
+      "receivedAt": "2026-12-05T06:43:50.950Z",
+      "revision": 1,
+      "revisionId": "2400299f-2061-5a94-aa1e-59ce812fc1e0",
+      "schemaVersion": 1,
+      "through": "120"
+    },
+    "ownerReceiptRead": true,
+    "publication": "MARKED_PENDING",
+    "humanReview": "REQUIRED",
+    "rulesVersion": 9,
+    "parent": {
+      "id": "3c71642f-16d7-5d66-ab5c-53b09de28b34",
+      "kind": "CLIFF",
+      "name": "Sultão"
+    },
+    "ownerMark": {
+      "evidenceIds": [
+        "f45bd0d9-de27-5cc5-b596-764da861f82e"
+      ],
+      "field": "climb",
+      "key": "rockId",
+      "reason": "DOUBTFUL",
+      "since": "2026-12-05T06:43:50.910Z",
+      "sourceIds": [
+        "5170d8b6-70e5-4ac8-ad21-b760c7caaa85"
+      ]
+    },
+    "processing": [
+      "container_maps",
+      "line",
+      "location"
+    ],
+    "climbAndCliffCoordinates": null,
+    "grade": null,
+    "drawings": 0
+  },
+  "otherSourceRowsPreserved": 35,
+  "heldByPrintedNumber": {
+    "2": [
+      "physical_rock_unresolved"
+    ],
+    "3": [
+      "physical_rock_unresolved"
+    ],
+    "4": [
+      "physical_rock_unresolved"
+    ],
+    "5": [
+      "physical_rock_unresolved"
+    ],
+    "6": [
+      "physical_rock_unresolved"
+    ],
+    "7": [
+      "physical_rock_unresolved"
+    ],
+    "8": [
+      "physical_rock_unresolved"
+    ],
+    "9": [
+      "physical_rock_unresolved"
+    ],
+    "10": [
+      "physical_rock_unresolved"
+    ],
+    "11": [
+      "physical_rock_unresolved"
+    ],
+    "12": [
+      "physical_rock_unresolved"
+    ],
+    "14": [
+      "pending_work:line",
+      "pending_work:location"
+    ],
+    "15": [
+      "pending_work:line",
+      "pending_work:location"
+    ],
+    "16": [
+      "physical_rock_unresolved"
+    ]
+  },
+  "importerModelAttempts": 0,
+  "readerProvenance": "Deterministic publisher-panel reading. The native sidecar engineering study has separate evidence.",
+  "appCheck": {
+    "error": "TypeError in the private viewer check after the three authenticated receipt reads",
+    "actualPublicRenderingConfirmed": false
+  },
+  "cleanup": {
+    "closureNote": "Rules9 receipt, if accepted, requires newer reader before old peers can be resumed",
+    "oldPeersRestored": true,
+    "oldProducerPaused": true,
+    "parked": true,
+    "removed": true,
+    "viewerFixtureCredentialsRetired": true
+  },
+  "evidence": {
+    "all16-before.json": "0d85320bfdb21c6c64ce1b3f675ae167f183a8cc0969d2f2d0452afcf4f63b52",
+    "all16-after.json": "2655fd397b3a7dfde264dc6a14c7091863524760353c332636b631c34a4af433",
+    "all16-owner-after.json": "226defe5b68d4c756f1b9c057331ea2b67145ad1344f987669261d17967a645a",
+    "all16-baia-after.json": "642d5b5c4bdb8eea0a8a628b23b39b757389e2b56835d2fd4a907f2b360afc89",
+    "closure.json": "984711a0503e8c4b6bd3a5f766c072799caa9909ef176e3b18b69c01f190c5de"
+  }
+}
