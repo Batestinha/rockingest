@@ -12,6 +12,7 @@ from .__main__ import SHA, packed
 CONTRACT = 'rockingest.reader-engineering-native.v1'
 RESPONSE_CONTRACT = 'reader-edit-selectors-v2'
 EXTENDED_RESPONSE_CONTRACT = 'reader-source-mapping-edits-v3'
+SEARCH_RESPONSE_CONTRACT='reader-source-mapping-edits-v4'
 EXTENDED_PROFILE = 'reader-source-mapping-v1'
 EXTERNAL_FINDING='rockingest.external-reader-finding.v1'
 INVALID_REASON = 'native_reader_edit_invalid'
@@ -28,6 +29,8 @@ MAX_DIAGNOSTIC_READS=4
 MAX_DIAGNOSTIC_TURNS=3
 READ_PAGE_BYTES=12*1024
 READ_KINDS=('code','source_projection','source_log','code_index')
+SEARCH_KINDS=('code_search','code_symbols','code_window','code_symbol','source_search')
+ALL_READ_KINDS=READ_KINDS+SEARCH_KINDS
 MAX_HOLDS = 4
 MAX_EVIDENCE = 5
 MAX_EDITS = 8
@@ -138,14 +141,17 @@ def new_reader_path(path):
     return isinstance(path,str) and re.fullmatch(r'(?:scripts/qualification|engine/rockingest_engine)/reader_extension_[a-z][a-z0-9_]{0,60}\.py',path) is not None
 
 
-def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False,paged=False):
+def extended_schema(work_ids,evidence_ids,paths,digests,read_keys,*,canary=False,paged=False,search=False):
     schema=response_schema(work_ids,evidence_ids,paths,[*digests,hexsum(b'')],canary=canary)
     if not canary:
         schema['properties']['decision']=enum(['candidate','no_code','read_context'])
         # New pure modules use a generic namespace, not a future implementation
         # name. Exact path/base/snippet validation happens against the pinned repo.
         schema['properties']['edits']['items']['properties']['path']=TEXT
-    schema['properties']['reads']=array(schema_object({'kind':enum(READ_KINDS if paged else READ_KINDS[:-1]),'key':TEXT,'page':{'type':'integer'}}))
+    fields={'kind':enum(ALL_READ_KINDS if search else READ_KINDS if paged else READ_KINDS[:-1]),
+            'key':TEXT,'page':{'type':'integer'}}
+    if search:fields.update(query=TEXT,line={'type':'integer'})
+    schema['properties']['reads']=array(schema_object(fields))
     schema['required'].append('reads')
     return schema
 
@@ -156,7 +162,7 @@ def scoped_schema(request,evidence):
     if request.get('accessProfile')==EXTENDED_PROFILE:
         return extended_schema(work,ids,[r['path'] for r in request['editableIndex']],
             [r['sha256'] for r in request['editableIndex']],[r['path'] for r in request['sourceIndex']]+work,
-            paged=request.get('codeIndexMode')=='paged-v1')
+            paged=request.get('codeIndexMode')=='paged-v1',search=request.get('codeIndexMode')=='search-v1')
     return response_schema(work,ids,paths,digests)
 
 
@@ -174,6 +180,12 @@ PAGED_CANARY_READ={'kind':'code_index','key':'apps','page':0}
 PAGED_CANARY_SCHEMA=extended_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
     [CANARY_EDIT['path'],EXTENDED_CANARY_EDIT['path']],[CANARY_EDIT['baseSha256'],EXTENDED_CANARY_EDIT['baseSha256']],
     [EXTENDED_CANARY_READ['key']],canary=True,paged=True)
+SEARCH_CANARY_READ={'kind':'code_search','key':'canary-reader.py','page':0,'query':'threshold','line':0}
+SEARCH_CANARY_WINDOW={'kind':'code_window','key':'canary-reader.py','page':0,'query':'','line':7}
+SEARCH_CANARY_SCHEMA=extended_schema([CANARY_TARGET['workId']],CANARY_TARGET['evidenceIds'],
+    [CANARY_EDIT['path'],EXTENDED_CANARY_EDIT['path']],[CANARY_EDIT['baseSha256'],EXTENDED_CANARY_EDIT['baseSha256']],
+    [EXTENDED_CANARY_READ['key']],canary=True,search=True)
+
 
 
 
@@ -314,7 +326,7 @@ def parse_request(gate,value):
         keys += ' policySha256'
     expanded=isinstance(value,dict) and value.get('accessProfile')==EXTENDED_PROFILE
     if isinstance(value,dict) and 'accessProfile' in value:
-        if (not expanded or value.get('responseContract')!=EXTENDED_RESPONSE_CONTRACT or
+        if (not expanded or value.get('responseContract')!=(SEARCH_RESPONSE_CONTRACT if value.get('codeIndexMode')=='search-v1' else EXTENDED_RESPONSE_CONTRACT) or
                 not matches(SHA,value.get('sourceIndexSha256')) or not isinstance(value.get('sourceIndex'),list) or
                 not all(fields(row,'path blob byteSize') and (gate.code_path if value.get('codeIndexMode') else gate.legacy_code_path)(row['path']) and matches(OID,row['blob']) and
                         type(row['byteSize']) is int and 0<=row['byteSize']<=gate.MAX_FILE for row in value['sourceIndex']) or
@@ -324,7 +336,7 @@ def parse_request(gate,value):
         if not isinstance(value.get('editableIndex'),list):raise ValueError('reader_model_edit_catalog_invalid')
         keys+=' accessProfile sourceIndex sourceIndexSha256 editableIndex'
         if 'codeIndexMode' in value:
-            if value['codeIndexMode']!='paged-v1':raise ValueError('reader_model_read_catalog_invalid')
+            if value['codeIndexMode'] not in ('paged-v1','search-v1'):raise ValueError('reader_model_read_catalog_invalid')
             keys+=' codeIndexMode'
     external=value.get('externalFinding') if expanded else None
     if isinstance(value,dict) and 'externalFinding' in value:
@@ -334,7 +346,7 @@ def parse_request(gate,value):
             raise ValueError('reader_model_external_finding_invalid')
         keys+=' externalFinding'
     if isinstance(value,dict) and 'responseContract' in value:
-        if value['responseContract']!=(EXTENDED_RESPONSE_CONTRACT if expanded else RESPONSE_CONTRACT):
+        if value['responseContract']!=((SEARCH_RESPONSE_CONTRACT if value.get('codeIndexMode')=='search-v1' else EXTENDED_RESPONSE_CONTRACT) if expanded else RESPONSE_CONTRACT):
             raise ValueError('reader_model_response_contract_invalid')
         keys += ' responseContract'
         if 'previousInvalid' in value:
@@ -418,6 +430,36 @@ def index_bytes(request,root):
     return ('\n'.join(packed(row) for row in paths)+'\n').encode()
 
 
+def diagnostic_identity(read):
+    return (read['kind'],read['key'],read['page'],read.get('query',''),read.get('line',0))
+
+
+def search_selection(read,request,works):
+    mode=request.get('codeIndexMode')
+    search=mode=='search-v1'
+    if not fields(read,'kind key page'+(' query line' if search else '')):
+        return False
+    kind,key,page=read['kind'],read['key'],read['page']
+    if not isinstance(key,str) or type(page) is not int or not 0<=page<=4000:
+        return False
+    paths={row['path'] for row in request['sourceIndex']}
+    query,line=read.get('query',''),read.get('line',0)
+    if not isinstance(query,str) or len(query.encode())>96 or not all(ch.isprintable() for ch in query) or type(line) is not int or not 0<=line<=100000:
+        return False
+    if kind in ('code_search','source_search'):
+        return search and 2<=len(query) and line==0 and key in (paths if kind=='code_search' else works)
+    if kind=='code_symbols':
+        return search and key in paths and not query and not line
+    if kind=='code_window':
+        return search and key in paths and not query and line>0 and page==0
+    if kind=='code_symbol':
+        return search and key in paths and re.fullmatch(r'[A-Za-z_$][A-Za-z0-9_$]*',query) is not None and page==0
+    if query or line:return False
+    if kind=='code':return key in paths
+    if kind=='code_index':return mode in ('paged-v1','search-v1') and key in code_index_roots(request)
+    return kind in ('source_projection','source_log') and key in works
+
+
 def valid_diagnostics(rows,request):
     if not isinstance(rows,list) or len(rows)>MAX_DIAGNOSTIC_TURNS:return False
     paths={r['path']:r for r in request['sourceIndex']}
@@ -432,22 +474,33 @@ def valid_diagnostics(rows,request):
         attempts.add(row['attemptId'])
         for page in row['pages']:
             common='kind key page byteSize start end nextPage pageSha256 sha256'
-            code=isinstance(page,dict) and page.get('kind')=='code'
-            subtree=isinstance(page,dict) and page.get('kind')=='code_index'
-            if not fields(page,common+(' baseline blob' if code else ' baseline catalogueSha256' if subtree else ' sourceId editionId originalSha256 inventoryId itemKey snapshot evidenceId')):return False
-            if (page['kind'] not in READ_KINDS or type(page['page']) is not int or page['page']<0 or
+            kind=page.get('kind') if isinstance(page,dict) else None
+            code=kind in ('code','code_window','code_symbol')
+            search_code=kind in ('code_search','code_symbols')
+            subtree=kind=='code_index'
+            mode=request.get('codeIndexMode')
+            if not fields(page,common+(' query line' if mode=='search-v1' else '')+
+                          (' baseline blob'+(' selectedLine' if kind=='code_symbol' else '') if code else ' baseline blob fileByteSize fileSha256' if search_code else ' baseline catalogueSha256' if subtree else ' sourceId editionId originalSha256 inventoryId itemKey snapshot evidenceId')):return False
+            if not search_selection({k:page[k] for k in ('kind','key','page')+ (('query','line') if mode=='search-v1' else ())},
+                                    request,set(holds)):return False
+            if (page['kind'] not in ALL_READ_KINDS or type(page['page']) is not int or page['page']<0 or
                     not all(type(page[k]) is int for k in ('byteSize','start','end')) or
                     not 0<=page['start']<=page['end']<=page['byteSize'] or page['end']-page['start']>READ_PAGE_BYTES+3 or
-                    page['nextPage']!=(page['page']+1 if page['end']<page['byteSize'] else None) or
+                    page['nextPage']!=(page['page']+1 if page['end']<page['byteSize'] and kind not in ('code_window','code_symbol') else None) or
                     not all(matches(SHA,page[k]) for k in ('sha256','pageSha256'))):return False
-            key=(page['kind'],page['key'],page['page'])
+            key=diagnostic_identity(page)
             if key in seen:return False
             seen.add(key)
             if code:
                 known=paths.get(page['key'])
                 if not known or page['baseline']!=request['baseline'] or (page['blob'],page['byteSize'])!=(known['blob'],known['byteSize']):return False
+                if kind=='code_symbol' and (type(page['selectedLine']) is not int or not 1<=page['selectedLine']<=100000 or
+                        (page['line'] and page['selectedLine']!=page['line'])):return False
+            elif search_code:
+                known=paths.get(page['key'])
+                if not known or page['baseline']!=request['baseline'] or (page['blob'],page['fileByteSize'])!=(known['blob'],known['byteSize']) or not matches(SHA,page['fileSha256']):return False
             elif subtree:
-                if (request.get('codeIndexMode')!='paged-v1' or page['key'] not in code_index_roots(request) or
+                if (request.get('codeIndexMode') not in ('paged-v1','search-v1') or page['key'] not in code_index_roots(request) or
                         page['baseline']!=request['baseline'] or page['catalogueSha256']!=request['sourceIndexSha256']):return False
                 raw=index_bytes(request,page['key'])
                 if (len(raw)!=page['byteSize'] or hexsum(raw)!=page['sha256'] or
@@ -473,13 +526,9 @@ def parse_answer(answer, request, evidence, *, read_file=None):
             works={row['workId'] for row in evidence}
             seen=set()
             for read in reads:
-                if (not fields(read,'kind key page') or read['kind'] not in READ_KINDS or
-                        not isinstance(read['key'],str) or type(read['page']) is not int or not 0<=read['page']<=4000 or
-                        read['key'] not in (paths if read['kind']=='code' else code_index_roots(request) if
-                            read['kind']=='code_index' and request.get('codeIndexMode')=='paged-v1' else works if
-                            read['kind'] in ('source_projection','source_log') else set())):
+                if not search_selection(read,request,works):
                     raise AnswerInvalid('read_context_scope')
-                selected=(read['kind'],read['key'],read['page'])
+                selected=diagnostic_identity(read)
                 if selected in seen:raise AnswerInvalid('read_context_duplicate')
                 seen.add(selected)
             return answer
@@ -548,7 +597,7 @@ def parse_answer(answer, request, evidence, *, read_file=None):
             raise AnswerInvalid('edit_snippet')
         if edit['before']==edit['after']:
             raise AnswerInvalid('edit_no_effect')
-        if request.get('responseContract') in (RESPONSE_CONTRACT,EXTENDED_RESPONSE_CONTRACT):
+        if request.get('responseContract') in (RESPONSE_CONTRACT,EXTENDED_RESPONSE_CONTRACT,SEARCH_RESPONSE_CONTRACT):
             original,before,after = (reader['content'].encode(),edit['before'].encode(),edit['after'].encode())
             if new_file:
                 if edit['path'] in ranges:raise AnswerInvalid('edit_anchor_overlap')

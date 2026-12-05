@@ -721,9 +721,37 @@ ENGINE_GUIDE_OBSERVER_GRANT_FILE (exact sources/editions/originals/intake actor
 scopes, separate signing key). The broker receives only the observer HTTP token
 and current per-evidence capability. The current ordinary source projection
 and safe bounded operational log categories are reopened via the
-/guide-observer/v1/editions/{source}/{edition}/inventories/{inventory}/reader-diagnostics/{evidence}
+/guide-observer/v1/editions/{source}/{edition}/sections/{inventory}/reader-diagnostics/{evidence}
 route (edition-level numbered-PDF route omits inventory); the engine performs
 a read-only repeatable-read transaction and checks current edition, item,
 snapshot, signature/expiry and original receipt. Unknown error text is digest
 only. No importer DB credentials, arbitrary SQL or raw sensitive logs are
 given to an engineering actor or broker.
+
+The next expanded response contract, reader-source-mapping-edits-v4, uses
+codeIndexMode search-v1. It keeps the verified ordinary source path universe
+and exact existing proof rules, and makes large historical files navigable:
+each diagnostic read has fields kind/key/page/query/line. The model can
+request code_search (literal text in an exact offered file), code_symbols
+(actual existing definition names, signatures and lines), code_window
+(raw UTF-8 context around an exact positive line), code_symbol (unique
+existing symbol or exact declaration line; ambiguous names refuse), or
+source_search (literal field/value search over the signed current scoped
+projection/log). Four reads remain the cap per diagnostic round (zero
+through three commissioned rounds). No regex, arbitrary commands, loose
+repository paths or unscoped source queries. Search findings contain exact
+line/adjacent context with a source blob and digest plus separate result
+digest. A deferred edit still requires an actual raw code/window/symbol
+anchor read, not just a search excerpt or symbol summary.
+
+Compact editable symbol inventory and current symptom-token ordering are
+derived only from the unchanged pinned historical source and actual held
+item, without experimenter or future-fix paths. Every continuation exposes
+its remaining rounds and on the final answer explicitly says submit a
+supported candidate or abstain. V4 has a separate typed vision/schema
+canary and immutable request identity. A prior settled V3 no-code, or
+ambiguous reservation, does not become a retry; any separate experimental
+benchmark round requires new independently authorized work and all budget
+and routing history is retained. Each root index remains paged; literal
+search is restricted to exact offered files or exact scoped source work,
+rather than an unbounded checkout/source scan.
