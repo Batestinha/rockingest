@@ -717,16 +717,18 @@ def assess(db,row,now):
         collect(receipt_assessments(row,json.loads(saved['record']),items,targets))
 
     matched, mismatched = set(),set()
+    fields=defaultdict(Counter)
     for key, observations in findings.items():
         values = {packed(doc['hold']['detail']['sourceAssertion']['value']) for _,doc in observations}
         if len(values)!=1:
             unverified[observations[0][1]['hold']['detail']['field'],'conflicting_source_assertions'] += 1
             continue
         found = observations[-1]
+        field=found[1]['hold']['detail']['field']
         if found[1]['hold']['detail']['result']=='mismatch':
-            mismatched.add(key)
+            mismatched.add(key);fields[field]['mismatch']+=1
         else:
-            matched.add(key)
+            matched.add(key);fields[field]['match']+=1
         persist(db,row,found,now)
     disputed = db.execute("""SELECT h.key,h.state,h.observation FROM holds h JOIN review_findings f USING(key)
         WHERE (h.source,h.edition,h.section)=(?,?,?) AND h.state IN ('open','review_pending')""",scope(row)).fetchall()
@@ -752,7 +754,11 @@ def assess(db,row,now):
         db.execute("UPDATE holds SET state='review_pending',observation=? WHERE key=?",(packed(document),hold['key']))
         db.execute("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'disputed',?)",
                    (hold['key'],now,packed(document)))
+    for (field,reason),count in unverified.items():fields[field]['unscored']+=count
+    comparisons=[{'field':field,'deterministicMatches':counts['match'],'deterministicMismatches':counts['mismatch'],
+                  'unscored':counts['unscored']} for field,counts in sorted(fields.items())]
     summary = {'capturedItems':len(items),'observedEntries':len(docs),'confirmedMismatches':len(mismatched),
+               'fieldComparisons':comparisons,
                'unverifiedComparisons':sum(unverified.values()),'unverified':[
                    {'field':field,'reason':reason,'count':count} for (field,reason),count in sorted(unverified.items())],
                'confirmedMatches':len(matched),'state':'reviewed_comparisons' if findings else 'awaiting_comparable_evidence'}
@@ -777,6 +783,7 @@ def step(db,now):
         SELECT ready.* FROM ready LEFT JOIN review_plans p USING(source,edition,section)
         WHERE (ready.inventory,ready.capture_snapshot,ready.output_snapshot,ready.proposal_rowid,?) IS NOT
             (p.inventory,p.capture_snapshot,p.output_snapshot,p.proposal_rowid,p.policy)
+            OR json_type(p.summary,'$.fieldComparisons') IS NULL
         ORDER BY ready.source,ready.edition,ready.section LIMIT 1""",(POLICY,)).fetchone()
     if row:
         assess(db,row,now)

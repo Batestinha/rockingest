@@ -399,3 +399,16 @@ authority nor changes the independent checks. If it exceeds the cap, the
 stock uncached reading remains authoritative. Transport observations
 separate deadline exhaustion from network failure and hold the latest safe
 request category/phase/status/timing instead of raw sensitive request data.
+
+An ordinary frozen three-source roster may now bind separately registered
+current editions to one immutable aggregate native budget. Source, original,
+field and commissioned subscription route admission is enforced before native
+work; the same broker journal reserves profile canaries and calls atomically.
+An empty approved route roster still provides complete read-only planning,
+subject hold accounting and explicit unscored fields. The shared-face ledger
+retains distinct held subjects rather than adding up group membership rows.
+The ordinary finite watch parks once all due work is settled or durably
+waiting, without interrupting a native call and without claiming source
+completion. Per-source current deterministic matches/mismatches and unscored
+reasons complement, not replace, the separately controlled independent
+references. See the normal [frozen qualification entry points](../workers/guide_observer/README.md#frozen-multi-source-qualification-private-only).
