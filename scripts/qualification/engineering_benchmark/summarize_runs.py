@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 
 ORIGINAL=('source-number','grade-systems','legend-cliff','catalog-photo','approach-proof','historical-sheet')
 ADDITIONAL=('shared-route-context','side-legend-trace')
@@ -119,7 +120,7 @@ def shared_source(path,expected,campaign_path,campaign_sha):
     campaign=doc(campaign_file)
     if campaign.get('contract')!='rockingest.shared-historical-meter.v1' or db.parent!=campaign_file.parent or (Path(str(db)+'-wal').exists() and Path(str(db)+'-wal').stat().st_size):
         raise ValueError('shared_score_meter_not_closed')
-    with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True) as store:
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True)) as store:
         count=store.execute('SELECT count(*) FROM calls').fetchone()[0]
         if count>campaign['maxCumulativeAttempts']:raise ValueError('shared_score_budget_exceeded')
     return {'db':db,'sha256':expected,'campaignSha256':campaign_sha,'totalReservations':count,
@@ -160,7 +161,7 @@ def summarize(case,stage,judgement,authority_bundle=None,shared=None):
         db=shared['db'];report['sharedMeterCampaignSha256']=shared['campaignSha256']
     if not report['closed'] or not db.is_file() or (Path(str(db)+'-wal').exists() and Path(str(db)+'-wal').stat().st_size):
         return {**report,'status':'journal_unavailable_or_not_closed','engineeringAttempts':None}
-    with sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True) as store:
+    with closing(sqlite3.connect(db.as_uri()+'?mode=ro&immutable=1',uri=True)) as store:
         rows=store.execute('SELECT id,job,kind,receipt FROM calls WHERE job=? ORDER BY started,id',(report['requestKey'],)).fetchall()
         jobs=store.execute('SELECT key,status,receipt FROM jobs WHERE key=?',(report['requestKey'],)).fetchall()
         if meter_receipt is not None:

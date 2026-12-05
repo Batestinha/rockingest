@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import sqlite3
+from contextlib import closing
 import unittest
 
 import summarize_runs as s
@@ -23,8 +24,8 @@ class ScoreRounds(unittest.TestCase):
         else:self.write(p/'client/native-uncertain.json',{'requestKey':key,'type':'WorkBlocked'})
         if db is None:
             db=p/'journal/history.sqlite';db.parent.mkdir()
-            with sqlite3.connect(db) as x:x.executescript(STOCK)
-        with sqlite3.connect(db) as x:
+            with closing(sqlite3.connect(db)) as x,x:x.executescript(STOCK)
+        with closing(sqlite3.connect(db)) as x,x:
             x.execute('INSERT INTO jobs VALUES(?,?,?)',(key,status,json.dumps(reply)))
             for i,kind in enumerate(calls):
                 x.execute('INSERT INTO calls VALUES(?,?,?,?,?)',(key+'-'+str(i),key,kind,json.dumps({'nativeResponseSha256':'f'*64}),i))
@@ -32,10 +33,10 @@ class ScoreRounds(unittest.TestCase):
     def test_two_rounds_shared_actual_debits_and_no_bare_score(self):
         old,_=self.stage('old','1'*64,'reader-source-mapping-edits-v3','no_code',['engineering_canary','reader_engineering'])
         meter=self.root/'meter';meter.mkdir();db=meter/'history.sqlite'
-        with sqlite3.connect(db) as x:
+        with closing(sqlite3.connect(db)) as x,x:
             x.executescript(STOCK+'''CREATE TABLE benchmark_runs(case_sha TEXT,profile TEXT,prepared_sha TEXT,baseline TEXT,status TEXT,closure TEXT,request_key TEXT);''')
         newer,_=self.stage('new','2'*64,'reader-source-mapping-edits-v5','candidate',['engineering_canary','reader_engineering'],db)
-        with sqlite3.connect(db) as x:
+        with closing(sqlite3.connect(db)) as x,x:
             rows=x.execute('SELECT id,kind,receipt FROM calls ORDER BY started,id').fetchall()
             import hashlib
             receipt={'requestKey':'2'*64,'closure':{'allPeersRemoved':True},'status':'candidate','calls':[{'id':i,'kind':k,'receiptSha256':hashlib.sha256(raw.encode()).hexdigest()} for i,k,raw in rows]}
