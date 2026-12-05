@@ -6,12 +6,15 @@ or substitutes target-only evidence for ordinary whole-corpus qualification.
 """
 import argparse
 from hashlib import sha256
+import importlib.util
 import os
 from pathlib import Path
 import stat
 import sys
 
-import engineering_review as review
+spec = importlib.util.spec_from_file_location('engineering_review',Path(__file__).resolve().with_name('engineering_review.py'))
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
 
 gate = review.gate
 CONTRACT = 'rockingest.reader-engineering-targeted-negative.v1'
