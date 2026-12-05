@@ -102,7 +102,7 @@ def reopen(proof):
         return False
 
 
-def evidence_ids(raw_rows,version,row,view,root,frame):
+def evidence_ids(db,raw_rows,version,row,view,root,frame):
     """Current approved catalogue identity plus independent local photo/listing."""
     from .reader_delivery import canonical_source_fact
     proof=occurrence(row,view)
@@ -117,9 +117,24 @@ def evidence_ids(raw_rows,version,row,view,root,frame):
     expected_cite={'sourceDocumentId':str(version['id']),'pageId':frame['pageId'],'pageNumber':frame['page'],
                    'sourceText':view['quote'].strip(),'imageUrl':f"/api/workspace/v1/pages/{frame['pageId']}/image",
                    'locator':expected_locator}
-    for r in raw_rows:
-        if not canonical_source_fact(r,version,row['subjectId']):continue
-        p=r['payload'];cite=p['citation'];loc=cite.get('locator') or {};val=p.get('value')
+    # Assembly intentionally redacts citation locators/text. Reopen ONLY the
+    # current approved revision IDs selected by its existing authority; the
+    # immutable full citation must agree with the redacted row.
+    approved={str(r['revision_id']):r for r in raw_rows if canonical_source_fact(r,version,row['subjectId']) and
+              r['payload'].get('field') in ('source_listing','rock_photo')}
+    if not approved or len(approved)>160:return []
+    for exact in db.execute("""SELECT r.id::text AS revision_id,r.payload
+        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND
+              r.id=ANY(%s::uuid[])""",(version['id'],sorted(approved))).fetchall():
+        r=approved.get(exact['revision_id'])
+        if not r:return []
+        p=exact['payload']
+        public=r['payload']
+        redacted={**p,'citation':{**p['citation'],'sourceText':'','locator':{}}}
+        if public!=p and public!=redacted:continue
+        if r.get('evidence_sha256')!=p['citation']['evidenceSha256']:continue
+        cite=p['citation'];loc=cite.get('locator') or {};val=p.get('value')
         if (p.get('uncertain') or not isinstance(val,dict) or cite['evidenceSha256']!=digest({k:v for k,v in cite.items() if k!='evidenceSha256'})
                 or any(cite.get(k)!=v for k,v in expected_cite.items() if k!='locator')
                 or any(loc.get(k)!=v for k,v in expected_locator.items()) or loc.get('gallerySlot')!=view['slot'] or

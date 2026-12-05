@@ -51,7 +51,7 @@ def fact(n,field,value,cite):
     # components, not just semantics.citation's initial digest.
     cite=deepcopy(cite)
     if field!='source_label':cite['evidenceSha256']=digest({k:v for k,v in cite.items() if k!='evidenceSha256'})
-    return {'revision_id':uid(n),'payload':{'operation':'upsert','sourceVersionId':VERSION['id'],'sourceSubjectId':SUBJECT,'field':field,
+    return {'revision_id':uid(n),'evidence_sha256':cite['evidenceSha256'],'payload':{'operation':'upsert','sourceVersionId':VERSION['id'],'sourceSubjectId':SUBJECT,'field':field,
           'value':value,'citation':cite,'uncertain':False}}
 
 class Historical(TestCase):
@@ -84,9 +84,13 @@ class Historical(TestCase):
         class DB:
             def execute(_,sql,params):return _
             def fetchone(_):return req
+            def fetchall(_):return rows[1:]
         c={'records':[root],'subjectId':SUBJECT,'missing':['line'],'errors':['pending_work:line']}
         with patch.object(delivery,'current_inventory',return_value=self.row),patch('rockingest_engine.website_catalog_frames.registered_frame',return_value=self.frame):
-            binding=delivery.missing_line(DB(),VERSION,c,rows,SECTION)
+            redacted=deepcopy(rows)
+            for r in redacted:
+                r['payload']['citation']['sourceText']='';r['payload']['citation']['locator']={}
+            binding=delivery.missing_line(DB(),VERSION,c,redacted,SECTION)
             self.assertEqual(len(binding['readings']),1)
             r=binding['readings'][0];self.assertEqual(r['view']['number'],'9')
             self.assertEqual(r['statement']['source']['evidenceIds'],root['evidenceIds'])

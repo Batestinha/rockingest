@@ -252,7 +252,7 @@ def missing_line(db,version,candidate,raw_rows,section):
         if appearance['view'].get('historicalPhotoPresence'):
             from .website_historical_photo_presence import evidence_ids
             source_views=[v for v in row['appearances'] if v.get('traceRequirementId')==appearance['traceRequirementId']]
-            if len(source_views)!=1 or not (historical_ids:=evidence_ids(raw_rows,version,row,source_views[0],root,frame)):
+            if len(source_views)!=1 or not (historical_ids:=evidence_ids(db,raw_rows,version,row,source_views[0],root,frame)):
                 continue
             evidence=sorted(set(labels)|set(historical_ids))
         statement = {'key':stable_id(POLICY,version['id'],subject,'line',hashes['originalPhotoSha256']),
