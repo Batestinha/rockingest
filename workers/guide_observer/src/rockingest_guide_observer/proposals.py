@@ -286,25 +286,29 @@ def retain_face_scope(db,row,item,target_key,now):
     return True
 
 
+def website_case(item,source,edition,section,inventory):
+    """Wire identity shared by ordinary enrollment and a bounded signed study."""
+    from . import website_assessment as website
+    # Anonymous face already has a manual study's exact wire identity.
+    # The normal worker must reuse its broker journal result rather than
+    # issue a different key merely because selection is now autonomous.
+    key = item['key'] if item['field']==anonymous_face.FIELD else protocol.digest([website.CONTRACT,source,edition,section,item['key']])
+    case = candidate({**item,'source':{k:item[k] for k in ('slot','panelId') if k in item}},source,edition,section,
+                     kind='held' if item['targeted'] else 'sample',field=item['field'],key=key,inventory=inventory)
+    case['holdCode']='website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
+    case['sourceLocation']={'captureItemKey':item['key'],'accountingKey':item['questionKey']}
+    return case
+
+
 def website_placements(db,row,now):
     from . import website_assessment as website
-
     placements = []
     for item in capture_rows(db,row,(website.KIND,)):
-        kind = 'held' if item['targeted'] else 'sample'
-        # Anonymous face already has a manual study's exact wire identity.
-        # The normal worker must reuse its broker journal result rather than
-        # issue a different key merely because selection is now autonomous.
-        key = item['key'] if item['field']==anonymous_face.FIELD else protocol.digest([website.CONTRACT,*scope(row),item['key']])
-        if item['field']==anonymous_face.FIELD and not retain_face_scope(db,row,item,key,now):
+        case=website_case(item,*scope(row),row['inventory'])
+        if item['field']==anonymous_face.FIELD and not retain_face_scope(db,row,item,case['targetKey'],now):
             continue
-        case = candidate({**item,'source':{k:item[k] for k in ('slot','panelId') if k in item}},*scope(row),
-                         kind=kind,field=item['field'],key=key,inventory=row['inventory'])
-        case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
-        case['sourceLocation'] = {'captureItemKey':item['key'],'accountingKey':item['questionKey']}
         placements.append(admission.Placement(case,item,{'reason':case['holdCode'] or 'website_inspection_sample'}))
     return placements
-
 
 def choose_targets(db,now,seed,samples,fields=None):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
