@@ -1,0 +1,64 @@
+{
+  "contract": "rockingest.qualification-integrated-reader-candidate.v1",
+  "classification": "local integration regression only; no owner deliveries, release, model calls or qualification verdict",
+  "productMerge": "02fc45ad92956ba344659987ac3c31c52dfd71cb",
+  "candidateSource": "9b3b8f7fe46378b35f6965a63b6a1419eff79b10",
+  "firstParent": "68484eba01f9123936666238a62aaba82ee52a29",
+  "rules9ProducerParent": "d834b24d54909c85ef89f2d539f22103fa90036f",
+  "independentEvidenceParent": "a565939f5086df5b9abec9ca1e4af20e77db9588",
+  "textConflicts": 0,
+  "officialPackage": {
+    "version": "2.15.1",
+    "sha256": "7c6a93ed65999fccc8c37d07ee19ffbdb2a6572d8dd83e27624c5d3784c406cb",
+    "lockSha256": "1a2c551e683448eba934b70f818ae2a0e28a5727fb434c8219d8343714a9e018",
+    "bundleSha256": "4576d7fbe642362fa4b61dff090d757ca22cd0e86f5b4e0b85405cada244a17d"
+  },
+  "localRegressions": {
+    "typescript": 92,
+    "python": 102,
+    "skipped": 0,
+    "typecheck": "passed",
+    "typescriptLogSha256": "e9b10587fac90dba08f0aff58ecf9cf7ec40e78f58523d721947bdc6664bf242",
+    "pythonLogSha256": "8b92bae6d6635f45ffc81601f31c077a61e4539175f3be3bced19eb77a3bacb4",
+    "testBasis": [
+      "official locked SDK from cache",
+      "isolated temporary PostgreSQL schema and genuine mixed-view photo identities",
+      "source assessments and release re-enqueue plus stale preclaim refusal",
+      "normal receipt-first startup/recovery and scoped owner refusal attribution",
+      "legacy native invalid response type and one bounded repair; no calls to external providers",
+      "compiler fresh-input sessions and cold/warm parity"
+    ]
+  },
+  "retainedEspinhacoCompilerComparison": {
+    "payloadSha256": "bffde557a086088439e49d124c9e71bc79c70c638ac0d5787e837720a1e4641d",
+    "issuedProofsReopenedAndDigestMatched": 10,
+    "historicalSectionsReproduced": 10,
+    "currentGeometryChanged": 0,
+    "currentComparisonChanged": 8,
+    "currentExplicitGapIntervals": 13,
+    "comparisonProjectionSha256": "6d3913b7be599fbdaf40f87c8c7c9e926a588bdb76fcb1e22bcd0e88a58cd72a"
+  },
+  "retainedRavinaSourceObservation": {
+    "archiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "companions": {
+      "rockingest-ravina-placemark-attachment-2026-12-04.zip": "1167fd525f6706d4eae0ef3e818c3e4178c3e0d764642f34dab2c0eb2ce139d4",
+      "rockingest-ravina-sector-overview-2026-12-04.zip": "0a84ef1ec1a2e5a333740268075184351e959b667e0432442b25b6b8899834d5"
+    },
+    "localRetainedReplayScopeSha256": "73cbaec6bcfacc198fba54ecdcce7a69fd5786fc9529aa2ba3567476a73d6d0a",
+    "historicalSignedG1ScopeSha256": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+    "historicalSignedG1ApiReadbackSha256": "400362a83a03a403726fa00e2a2efef86d2736884806f24c9803aba1da55216f",
+    "reopenedOriginalBodies": 9,
+    "historicalSignedG1PacketsMatchOriginalRosters": true,
+    "sourceAssessmentRemainsPending": true,
+    "sourceOmissions": [],
+    "wrongSectorRefused": true,
+    "foreignScopeRefused": true,
+    "ownerCalls": 0,
+    "reopenedObservationSha256": "3b54bf77218f2090d0ce4376597a95750a11f1dc8e3dc0875ae49d2da7a8f3e3"
+  },
+  "limitations": [
+    "No new full ordinary G1 intake or independently scored owner acceptance was performed by this integration bout.",
+    "Historical API scope and local retained replay are distinct; only exact original digests are compared, not scope identity.",
+    "The separate deployed-production reader branch is unaffected."
+  ]
+}
