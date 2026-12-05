@@ -1,0 +1,122 @@
+{
+  "contract": "rockingest.production-engine-reader-activation-audit.v1",
+  "date": "2026-12-05",
+  "activated": {
+    "sourceCommit": "88e7c2626162325cb54651e9f67ca7193c29cdd4",
+    "directReleaseReceiptSha256": "88916845e5e0d4212d76c7976b225d24eba64cc5927b1cb31dd9e521af051a9c",
+    "imageId": "sha256:cda66893c64d3ebc457a286aae5a53fb6345a367577f9e4c0b6b13afc5e9cf94",
+    "immutableRegistry": "169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:9bf6e0fefd6f2d9121f252963e8a61e83a408e9968a954173c3fbe697a5d8495",
+    "sdkTarSha256": "9918d4918c2cfdb99a71cec08ca23b8cdaf3d8e798be5ec5c222b5436dcae7fd",
+    "stageReceiptSha256": "d8b01de63148430409600f97366d9f6f6a807b86e749fefa54097f49df7e9bf4",
+    "stageOperatorOutputSha256": "504adf248becaf122c5c54d1373082bf082c196751a7987c219f76cb30c29431",
+    "buildReceiptSha256": "f32fb307f0ede85533a3e77a4e603097c28754891dfb35c9a03e182e05d3daf7",
+    "runtimeVerification": {
+      "files": 837,
+      "metadataClean": true,
+      "nonroot": true,
+      "officialSchemas": 36,
+      "retiredModuleAbsent": true,
+      "runtimeImported": true,
+      "runtimeRulesVersion": 9,
+      "schema": 75,
+      "sdkVersion": "2.15.3",
+      "verifiedRuntimeBytes": true
+    }
+  },
+  "independentReconciliation": {
+    "receiptSha256": "692631ada7a7bde226dfb83846a562fa86d5867a0ea0fb754b4972017fdd1bd4",
+    "initialPostconditionFailure": "unrelated_service_recreated",
+    "changedContainers": {
+      "api": {
+        "before": {
+          "id": "9b38a977969905ae5261898984321fa10f7a3fd432e68d61c75028ae2067a882",
+          "imageId": "sha256:0512bc1b124a16d02d2a9d8ea04c594dc402da68c4f3d9defd43bdecd387e789"
+        },
+        "after": {
+          "id": "4bd04ec0dbc9e6eaf79856d04e824f93db94c133fcdb61f345ff5868b26133d9",
+          "imageId": "sha256:0512bc1b124a16d02d2a9d8ea04c594dc402da68c4f3d9defd43bdecd387e789"
+        }
+      },
+      "engine": {
+        "before": {
+          "id": "e992715b4d085e832465586fda1398afa44ee0935a18fa77c60217f3aa984228",
+          "imageId": "sha256:e4c048fc09cf719847e804931efa60feb82ae50c9fe604fc1a76e0f64abbae49"
+        },
+        "after": {
+          "id": "5e63302f46ca29b315a0c55e4eaedfcffe48b619f733b4697cb3c03abbc82dbf",
+          "imageId": "sha256:cda66893c64d3ebc457a286aae5a53fb6345a367577f9e4c0b6b13afc5e9cf94"
+        }
+      }
+    },
+    "unchangedContainerIds": {
+      "archive": "c6772881844dccd258c96a187814516ffa53b8bf4e02f780eed4f97e613efb42",
+      "database": "66ce1d204a263c78b48ec231cfb40b8f26f37a8b9340d1c2a6850b2718125fe6",
+      "gateway": "d1df0003530fddf76726b3b0e0ce80780963396f5eb04421374d61704bdb3f71",
+      "web": "685f65c236fffa549e41ac9368d7f6da9ab2d9400ad89ecf2f77185800cb17e7"
+    },
+    "apiComposeReadOnlyMount": {
+      "destination": "/app/ops/production/pending-heavy-work.mjs",
+      "onlyComposeDifference": "absolute source path of the release checkout",
+      "sameFileBytes": true,
+      "releaseSourceFiles": {
+        "3e759cd210a025bdc37ca041986669f173e2ed2f": {
+          "printedComposeHash": "ad94ae5ccbe214d0891c51e61c078ec17f605a5fabe5be6db84988d626e5bc2c",
+          "sourceFile": "ops/production/engine-pending-work.mjs",
+          "sourceFileSha256": "a1599b35cc09a3c2d4a46030ed4625d2ae70aa88ee0399601f2048bc76dd149e"
+        },
+        "88e7c2626162325cb54651e9f67ca7193c29cdd4": {
+          "printedComposeHash": "a57341fdc5872b850c63536f98258d6a3ee36831405f029f317e7c26720898e0",
+          "sourceFile": "ops/production/engine-pending-work.mjs",
+          "sourceFileSha256": "a1599b35cc09a3c2d4a46030ed4625d2ae70aa88ee0399601f2048bc76dd149e"
+        }
+      },
+      "runningMatchesCurrentCompose": true
+    },
+    "healthEndpoint": "/health",
+    "httpStatus": 200,
+    "bodySha256": "59f6f8d020587b3a1378488bbbcf44593c445757f3fa554270f5f2ae05b0d69b",
+    "engineCgroup": {
+      "kernelMemoryBytes": 2684354560,
+      "kernelSwapBytes": 805306368,
+      "kernelVerified": true,
+      "memoryBytes": 2684354560,
+      "memoryPlusSwapBytes": 3489660928
+    },
+    "database": {
+      "indexes": {
+        "climb_outbox_delivered_version": true,
+        "model_routing_evidence_profile": true,
+        "model_routing_one_canary": true,
+        "model_routing_trial_profile_identity": true
+      },
+      "paused": true,
+      "schema": 75,
+      "schemaLedger": "c6d8f8da40a9c735a96ef563535edfc4",
+      "settings": "cda2173de2bb6cbef544ab443ca4a43c"
+    },
+    "retiredUnits": [
+      "topomare-rockingest-workers",
+      "topomare-rockingest-engine-parser",
+      "topomare-rockingest-topo-repair",
+      "topomare-rockingest-v4c-qualification"
+    ],
+    "appsSignedReleaseAtEngineActivation": "3d5744315599c3362f24e59fe7016af3c0c966a63be5cdd48790b5e585431804",
+    "automaticImportsEnabled": false
+  },
+  "rollback": {
+    "sourceCommit": "3e759cd210a025bdc37ca041986669f173e2ed2f",
+    "stockPlan": {
+      "build": [],
+      "commit": "3e759cd210a025bdc37ca041986669f173e2ed2f",
+      "migrate": false,
+      "reuse": {
+        "engine": "169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:659e2fb98e677df8972c56c2c90f31b906fd12c57dc29a8da162c4d84a43c2ed"
+      },
+      "runtimeBases": {},
+      "tree": "0f723b7044301c8afc7a632d7492c167c757d3b6"
+    },
+    "rollbackExecuted": false,
+    "procedure": "Under the shared host release lane, use the normal direct-release deploy command from the retained previous checkout, pin the previous engine registry digest with --reuse, and require the active release commit with --expected-current. The checked plan required zero builds and zero migrations."
+  },
+  "qualificationWindowStarted": false
+}

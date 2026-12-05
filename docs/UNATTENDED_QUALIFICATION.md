@@ -17,6 +17,8 @@ its original `not_started` status.
 
 ## Engineering campaign
 
+Rockingest’s production engine switched to the official 2.15.3 reader on 5 December. The normal release also recreated the API container on the same image. Its read-only mount moved to the new release directory and the mounted bytes matched. An independent check confirmed HTTP 200, unchanged schema 75 and four retired automatic-import units. The previous engine passed rollback planning without a build or a migration. The stock activation receipt and the initial checker failure are both retained. [Engine activation and rollback evidence](evidence/production-documentary-reader-2153-activation-2026-12-05.json).
+
 GPT-6.2-Astra at max reasoning owns testing, source and receiver audits,
 planning, and acceptance. GPT-6.2-Sol at high reasoning implements one
 bounded change at a time in a separate checkout. The importer runs without
