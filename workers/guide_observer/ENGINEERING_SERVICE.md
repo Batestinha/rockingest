@@ -812,3 +812,14 @@ credentials remain unoffered in benchmark mode. The ordinary production
 verification and JSON contract definitions remain visible. Blind
 qualification uses the precise pre-fix tree; no later commit, reference
 body or expected benchmark output is accepted as diagnostic input.
+
+### Independent benchmark material is not actor context
+
+Neither ordinary nor expanded diagnostic lookup may expose benchmark case,
+checker-only reference, expected-outcome, score, measurement or threshold
+material, including nested/versioned benchmark directories. This restriction
+is applied independently by the gate and native wire (before any ordinary
+trace-only path exceptions). Future diagnostic profiles inherit the mask.
+Answer-free ordinary source, tests and checker algorithms remain readable;
+read visibility never grants edit authority. Previously sealed historical
+request/catalogue identities are not rewritten.
