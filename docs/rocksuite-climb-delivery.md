@@ -1140,3 +1140,35 @@ missing element still uses the existing omission verifier, and a failed
 placement/line/current-scope/election check prevents the combined delivery.
 An uncertain grade is not made definitive and no route or cliff coordinate
 is inferred by this combination.
+
+### Preserve exact owner rule refusals in ordinary delivery
+
+A terminal authenticated `422 climb_rules_refused` is not a transient network
+failure or a verified source omission. Both the managed worker and foreground
+delivery now preserve a bounded, source/edition/assembly/revision/sealed-payload
+bound `rockingest.owner-rule-refusal.v1` audit witness. Known owner machine
+reasons (e.g. `documentary_photos_disabled`) stay distinct; unknown reasons retain
+only the generic code, never arbitrary response text. The previous accepted
+receipt remains visible independently of the outstanding refusal.
+
+Both paths recheck the exact owner receipt: an existing valid receipt is
+recovered, an explicit 404 permits holding/superseding the exact refused seal,
+and an uncertain lookup records a receipt-recovery-only marker rather than
+repeating POST. The marker survives ordinary retries. Identical current assembly
+inputs remain a failed owner-rules hold; changed evidence must pass ordinary
+assembly/seal checks. This does not grant a capability, authorize a new
+envelope, clear a previous hold by configuration inference, alter the owner's
+rules, or automatically resend a previously terminally refused seal on a feature
+flag change. Existing `unverified_readings_disabled` retry semantics and the
+specific approach-ledger 409 proof are unchanged.
+
+Private W39 source evidence on 2026-12-05: four genuine sealed contributions
+included documentary media, while 35 did not. The retained c9a61d70 owner
+was configured without `CLIMBING_DOCUMENTARY_PHOTOS`. Its exact stock
+`ClimbLedger.receive` rejects the four before source proof or writes; all 39
+same bytes pass shared Rules 7 validation. The official 2.14.0 owner-package
+and 2.15.2 public-reader media package offline checks are independent
+diagnostics, not new receipt or publication qualification. The already
+historical generic refusal lines cannot be retrospectively reconstructed into
+authenticated audit events. Only a separate reader-first capability
+qualification may safely permit a new real delivery of the still-pending seals.
