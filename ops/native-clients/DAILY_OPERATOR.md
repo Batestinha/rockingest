@@ -915,12 +915,11 @@ Keep actual handback/withdrawal in Messages for durable historical
 resolution even when the rolling Done list is shortened; do not expire
 an explicitly unresolved release by age.
 
-The relay never cancels a running provider or storage operation. The
-updater already holds board and heavy admission around safe phases and
-does not hold them across native model turns; this change only extends
-the existing conflict decision. A blocked renewal leaves its exact
-owned board line intact, and ordinary explicit release/replay remains
-acknowledged even while a WABP request is queued.
+During route qualification, the updater holds the board lease and the host
+heavy-work lock until the isolated role process settles. A WABP request
+closes admission to the next dispatch. A provider response already in flight
+may finish. A blocked renewal preserves the owned board line, and the relay
+acknowledges its release even while WABP is queued.
 
 The local regression retains the actual Dec 5 20:47Z request/grant and
 20:50Z Active claim, the earlier 20:20Z PR262 handback and three genuine
@@ -929,3 +928,48 @@ read-only queue/handback projections are separately identified; the
 20:47-to-20:50 gap blocks the queue-only projection, without making
 completed older Messages permanent conflicts. No actual #263 completion
 is inferred from that observation.
+
+### Cold automation fallback when there is no authenticated compatible role
+
+An absent retired automation image is not a usable runtime base. The ordinary
+updater keeps the compatible immutable role path whenever available. A genuinely
+new cold attempt instead seals `automation-cold-checkpoint.json` against the
+actual release plan, source/tree, stock Dockerfile and native pins. It uses the
+stock direct-release source archive and single-main bundle under the ordinary
+storage guard. Nine checksum-pinned HTTP ADD vertices (one at a time) and the
+ordinary dependency/build prefixes are cache-only guarded solves. A prior
+successful solve does not assert future cache residency. Per-stage growth
+bounds distinguish individual source inputs from Python, distro and OCI output.
+
+The final full stock image is built on the shared guarded builder to an OCI
+directory, not --load or an unproven BuildKit registry trust path. The mTLS
+registry ingress checks the exact export's manifest/config/architecture,
+descriptor sizes and single runtime roster, and transfers one missing layer
+under the normal storage guard, with a digest/identity checkpoint and the
+maintained confirmed-offset UUID journal. Existing exact registry blobs are
+reused. A complete manifest/config is published only after all layer HEAD
+proofs; the real immutable pull and stock nonroot offline role checks still
+run before canaries or activation. A completed prior exporter without its
+durable receipt, any actually dispatched canceled final exporter (even
+when no metadata or OCI output paths exist), unknown upload session or
+changed target is held for reconciliation. Only a proved never-dispatched
+admission refusal can retry the final exporter; completed stages must
+reopen their actual successful guard exits. Legacy unconfirmed full-build
+intents are never implicitly converted into this new attempt.
+
+If an isolated stock remote source solve is genuinely stopped with kernel I/O
+full pressure >=8, the next continuation may choose a distinct verified
+local-input recipe. The exact original failed solve is retained. The nine
+reviewed stock Docling/npm HTTP inputs are fetched independently at bounded
+pace under the stock guard, via the upstream TLS endpoint, and each complete
+archive/file SHA256 and immutable identity is verified. Only the original
+checksum ADD instructions are changed: same exact bytes, destination and
+root:root 0600 initial file mode, with observed upstream mtime. The subsequent
+stock model chmod, npm extraction/deletion, installation, source import,
+and unprivileged offline runtime checks remain intact. The derived recipe,
+input receipts and original source recipe are separately attributed; it is
+not represented as a cache hit or an unchanged full image. An unfamiliar
+remote source kind or digest mismatch is a hold. On either graph, an actual
+pressure deferral or bounded active slice end retains the same immutable
+checkpoint and normal scheduler reentry; the 48-hour freeze and retirement
+rules are unchanged.
