@@ -466,6 +466,17 @@ def entry_item(row, scope):
         issues = {}
         view_source = locator(view.get('source')) or locator(view)
         holds_for(view.get('issues'),issues,'appearance',view_anchor,view_source)
+        # A resolved low-level observation remains a signed hold with the
+        # same identity and evidence. Only the ordinary source proof projector
+        # supplies this field; all other holds retain normal state.
+        proofs={p['issueSha256']:p for p in view.get('resolvedIssueProofs',()) if isinstance(p,dict) and sha(p.get('issueSha256'))}
+        if proofs and len(proofs)==len(view.get('issues',())):
+            for original in view['issues']:
+                h=hold(original.get('code'),'appearance',view_anchor,original,fallback=view_source)
+                proof=proofs.get(digest(original))
+                if h and proof and h['key'] in issues and original.get('code')=='disconnected_numbered_markers':
+                    issues[h['key']]['resolvedBy']=proof
+
         if not issues and view.get('trace') in ('blocked','awaiting_reader'):
             add_hold(issues,'appearance_trace_'+view['trace'],'appearance',view_anchor,{},fallback=view_source)
         if (row.get('ownerReceipt') and view.get('trace')=='verified' and not view.get('publicationCheck')
@@ -556,6 +567,12 @@ def ledger(db, edition, bound):
     from .guide_review_output import projected
     owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
                                                  section=bound['section'],limit=MAX_ENTRIES))
+    if edition.get('media_type')=='application/zip':
+        from .source_optical_resolution import annotate
+        annotate(db,edition,owner['entries'])
+    else:
+        for row in owner['entries']:
+            for view in row.get('appearances',[]):view.pop('resolvedIssueProofs',None)
     scope = [str(edition['id']),bound['section']]
     outputs = projected(db,edition,owner['entries'])
     added = []

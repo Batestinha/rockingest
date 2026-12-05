@@ -43,6 +43,41 @@ missing evidence, and owner or review prerequisites remain visible in triage.
 When multiple sector-level holds share the same gate selector, preserve every
 witness and require an independent selector before claiming any of them.
 
+### Final source trace versus earlier optical observations
+
+The normal read feed can describe a disconnected numbered-marker observation as
+`resolvedBy` (`rockingest.source-optical-hold-resolution.v1`). This is narrowly
+a resolution of the earlier optical complaint, not a publication or independent
+all-view check. It requires the same current source subject, edition, original
+and numbered view; the exact verified trace requirement and its geometry and
+original digests; a current approved, non-uncertain source topo-line revision;
+a registered original frame; and the exact source numeral evidence for every
+affected marker. The final trace must cover each independently verified numeral
+within the existing 0.65-radius native-pixel distance. Marker identities must
+also match within one native pixel, with their exact original-bound crop boxes.
+The whole affected group is resolved or none of it is. Partial, variant,
+competing, unknown, unmatched or legacy incomplete evidence stays open.
+
+The additive signed item retains the original hold key, location, evidence
+references and diagnostics. A new observer records the current resolution in
+its permanent event stream (and the engineering stream if work already exists),
+without resetting the original first-seen time. If the exact proof is no
+longer available, the same hold reopens. A previous observer treats the
+additive field conservatively as an ordinary open hold. There is no mutation
+of the source inventory or approved facts, no owner delivery, and no change to
+the independent appearance verifier or its reference coverage.
+
+Offline regression on the retained ordinary 102-entry/210-appearance W
+inventory (SHA `2954487702e49db88e3acaae0003387971ea2e2aaef4722ea1ad31eaa9cb9e95`)
+and its independently extracted, exact approved requirements/facts (SHA
+`ba3f6c074a5a11bbcbe6ad36ee9a337a2618b48941d2dcd1da0a155665ce020c`) resolves
+three earlier disconnected observations on one appearance. The actual original
+is reopened and hashed. The other 209 appearances, all original hold keys and
+all evidence descriptors are unchanged; the same row's other panorama retains
+its holds because not every stored center matches the one-pixel identity bound,
+and the historical sheet's unlocated glyph remains open. This is an offline
+source/read-feed comparison, not an independent publication acceptance.
+
 Run `claim --worker WORKER [--lease-seconds SECONDS]` with the same global
 arguments to get one request, or `null` when no work is available. Repeating
 the claim as that worker returns the same active offer. The earliest first-seen
