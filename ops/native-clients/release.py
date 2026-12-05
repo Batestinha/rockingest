@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""Guarded role packaging and normal direct-release handoff (no provider credentials)."""
+import argparse,datetime,fcntl,hashlib,importlib.util,json,os,re,signal,stat,subprocess as sp,sys,time
+from pathlib import Path
+OLD=OLD_TREE=BASE_REF=BASE_ID=OLD_AUTOMATION=BASE_RUNTIME_REVISION=None
+REGISTRY='169.254.74.1:5055/topomare/'
+ENGINE_REPO=REGISTRY+'rockingest-engine-qualified'
+AUTOMATION_REPO=REGISTRY+'rockingest-automation-qualified'
+HOST_ROOT=Path('/srv/topomare-hot/staging')
+GUARD='/usr/local/libexec/topomare-guarded-build'
+HOST_PROFILE='/etc/topomare/host-profile.json'
+PINS='ops/native-clients/pins.json'
+VERSIONS={}
+PREFIX=None
+DIGEST=re.compile(r'sha256:[a-f0-9]{64}\Z')
+HEX=re.compile(r'[a-f0-9]{64}\Z')
+COMMIT=re.compile(r'[a-f0-9]{40}\Z')
+def require(ok,why):
+    if not ok:raise ValueError(why)
+def sha(data):return hashlib.sha256(data).hexdigest()
+def canonical(x):return (json.dumps(x,sort_keys=True,separators=(',',':'))+'\n').encode()
+def cmd(*args,timeout=30,body=None):
+    x=sp.run([str(v) for v in args],input=body,stdout=sp.PIPE,stderr=sp.PIPE,timeout=timeout)
+    require(x.returncode==0,'command_failed:'+str(args[0])+':'+str(args[1] if len(args)>1 else '')+':'+str(x.returncode))
+    require(len(x.stdout)<=8*1024*1024,'command_output_too_large')
+    return x.stdout
+def git(src,*args):return cmd('git','-C',src,*args)
+def git_file(src,rev,name):return git(src,'show',rev+':'+name)
+def direct(p,limit=8*1024*1024):
+    p=Path(p);s=p.lstat();require(p.resolve()==p and stat.S_ISREG(s.st_mode) and s.st_uid==0 and not s.st_mode&0o022 and s.st_nlink==1 and s.st_size<=limit,'unsafe_operator_input');return p.read_bytes()
+def write(p,obj):
+    data=obj if isinstance(obj,bytes) else canonical(obj)
+    with p.open('xb') as f:f.write(data);f.flush();os.fsync(f.fileno())
+    return sha(data)
+def pinned(p,pin):
+    raw=direct(p);require(HEX.fullmatch(pin) and sha(raw)==pin,'operator_receipt_pin_changed');return json.loads(raw)
+def module():
+    p=Path(__file__).resolve().with_name('release_runtime.py')
+    direct(p)
+    spec=importlib.util.spec_from_file_location('release_runtime',p)
+    m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+def schema_version(src,revision):
+    raw=git_file(src,revision,'engine/rockingest_engine/db.py').decode()
+    hit=re.findall(r'^SCHEMA_VERSION = (\d+)$',raw,re.M)
+    require(len(hit)==1,'native_schema_source_invalid')
+    return int(hit[0])
+def set_runtime(plan):
+    global OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,BASE_RUNTIME_REVISION,VERSIONS,PREFIX
+    old=plan['prior'];OLD=old['commit'];OLD_TREE=old['tree'];BASE_REF=old['engineReference']
+    BASE_ID=old['engineImageId'];OLD_AUTOMATION=old['automationReference'];BASE_RUNTIME_REVISION=old['engineRuntimeCommit']
+    VERSIONS=dict(plan['source']['versions'])
+    PREFIX='/opt/rockingest-native-clients-'+plan['source']['nativePinsSha256'][:16]
+def immutable_runtime_lineage(src,actual,active):
+    require(COMMIT.fullmatch(actual) and git(src,'merge-base','--is-ancestor',actual,active)==b'','engine_image_not_current_ancestor')
+    changed=git(src,'diff','--name-only',actual,active).decode().splitlines()
+    # An operations-only source transition may keep the exact qualified role
+    # image. It cannot relabel or silently admit a changed provider package.
+    safe={'ops/direct-release/deploy.py'}
+    require(all(f in safe or f.startswith('docs/') or (f.startswith('ops/native-clients/') and f not in (PINS,INSTALLER)) for f in changed),'engine_runtime_revision_differs_from_source')
+    return changed
+def current_release(m,prior_src):
+    current=(m.BASE/'direct-current').resolve(strict=True);old=json.loads(direct(current/'.direct-source.json'))
+    require(old.get('commit') and old.get('tree') and current==m.BASE/'releases'/old['commit'],'active_direct_source_invalid')
+    source_identity(prior_src,old['commit'],old['tree'],origin=False)
+    env=dict(l.split('=',1) for l in direct(m.ENV).decode().splitlines() if '=' in l)
+    require(env['ROCKINGEST_RELEASE_COMMIT']==old['commit'] and env['ROCKINGEST_RELEASE_TREE']==old['tree'],'active_release_env_changed')
+    ref=immutable_ref(ENGINE_REPO,env['ROCKINGEST_ENGINE_IMAGE']);i=image(ref)
+    label=i['Config']['Labels']['org.opencontainers.image.revision']
+    require(ref in i['RepoDigests'],'active_engine_image_source_changed')
+    diff=immutable_runtime_lineage(prior_src,label,old['commit'])
+    prior={'commit':old['commit'],'tree':old['tree'],'engineReference':ref,'engineImageId':i['Id'],'engineRuntimeCommit':label,'runtimeOpsOnlyDiff':diff,'automationReference':env['ROCKINGEST_AUTOMATION_IMAGE'],'schemaVersion':schema_version(prior_src,old['commit']),'stockDeploySha256':sha(git_file(prior_src,old['commit'],'ops/direct-release/deploy.py'))}
+    return prior
+def image(ref):
+    x=json.loads(cmd('docker','image','inspect','--format','{{json .}}',ref))
+    require(DIGEST.fullmatch(x['Id']) and x['Os']=='linux' and x['Architecture']=='amd64','image_architecture_or_identity');return x
+def maybe_image(ref):
+    x=sp.run(['docker','image','inspect','--format','{{json .}}',str(ref)],stdout=sp.PIPE,stderr=sp.PIPE,timeout=20)
+    if x.returncode:
+        require(x.returncode==1 and (b'No such image' in x.stderr or b'No such object' in x.stderr),'image_absence_unproven');return None
+    return json.loads(x.stdout)
+def engine_base(m):
+    x=image(BASE_REF);require(x['Id']==BASE_ID and BASE_REF in x['RepoDigests'] and 0<len(x['RootFS']['Layers'])<=110 and x['Config']['Labels']['org.opencontainers.image.revision']==BASE_RUNTIME_REVISION,'engine_exact_base_changed')
+    return x
+def parse_pins(raw):
+    x=json.loads(raw);require(x['contract']=='rockingest.native-client-pins.v1' and x['platform']=='linux-x64-glibc' and x['registry']=='https://registry.npmjs.org','native_manifest_contract_changed')
+    ps=x['providers'];require(len(ps)==4 and {p['command'] for p in ps}=={'codex','claude','gemini','grok'} and all(re.fullmatch(r'\d+\.\d+\.\d+',p['version']) for p in ps),'approved_versions_invalid')
+    require(len({p['package'] for p in ps})==4 and all(p['roles']==(['engine'] if p['command']=='grok' else ['engine','auto_patch']) for p in ps),'all_four_roles_not_bound')
+    require(all(re.fullmatch(r'sha512-[A-Za-z0-9+/]{86}==',p['integrity']) and p['tarball'].startswith('https://registry.npmjs.org/') for p in ps),'manifest_integrity_invalid')
+    return x
+def source_identity(src,commit=None,tree=None,origin=True):
+    require(src.is_absolute() and src.resolve()==src and src.stat().st_uid==0 and not src.stat().st_mode&0o022 and not git(src,'status','--porcelain').strip(),'source_not_exact_clean_main')
+    actual=git(src,'rev-parse','HEAD','refs/heads/main','HEAD^{tree}').decode().splitlines()
+    require(len(actual)==3 and actual[0]==actual[1] and all(COMMIT.fullmatch(i) for i in actual),'main_identity_invalid')
+    if origin:
+        require(git(src,'rev-parse','refs/remotes/origin/main').decode().strip()==actual[0],'source_not_local_published_main')
+        remote=git(src,'ls-remote','--exit-code','origin','refs/heads/main').decode().splitlines()
+        require(remote==[actual[0]+'\trefs/heads/main'],'source_not_current_authenticated_remote_main')
+    require(commit is None or (actual[0],actual[2])==(commit,tree),'source_pin_changed')
+    return actual[0],actual[2]
+def changes(src,commit):
+    raw=git(src,'diff','--name-status','--no-renames',OLD,commit).decode().splitlines()
+    # Daily updater can change only the official pin roster. A changed
+    # installer, Dockerfile, route policy, schema or application source
+    # requires its separate normal engineering release and cannot piggyback.
+    require(raw==['M\t'+PINS],'unrelated_or_unmapped_product_change')
+    for file in ('engine/Dockerfile','workers/auto_patch/Dockerfile'):
+        text=git_file(src,commit,file).decode()
+        require(PINS in text and INSTALLER in text,'stock_client_installer_not_wired')
+    require(git(src,'rev-parse',OLD+'^{tree}').decode().strip()==OLD_TREE and git(src,'merge-base','--is-ancestor',OLD,commit)==b'','wrong_production_ancestry')
+    return [PINS]
+def source_meta(src,commit=None,tree=None,origin=True):
+    commit,tree=source_identity(src,commit,tree,origin=origin);files=changes(src,commit)
+    raw=git_file(src,commit,PINS);pins=parse_pins(raw)
+    return {'commit':commit,'tree':tree,'nativePinsSha256':sha(raw),'officialLatestSha256':pins['officialLatestReceiptSha256'],'changedPaths':files,'versions':{p['command']:p['version'] for p in pins['providers']},'stockDeploySha256':sha(git_file(src,commit,'ops/direct-release/deploy.py'))}
+def active(m,commit,tree,engine_ref,ident,automation,readers):
+    m.SCHEMA_VERSION=schema_version(Path(ACTIVE_PRIOR_SOURCE),OLD)
+    m.TREES[commit]=tree;m.REGISTRY[commit]=engine_ref;m.IMAGE[commit]=ident
+    snap=m.snapshot(commit,verify_caps=True);env=dict(line.split('=',1) for line in direct(m.ENV).decode().splitlines() if '=' in line)
+    require(env['ROCKINGEST_AUTOMATION_IMAGE']==automation,'configured_automation_ref_changed')
+    return {'live':snap,'automationReference':automation,'signedReaders':m.reader_health(readers)}
+def immutable_ref(repo,ref):
+    require(ref.startswith(repo+'@') and DIGEST.fullmatch(ref.split('@')[-1]),'registry_reference_not_immutable')
+    return ref
+def qualify_old_auto(ref):
+    # Future official releases have an actual immutable automation reference.
+    # No assumption about the role's internal source revision; it may be an
+    # older known image, while the committed direct env is authoritative.
+    immutable_ref(AUTOMATION_REPO,ref);x=image(ref)
+    require(ref in x['RepoDigests'] and COMMIT.fullmatch(x['Config']['Labels']['org.opencontainers.image.revision']),'prior_automation_provenance_changed')
+    return {'mode':'immutable_prior_role','configuredReference':ref,'runnableImageProven':True,'reference':ref,'imageId':x['Id'],'sourceRevision':x['Config']['Labels']['org.opencontainers.image.revision']}
+def decision_info(args):
+    global ACTIVE_PRIOR_SOURCE
+    x=pinned(args.plan,args.sha256)
+    require(x['contract']=='rockingest.native-client-release-decision.v1' and set(x)=={'contract','source','priorSource','root','releaseCommit','releaseTree','currentSignedReleaseSha256','pinsSha256','officialLatestSha256'},'decision_contract_invalid')
+    require(all(HEX.fullmatch(x[k]) for k in ('currentSignedReleaseSha256','pinsSha256','officialLatestSha256')) and all(COMMIT.fullmatch(x[k]) for k in ('releaseCommit','releaseTree')),'decision_identity_invalid')
+    args.root=Path(x['root']);args.source=Path(x['source']);args.prior_source=Path(x['priorSource']);args.readers_sha=x['currentSignedReleaseSha256']
+    ACTIVE_PRIOR_SOURCE=str(args.prior_source)
+    return x
+def plan(args):
+    global OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,BASE_RUNTIME_REVISION
+    decision=decision_info(args);m=module();m.pressure();prior=current_release(m,args.prior_source)
+    OLD=prior['commit'];OLD_TREE=prior['tree'];BASE_REF=prior['engineReference'];BASE_ID=prior['engineImageId'];OLD_AUTOMATION=prior['automationReference'];BASE_RUNTIME_REVISION=prior['engineRuntimeCommit']
+    engine_base(m);s=source_meta(args.source,decision['releaseCommit'],decision['releaseTree'],origin=False)
+    require(s['nativePinsSha256']==decision['pinsSha256'] and s['officialLatestSha256']==decision['officialLatestSha256'],'official_pin_decision_changed')
+    require(prior['stockDeploySha256']==s['stockDeploySha256'],'stock_direct_release_changed')
+    require(schema_version(args.source,s['commit'])==prior['schemaVersion'],'release_cannot_change_schema')
+    prior_pins=parse_pins(git_file(args.prior_source,OLD,PINS))
+    old_versions={p['command']:p['version'] for p in prior_pins['providers']}
+    require(old_versions!=s['versions'] and all(tuple(map(int,s['versions'][k].split('.')))>=tuple(map(int,v.split('.'))) for k,v in old_versions.items()),'native_versions_unchanged_or_regressed')
+    before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,args.readers_sha)
+    result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'pinned-native-dependency-overlay'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
+    set_runtime(result)
+    require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
+    args.root.mkdir(mode=0o700);pin=write(args.root/'plan.json',result);print(json.dumps({'planSha256':pin,'planPath':str(args.root/'plan.json'),**result},sort_keys=True))
+def plan_open(args):
+    global ACTIVE_PRIOR_SOURCE
+    x=pinned(args.plan,args.sha256)
+    require(x['contract']=='rockingest.native-client-release-plan.v1','operator_plan_identity_changed')
+    set_runtime(x);args.plan_sha=args.sha256;args.root=Path(x['root'])
+    require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root and args.plan==args.root/'plan.json','release_stage_bad_scope')
+    require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
+    ACTIVE_PRIOR_SOURCE=x['priorSourcePath'];src=Path(x['sourcePath'])
+    s=source_meta(src,x['source']['commit'],x['source']['tree'],origin=False);require(s==x['source'],'plan_source_changed')
+    prior=Path(ACTIVE_PRIOR_SOURCE);source_identity(prior,OLD,OLD_TREE,origin=False)
+    require(schema_version(prior,OLD)==x['prior']['schemaVersion'],'plan_prior_schema_changed')
+    require(sha(git_file(prior,OLD,'ops/direct-release/deploy.py'))==x['prior']['stockDeploySha256'],'plan_prior_release_tool_changed')
+    return x,src
+def current_pressure():
+    x=Path('/proc/pressure/io').read_text().splitlines()
+    return float(next(r for r in x if r.startswith('full ')).split()[1].split('=')[1])
+def descendants(pid):
+    seen=set();pending=[pid]
+    while pending:
+        p=pending.pop()
+        if p in seen:continue
+        seen.add(p);require(len(seen)<256,'guard_process_tree_unbounded')
+        try:pending.extend(map(int,Path(f'/proc/{p}/task/{p}/children').read_text().split()))
+        except FileNotFoundError:pass
+    return seen-{pid}
+def verify_build_child(pid,expected):
+    try:
+        argv=Path(f'/proc/{pid}/cmdline').read_bytes().decode().rstrip('\0').split('\0')
+        return len(argv)>2 and Path(argv[0]).name=='docker' and argv[1:3]==['buildx','build'] and expected in argv and 'topomare-guarded' in argv
+    except (FileNotFoundError,ProcessLookupError,UnicodeError):return False
+def guarded(args,role,expected,body):
+    m=module();m.pressure();guard=[GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(6 if role=='engine' else 24),'--label','rockingest native clients '+role,'--',*map(str,body)]
+    log=args.root/(role+'-build.log')
+    require(not log.exists(),'one_build_attempt_requires_independent_reconcile')
+    with log.open('xb') as f:
+        child=sp.Popen(guard,stdout=f,stderr=sp.STDOUT);cancelled=False;peak=0.0;started=time.monotonic()
+        while child.poll() is None:
+            time.sleep(1);value=current_pressure();peak=max(peak,value)
+            if not cancelled:
+                try:m.pressure();hold=False
+                except Exception:hold=True
+                if value>8 or hold or time.monotonic()-started>(1200 if role=='automation' else 480):
+                    matches=[p for p in descendants(child.pid) if verify_build_child(p,expected)]
+                    if len(matches)==1 and verify_build_child(matches[0],expected):
+                        os.kill(matches[0],signal.SIGINT);cancelled=True
+            if cancelled and time.monotonic()-started>1800:raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
+        f.flush();os.fsync(f.fileno())
+    report={'returncode':child.returncode,'cancelledByGuard':cancelled,'maxKernelIoFullAvg10':peak}
+    write(args.root/(role+'-build-exit.json'),report)
+    require(child.returncode==0 and not cancelled,'guarded_build_incomplete_requires_reconcile')
+INSTALLER='ops/native-clients/install.mjs'
+def engine_dockerfile(source,meta):
+    # Stock installer is used in the same exact Node toolchain as the normal
+    # engine Dockerfile. No full-base unpack or claim of unchanged dependencies.
+    normal=git_file(source,meta['commit'],'engine/Dockerfile').decode().splitlines()
+    start=normal[0]
+    require(re.fullmatch(r'FROM node@sha256:[a-f0-9]{64} AS clients',start),'engine_node_toolchain_changed')
+    # Dedicated prefix is fresh, not a merge of stale npm package trees.
+    # /usr/local/bin symlinks are replaced, including direct script callers.
+    # A same-layer move avoids another gigabyte-scale dependency copy.
+    return (start+'\n'
+      'COPY --chmod=0644 '+INSTALLER+' '+PINS+' /native-install/\n'
+      'RUN node /native-install/install.mjs engine '+PREFIX+' /native-install/pins.json\n'
+      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/app && mv '+PREFIX+' /payload/opt/ && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
+      +' && '.join('ln -s '+PREFIX+'/bin/'+p+' /payload/usr/local/bin/'+p for p in VERSIONS)+'\n'
+      'FROM '+BASE_REF+'\n'
+      'ENV ROCKINGEST_ENGINE_REVISION='+meta['commit']+'\n'
+      'COPY --link --from=clients /payload/ /\n').encode()
+def role_tag(role,commit):
+    return (ENGINE_REPO if role=='engine' else AUTOMATION_REPO)+':native-clients-'+commit[:16]
+def engine_labels(x):
+    s=x['source'];return {'org.opencontainers.image.revision':s['commit'],'de.topomare.source.tree':s['tree'],'de.topomare.native-client.pins-sha256':s['nativePinsSha256'],'de.topomare.native-client.base':BASE_REF}
+def verify_engine_config(base,new,x):
+    require(new['RootFS']['Layers'][:-1]==base['RootFS']['Layers'] and len(new['RootFS']['Layers'])==len(base['RootFS']['Layers'])+1,'engine_base_diffid_lineage_changed')
+    a,b=(json.loads(json.dumps(i['Config'])) for i in (base,new));envkey='ROCKINGEST_ENGINE_REVISION='
+    require(b.pop('Labels')==(a.pop('Labels') or {})|engine_labels(x),'engine_runtime_label_changed')
+    old,newenv=(i.pop('Env') for i in (a,b))
+    require([v for v in old if not v.startswith(envkey)]==[v for v in newenv if not v.startswith(envkey)] and newenv.count(envkey+x['source']['commit'])==1 and a==b,'engine_runtime_config_changed')
+def registry_ref(tag):
+    value=json.loads(cmd('docker','buildx','imagetools','inspect',tag,'--format','{{json .Manifest}}',timeout=40))
+    digest=value.get('digest') or value.get('Digest')
+    require(isinstance(digest,str) and DIGEST.fullmatch(digest),'registry_result_digest_unavailable')
+    return tag.rsplit(':',1)[0]+'@'+digest
+def engine_build(args,x,src):
+    m=module();base=engine_base(m);s=x['source'];tag=role_tag('engine',s['commit']);context=args.root/'engine-context'
+    require(not (args.root/'engine-build.log').exists(),'engine_prior_attempt_needs_reconcile')
+    context.mkdir(mode=0o700,exist_ok=True)
+    for name in (INSTALLER,PINS):
+        dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True);raw=git_file(src,s['commit'],name)
+        if dest.exists():require(direct(dest)==raw,'partial_engine_context_changed')
+        else:write(dest,raw)
+        dest.chmod(0o644)
+    df=context/'Dockerfile';raw=engine_dockerfile(src,s)
+    if df.exists():require(direct(df)==raw,'partial_engine_dockerfile_changed')
+    else:write(df,raw)
+
+    receipt=args.root/'engine-buildkit.json'
+    build=['docker','buildx','build','--builder','topomare-guarded','--platform','linux/amd64','--pull=false','--push','--provenance=false','--metadata-file',receipt,'--progress','plain','--file',df,'--tag',tag]
+    for k,v in engine_labels(x).items():build+=['--label',k+'='+v]
+    guarded(args,'engine',tag,[*build,context])
+    d=json.loads(direct(receipt));digest=d['containerimage.digest'];require(DIGEST.fullmatch(digest),'engine_buildkit_digest_invalid')
+    ref=ENGINE_REPO+'@'+digest;require(registry_ref(tag)==ref,'engine_registry_tag_not_build_receipt')
+    return ref
+def automation_build(args,x,src):
+    s=x['source'];local='rockingest-direct/automation:'+s['commit']
+    program=src/'ops/direct-release/deploy.py';require(sha(direct(program))==s['stockDeploySha256'],'stock_direct_release_changed')
+    stock=json.loads(cmd('python3','-B',program,'plan','--source',src,'--role','automation','--builder','topomare-guarded'))
+    require(stock=={'commit':s['commit'],'tree':s['tree'],'build':['automation'],'reuse':{},'runtimeBases':{},'migrate':False},'stock_automation_build_plan_changed')
+    if (args.root/'automation-build-exit.json').exists():
+        exit=json.loads(direct(args.root/'automation-build-exit.json'))
+        require(exit['returncode']==0 and not exit['cancelledByGuard'],'prior_automation_build_not_completed')
+    else:
+        require(not (args.root/'automation-build.log').exists() and maybe_image(local) is None,'stock_automation_prior_attempt_unconfirmed')
+        guarded(args,'automation',local,['python3','-B',program,'build','--source',src,'--role','automation','--builder','topomare-guarded'])
+    i=image(local);require(i['Config']['Labels']['org.opencontainers.image.revision']==s['commit'],'stock_automation_build_source_changed')
+    return automation_publish(args,x,i,stock)
+def automation_publish(args,x,i,stock):
+    module().pressure();tag=role_tag('automation',x['source']['commit']);intent=args.root/'automation-publish-intent.json'
+    if intent.exists():
+        # The earlier POST/push may have left the machine. Do not overwrite an
+        # unconfirmed tag or issue a second push. Only reconcile exact bytes.
+        saved=json.loads(direct(intent));require(saved=={'tag':tag,'imageId':i['Id'],'stockPlan':stock},'automation_publish_intent_changed')
+        ref=registry_ref(tag)
+        cmd('docker','pull','--platform','linux/amd64',ref,timeout=300)
+        remote=image(ref);require(remote['Id']==i['Id'] and ref in remote['RepoDigests'],'automation_unknown_publication_not_exact')
+    else:
+        write(intent,{'tag':tag,'imageId':i['Id'],'stockPlan':stock})
+        local=maybe_image(tag);require(local is None or local['Id']==i['Id'],'automation_tag_already_different')
+        cmd('docker','tag',i['Id'],tag)
+        out=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','12','--label','rockingest immutable automation publication','--','docker','push',tag,timeout=960)
+        matches=re.findall(r'digest:\s*(sha256:[a-f0-9]{64})',out.decode())
+        require(len(set(matches))==1,'automation_registry_push_digest_missing')
+        ref=AUTOMATION_REPO+'@'+matches[0]
+        require(registry_ref(tag)==ref,'automation_registry_digest_changed')
+    write(args.root/'automation-registry-publish.json',{'reference':ref,'imageId':i['Id'],'stockPlan':stock})
+    return ref
+def declared_versions(role):return VERSIONS if role=='engine' else {k:v for k,v in VERSIONS.items() if k!='grok'}
+PROBE=r'''
+import hashlib,json,os,pathlib,re,shutil,subprocess,sys,tempfile
+p=json.load(sys.stdin)
+expected=p['versions'];prefix=pathlib.Path(p['prefix']);receipt=prefix/'share/rockingest/native-client-build.json'
+def load(n):
+ with open(n,'rb') as f:return json.load(f)
+def h(n):
+ with open(n,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+r=load(receipt)
+assert r['contract']=='rockingest.native-client-build.v1' and r['role']==p['role'] and r['pinSha256']==p['pinsSha256']
+assert len(r['providers'])==len(expected) and {x['command']:x['version'] for x in r['providers']}==expected
+out={}
+# No persisted auth or provider traffic. Docker network is disabled.
+with tempfile.TemporaryDirectory(dir='/tmp') as home:
+ env={'PATH':os.environ['PATH'],'HOME':home,'CODEX_HOME':home+'/.codex','GROK_HOME':home+'/.grok','LANG':'C.UTF-8','TERM':'dumb'}
+ for entry in r['providers']:
+  name=entry['command'];path=pathlib.Path(shutil.which(name,path=env['PATH'])).resolve()
+  assert path==prefix/entry['actualBin'] and path.is_relative_to(prefix/'lib/node_modules') and h(path)==entry['executableSha256']
+  direct=pathlib.Path('/usr/local/bin')/name
+  if direct.exists():assert direct.resolve()==path
+  actual=subprocess.check_output([str(path),'--version'],env=env,text=True,stderr=subprocess.PIPE,timeout=30).strip()
+  assert re.search(r'(?<![0-9.])'+re.escape(expected[name])+r'(?![0-9.])',actual),name
+  out[name]={'version':expected[name],'sha256':entry['executableSha256'],'nativePackageProofCount':len(entry['platformPackages'])}
+ verifier=subprocess.check_output(['node','/app/native-client-install.mjs','verify',p['role'],str(prefix),'/app/native-client-pins.json'],env=env,text=True,stderr=subprocess.PIPE,timeout=120)
+ checked=json.loads(verifier);assert checked['contract']=='rockingest.native-client-runtime.v1' and checked['pinSha256']==p['pinsSha256'] and {x['provider']:x['version'] for x in checked['providers']}=={x['provider']:x['version'] for x in r['providers']}
+ if p['role']=='engine':
+  import rockingest_engine.main
+  from rockingest_engine.db import SCHEMA_VERSION
+  assert SCHEMA_VERSION==p['schemaVersion']
+print(json.dumps({'providerPackages':out,'buildReceiptSha256':h(receipt),'noNetwork':True,'role':p['role'],'pinSha256':p['pinsSha256'],'uid':os.geteuid()}))
+'''
+def offline_probe(role,ref,x):
+    m=module();m.pressure();s=x['source'];name='rk-native-release-'+role+'-'+s['commit'][:12]
+    require(not cmd('docker','ps','-aq','--filter','name=^/'+name+'$').strip(),'owned_probe_name_exists')
+    p={'role':'engine' if role=='engine' else 'auto_patch','prefix':PREFIX if role=='engine' else '/usr/local','pinsSha256':s['nativePinsSha256'],'versions':declared_versions(role),'schemaVersion':x['prior']['schemaVersion']}
+    args=['docker','run','--rm','--pull=never','--name',name,'--network','none','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=96m,mode=1777','--memory','512m','--memory-swap','512m','--cpus','.5','--pids-limit','64','--cgroup-parent','topomare-work-heavy.slice','--cap-drop','ALL','--security-opt','no-new-privileges','--user','62005:62005' if role=='engine' else '62010:62010','-i','--entrypoint','python' if role=='engine' else 'python3',ref,'-B','-c',PROBE]
+    try:return json.loads(cmd(*args,body=canonical(p),timeout=300))
+    finally:
+        # Only clean exact task-created container name, never broader filtering.
+        ids=cmd('docker','ps','-aq','--filter','name=^/'+name+'$').decode().splitlines()
+        if ids:
+            require(len(ids)==1 and re.fullmatch('[a-f0-9]{12,64}',ids[0]),'probe_container_identity_unresolved')
+            cmd('docker','rm','-f',ids[0],timeout=30)
+def qualify_role(args,x,role,ref):
+    module().pressure()
+    immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,ref)
+    cmd('docker','pull','--platform','linux/amd64',ref,timeout=300)
+    i=image(ref);require(ref in i['RepoDigests'] and i['Config']['Labels']['org.opencontainers.image.revision']==x['source']['commit'],'qualified_role_image_wrong_source')
+    if role=='engine':verify_engine_config(engine_base(module()),i,x)
+    test=offline_probe(role,ref,x)
+    require(test['uid']==(62005 if role=='engine' else 62010) and test['noNetwork'] is True and test['pinSha256']==x['source']['nativePinsSha256'] and {k:v['version'] for k,v in test['providerPackages'].items()}==declared_versions(role),'native_role_qualification_incomplete')
+    return {'imageId':i['Id'],'reference':ref,'buildReceipt':test,'commit':x['source']['commit'],'tree':x['source']['tree'],'activated':False}
+def build(args):
+    x,src=plan_open(args);role=args.role;p=args.root/(role+'-qualified.json')
+    m=module();m.pressure()
+    require(active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,x['readersSha256'])==x['before'],'live_base_changed_before_build')
+    if p.exists():
+        proof=validate_role_receipt(p,role,x);pin=proof.pop('receiptSha256')
+        print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True));return
+    evidence=args.root/('engine-buildkit.json' if role=='engine' else 'automation-registry-publish.json')
+    if args.reconcile or evidence.exists():
+        require(evidence.exists(),'published_role_receipt_missing')
+        expected=registry_ref(role_tag(role,x['source']['commit']))
+        d=json.loads(direct(evidence));receipt_ref=ENGINE_REPO+'@'+d['containerimage.digest'] if role=='engine' else d['reference']
+        require(expected==receipt_ref and (args.reconcile is None or args.reconcile==receipt_ref),'published_role_reconcile_mismatch')
+        ref=receipt_ref
+    else:ref=engine_build(args,x,src) if role=='engine' else automation_build(args,x,src)
+    proof=qualify_role(args,x,role,ref);pin=write(p,proof)
+    print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True))
+def stock_plan(source,meta,refs):
+    p=source/'ops/direct-release/deploy.py'
+    require(sha(direct(p))==meta['stockDeploySha256'],'stock_direct_release_changed')
+    cmdline=['python3','-B',p,'plan','--source',source]
+    for r in ('engine','automation'):
+        if r in refs:cmdline+=['--reuse',r+'='+refs[r]]
+    proof=json.loads(cmd(*cmdline))
+    require(proof=={'commit':meta['commit'],'tree':meta['tree'],'build':[],'reuse':refs,'runtimeBases':{},'migrate':False},'stock_release_plan_changed')
+    return proof
+def validate_role_receipt(p,role,x):
+    raw=direct(p);d=json.loads(raw)
+    require(d['commit']==x['source']['commit'] and d['tree']==x['source']['tree'] and d['activated'] is False,'role_receipt_not_current')
+    immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,d['reference'])
+    i=image(d['reference']);require(i['Id']==d['imageId'] and d['reference'] in i['RepoDigests'] and i['Config']['Labels']['org.opencontainers.image.revision']==d['commit'],'qualified_image_changed')
+    w=d['buildReceipt'];require(w['pinSha256']==x['source']['nativePinsSha256'] and w['noNetwork'] is True and {k:v['version'] for k,v in w['providerPackages'].items()}==declared_versions(role),'qualified_role_receipt_incomplete')
+    return {**d,'receiptSha256':sha(raw)}
+def rollback_refs(x,qualified):
+    old=x['rollbackAutomation'];refs={'engine':BASE_REF}
+    if old['runnableImageProven']:
+        refs['automation']=old['reference']
+    # Otherwise the already-qualified candidate role remains configured and
+    # dormant. No disabled role is started, and no older runnable claim.
+    return refs,old['reference'] if old['runnableImageProven'] else qualified['automation']['reference']
+def qualify(args):
+    x,src=plan_open(args);m=module();m.pressure()
+    before=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,x['readersSha256'])
+    require(before==x['before'],'live_baseline_changed_since_build_plan')
+    qualified={role:validate_role_receipt(args.root/(role+'-qualified.json'),role,x) for role in ('engine','automation')}
+    refs={r:q['reference'] for r,q in qualified.items()}
+    rollback,expected_auto=rollback_refs(x,qualified)
+    old=Path(x['priorSourcePath']);source_identity(old,OLD,OLD_TREE,origin=False)
+    oldmeta={'commit':OLD,'tree':OLD_TREE,'stockDeploySha256':x['source']['stockDeploySha256']}
+    result={'contract':'rockingest.native-client-packaging-qualification.v1','planSha256':args.plan_sha,'roles':qualified,
+      'stockPromotionPlan':stock_plan(src,x['source'],refs),'stockRollbackPlan':stock_plan(old,oldmeta,rollback),
+      'rollbackAutomationReferenceAfterRollback':expected_auto,'rollbackAutomation':x['rollbackAutomation'],
+      'actualProviderCalls':0,'actualRouteQualification':'pending_independent','retiredProcessingRemainOff':True,'before':before}
+    target=args.root/'qualification.json'
+    if target.exists():require(json.loads(direct(target))==result,'qualification_evidence_changed');pin=sha(direct(target))
+    else:pin=write(target,result)
+    print(json.dumps({'qualificationSha256':pin,**result},sort_keys=True))
+def route_key(v):
+    require(all(key in v for key in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')),'native_route_scope_missing')
+    require(v['provider'] in ('openai','anthropic','google','xai') and all(isinstance(v[k],str) and 0<len(v[k])<=256 for k in ('routeKey','accountRef','model')),'native_route_identity_invalid')
+    require(isinstance(v['reasoningSettings'],dict) and len(canonical(v['reasoningSettings']))<=8192 and isinstance(v['tasks'],list) and len(v['tasks'])>0 and len(v['tasks'])<=32 and len(set(v['tasks']))==len(v['tasks']) and all(isinstance(vv,str) and 0<len(vv)<=100 for vv in v['tasks']),'native_route_settings_or_task_invalid')
+    return canonical({k:v[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')})
+def evidence_time(t,now):
+    stamp=datetime.datetime.fromisoformat(t.replace('Z','+00:00'))
+    require(stamp.tzinfo is not None and -60<=(now-stamp).total_seconds()<=86400,'native_route_evidence_not_fresh')
+def validate_route_evidence(route,plan_sha,qualify_sha,qualification,now=None):
+    now=now or datetime.datetime.now(datetime.timezone.utc)
+    require(route['contract']=='rockingest.native-client-route-qualification.v1' and route['planSha256']==plan_sha and route['qualificationSha256']==qualify_sha and route['passed'] is True,'route_evidence_wrong_release_or_not_passed')
+    require(HEX.fullmatch(route['assignmentSha256']) and route['settingsRevision'] is not None and route['paidApiModelCalls']==route['productionWrites']==0 and type(route['providerCalls']) is int and 0<=route['providerCalls']<=128,'route_evidence_spend_or_settings_invalid')
+    assigned=route['assignedRoutes'];require(isinstance(assigned,list) and 0<len(assigned)<=64 and len({v['routeKey'] for v in assigned})==len(assigned),'route_assignment_absent_or_ambiguous')
+    expect={}
+    for v in assigned:
+        roles=v['roles'];require(isinstance(roles,list) and len(set(roles))==len(roles) and 'engine' in roles and set(roles)<={'engine','automation'} and (v['provider']!='xai' or roles==['engine']),'route_role_applicability_invalid')
+        expect[v['routeKey']]=(route_key(v),set(roles))
+    require(set(route['roles'])=={'engine','automation'},'native_role_route_evidence_missing')
+    attempts=set(); total=0
+    for role,value in route['roles'].items():
+        image=qualification['roles'][role]
+        require(value['imageId']==image['imageId'] and value['reference']==image['reference'],'native_route_wrong_immutable_role')
+        wanted={key:keyset for key,keyset in expect.items() if role in keyset[1]}
+        rows=value['routes'];require(len(rows)==len(wanted) and {r['routeKey'] for r in rows}==set(wanted),'native_route_coverage_incomplete')
+        for r in rows:
+            require(route_key(r)==wanted[r['routeKey']][0] and r['passed'] is True and all(HEX.fullmatch(r[k]) for k in ('nativeResponseSha256','imageSha256','schemaSha256')),'native_route_model_effort_or_canary_mismatch')
+            require(isinstance(r['attemptId'],str) and len(r['attemptId'])<=128 and r['attemptId'] and r['attemptId'] not in attempts,'native_route_attempt_reused')
+            evidence_time(r['checkedAt'],now);attempts.add(r['attemptId']);total+=1
+        catalogs=value['catalogs'];require(isinstance(catalogs,list) and len(catalogs)<=64 and len({v['accountRef'] for v in catalogs})==len(catalogs),'native_catalog_roster_invalid')
+        mapped={c['accountRef']:c for c in catalogs}
+        for c in catalogs:
+            require(isinstance(c['models'],list) and len(c['models'])<=512 and HEX.fullmatch(c['catalogSha256']),'native_catalog_content_invalid')
+            evidence_time(c['checkedAt'],now)
+        for r in rows:
+            require(r['accountRef'] in mapped,'native_assigned_account_catalog_missing')
+            catalog=mapped[r['accountRef']]
+            require(catalog['provider']==r['provider'],'native_catalog_provider_mismatch')
+            require(any(r['model']==(m.get('id',m.get('model')) if isinstance(m,dict) else m) for m in catalog['models']),'assigned_model_not_in_authenticated_catalog')
+    require(route['providerCalls']>=total,'native_canary_call_accounting_inconsistent')
+def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
+    require(bench['contract']=='rockingest.native-client-benchmark-qualification.v1' and bench['planSha256']==plan_sha and bench['qualificationSha256']==qualify_sha and bench['routeEvidenceSha256']==route_sha and bench['passed'] is True,'native_benchmark_wrong_subject_or_not_accepted')
+    require(bench['assignmentDecision'] in ('preserve_current','assign_stronger'),'native_assignment_change_not_evidenced')
+    if bench['assignmentDecision']=='assign_stronger':
+        require(bench.get('independentChecksPassed') is True and isinstance(bench.get('pairedCases'),list) and len(bench['pairedCases'])==6 and len({c['caseId'] for c in bench['pairedCases']})==6 and all(c['passed'] is True and HEX.fullmatch(c['receiptSha256']) for c in bench['pairedCases']),'stronger_assignment_missing_independent_paired_checks')
+def _approval_ref(p,a,x,q,qualification):
+    # Require exact independently evidenced route/model/effort and paired
+    # benchmark disposition, never generic self-attestation.
+    require(a['contract']=='rockingest.native-client-release-approval.v1' and a['planSha256']==x and a['qualificationSha256']==q,'independent_release_approval_wrong_subject')
+    require(type(a['accepted']) is bool and a['accepted'],'independent_release_not_accepted')
+    values={}
+    for key in ('routeEvidence','benchmarkEvidence'):
+        entry=a[key];require(set(entry)=={'path','sha256'},'independent_evidence_descriptor_invalid')
+        path=Path(entry['path']);require(path.is_absolute() and path.is_relative_to(p.parent),'evidence_outside_review_scope')
+        values[key]=pinned(path,entry['sha256'])
+    validate_route_evidence(values['routeEvidence'],x,q,qualification)
+    validate_benchmark_evidence(values['benchmarkEvidence'],a['routeEvidence']['sha256'],x,q,values['routeEvidence'])
+def approve(args,x,q):
+    doc=pinned(args.approval,args.approval_sha);_approval_ref(args.approval,doc,args.plan_sha,args.qualify_sha,q)
+    return doc
+def same_after(before,after):
+    a,b=before['live'],after['live']
+    require(a['schema']==b['schema'] and a['retired']==b['retired'] and before['signedReaders']==after['signedReaders'],'release_changed_schema_settings_retirement_or_signed_readers')
+    # The standard Compose lifecycle may recreate unchanged API; exact image
+    # and health is authoritative, not the incidental container ID.
+    require(all(a['services'][r]['imageId']==b['services'][r]['imageId'] for r in a['services'] if r!='engine'),'unrelated_live_service_image_changed')
+    require(all(a['services'][r]==b['services'][r] for r in ('database','archive','web','gateway')),'unrelated_non_api_role_recreated')
+def activate(args,rollback=False):
+    x,src=plan_open(args);q=pinned(args.root/'qualification.json',args.qualify_sha)
+    require(q['planSha256']==args.plan_sha and q['contract']=='rockingest.native-client-packaging-qualification.v1','qualification_wrong_plan')
+    if rollback:
+        # Actual previous unchanged deployment authority is still recorded;
+        # rollback cannot become impossible because a canary ages.
+        intent=pinned(args.root/'active-intent.json',sha(direct(args.root/'active-intent.json')))
+        require(intent['planSha256']==args.plan_sha and intent['qualificationSha256']==args.qualify_sha and intent['approvalSha256']==args.approval_sha,'rollback_activation_custody_changed')
+        supplied=pinned(args.approval,args.approval_sha)
+        require(supplied['planSha256']==args.plan_sha and supplied['qualificationSha256']==args.qualify_sha,'rollback_wrong_prior_approval')
+    else:approve(args,x,q)
+    m=module()
+    with open('/run/topomare/heavy-work.lock','a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        m.pressure()
+        new=x['source'];e=q['roles']['engine'];aut=q['roles']['automation'];reader=x['readersSha256']
+        if rollback:
+            old=active(m,new['commit'],new['tree'],e['reference'],e['imageId'],aut['reference'],reader)
+            if not (args.root/'active.json').is_file():
+                stock_receipt=Path('/var/lib/topomare/rockingest/direct-release')/new['commit']/'active.json'
+                d=json.loads(direct(stock_receipt));require(d=={'commit':new['commit'],'tree':new['tree'],'images':{r:q['roles'][r]['reference'] for r in q['roles']}},'no_actual_stock_activation_for_rollback')
+            dest=Path(x['priorSourcePath']);source_identity(dest,OLD,OLD_TREE,origin=False)
+            info={'commit':OLD,'tree':OLD_TREE,'stockDeploySha256':new['stockDeploySha256']}
+            refs,auto=rollback_refs(x,q['roles']);oldcommit=new['commit'];destref=BASE_REF;destid=BASE_ID
+            expect=q['stockRollbackPlan'];phase='rollback'
+        else:
+            old=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,OLD_AUTOMATION,reader)
+            require(old==q['before'],'live_state_changed_after_review')
+            dest=src;info=new;refs={r:q['roles'][r]['reference'] for r in q['roles']};auto=aut['reference'];oldcommit=OLD
+            destref=e['reference'];destid=e['imageId'];expect=q['stockPromotionPlan'];phase='active'
+        if not rollback:source_identity(dest,info['commit'],info['tree'],origin=True)
+        require(stock_plan(dest,info,refs)==expect,'reviewed_stock_plan_changed')
+        write(args.root/(phase+'-intent.json'),{'planSha256':args.plan_sha,'qualificationSha256':args.qualify_sha,'approvalSha256':args.approval_sha,'before':old,'stockPlan':expect,'startedAt':datetime.datetime.now(datetime.timezone.utc).isoformat()})
+        cli=['python3','-B',dest/'ops/direct-release/deploy.py','deploy','--source',dest,'--expected-current',oldcommit]
+        for r in ('engine','automation'):
+            if r in refs:cli+=['--reuse',r+'='+refs[r]]
+        with (args.root/(phase+'-stock.log')).open('xb') as f:
+            sp.run(list(map(str,cli)),stdout=f,stderr=sp.STDOUT,check=True,timeout=960)
+        after=active(m,info['commit'],info['tree'],destref,destid,auto,reader)
+        same_after(old,after)
+        result={'contract':'rockingest.native-client-direct-release.v1','planSha256':args.plan_sha,'qualificationSha256':args.qualify_sha,'approvalSha256':args.approval_sha,'before':old,'after':after,'schemaMigration':False,'automaticImportResumed':False,'automaticUnitsRemainRetired':True}
+        pin=write(args.root/(phase+'.json'),result);print(json.dumps({'releaseReceiptSha256':pin,**result},sort_keys=True))
+def verify(args):
+    x,src=plan_open(args);q=pinned(args.root/'qualification.json',args.qualify_sha);m=module()
+    source=(m.BASE/'direct-current').resolve().name
+    e=q['roles']['engine'];a=q['roles']['automation'];reader=x['readersSha256']
+    require(source in (OLD,x['source']['commit']),'intervening_release')
+    if source==OLD:
+        rollback=(args.root/'rollback.json').exists();auto=q['rollbackAutomationReferenceAfterRollback'] if rollback else OLD_AUTOMATION
+        d=active(m,OLD,OLD_TREE,BASE_REF,BASE_ID,auto,reader)
+    else:d=active(m,x['source']['commit'],x['source']['tree'],e['reference'],e['imageId'],a['reference'],reader)
+    same_after(q['before'],d)
+    print(json.dumps({'contract':'rockingest.native-client-current-readback.v1','current':d},sort_keys=True))
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('phase',choices=('plan','build','qualify','promote','rollback','verify'));p.add_argument('--plan',type=Path,required=True);p.add_argument('--sha256',required=True)
+    p.add_argument('--role',choices=('engine','automation'));p.add_argument('--reconcile');p.add_argument('--qualification',type=Path);p.add_argument('--qualification-sha',dest='qualify_sha');p.add_argument('--approval',type=Path);p.add_argument('--approval-sha')
+    a=p.parse_args();os.umask(0o077);require(os.geteuid()==0,'release_root_required')
+    if a.phase=='plan':plan(a)
+    else:
+        x,src=plan_open(a)
+        if a.phase=='build':
+            require(a.role,'role_required');build(a)
+        elif a.phase=='qualify':qualify(a)
+        elif a.phase=='verify':
+            require(a.qualification==a.root/'qualification.json' and a.qualify_sha,'qualification_pin_required');verify(a)
+        else:
+            require(a.qualification==a.root/'qualification.json' and a.qualify_sha and a.approval and a.approval_sha,'independent_approval_required');activate(a,rollback=a.phase=='rollback')
+if __name__=='__main__':
+    try:main()
+    except (ValueError,RuntimeError,sp.TimeoutExpired,sp.CalledProcessError,OSError) as e:
+        reason=str(e)[:240]
+        if isinstance(e,BlockingIOError) or reason in ('pressure_witness_stale','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
+            print(json.dumps({'contract':'rockingest.native-client-release-deferred.v1','reason':reason,'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False},sort_keys=True));sys.exit(75)
+        print('native release refused: '+reason,file=sys.stderr);sys.exit(1)

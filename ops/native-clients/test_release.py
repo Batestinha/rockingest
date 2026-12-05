@@ -1,0 +1,96 @@
+import datetime
+import importlib.util
+import json
+import pathlib
+import tempfile
+import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+here=pathlib.Path(__file__).parent
+spec=importlib.util.spec_from_file_location('native_release',here/'release.py')
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+raw=(here/'pins.json').read_bytes()
+class NativeReleaseTest(unittest.TestCase):
+ def setUp(self):
+  self.prior={'commit':'1'*40,'tree':'2'*40,'engineReference':m.ENGINE_REPO+'@sha256:'+'3'*64,'engineImageId':'sha256:'+'4'*64,'automationReference':m.AUTOMATION_REPO+'@sha256:'+'5'*64,'engineRuntimeCommit':'6'*40}
+  self.plan={'prior':self.prior,'source':{'commit':'7'*40,'tree':'8'*40,'nativePinsSha256':'a'*64,'versions':{'codex':'9.1.2','claude':'8.1.2','gemini':'7.1.2','grok':'6.1.2'}}}
+  m.set_runtime(self.plan)
+ def test_manifest_is_not_fixed_to_today_versions_or_base(self):
+  x=json.loads(raw);x['providers'][0]['version']='99.4.2'
+  self.assertEqual(m.parse_pins(json.dumps(x).encode())['providers'][0]['version'],'99.4.2')
+  x['providers'][0]['roles']=['engine']
+  with self.assertRaises(ValueError):m.parse_pins(json.dumps(x).encode())
+  self.assertEqual(m.BASE_REF,self.prior['engineReference'])
+  self.assertEqual(m.PREFIX,'/opt/rockingest-native-clients-'+'a'*16)
+ def test_stock_exact_pins_only_scope(self):
+  def g(src,*args):
+   if args[:2]==('diff','--name-status'):return ('M\t'+m.PINS+'\n').encode()
+   if args[0]=='rev-parse':return (self.prior['tree']+'\n').encode()
+   if args[0]=='merge-base':return b''
+   raise AssertionError(args)
+  with patch.object(m,'git',side_effect=g),patch.object(m,'git_file',return_value=(m.PINS+' '+m.INSTALLER).encode()):
+   self.assertEqual(m.changes(here,'7'*40),[m.PINS])
+  with patch.object(m,'git',return_value=b'M\tengine/rockingest_engine/db.py\n'):
+   with self.assertRaisesRegex(ValueError,'unrelated_or_unmapped'):m.changes(here,'7'*40)
+ def test_ops_only_active_source_transition(self):
+  def g(src,*args):
+   return b'' if args[0]=='merge-base' else b'ops/native-clients/release.py\nops/direct-release/deploy.py\ndocs/DIRECT_RELEASES.md\n'
+  with patch.object(m,'git',side_effect=g):
+   self.assertEqual(len(m.immutable_runtime_lineage(here,'1'*40,'2'*40)),3)
+  for bad in (b'ops/native-clients/pins.json\n',b'engine/rockingest_engine/db.py\n',b'workers/auto_patch/Dockerfile\n'):
+   with patch.object(m,'git',side_effect=lambda src,*a:b'' if a[0]=='merge-base' else bad):
+    with self.assertRaises(ValueError):m.immutable_runtime_lineage(here,'1'*40,'2'*40)
+ def test_dynamic_engine_descriptor_and_preserved_config(self):
+  with patch.object(m,'git_file',return_value=(here.parent.parent/'engine/Dockerfile').read_bytes()):
+   x=m.engine_dockerfile(here,self.plan['source']).decode()
+  self.assertIn('FROM '+self.prior['engineReference'],x)
+  self.assertIn('install.mjs engine '+m.PREFIX,x)
+  self.assertIn('COPY --chmod=0644',x)
+  self.assertIn('COPY --link --from=clients /payload/ /',x)
+  for n in m.VERSIONS:self.assertIn(m.PREFIX+'/bin/'+n+' /payload/usr/local/bin/'+n,x)
+  a={'RootFS':{'Layers':['prior']},'Config':{'Env':['PATH=x','ROCKINGEST_ENGINE_REVISION=old'],'Labels':{'old':'old'},'User':'62005','Cmd':['python']}}
+  b={'RootFS':{'Layers':['prior','new']},'Config':{'Env':['PATH=x','ROCKINGEST_ENGINE_REVISION='+'7'*40],'Labels':{**a['Config']['Labels'],**m.engine_labels(self.plan)},'User':'62005','Cmd':['python']}}
+  m.verify_engine_config(a,b,self.plan)
+  b['Config']['User']='0'
+  with self.assertRaises(ValueError):m.verify_engine_config(a,b,self.plan)
+ def test_publication_reconcile_immutable_exact(self):
+  with tempfile.TemporaryDirectory() as root:
+   p=pathlib.Path(root);e=p/'automation-publish-intent.json';tag=m.role_tag('automation',self.plan['source']['commit'])
+   i={'Id':'sha256:'+'d'*64};stock={'stock':'exact'};ref=m.AUTOMATION_REPO+'@sha256:'+'e'*64
+   e.write_bytes(m.canonical({'tag':tag,'imageId':i['Id'],'stockPlan':stock}))
+   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b'') as command,patch.object(m,'image',return_value={'Id':i['Id'],'RepoDigests':[ref]}):
+    self.assertEqual(m.automation_publish(SimpleNamespace(root=p),self.plan,i,stock),ref)
+    self.assertEqual(command.call_args_list[0].args[:2],('docker','pull'))
+    self.assertFalse(any('push' in a.args for a in command.call_args_list))
+   (p/'automation-registry-publish.json').unlink()
+   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b''),patch.object(m,'image',return_value={'Id':'other','RepoDigests':[ref]}):
+    with self.assertRaisesRegex(ValueError,'not_exact'):m.automation_publish(SimpleNamespace(root=p),self.plan,i,stock)
+ def route(self):
+  q={'roles':{r:{'imageId':'sha256:'+c*64,'reference':r+'@sha256:'+c*64} for r,c in [('engine','a'),('automation','b')]}}
+  now=datetime.datetime.now(datetime.timezone.utc)
+  base={'routeKey':'openai subscription','accountRef':'account1','provider':'openai','model':'actual','reasoningSettings':{'effort':'high'},'tasks':['topo'],'roles':['engine','automation']}
+  xai={**base,'routeKey':'xai subscription','accountRef':'account2','provider':'xai','model':'grok','roles':['engine']}
+  def row(b,r):
+   return {**b,'attemptId':r+b['accountRef'],'nativeResponseSha256':'a'*64,'imageSha256':'b'*64,'schemaSha256':'c'*64,'checkedAt':now.isoformat(),'passed':True}
+  def catalog(b):
+   return {'accountRef':b['accountRef'],'provider':b['provider'],'catalogSha256':'d'*64,'checkedAt':now.isoformat(),'models':[b['model']]}
+  routes={'engine':[base,xai],'automation':[base]}
+  a={'contract':'rockingest.native-client-route-qualification.v1','planSha256':'p','qualificationSha256':'q','passed':True,'assignmentSha256':'e'*64,'settingsRevision':'1','paidApiModelCalls':0,'productionWrites':0,'providerCalls':3,'assignedRoutes':[base,xai],'roles':{r:{**q['roles'][r],'routes':[row(b,r) for b in rows],'catalogs':[catalog(b) for b in rows]} for r,rows in routes.items()}}
+  return a,q,now
+ def test_current_assignment_route_and_wrong_roles_model_or_charge(self):
+  a,q,now=self.route();m.validate_route_evidence(a,'p','q',q,now)
+  for mut in range(5):
+   b=json.loads(json.dumps(a))
+   if mut==0:b['roles']['engine']['routes'][0]['reasoningSettings']['effort']='low'
+   if mut==1:b['roles']['engine']['routes'].pop()
+   if mut==2:b['roles']['automation']['reference']='wrong'
+   if mut==3:b['paidApiModelCalls']=1
+   if mut==4:b['roles']['automation']['routes'][0]['attemptId']=b['roles']['engine']['routes'][0]['attemptId']
+   with self.assertRaises(ValueError):m.validate_route_evidence(b,'p','q',q,now)
+ def test_preserving_current_does_not_require_or_claim_benchmark(self):
+  b={'contract':'rockingest.native-client-benchmark-qualification.v1','planSha256':'p','qualificationSha256':'q','routeEvidenceSha256':'r','passed':True,'assignmentDecision':'preserve_current'}
+  m.validate_benchmark_evidence(b,'r','p','q',{})
+  b['assignmentDecision']='assign_stronger'
+  with self.assertRaises(ValueError):m.validate_benchmark_evidence(b,'r','p','q',{})
+ def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
+if __name__=='__main__':unittest.main()
