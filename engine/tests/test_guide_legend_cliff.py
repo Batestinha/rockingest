@@ -8,12 +8,12 @@ from unittest.mock import patch
 from fastapi import HTTPException
 import numpy as np
 
-from rockingest_engine import guide_legend_cliff as guide,reader_delivery
+from rockingest_engine import guide_legend_cliff as guide,guide_observer,reader_delivery
 from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import cited
 from website_authored_cliff import authored_cliffs
 from website_composite_strokes import RECIPE as STROKE_RECIPE
-from website_legend_association import association
+from website_legend_association import association,printed_grade_discrepancy
 
 
 SOURCE = '51700000-0000-4000-8000-000000000001'
@@ -167,6 +167,33 @@ class LocalLegend(unittest.TestCase):
             split = original.copy()
             split[:,153:185] = [44,137,231]
             self.assertEqual(resolve([first,second],split),[])
+
+    def test_retains_disputed_printed_pitches_and_cites_the_exact_view(self):
+        row,entry,plates,docs,context,_ = layout()
+        panel = row['appearances'][0]['panel']
+        printed = '19 - Pedra Alta, 20m+40m, L1: 6b?, L2: 6a?;'
+        panel['printedLegendRow']['text'] = printed
+        catalogue = '6b+?, [pendulum 15m], 6a+'
+        for source in entry['table']:
+            source['fields']['Grade'] = catalogue
+        row['source'] = entry['table'][0]['citation']
+        row['appearances'][0]['originalSha256'] = PICTURE
+        caption = {'label':'19','name':'Pedra Alta','printedGrade':catalogue,'slot':1,'citation':panel['galleryCitations'][0]}
+        entry['legends'] = [caption,{**caption,'embeddedKey':True}]
+        proof,_ = association(row,entry,plates,docs,context,'publisher-place')
+        hold = printed_grade_discrepancy(proof,entry)
+        self.assertEqual(hold['printedPhotoLegend'],{'text':printed,'length':'20m+40m','grade':'L1: 6b?, L2: 6a?'})
+        self.assertEqual(hold['websiteTable']['reading'],catalogue)
+        self.assertEqual(hold['websiteCaptions'],[{'reading':catalogue,'slot':1,'source':caption['citation']}])
+        row['sourceHolds'] = [hold]
+        item,evidence = guide_observer.entry_item(row,[EDITION,SECTION])
+        observed, = [value for value in item['holds'] if value['code']=='printed_panel_grade_discrepancy']
+        self.assertEqual((observed['kind'],observed['locator']['sourcePixelBox']),('sourceHolds',panel['printedLegendRow']['box']))
+        self.assertTrue(any(ref['kind']=='source-image' and ref['originalSha256']==PICTURE for ref in evidence))
+        for honest_table in ('6b, 6a','6b+?, [variation grade 6a], 6a+, 6c','8a+, 6b and 6a'):
+            with self.subTest(honest_table=honest_table):
+                entry['table'][0]['fields']['Grade'] = honest_table
+                self.assertIsNone(printed_grade_discrepancy(proof,entry))
 
     def test_normal_approval_routes_the_association_as_uncertain_and_requires_current_scope(self):
         row,entry,plates,docs,context,rock = layout()

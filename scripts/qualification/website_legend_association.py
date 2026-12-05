@@ -9,6 +9,9 @@ from rockingest_engine.website_pitch_capture import verified_route_records
 from website_authored_cliff import authored_route_types, local_panel_evidence
 
 
+FRENCH_GRADE = r'[1-9][abc][+-]?\??'
+
+
 def within(inner,outer):
     return bool(inner and outer and outer[0]<=inner[0]<inner[2]<=outer[2] and outer[1]<=inner[1]<inner[3]<=outer[3])
 
@@ -90,3 +93,38 @@ def association(row,entry,plates,docs,context,sector_id):
             'sectorSourceSubjectId':context['sector']['sourceSubjectId'],'publisherSectorId':sector_id,
             'original':evidence,'publisherRows':[{'locator':source['citation'],'record':record}
                  for source,record in zip(entry['table'],records,strict=True)]},cliff
+
+
+def printed_grade_discrepancy(proof,entry):
+    """Keep the printed photograph's reading distinct from website text."""
+    original = proof['original']
+    literal = original['printedRow']['text']
+    prefix = r'^\s*'+re.escape(proof['number'])+r'\s*[-–—]\s*[^,]+,\s*'
+    length = r'(?P<length>\d{1,3}\s*m(?:\s*\+\s*\d{1,3}\s*m){1,5})'
+    cell = r'[LP]\s*(\d{1,2})\s*:\s*('+FRENCH_GRADE+r')'
+    parsed = re.fullmatch(prefix+length+r',\s*(?P<grades>'+cell+r'(?:\s*,\s*'+cell+r'){1,5})\s*;?\s*',
+                          literal,re.I)
+    if not parsed:
+        return None
+    labels = re.findall(cell,parsed['grades'],re.I)
+    if [index for index,_ in labels]!=[str(i+1) for i in range(len(labels))] or (
+            len(parsed['length'].split('+'))!=len(labels)):
+        return None
+    table = entry['table'][0]['fields'].get('Grade')
+    if not isinstance(table,str) or not 1<=len(table)<=500:
+        return None
+    alternatives = [part.strip().casefold() for part in re.sub(r'\[[^,\[\]]{1,80}\]\s*,','',table).split(',')]
+    figure = [grade.casefold() for _,grade in labels]
+    if (len(alternatives)!=len(figure) or any(not re.fullmatch(FRENCH_GRADE,part) for part in alternatives) or
+            [grade.rstrip('?') for grade in figure]==[grade.rstrip('?') for grade in alternatives]):
+        return None
+    website = [{'reading':ref['printedGrade'],'source':ref['citation'],'slot':ref['slot']}
+               for ref in entry.get('legends',()) if not ref.get('embeddedKey') and
+               ref.get('label')==proof['number'] and literal_name(ref.get('name') or '')==literal_name(proof['name']) and
+               ref.get('printedGrade')==table and ref.get('citation')]
+    return {'code':'printed_panel_grade_discrepancy','number':proof['number'],'originalSha256':original['originalSha256'],
+            'slot':original['slot'],'panelId':original['panelId'],'sourcePixelBox':original['routeRowBox'],
+            'source':original['galleryCitations'][0],
+            'printedPhotoLegend':{'text':literal,'length':parsed['length'],'grade':parsed['grades']},
+            'websiteTable':{'reading':table,'rows':[ref['locator'] for ref in proof['publisherRows']]},
+            'websiteCaptions':website[:4]}

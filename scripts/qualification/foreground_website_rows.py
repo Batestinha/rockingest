@@ -1013,7 +1013,7 @@ def run(args):
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
         from rockingest_engine import guide_legend_cliff,reader_delivery_capabilities
-        from website_legend_association import association
+        from website_legend_association import association,printed_grade_discrepancy
         capabilities = reader_delivery_capabilities.available()
         eligible_associations = []
         catalogued = {(entry['place'],entry['label'],entry['name']):entry for entry in checked}
@@ -1025,6 +1025,20 @@ def run(args):
                 proof = guide_legend_cliff.bound_proof(version,args.sector_url,reading)
                 row['websiteCliffAssociation'] = proof
                 eligible_associations.append((proof,rock))
+                if discrepancy:=printed_grade_discrepancy(proof,entry):
+                    original = proof['original']
+                    plate = composite_plates[original['slot']]
+                    photo,photo_unit = register_photo(db,version,photo_archive(plate),plate)
+                    x,y,right,bottom = discrepancy['sourcePixelBox']
+                    w,h = original['pixels']
+                    printed = discrepancy['printedPhotoLegend']
+                    cite = semantics.citation(photo,printed['text'],{'x':x/w,'y':y/h,'width':(right-x)/w,'height':(bottom-y)/h})
+                    cite['locator'].update(printedPhotoLegend=discrepancy)
+                    finding = {'kind':'unclear','printed':printed['text'],'entryGrade':discrepancy['websiteTable']['reading'],
+                               'page':photo['number']}
+                    fields_for(db,version,photo_unit,route_entities[row['subjectId']],row['subjectId'],cite,
+                               {'source_grade_finding':finding},counts,placement='printed-photo-legend:'+original['panelId'])
+                    row.setdefault('sourceHolds',[]).append(discrepancy)
         marked_subject = None
         if selection:=getattr(args,'marked_cliff_placement',None):
             from rockingest_engine.guide_cliff_admission import stage as stage_marked_cliff
