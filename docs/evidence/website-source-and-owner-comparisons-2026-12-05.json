@@ -1,0 +1,274 @@
+{
+  "schema": "rockingest.independent.website-grade-pitch-and-source-scope.v1",
+  "date": "2026-12-05",
+  "archive": {
+    "file": "rockingest-website-source-and-owner-comparisons-2026-12-05.tar.gz",
+    "sha256": "2e21ede9df0abc8614cbe7bf3e7875ee688f52f6deb6bc70525c6977a325daaf",
+    "size": 23512,
+    "members": {
+      "check-actual-espinhaco-owner-text.py": "00a1a88e3c02761d5bb27963b32654f6f11e87070c9ed4893eff5f4a80d97168",
+      "check-actual-rules9-readers.mjs": "1f94c554233264a5a51575e3ec99aaa9dcc6e5d2d12f294467e0eba5163043a8",
+      "compare-rules9-legacy-published.py": "f4ca8cef2f0dc06bf38af7259880d8a63ac9225b7c669e597d6e6fc1c313d6ef",
+      "check-ravina-rules9-source-roster.py": "bbc7b916fff9cfaf86f1fcc3eb8c45237558f8c148ddc86f3fc7dc0e78018327",
+      "actual-owner-table-and-pitch-readback.json": "53b59a0138d6713bb2d2b68c97c4da1026a27953e2f3481c5a0400006d8223d8",
+      "actual-owner-rules9-legacy-c0428110.json": "bc5bb5657458dd16f1b45d028848864bd254388dda0571e8bb87eb73b950fb90",
+      "independent-ravina-rules9-originals.json": "611d84e629086d832470c705c938c75afd742d8524e7618a4576b4fad9a05fa1"
+    }
+  },
+  "espinhaco": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "previousOwnerSnapshotSha256": "4db02dca0411748e3c111cb098399dcc96188dd72bf9e86ab4a6789113fc3bd9",
+    "laterOwnerSnapshotSha256": "5ba1bb645d73df2f4bda3fda2b63be8b5813e986b1757d8259f9cc7ae5c6a437",
+    "summary": {
+      "publisherRowsInEachLanguage": 101,
+      "photoOnlyClimbs": 1,
+      "totalGuideClimbs": 102,
+      "officialTableReceipts": 88,
+      "officialGuideReceipts": 89,
+      "withGradeReading": 88,
+      "withTypeReading": 88,
+      "withStyleReading": 88,
+      "names": {
+        "printed_unknown": 22,
+        "matches": 66
+      },
+      "sourceMultipitchRows": 30,
+      "receivedMultipitchRows": 25,
+      "withOrderedPitchRecords": 8,
+      "withNoOrderedPitchRecords": 17,
+      "effectiveGradeByKind": {
+        "PROBLEM": {
+          "total": 14,
+          "storedEffectiveGrade": 8,
+          "withLiteralTableGrade": 14
+        },
+        "ROUTE": {
+          "total": 74,
+          "storedEffectiveGrade": 0,
+          "withLiteralTableGrade": 74
+        }
+      }
+    },
+    "earlierOwnerReceipts": 862,
+    "laterOwnerReceipts": 868,
+    "photoOnlyClimb": "Moedinhas 4.1",
+    "missingReceiptSubjects": [
+      {
+        "place": "Espinhaço",
+        "number": "1",
+        "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "2",
+        "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "3",
+        "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "6",
+        "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "15",
+        "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "2.1",
+        "climbId": "c3fb4885-1270-503d-a550-c9661eab9a3b"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "3.1",
+        "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "3.2",
+        "climbId": "33dc5e69-bae2-531e-abbd-88c5fe68d760"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "6",
+        "climbId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "10",
+        "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "11",
+        "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "12",
+        "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7"
+      },
+      {
+        "place": "Moedinhas",
+        "number": "13",
+        "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7"
+      }
+    ],
+    "receivedOrderedPitchChildren": 23,
+    "multipitchWithOwnerMinimumCompleteAndUnknownSequence": 17
+  },
+  "rules9Compatibility": {
+    "published": "2.14.0",
+    "candidate": "c0428110402e5ebcf7b6c90db7d05541fea7bbd7",
+    "comparison": {
+      "states": {
+        "compared": 145,
+        "identical": true
+      },
+      "receipts": {
+        "compared": 868,
+        "identical": true
+      },
+      "bodies": {
+        "compared": 11,
+        "identical": true
+      },
+      "pitch": {
+        "compared": 25,
+        "identical": true
+      }
+    },
+    "fullyOrderedPitchCounts": 8,
+    "withheldPitchCounts": 17,
+    "multipitchFalselyShownSingle": 0
+  },
+  "ravina": {
+    "source": "9e1d5c3a-a1df-4ffe-97f4-f73df228b211",
+    "edition": "e823a9c2-ccbd-4405-b5c0-eae3c4c9339d",
+    "archiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "companionArchiveSha256": {
+      "rockingest-ravina-sector-overview-2026-12-04.zip": "0a84ef1ec1a2e5a333740268075184351e959b667e0432442b25b6b8899834d5",
+      "rockingest-ravina-placemark-attachment-2026-12-04.zip": "1167fd525f6706d4eae0ef3e818c3e4178c3e0d764642f34dab2c0eb2ce139d4"
+    },
+    "scopeSha256": "73cbaec6bcfacc198fba54ecdcce7a69fd5786fc9529aa2ba3567476a73d6d0a",
+    "originalRolesBySha256": {
+      "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5": "publisherPage",
+      "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c": "publisherPage",
+      "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119": "publisherImage",
+      "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94": "publisherImage",
+      "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2": "publisherImage",
+      "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4": "linkedMap",
+      "709332c4436fc0374e7a3ae8f27a133659c0b2f9cd3b0a80d6dec41a284ba590": "publisherImage",
+      "e4abf44bd2247cd52eed83a83de9940992383debeb36dcf5395a7542327b080b": "publisherImage",
+      "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4": "placemarkImage"
+    },
+    "kmlPlacemarks": [
+      {
+        "label": "Ravina do Abrigo",
+        "kind": "Point",
+        "vertices": 1
+      },
+      {
+        "label": "Acesso Ravina do Abrigo",
+        "kind": "LineString",
+        "vertices": 38
+      },
+      {
+        "label": "Parking Ravina Abrigo",
+        "kind": "Point",
+        "vertices": 1
+      }
+    ],
+    "climbsComparedAcrossLanguages": 16,
+    "witnessSha256": "58e658d2c5b653b44114b3dce016d9e60b4d5a34aa79aec4a409814066038f62",
+    "sourceReader": "0c805f41020e02643d959be5b4b8f76f5ee18f69",
+    "observed": [
+      {
+        "number": "1",
+        "name": "Linha de tiro",
+        "cliff": "Placa do ricochete",
+        "elements": [
+          "container_maps",
+          "location"
+        ],
+        "questionKeys": {
+          "container_maps": "8e6cf2839e2e3a718432330a69eeecb9da978fa056cc00f1e063542966b5624a",
+          "location": "6b2a451e841dbefa6f533a6115f4db28cde5b98bf1b89465278ac1b88433a973"
+        },
+        "holdCodes": [
+          "approach_routing_pending"
+        ],
+        "drawingCount": 1,
+        "omissions": []
+      },
+      {
+        "number": "13",
+        "name": "Sultão do swing",
+        "cliff": "Sultão",
+        "elements": [
+          "container_maps"
+        ],
+        "questionKeys": {
+          "container_maps": "8e6cf2839e2e3a718432330a69eeecb9da978fa056cc00f1e063542966b5624a"
+        },
+        "holdCodes": [
+          "approach_routing_pending",
+          "awaiting_unverified_marking",
+          "pending_work",
+          "unfinished_subject"
+        ],
+        "drawingCount": 0,
+        "omissions": []
+      },
+      {
+        "number": "14",
+        "name": "Revelação",
+        "cliff": "Sultão",
+        "elements": [
+          "container_maps"
+        ],
+        "questionKeys": {
+          "container_maps": "8e6cf2839e2e3a718432330a69eeecb9da978fa056cc00f1e063542966b5624a"
+        },
+        "holdCodes": [
+          "approach_routing_pending",
+          "pending_work"
+        ],
+        "drawingCount": 0,
+        "omissions": []
+      },
+      {
+        "number": "15",
+        "name": "Gendarme",
+        "cliff": "Sultão",
+        "elements": [
+          "container_maps"
+        ],
+        "questionKeys": {
+          "container_maps": "8e6cf2839e2e3a718432330a69eeecb9da978fa056cc00f1e063542966b5624a"
+        },
+        "holdCodes": [
+          "approach_routing_pending",
+          "pending_work"
+        ],
+        "drawingCount": 0,
+        "omissions": []
+      }
+    ],
+    "untouchedPhysicalIdentityHolds": 12,
+    "received": 0,
+    "runtimeModelCalls": 0,
+    "repeatChanged": false
+  },
+  "status": {
+    "productionAutomaticImports": "retired",
+    "qualificationWindowStarted": false
+  }
+}
