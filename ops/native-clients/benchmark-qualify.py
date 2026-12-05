@@ -116,7 +116,7 @@ def selection_visibility(value):
             'eligiblePairCount':len(pairs),'candidateRosterComplete':'candidates' in value}
 
 
-def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=invoke,expected_selection=None):
+def client_disposition(plan_sha,pack_sha,route_path,route_sha):
     routes,raw=read(route_path)
     need(raw==route_sha and routes['planSha256']==plan_sha and routes['qualificationSha256']==pack_sha and
          routes.get('passed') is True and routes.get('paidApiModelCalls')==0,'native_client_benchmark_route_binding_changed')
@@ -124,6 +124,19 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
             'routeEvidenceSha256':route_sha,'assignmentSha256':routes['assignmentSha256'],
             'assignedRoutes':routes['assignedRoutes'],'providerCalls':0,'paidApiModelCalls':0,
             'independentChecks':[],'assignmentDecision':'preserve_current','passed':True}
+    return routes,common
+
+def initial_client_only(plan_sha,pack_sha,route_path,route_sha):
+    # Explicit initial gate is client-only, never a stronger-model verdict.
+    # The release gate independently revalidates exact role canaries.
+    routes,common=client_disposition(plan_sha,pack_sha,route_path,route_sha)
+    need(routes['contract']=='rockingest.native-client-route-qualification.v1' and
+         routes['productionWrites']==0 and isinstance(routes['assignedRoutes'],list) and bool(routes['assignedRoutes']),
+         'native_client_benchmark_route_binding_changed')
+    return {**common,'benchmarkStatus':'initial_client_only_no_model_comparison','reason':'initial_client_refresh_preserves_assignment'}
+
+def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=invoke,expected_selection=None):
+    routes,common=client_disposition(plan_sha,pack_sha,route_path,route_sha)
     # No independent installed runner = visible pending model comparison.
     # This cannot bar a verified client-only refresh; it cannot assign a model.
     if not manifest_path.is_file():
@@ -317,8 +330,16 @@ def main():
     p.add_argument('--root',type=Path)
     p.add_argument('--plan-sha');p.add_argument('--qualification-sha')
     p.add_argument('--route-evidence',type=Path);p.add_argument('--route-sha');p.add_argument('--expected-selection',type=Path)
-    p.add_argument('--manifest',type=Path,required=True);a=p.parse_args()
+    p.add_argument('--manifest',type=Path);p.add_argument('--client-only-initial-release',action='store_true');a=p.parse_args()
     need(os.geteuid()==0,'native_client_benchmark_root_required')
+    if a.client_only_initial_release:
+        need(a.root and a.plan_sha and a.qualification_sha and a.route_evidence and a.route_sha and
+             not any((a.discover,a.recheck_only,a.deadline_seconds,a.expected_selection,a.manifest)),
+             'native_client_benchmark_input_missing')
+        value=initial_client_only(a.plan_sha,a.qualification_sha,a.route_evidence,a.route_sha)
+        dump(a.root/'benchmark-qualification.json',value,immutable=True)
+        print(json.dumps(value,sort_keys=True));return
+    need(a.manifest is not None,'native_client_benchmark_input_missing')
     if a.recheck_only:
         print(json.dumps(recheck_only(a.recheck_only,a.manifest,deadline_seconds=a.deadline_seconds),sort_keys=True));return
     need(a.deadline_seconds is None,'native_client_recheck_invalid_deadline')

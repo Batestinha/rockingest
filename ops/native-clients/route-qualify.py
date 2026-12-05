@@ -543,7 +543,21 @@ def peer(scope_path,out,role,metadata_only=False):
             reason=str(error) if isinstance(error,ValueError) and str(error) in ('native_client_api_catalog_too_large','native_client_api_catalog_incomplete','native_client_api_catalog_page_unavailable','native_client_api_catalog_page_invalid','native_client_api_catalog_pagination_unknown','native_client_api_catalog_cursor_missing','native_client_api_catalog_pagination_repeated','native_client_api_catalog_pagination_limit') else None
             catalog_unavailable.append({'accountRef':a['accountRef'],'provider':a['provider'],'accessType':a['access_type'],
                                         'reason':'account_catalog_unavailable',**({'diagnostic':reason} if reason else {})})
-    if metadata_only:return {'scopeSha256':scope_sha,'routes':[],'unavailableRoutes':[],'catalogs':catalogs,'catalogsUnavailable':catalog_unavailable,'providerCalls':0}
+    if metadata_only:
+        result={'scopeSha256':scope_sha,'routes':[],'unavailableRoutes':[],'catalogs':catalogs,'catalogsUnavailable':catalog_unavailable,'providerCalls':0}
+        if scope.get('quotaPreflight') is True:
+            need(role=='engine' and bool(expected) and not catalog_unavailable and set(entries)==account_ids and
+                 all(a['access_type']=='subscription' and a['enabled'] is True for a,_,_ in entries.values()),
+                 'native_client_quota_preflight_scope_unavailable')
+            readings=[]
+            for route in expected:
+                guard(peer=True);a,_,cat=entries[route['accountRef']]
+                profile=cat.get('profileAccountSha256')
+                q=quota(a,route,role,require_reserve=False,expected_profile=profile)
+                comparison.verify_quota(q,comparison.route_binding(a,route,role,q['profileAccountSha256']),int(time.time()),reserve=False)
+                readings.append({'routeKey':route['routeKey'],'quota':q})
+            result['quotaReadings']=readings
+        return result
     for route in expected:
         guard(peer=True);a,values,cat=entries[route['accountRef']]
         if not any(e['model']==route['model'] for e in values):
@@ -630,6 +644,25 @@ def stock_mount(src,dst,*,rw=False):
     return ['--mount',f'type=bind,src={src},dst={dst}'+('' if rw else ',readonly')]
 
 def run_role(root,role,image,scope_path,scope,metadata_only=False):
+    # Actual host boundary, not merely a child admission preflight. Hold the
+    # board and kernel heavy slot until the exact role settles; heartbeat
+    # requests a safe pause on new turns when WABP or pressure needs the lane.
+    # Never interrupt a paid turn or admit another one after a refused check.
+    import update
+    import work_lane
+    identity=f.digest({'root':str(root),'role':role,'metadata':metadata_only,
+                       'scopeSha256':sha256(scope_path.read_bytes()).hexdigest()})
+    with update.board(identity,4*3600+300),work_lane.heavy_slot():
+        guard()
+        last=time.monotonic()
+        def heartbeat():
+            nonlocal last
+            if time.monotonic()-last>=60:
+                update.board_heartbeat(identity)
+                last=time.monotonic()
+        return _run_role(root,role,image,scope_path,scope,metadata_only,heartbeat=heartbeat)
+
+def _run_role(root,role,image,scope_path,scope,metadata_only=False,*,heartbeat=lambda:None):
     role=role.removesuffix('-metadata')
     label=role+('-metadata' if metadata_only else '')
     guard()
@@ -668,8 +701,11 @@ def run_role(root,role,image,scope_path,scope,metadata_only=False):
                 stdout,_stderr=proc.communicate(timeout=10)
                 break
             except subprocess.TimeoutExpired:
-                try:guard()
-                except (OSError,ValueError,KeyError): (result/'pause').touch(exist_ok=True)
+                try:
+                    guard()
+                    if not (result/'pause').exists():heartbeat()
+                except (OSError,ValueError,KeyError,subprocess.TimeoutExpired):
+                    (result/'pause').touch(exist_ok=True)
                 if time.monotonic()>deadline:(result/'pause').touch(exist_ok=True)
     verify_removed(name)
     need(proc.returncode==0 and 0<len(stdout)<=512*1024,'native_client_candidate_route_canary_refused')
@@ -771,6 +807,35 @@ def settled_refusal(root,plan_sha,qualification_sha):
     save(root/'route-refusal.json',value);return value
 
 
+def quota_preflight(root,image,expected_assignment):
+    # No candidate roles or API credentials mounted; use exactly the live
+    # commissioned engine already identified by the ordinary observation.
+    live=subprocess.run(['docker','inspect','--format','{{.Image}}','rockingest-engine-1'],capture_output=True,timeout=12)
+    need(live.returncode==0 and live.stdout.decode().strip()==image and f.IMAGE.fullmatch(image),
+         'native_client_quota_preflight_live_role_changed')
+    pub,private=assigned(registry())
+    need(pub['assignmentSha256']==expected_assignment and not pub['unavailableConfigured'],
+         'native_client_quota_preflight_assignment_changed')
+    selected={r['accountRef'] for r in pub['assignedRoutes']}
+    roster=[a for a in private['registeredAccounts'] if a['accountRef'] in selected]
+    need(len(roster)==len(selected) and all(a['enabled'] and a['access_type']=='subscription' for a in roster),
+         'native_client_quota_preflight_scope_unavailable')
+    scope={**pub,'accounts':[],'registeredAccounts':roster,'quotaPreflight':True}
+    path=root/'quota-preflight-private.json';save(path,scope)
+    result=run_role(root,'engine',image,path,scope,metadata_only=True)
+    readings=result['quotaReadings'];need(result['providerCalls']==0 and not result['routes'] and
+          {r['routeKey'] for r in readings}=={r['routeKey'] for r in pub['assignedRoutes']}
+          and len(readings)==len(pub['assignedRoutes']),'native_client_quota_preflight_incomplete')
+    for item in readings:
+        route=next(r for r in pub['assignedRoutes'] if r['routeKey']==item['routeKey'])
+        account=next(a for a in roster if a['accountRef']==route['accountRef']);q=item['quota']
+        comparison.verify_quota(q,comparison.route_binding(account,route,'engine',q['profileAccountSha256']),int(time.time()),reserve=False)
+    latest,_=assigned(registry());need(latest==pub,'native_client_quota_preflight_assignment_changed')
+    value={'contract':'rockingest.native-client-quota-preflight.v1','assignmentSha256':expected_assignment,'imageId':image,
+           'providerCalls':0,'paidApiModelCalls':0,'readings':readings,
+           'reserveSatisfied':all(r['quota']['reserveSatisfied'] and all(w['resetsAt']>time.time() for w in r['quota']['windows']) for r in readings)}
+    save(root/'quota-preflight.json',value);return value
+
 def early_metadata(root,role,plan_sha,role_receipt,role_sha,isolation_path,isolation_sha,source,account_ref):
     # An early per-role metadata probe is zero-turn, not a canary. It uses
     # the same exact isolated role proof later bound by full qualification.
@@ -808,8 +873,12 @@ def main():
     x=subs.add_parser('early-metadata');x.add_argument('--root',type=Path,required=True);x.add_argument('--role',choices=('engine','automation'),required=True)
     x.add_argument('--plan-sha',required=True);x.add_argument('--role-receipt',type=Path,required=True);x.add_argument('--role-receipt-sha',required=True)
     x.add_argument('--isolation',type=Path,required=True);x.add_argument('--isolation-sha',required=True);x.add_argument('--source',type=Path,required=True);x.add_argument('--account-ref',required=True)
+    x=subs.add_parser('quota-preflight');x.add_argument('--root',type=Path,required=True);x.add_argument('--image',required=True);x.add_argument('--assignment-sha',required=True)
     a=p.parse_args()
-    if a.action=='early-metadata':
+    if a.action=='quota-preflight':
+        need(os.geteuid()==0,'native_client_route_host_root_required')
+        value=quota_preflight(a.root,a.image,a.assignment_sha)
+    elif a.action=='early-metadata':
         need(os.geteuid()==0,'native_client_route_host_root_required')
         value=early_metadata(a.root,a.role,a.plan_sha,a.role_receipt,a.role_receipt_sha,a.isolation,a.isolation_sha,a.source,a.account_ref)
     elif a.action=='peer':value=peer(a.scope,a.out,a.role,a.metadata_only)

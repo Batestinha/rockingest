@@ -7,6 +7,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest.mock import patch,Mock
 from contextlib import nullcontext
+import route_retry
 
 spec=importlib.util.spec_from_file_location('bootstrap',Path(__file__).with_name('bootstrap-update.py'))
 b=importlib.util.module_from_spec(spec);spec.loader.exec_module(b)
@@ -52,7 +53,7 @@ class TestBootstrap(unittest.TestCase):
             with patch.multiple(b,live_identity=Mock(return_value=(root,live)),
                 file_pin=Mock(return_value=json.dumps({'sourcePath':str(source)}).encode()),
                 directory=Mock(side_effect=lambda p:p.mkdir()),fresh_official=Mock(return_value=[]),
-                observe_quota=Mock(side_effect=[held,ready]),state=report,advance=advance), \
+                observe_quota=Mock(side_effect=[held,ready]),read_prior_catalogue=Mock(return_value={'activeCatalogStatus':'observed_authenticated_same_registered_generation','missingCandidateModels':['gpt-6.2-astra']}),state=report,advance=advance), \
                 patch.multiple(b.u,checkout=Mock(return_value=(b.BBA,b.TREE)),
                     git=Mock(side_effect=lambda _,*args:b.u.PUBLIC_ORIGIN if args[0]=='remote' else b.BBA+'\trefs/heads/main'),
                     dump=Mock(),control_clear=Mock(),board=Mock(side_effect=lambda *a:nullcontext()),run=Mock(return_value={'state':'observed','observation':{'host':'fedora','accountIdentityBinding':'not_proven'}})), \
@@ -90,7 +91,7 @@ class TestBootstrap(unittest.TestCase):
           'official-account-rateLimits-read',[{'bucket':'codex','window':'secondary','usedPercent':96,'resetsAt':t+86400,'windowDurationMins':10080}],t)
         refusal={'contract':'rockingest.native-client-route-refusal.v1','planSha256':b.PLAN,'qualificationSha256':'a'*64,
                  'allNativeDispatchSettled':True,'providerCalls':0,'receipts':[],'passed':False}
-        with tempfile.TemporaryDirectory() as d,patch.object(b.u,'read',side_effect=lambda p: (json.loads(p.read_text()),'f'*64)):
+        with tempfile.TemporaryDirectory() as d,patch.object(route_retry,'read',side_effect=lambda p: (json.loads(p.read_text()),'f'*64)):
             root=Path(d);item=root/'engine'/route['routeKey'];item.mkdir(parents=True)
             def save(path,value):path.write_text(json.dumps(value))
             save(root/'route-refusal.json',refusal);save(item/'quota.json',q)

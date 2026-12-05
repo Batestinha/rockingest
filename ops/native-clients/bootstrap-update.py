@@ -30,6 +30,9 @@ BASE_ID='sha256:cda66893c64d3ebc457a286aae5a53fb6345a367577f9e4c0b6b13afc5e9cf94
 AUTO='rockingest-direct/automation:c01f8394f1bb74c52865c8868b36a23a0cfa9c52'
 STAGE=u.STAGING/'rockingest-native-release-bba46bfd-v10'
 PLAN='94ef767833985cf7bdb4ecc8b779e20aa81d013cc6c8e16c6ba4cfdd95cdc566'
+RELEASE_OPERATOR=Path('/srv/topomare-hot/staging/rk-native-registry-lookup-4c3448d81713/bootstrap-trusted-registry.py')
+RELEASE_OPERATOR_SHA='ccb478d09a469554c305403c1184c12e2ee5a73d8252aaae436b87b71e972155'
+RELEASE_LOOKUP_SHA='2e2b125e626503ab6468c554f5c9527d1c7db7bf6680c63c7c9e0470d05a87b5'
 CONTROLLER=Path('/opt/topomare/rockingest/native-client-controller')
 SERVICE='topomare-rockingest-native-client-update.service'
 TIMER='topomare-rockingest-native-client-update.timer'
@@ -51,10 +54,12 @@ def manifest(path,pin):
     NEED(u.CODE.parents[1]==CONTROLLER and u.checkout(CONTROLLER)==(value['controllerCommit'],value['controllerTree']),'native_client_bootstrap_controller_changed')
     for k in ('stockConfigSha256','engineRoleSha256','engineIsolationSha256'):
         NEED(freeze.SHA.fullmatch(value[k]),'native_client_bootstrap_manifest_invalid')
-    for k,name in (('probe','d50-metadata-probe.py'),('releaseOperator','release-hosted.py')):
+    for k,name in (('probe','d50-metadata-probe.py'),('releaseOperator','bootstrap-trusted-registry.py')):
         d=value[k]
         NEED(set(d)=={'path','sha256'} and Path(d['path']).name==name,'native_client_bootstrap_tool_invalid')
         file_pin(Path(d['path']),d['sha256'])
+    NEED(value['releaseOperator']=={'path':str(RELEASE_OPERATOR),'sha256':RELEASE_OPERATOR_SHA},'native_client_bootstrap_registry_operator_changed')
+    file_pin(RELEASE_OPERATOR.with_name('registry-lookup.py'),RELEASE_LOOKUP_SHA)
     file_pin(u.CONFIG,value['stockConfigSha256'])
     return value
 
@@ -72,8 +77,15 @@ def state(root,reason,*,live=None,scan=None,quota=None,held=False):
             'reason':reason,'active':live,'candidateCommit':BBA,'candidatePlanSha256':PLAN,
             'scan':str(scan) if scan else None,'quota':quota,'automationPackagingPresent':(STAGE/'automation-qualified.json').is_file(),'nextTrigger':'next_daily_tick_or_normal_service_start'}
     u.dump(root/'status.json',detail)
-    decision={'nextState':{'alerts':{'quota':{'state':'held','provider':'openai','role':'pipeline',
-              'kind':'native_subscription_quota_reserve'}} if held else {}}}
+    alerts={'quota':{'state':'held','provider':'openai','role':'pipeline',
+                     'kind':'native_subscription_quota_reserve'}} if held else {}
+    visibility=(quota or {}).get('visibility',{})
+    if visibility.get('activeCatalogStatus')=='observed_authenticated_same_registered_generation':
+        for model in visibility['missingCandidateModels']:
+            alerts['model:'+model]={'state':'open','provider':'openai','role':'engine','kind':'native_model_missing_from_deployed_client',
+                                   'detail':{'model':model}}
+    elif visibility:alerts['catalogue']={'state':'held','provider':'openai','role':'engine','kind':'native_deployed_catalogue_unavailable'}
+    decision={'nextState':{'alerts':alerts}}
     u.publish('blocked',reason,decision=decision)
     print(json.dumps({'state':'blocked','reason':reason},sort_keys=True))
 
@@ -127,35 +139,12 @@ def quota_projection(witness,manifest_,now):
     return {'reserveAvailable':reserve,'pressure':witness['comparisonEligibility']['pressureAdmissionPassed'],
             'windows':windows,'modelCalls':0,'usageResets':0,
             'candidateNativeCliVersion':witness.get('nativeCliVersion'),
+            'candidateAccountRef':account.get('accountRef'),'candidateObservedAt':account['endedAt'],
+            'candidateCredentialGenerationSha256':witness.get('credentialGenerationSha256'),
             'candidateCatalogSha256':account.get('catalogSha256'),
             'candidateModelIds':sorted({x['model'] for x in account.get('models',[])})}
 
-def no_calls_refusal(path,plan,qualification):
-    """Only a complete settled, independently measured zero-dispatch quota refusal can replay."""
-    if not (path/'route-refusal.json').is_file():return False
-    r,_=u.read(path/'route-refusal.json')
-    if r!={'contract':'rockingest.native-client-route-refusal.v1','planSha256':plan,
-           'qualificationSha256':qualification,'allNativeDispatchSettled':True,'providerCalls':0,
-           'receipts':[],'passed':False}:return False
-    holds=[]
-    for role in ('engine','automation'):
-        d=path/role
-        if not d.is_dir():continue
-        for entry in d.iterdir():
-            if not entry.is_dir() or not freeze.SHA.fullmatch(entry.name):continue
-            if (entry/'intent.json').exists() or (entry/'receipt.json').exists():return False
-            p=entry/'quota.json'
-            if not p.is_file():continue
-            q,_=u.read(p)
-            try:
-                scope,_=u.read(path/(role+'-inference-private.json'))
-                route=next(x for x in scope['assignedRoutes'] if x['routeKey']==entry.name)
-                account=next(x for x in scope['accounts'] if x['accountRef']==route['accountRef'])
-                binding=comparison.route_binding(account,route,role,q['profileAccountSha256'])
-                actual=comparison.verify_quota(q,binding,q['observedAt'],reserve=False)
-                if actual['reserveSatisfied'] is False:holds.append(sha256(p.read_bytes()).hexdigest())
-            except (ValueError,KeyError,TypeError,OSError,StopIteration):return False
-    return bool(holds)
+from route_retry import no_calls_refusal
 
 def observe_quota(root,m,scan):
     custody=root/'metadata-intent.json'
@@ -186,6 +175,49 @@ def observe_quota(root,m,scan):
     u.dump(scan/'metadata.json',{'witnessPath':str(p),'witnessSha256':result['witnessSha256'],'quota':q},immutable=True)
     custody.unlink()
     return q
+
+def read_prior_catalogue(scan,live,quota):
+    """Normal stock metadata-only role on exact actual prior live engine."""
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('bootstrap_prior_catalogue',u.CODE/'route-qualify.py')
+    route=importlib.util.module_from_spec(spec);spec.loader.exec_module(route)
+    NEED(live['commit']==OLD and live['engineImageId']==BASE_ID and
+         quota['candidateAccountRef']=='d50de3f75a7f','native_client_bootstrap_prior_catalogue_scope_changed')
+    public,private=route.assigned(route.registry())
+    account=next(a for a in public['enabledAccounts'] if a['accountRef']==quota['candidateAccountRef'])
+    NEED(account['provider']=='openai' and account['accessType']=='subscription' and
+         account['credentialGenerationSha256']==quota['candidateCredentialGenerationSha256'],
+         'native_client_bootstrap_catalogue_generation_changed')
+    selected=[a for a in private['registeredAccounts'] if a['accountRef']==account['accountRef']]
+    NEED(len(selected)==1 and selected[0]['enabled'] is True,'native_client_bootstrap_prior_catalogue_scope_changed')
+    scope={**public,'accounts':[],'registeredAccounts':selected,'assignedRoutes':[]}
+    scope_path=scan/'prior-catalogue-private.json';route.save(scope_path,scope)
+    observed=route.run_role(scan,'engine',live['engineImageId'],scope_path,scope,metadata_only=True)
+    NEED(observed['providerCalls']==0 and not observed['routes'] and not observed['unavailableRoutes'],
+         'native_client_bootstrap_prior_catalogue_dispatch_changed')
+    latest,_=route.assigned(route.registry())
+    NEED(latest['assignmentSha256']==public['assignmentSha256'],'native_client_bootstrap_catalogue_generation_changed')
+    NEED(len(observed['catalogs'])==1,'native_client_bootstrap_prior_catalogue_unavailable')
+    cat=observed['catalogs'][0]
+    NEED(cat['accountRef']==account['accountRef'] and cat['source']=='subscription_client' and
+         cat['credentialGenerationSha256']==account['credentialGenerationSha256'] and cat['complete'] is True and
+         cat['accountBinding']=='registered_credential_login_confirmed' and
+         freeze.digest(cat['models'])==cat['catalogSha256'],'native_client_bootstrap_prior_catalogue_unproven')
+    checked=datetime.fromisoformat(cat['checkedAt']).timestamp()
+    candidate_checked=datetime.fromisoformat(quota['candidateObservedAt']).timestamp()
+    NEED(0<=time.time()-checked<=120 and 0<=time.time()-candidate_checked<=300,
+         'native_client_bootstrap_prior_catalogue_stale')
+    u.dump(scan/'prior-catalogue.json',cat,immutable=True)
+    return {'activeCatalogStatus':'observed_authenticated_same_registered_generation','activeCatalogSha256':cat['catalogSha256'],
+            'activeModelIds':sorted({m['model'] for m in cat['models']}),
+            'missingCandidateModels':sorted(set(quota['candidateModelIds'])-{m['model'] for m in cat['models']})}
+
+def registry_public():
+    import importlib.util
+    spec=importlib.util.spec_from_file_location('bootstrap_route_registry',u.CODE/'route-qualify.py')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    public,_=module.assigned(module.registry())
+    return public
 
 def advance(root,m,source,scan,config,identity):
     """Use the exact normal two-role gates and no model assignment change."""
@@ -234,21 +266,17 @@ def advance(root,m,source,scan,config,identity):
          (route['planSha256'],route['qualificationSha256'],route['isolationSha256'])==(PLAN,qsha,psha),
          'native_client_bootstrap_route_unbound')
     bench=attempt/'benchmark-qualification.json'
-    bsha=u.dump(bench,{'contract':'rockingest.native-client-benchmark-qualification.v1','planSha256':PLAN,
-                'qualificationSha256':qsha,'routeEvidenceSha256':rsha,'assignmentSha256':route['assignmentSha256'],
-                'assignedRoutes':route['assignedRoutes'],'assignmentDecision':'preserve_current',
-                'benchmarkStatus':'initial_client_only_no_model_comparison','independentChecks':[],
-                'providerCalls':0,'paidApiModelCalls':0,'passed':True},immutable=True)
+    sub(u.CODE/'benchmark-qualify.py','--root',attempt,'--plan-sha',PLAN,
+        '--qualification-sha',qsha,'--route-evidence',route_path,'--route-sha',rsha,
+        '--client-only-initial-release',timeout=120)
+    _,bsha=u.read(bench)
     approval=STAGE/'approval.json'
     asha=u.dump(approval,{'contract':'rockingest.native-client-release-approval.v1','planSha256':PLAN,
         'qualificationSha256':qsha,'accepted':True,'routeEvidence':{'path':str(route_path),'sha256':rsha},
         'benchmarkEvidence':{'path':str(bench),'sha256':bsha}},immutable=True)
     import release as validator
     validator.validate_route_evidence(route,PLAN,qsha,qual)
-    import importlib.util
-    spec=importlib.util.spec_from_file_location('bootstrap_route_registry',u.CODE/'route-qualify.py')
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    public,_=module.assigned(module.registry())
+    public=registry_public()
     NEED(public['assignmentSha256']==route['assignmentSha256'] and public['settingsRevision']==route['settingsRevision'] and
          public['assignedRoutes']==route['assignedRoutes'],'native_client_bootstrap_assignment_changed')
     validator.validate_benchmark_evidence(u.read(bench)[0],rsha,PLAN,qsha,route)
@@ -259,6 +287,10 @@ def advance(root,m,source,scan,config,identity):
         return 'bootstrap_promotion_intent_unsettled'
     with u.board(freeze.digest([identity,'activation']),2400):
         u.work_lane.preflight()
+        u.control_clear(Path(config['controlDir']))
+        NEED(registry_public()['assignmentSha256']==route['assignmentSha256'],
+             'native_client_bootstrap_assignment_changed')
+        NEED(freeze.status()['state']=='clear','native_client_bootstrap_formal_qualification_active')
         promoted=stock('promote','--qualify-sha',qsha,'--approval',approval,'--approval-sha',asha,timeout=1800)
         NEED(promoted['contract']=='rockingest.native-client-direct-release.v1' and
              promoted['automaticUnitsRemainRetired'] is True and promoted['schemaMigration'] is False and
@@ -322,10 +354,15 @@ def tick(root,m,config):
         # The active role's image is independently witnessed. Candidate and
         # workstation catalogues are separate observations, not evidence of
         # an active upgrade or same-account workstation entitlements.
-        u.dump(scan/'visibility.json',{'activeEngineImageId':live['engineImageId'],'activeCatalogStatus':'not_reprobed',
+        try:prior=read_prior_catalogue(scan,live,quota)
+        except (ValueError,OSError,RuntimeError,KeyError,StopIteration,subprocess.TimeoutExpired):
+            prior={'activeCatalogStatus':'fresh_authenticated_catalogue_unavailable','missingCandidateModels':[]}
+        visibility={**prior,'activeEngineImageId':live['engineImageId'],
             'candidateEngineRoleSha256':m['engineRoleSha256'],'candidateCatalogSha256':quota['candidateCatalogSha256'],
             'candidateNativeCliVersion':quota['candidateNativeCliVersion'],'candidateModelIds':quota['candidateModelIds'],
-            'workstationAccountIdentityBinding':'not_proven','workstationHost':'fedora'},immutable=True)
+            'workstationAccountIdentityBinding':'not_proven','workstationHost':'fedora'}
+        u.dump(scan/'visibility.json',visibility,immutable=True)
+        quota['visibility']=visibility
         if not quota['reserveAvailable']:return report('bootstrap_candidate_quota_reserve_held',quota,True)
         if quota['pressure'] is not True:return report('bootstrap_candidate_pressure_deferred',quota)
         result=advance(root,m,source,scan,config,identity)

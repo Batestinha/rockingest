@@ -776,6 +776,28 @@ def update(config):
     generation=release_generation(decision,read(path/'catalogs.json')[0])
     if (ROOT/'refused-client-generations'/(generation+'.json')).is_file():
         publish('blocked','prior_exact_client_generation_refused',decision=decision);return
+    # A strictly proven zero-dispatch quota refusal is a wait, not a settled
+    # negative package verdict. Do not repeat expensive preparation or any
+    # native turn while the current actual account budget is still held.
+    waiting=ROOT/'quota-deferred-client-generations'/generation
+    if waiting.is_dir():
+        roster,_=read(path/'catalogs.json')
+        with freeze.host_lock(),freeze.database_lease():
+            if formal_window_frozen():return
+            control_clear(control)
+            target=path/'quota-preflight';target.mkdir(mode=0o700)
+            observed=run('route-qualify.py','quota-preflight','--root',target,
+                '--image',decision['liveRuntime']['engine']['imageId'],'--assignment-sha',roster['assignmentSha256'],timeout=1800)
+        need(observed['contract']=='rockingest.native-client-quota-preflight.v1' and
+             observed['assignmentSha256']==roster['assignmentSha256'] and
+             observed['imageId']==decision['liveRuntime']['engine']['imageId'] and
+             observed['providerCalls']==observed['paidApiModelCalls']==0 and
+             type(observed['reserveSatisfied']) is bool,'native_client_quota_preflight_unbound')
+        if not observed['reserveSatisfied']:
+            publish('blocked','native_client_subscription_quota_reserve_held',decision=decision);return
+        dump(path/'quota-reentry.json',{'generation':generation,
+             'quotaPreflightSha256':read(target/'quota-preflight.json')[1],
+             'priorZeroDispatchRefusalsRetained':True},immutable=True)
     latest_sha=decision['candidatePins']['officialLatestReceiptSha256']
     identity=freeze.digest({'prior':prior_commit,'priorImages':decision['liveRuntime'],'pinsSha':candidate_sha,'signedRelease':signed_sha})
     attempt=STAGING/('rockingest-native-release-'+identity)
@@ -973,6 +995,18 @@ def settle_safe_failure(code):
         if settled is not None:
             if (attempt/'release-generation.json').is_file():
                 generation=read(attempt/'release-generation.json')[0]['generation']
+                from route_retry import no_calls_refusal
+                if no_calls_refusal(attempt,settled['planSha256'],settled['qualificationSha256']):
+                    # A new actual quota observation may continue on a fresh
+                    # daily package receipt. The old generation and fence are
+                    # closed with original immutable evidence; no debit resets.
+                    directory=ROOT/'quota-deferred-client-generations'/generation
+                    directory.mkdir(mode=0o700,parents=True,exist_ok=True)
+                    dump(directory/(identity+'.json'),{'attemptId':identity,'generation':generation,
+                         'routeRefusalSha256':refusal_sha,'nextTrigger':'new_authenticated_quota_reserve_observation',
+                         'providerCalls':0},immutable=True)
+                    custody.unlink()
+                    return 'native_client_subscription_quota_reserve_held'
                 directory=ROOT/'refused-client-generations';directory.mkdir(mode=0o700,exist_ok=True)
                 dump(directory/(generation+'.json'),{'attemptId':identity,'routeRefusalSha256':refusal_sha},
                      immutable=True)
@@ -997,7 +1031,7 @@ def main():
             # Never expose subprocess output, source evidence, account IDs or
             # credential paths. A nonterminal intent remains durably blocked.
             code=str(error) if isinstance(error,ValueError) and re.fullmatch(r'native_client_[a-z0-9_-]{1,100}',str(error)) else 'native_client_update_unconfirmed_failure'
-            try:settle_safe_failure(code)
+            try:code=settle_safe_failure(code) or code
             except Exception:pass
             publish('blocked',code)
             print(json.dumps({'state':'blocked','reason':code}),file=sys.stderr)

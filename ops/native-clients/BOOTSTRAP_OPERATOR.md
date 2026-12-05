@@ -28,14 +28,16 @@ are those independently verified on the actual host):
     "sha256": "e3fa94bf6bb27598d9ace103f6f949b9dbb74f15fd4f79e03640b0712974f09a"
   },
   "releaseOperator": {
-    "path": "/PATH/release-hosted.py",
-    "sha256": "12bada7f839dbedee3926f62267e7caecb9c6ac6c166f81849da92d99f48fa3d"
+    "path": "/srv/topomare-hot/staging/rk-native-registry-lookup-4c3448d81713/bootstrap-trusted-registry.py",
+    "sha256": "ccb478d09a469554c305403c1184c12e2ee5a73d8252aaae436b87b71e972155"
   }
 }
 ```
-The named paths refer to the actual retained hosted-fallback qualification
-tools (with their original separately verified sibling dependencies), not new
-copies compiled into the deployed engine. The BBA stage and plan bytes are
+The probe is the retained actual hosted-fallback qualification tool. The release
+operator is the proven mTLS registry transport wrapper, which independently
+reopens its stock original SHA256SUMS-v3 and every original file; the controller
+also pins its sibling registry-lookup.py (2e2b125e626503ab6468c554f5c9527d1c7db7bf6680c63c7c9e0470d05a87b5).
+No unauthenticated buildx registry lookup is used. The BBA stage and plan bytes are
 unchanged. These engine role/isolation/probe hashes are from the real
 47559146545-1 hosted artifact admission, not fixtures.
 
@@ -80,9 +82,13 @@ reads live public main. Different main or official pin identity is an
 actionable blocked state, never blind promotion. It reads actual Fedora
 model visibility without claiming same-account identity; candidate visibility
 comes from the authenticated isolated actual engine d50 zero-turn probe. The
-old active image identity is distinct; its catalogue is not independently
-reprobed by this bridge. Private scan evidence contains exact candidate model
-IDs and authentic quota windows. On 96% weekly use with reset 2026-12-12
+old active image identity is distinct; the normal stock complete
+account-bound model/list path reads that exact live image with the same
+registered credential generation after the candidate probe. Exact fresh
+missing-model signals are published only if both authenticated catalogues
+are available; old-role refusal is an explicit availability hold, not a false
+missing-model assertion. Private scan evidence contains both actual catalogues,
+exact candidate model IDs, and authentic quota windows. On 96% weekly use with reset 2026-12-12
 09:00:19Z, the 30% reserve is not satisfied; no model turn occurs. Every tick
 checks again rather than treating the reset date as a permission or a dead
 generation. A fresh lower measured quota alone can unblock.
@@ -93,7 +99,8 @@ and exact independent stock packaging/promotion/rollback. The bootstrap
 does not repeat a canceled cold automation build or fabricate its receipt.
 Once that package is genuinely supplied, it may continue through stock
 qualification and promotion. Client-only disposition preserves every
-assignment, does not claim a stronger-model benchmark. The regular scheduled
+assignment, does not claim a stronger-model benchmark. The stock explicit initial client-only disposition is validated by the same
+release checker and cannot carry an assignment change. The regular scheduled
 comparator handles stronger models after the new controller runtime is live.
 The complete current registry and both applicable roles are rechecked by the
 actual route tool and normal release gate; a d50 metadata result is never a
@@ -102,9 +109,15 @@ canary permit for an unmetered route. No automatic processing unit resumes.
 A route zero-dispatch refusal is retryable only with settled stock receipt,
 no intent/native receipt on **any** scoped route and an exact account/role/
 settings-bound quota reserve failure. It retains the attempt and opens a
-new scoped attempt on a later fresh actual reserve observation. Partial
-spend, ambiguous native intent, unconfirmed peer cleanup, and stale passed
-native evidence remain held; no new budget or repeat is inferred. On a fully
+new scoped attempt on a later fresh actual reserve observation. The same exact zero-dispatch quota classifier is also used by the normal
+future-package updater. It retains a generation-specific receipt instead of
+permanently refusing that generation; any later package attempt is preceded
+by a real zero-turn current-engine quota preflight on all exact assigned
+subscription routes. No new package attempt is opened while reserve is held.
+Each actual host role owns the shared board and kernel heavy lane until its
+peer settles; board heartbeat or pressure closes admission by a pause marker
+without killing an in-flight paid response. Partial spend, ambiguous native
+intent, unconfirmed peer cleanup, and stale passed native evidence remain held; no new budget or repeat is inferred. On a fully
 settled promotion and failed normal verification, the ordinary stock rollback
 is used. An unknown activation is independently read back; never a repeated
 unattributed activation. The dormant historical automation reference is

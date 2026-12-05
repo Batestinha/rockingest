@@ -180,8 +180,7 @@ def collect(root,current):
     scope=root/'metadata-private.json';routes.save(scope,private)
     all_results={};unavailable={}
     for role,role_key in [('engine','engine'),('automation','auto_patch')]:
-        with work_lane.heavy_slot():
-            result=routes.run_role(root,role+'-metadata',observations['images'][role_key]['imageId'],scope,private,metadata_only=True)
+        result=routes.run_role(root,role+'-metadata',observations['images'][role_key]['imageId'],scope,private,metadata_only=True)
         all_results[role_key]=result['catalogs'];unavailable[role_key]=result.get('catalogsUnavailable',[])
     # Workstation metadata is not automatically the selected pipeline
     # subscription. The genuine role catalogs remain callable and separate.
