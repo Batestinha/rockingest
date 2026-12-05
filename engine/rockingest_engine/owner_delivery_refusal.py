@@ -26,6 +26,10 @@ def machine_code(value):
 RULE_CONTRACT = 'rockingest.owner-rule-refusal.v1'
 RULE_ERROR = 'climb_rules_refused'
 RULE_RECEIPT_PENDING = 'owner_rule_refusal_receipt_pending'
+DOCUMENTARY_DISABLED='documentary_photos_disabled'
+DOCUMENTARY_HELD='owner_documentary_capability_held'
+CAPABILITY_RECHECK_SECONDS=900
+
 RULE_REASONS = frozenset(("""
     approach_assessment_required approach_classification_evidence_required approach_distance_mismatch
     approach_not_stated_evidence_required approach_passage_climb_scope approach_passage_evidence_required
@@ -245,6 +249,45 @@ def retain(db, row, witness):
         return True
     audit(db,None,ACTION,row['id'],witness)
     return True
+
+
+def documentary_payload(row):
+    try:
+        return row['payload']['operation']=='UPSERT' and any(m.get('documentaryPhoto') for r in row['payload']['records']
+            for m in r['fields']['media'])
+    except (AttributeError,TypeError,KeyError):
+        return False
+
+
+def hold_documentary(db,row,witness):
+    if (witness.get('contract')!=RULE_CONTRACT or witness['reason']!=DOCUMENTARY_DISABLED or
+            not documentary_payload(row) or not checked_witness(row,witness)):
+        return False
+    moved=db.execute("""UPDATE climb_outbox SET state='waiting',error_code=%s
+        WHERE id=%s AND payload_sha256=%s AND state IN ('pending','waiting') AND receipt IS NULL
+        AND (state,error_code) IS DISTINCT FROM ('waiting',%s) RETURNING id""",
+        (DOCUMENTARY_HELD,row['id'],row['payload_sha256'],DOCUMENTARY_HELD)).fetchone()
+    if not moved:
+        current=db.execute("""SELECT id FROM climb_outbox WHERE id=%s AND payload_sha256=%s AND
+            state='waiting' AND error_code=%s AND receipt IS NULL FOR UPDATE""",
+            (row['id'],row['payload_sha256'],DOCUMENTARY_HELD)).fetchone()
+        if not current:return False
+    if not retain(db,row,witness):
+        raise ValueError('owner_rule_refusal_not_retained')
+    return True
+
+
+def verified_documentary_hold(db,row):
+    if row.get('error_code')!=DOCUMENTARY_HELD or not documentary_payload(row):
+        return None
+    witness=retained(db,row['id'])
+    return witness if witness and witness.get('contract')==RULE_CONTRACT and witness.get('reason')==DOCUMENTARY_DISABLED and checked_witness(row,witness) else None
+
+
+def settle_rule(db,row,witness):
+    if witness.get('reason')==DOCUMENTARY_DISABLED and documentary_payload(row):
+        return hold_documentary(db,row,witness)
+    return supersede_rule(db,row,witness)
 
 
 def retain_pending_rule(db,row,witness):

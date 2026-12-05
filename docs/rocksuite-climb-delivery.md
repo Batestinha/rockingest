@@ -1158,7 +1158,7 @@ repeating POST. The marker survives ordinary retries. Identical current assembly
 inputs remain a failed owner-rules hold; changed evidence must pass ordinary
 assembly/seal checks. This does not grant a capability, authorize a new
 envelope, clear a previous hold by configuration inference, alter the owner's
-rules, or automatically resend a previously terminally refused seal on a feature
+rules, or blindly resend a previously refused seal on a feature
 flag change. Existing `unverified_readings_disabled` retry semantics and the
 specific approach-ledger 409 proof are unchanged.
 
@@ -1172,3 +1172,26 @@ diagnostics, not new receipt or publication qualification. The already
 historical generic refusal lines cannot be retrospectively reconstructed into
 authenticated audit events. Only a separate reader-first capability
 qualification may safely permit a new real delivery of the still-pending seals.
+
+
+Documentary photography is a changeable capability, not a permanent rules
+conflict. For a newly observed authentic `documentary_photos_disabled` on a
+body carrying documentary media, the exact old seal stays in waiting state.
+The separate protected owner/relay feature negotiation is read fresh after the
+same exact receipt lookup; explicit true allows normal source/approval/owner
+validation and at most one ordinary POST. False, legacy/missing or malformed
+readiness replies never cause a POST. Normal DBOS delivery retries use a
+15-minute feature poll. The ordinary deterministic foreground importer queues
+one source/edition/section/subject/assembly/digest-bound
+`owner_documentary:<seal UUID>` continuation through its existing durable
+source scheduler. It checks only that exact body, never reruns optics or a
+source catalogue, and capability polls do not consume the ordinary error retry
+budget. An accepted receipt is reconciled through the ordinary publication
+inventory. The older general capability ABI remains exact.
+
+This protocol does not manufacture a typed response for old generic historical
+refusals. A legacy terminal superseded seal with no retained exact reason is
+not automatically reopened. The four actual W39 refusals were still pending;
+their prior independently diagnosed gate refusal does not become a fabricated
+audit event. A separately reviewed private capability trial may reconcile
+their original exact bodies, while release negotiation is separately qualified.

@@ -213,7 +213,7 @@ def reader_compatibility(db,version=None):
         JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND (%s::uuid IS NULL OR v.id=%s)
           AND j.state IN ('ready','waiting','running') AND (
-          j.input->>'reader' IS DISTINCT FROM CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
+          j.input->>'step' NOT LIKE 'owner_documentary:%%' AND j.input->>'reader' IS DISTINCT FROM CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
           OR NOT """+APPROVAL_CURRENT+""")
         ORDER BY (j.state='running') DESC,j.id LIMIT 32""",
         (*readers,version,version,*readers,*approval_settings())).fetchall()
@@ -343,7 +343,7 @@ def once(execute=None):
             row=db.execute("""SELECT j.*,v.source_id FROM source_import_runs j JOIN versions v ON v.id=j.version_id
                 JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
                 AND NOT (SELECT paused FROM settings WHERE id=1)
-                AND j.input->>'reader'=CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
+                AND (j.input->>'step' LIKE 'owner_documentary:%%' OR j.input->>'reader'=CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END)
                 AND """+APPROVAL_CURRENT+"""
                 AND (%s::text IS NULL OR v.id::text=%s)
                 AND (NOT j.input ? 'readerFirstAssessmentRecheck' OR j.attempts>0 OR
@@ -398,6 +398,9 @@ def once(execute=None):
             if execute is None and step.startswith(MARKED_CLIFF_STEP):
                 from .guide_cliff_admission import process
                 execute=process
+            if execute is None and step.startswith('owner_documentary:'):
+                from .owner_documentary_recovery import process
+                execute=process
             state,outcome=(execute or read)(row)
             if state not in ('completed','blocked','waiting'):
                 raise ValueError('invalid_import_outcome')
@@ -426,7 +429,8 @@ def once(execute=None):
             observed.update(optical=errors['optical'],mapImage=errors['mapImage'])
         outcome=keep_failures(previous,outcome,observed,resolved=state=='completed')
         publication_watch=(row['input']['step']=='pdf_publication' and outcome.get('reason')=='receiver_publication_pending')
-        if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch:
+        capability_watch=row['input']['step'].startswith('owner_documentary:') and retry_on=='owner_capability_change'
+        if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch and not capability_watch:
             state='blocked'
             outcome={**outcome,'retryBudgetExhausted':True}
             if assembler_timeout or map_ocr_timeout:

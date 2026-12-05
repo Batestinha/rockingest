@@ -104,11 +104,28 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                             raise RuntimeError("climb_receipt_lookup_pending")
                         with connect() as db:
                             witness=owner_delivery_refusal.retained(db,row["id"])
-                            if not witness or not owner_delivery_refusal.supersede_rule(db,row,witness):
+                            if not witness or not owner_delivery_refusal.settle_rule(db,row,witness):
                                 raise RuntimeError("owner_rule_refusal_receipt_pending")
-                        result["refusals"].append({"id":key,"climbId":row["climb_id"],
-                            "code":"owner HTTP 422 "+witness["reason"],"ownerRefusal":witness})
+                            is_documentary=witness['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and owner_delivery_refusal.documentary_payload(row)
+                            if is_documentary:
+                                from rockingest_engine.owner_documentary_recovery import admit
+                                admit(db,row)
+                        refusal={"id":key,"climbId":row["climb_id"],"code":"owner HTTP 422 "+witness["reason"],"ownerRefusal":witness}
+                        if is_documentary:refusal["retryOn"]="owner_capability_change"
+                        result["refusals"].append(refusal)
                         continue
+                    if row.get("error_code")==owner_delivery_refusal.DOCUMENTARY_HELD:
+                        with connect() as db:
+                            witness=owner_delivery_refusal.verified_documentary_hold(db,row)
+                        if witness is None or receipt_heads is not None:
+                            raise RuntimeError('climb_receipt_lookup_pending' if receipt_heads is not None else 'owner_documentary_hold_unbound')
+                        from rockingest_engine.reader_delivery_capabilities import documentary_state
+                        state=documentary_state(client,origin,headers)
+                        if state!='enabled':
+                            result["refusals"].append({"id":key,"climbId":row["climb_id"],
+                                "code":"owner HTTP 422 "+witness["reason"],"ownerRefusal":witness,
+                                "retryOn":"owner_capability_change","capabilityStatus":state})
+                            continue
                     if row.get("error_code")==RECEIPT_MISMATCH:
                         raise ValueError(RECEIPT_MISMATCH)
                     if receipt_heads is not None:
@@ -145,13 +162,21 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_hea
                             except (ValueError,RuntimeError,httpx.HTTPError):
                                 latest=None
                             with connect() as db:
-                                moved=(owner_delivery_refusal.supersede_rule(db,row,rule_witness)
+                                moved=(owner_delivery_refusal.settle_rule(db,row,rule_witness)
                                        if latest is not None and latest.status_code==404 else
                                        owner_delivery_refusal.retain_pending_rule(db,row,rule_witness))
+                                is_documentary=(rule_witness['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and
+                                               owner_delivery_refusal.documentary_payload(row))
+                                if moved and is_documentary:
+                                    from rockingest_engine.owner_documentary_recovery import admit
+                                    admit(db,row)
                             refusal={"id":key,"climbId":row["climb_id"],"code":"owner HTTP 422 "+rule_witness["reason"]}
-                            if moved:refusal["ownerRefusal"]=rule_witness
+                            if moved:
+                                refusal["ownerRefusal"]=rule_witness
+                                if is_documentary:refusal["retryOn"]="owner_capability_change"
                             else:refusal["ownerRefusalStatus"]="sealed_refusal_not_retained"
-                            if latest is None or latest.status_code!=404:refusal["retryOn"]="receipt_recovery_only"
+                            if latest is None or latest.status_code!=404:
+                                refusal["retryOn"]="receipt_recovery_only" if not refusal.get("retryOn") else refusal["retryOn"]
                             result["refusals"].append(refusal)
                             continue
                         owner_witness=owner_delivery_refusal.approach(response.status_code,

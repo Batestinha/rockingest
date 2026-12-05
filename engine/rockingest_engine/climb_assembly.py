@@ -1819,11 +1819,28 @@ def deliver_once(delivery_id, attempt):
         if row.get('error_code')==owner_delivery_refusal.RULE_RECEIPT_PENDING:
             with connect() as db:
                 witness=owner_delivery_refusal.retained(db,row['id'])
-                if not witness or not owner_delivery_refusal.supersede_rule(db,row,witness):
+                if not witness or not owner_delivery_refusal.settle_rule(db,row,witness):
+                    return
+                if witness['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and owner_delivery_refusal.documentary_payload(row):
+                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
                     return
                 quiet=retraction_row(db,row)
             if not quiet:wake(row,climb_id=row['climb_id'])
             return
+        if row.get('error_code')==owner_delivery_refusal.DOCUMENTARY_HELD:
+            from .reader_delivery_capabilities import documentary_state
+            with connect() as db:
+                if not owner_delivery_refusal.verified_documentary_hold(db,row):
+                    return
+            with httpx.Client(timeout=3,follow_redirects=False) as cap_client:
+                state=documentary_state(cap_client,os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'],
+                    {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+            if state!='enabled':
+                with connect() as db:
+                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
+                return
         compiler('validate', row['payload'])
         with connect() as db:
             verify_before_post(db,row)
@@ -1876,8 +1893,17 @@ def deliver_once(delivery_id, attempt):
                             from .owner_delivery_refusal import RULE_RECEIPT_PENDING
                             with connect() as db:
                                 if owner_delivery_refusal.retain_pending_rule(db,row,error.owner_refusal):
+                                    documentary=(error.owner_refusal['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED
+                                                 and owner_delivery_refusal.documentary_payload(row))
                                     enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:{attempt+1}',[delivery_id,attempt+1],
-                                            queue='climb-delivery',delay=retry_delay(RULE_RECEIPT_PENDING,attempt))
+                                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS if documentary else retry_delay(RULE_RECEIPT_PENDING,attempt))
+                            return
+                        if (error.owner_refusal['reason']==owner_delivery_refusal.DOCUMENTARY_DISABLED and
+                                owner_delivery_refusal.documentary_payload(row)):
+                            with connect() as db:
+                                if owner_delivery_refusal.hold_documentary(db,row,error.owner_refusal):
+                                    enqueue(db,'deliver_climb',f'deliver-climb:{delivery_id}:documentary:{attempt+1}',[delivery_id,attempt+1],
+                                            queue=DELIVERY,delay=owner_delivery_refusal.CAPABILITY_RECHECK_SECONDS)
                             return
                     raise error
                 raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
@@ -1909,7 +1935,7 @@ def deliver_once(delivery_id, attempt):
             if not quiet:wake(row,climb_id=row['climb_id'])
             return
         with connect() as db:
-            if row.get('error_code')=='owner_rule_refusal_receipt_pending':
+            if row.get('error_code') in ('owner_rule_refusal_receipt_pending','owner_documentary_capability_held'):
                 code=row['error_code']
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s AND state IN ('pending','waiting')", (attempt+1, code[:200], delivery_id))
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climb-delivery', delay=retry_delay(code, attempt))
