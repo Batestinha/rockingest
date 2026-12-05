@@ -10,6 +10,7 @@ from statistics import median
 import subprocess
 from tempfile import TemporaryFile
 import time
+from unicodedata import normalize
 
 import cv2
 import numpy as np
@@ -40,6 +41,18 @@ SCAN_PANEL_LIMIT = 6
 FADING_LAYOUT = 'fading_lettered_boulder_table'
 FADING_TITLE = r'(?:Boulder|Bloc|Bloco|Bloque)\s+([0-9]{1,6}[A-Z]?)'
 TABLE_MARKS = '*★☆✶✦'
+RUNNING_HEADER_PHASE = 'printed_running_header_v1'
+RUNNING_HEADER_TYPES = (
+    ('mapSector', r'(?:sector|setor|secteur)\s+(?:map|mapa|carte)|(?:map|mapa|carte)\s+(?:(?:of|de|du|del|do)\s+)?(?:sector|setor|secteur)'),
+    ('sector', r'(?:sector|setor|secteur|settore)'),
+    ('chapter', r'(?:chapter|capítulo|chapitre|capitolo)'),
+    ('area', r'(?:area|área|aire)'),
+    ('map', r'(?:map|mapa|carte)(?:\s+(?:of|de|du|del|do))?'),
+)
+RUNNING_NON_TITLES = (r'(?:page|página|contents|index|índice|legend|legenda|leyenda|navigation|compass|copyright|'
+                      r'credits?|photos?|fotos?|photography|sponsors?|patrocinio|grade|boulder|bloc|bloco|bloque|'
+                      r'continued|overview|intro(?:duction)?|table|map|mapa|carte|guidebook|trail|route|download|menu|back|next|'
+                      r'powered by|supported by|published by|all rights reserved)\b')
 
 
 def quote(words):
@@ -367,6 +380,236 @@ def scan_context(page, measured, budget, pattern=SCAN_SECTOR):
         return None, True
     return {'name':match[1].strip(),'quote':quote(parts),'region':box,'imageSha256':page['image_blob'],
             'visualReadingSha256':visual[1]}, True
+
+
+def header_literal(value):
+    """Keep the printed case and diacritics. Disallow numeric labels and editorial furniture."""
+    value = normalize('NFC', ' '.join(value.split()))
+    if (not 3<=len(value)<=72 or not value[0].isalpha() or not value[-1].isalpha() or
+            not all(char.isalpha() or char in " -’'‐–" for char in value) or
+            re.match(RUNNING_NON_TITLES,value,re.I) or semantics.placeholder(value)):
+        return None
+    return value
+
+
+def titled_header(value):
+    for role,pattern in RUNNING_HEADER_TYPES:
+        match = re.fullmatch(rf'(?:{pattern})(?:\s*[:–—·-]\s*|\s+)(.+)',value,re.I)
+        if match and (literal:=header_literal(match[1])):
+            return role,literal
+    return None,None
+
+
+def header_side(region):
+    if region['x']<.18 and right(region)<.52:
+        return 'left'
+    if region['x']>.48 and right(region)>.82:
+        return 'right'
+    return None
+
+
+def header_overlap(first,second):
+    return (first['x']<right(second) and second['x']<right(first) and
+            first['y']<bottom(second) and second['y']<bottom(first))
+
+
+def header_bands(image):
+    """Find flat, dark strips isolated within an outside top margin, above the body."""
+    width,height = image.size
+    top = np.asarray(image)[:round(height*.09)]
+    ink = (top < 188).astype(np.uint8)
+    connected = cv2.morphologyEx(ink,cv2.MORPH_CLOSE,np.ones((1,max(3,round(width*.028))),np.uint8))
+    bars = cv2.morphologyEx(connected,cv2.MORPH_OPEN,np.ones((1,max(3,round(width*.14))),np.uint8))
+    for x,y,w,h,area in cv2.connectedComponentsWithStats(bars)[2][1:]:
+        if not (.14<=w/width<=.51 and y/height<=.034 and .012<=h/height<=.075 and
+                (y+h)/height<=.083 and area>=.88*w*h):
+            continue
+        region = locations.box([(float(x)/width,float(y)/height),(float(x+w)/width,float(y+h)/height)])
+        if header_side(region) and .65<=ink[y:y+h,x:x+w].mean()<.996:
+            yield region
+
+
+def header_read(page,image,reader,region,*,parts=(),bar=None):
+    visual,_ = reader.read(image,region,bar=bar,segmentation='7',scale=2,contrast=True)
+    if not visual or not visual[0]:
+        return None
+    words = sorted(visual[0],key=lambda item:item[1]['x'])
+    if bar:
+        # A detached thin vertical rule is a band divider, not a title glyph.
+        words = [(word,box) for word,box in words if not (word=='|' and box['width']<.18*box['height'] and
+                 all(other=='|' or max(box['x']-right(neighbor),neighbor['x']-right(box))>.02
+                     for other,neighbor in words))]
+    if not words:
+        return None
+    if parts and not same_glyph_cell(words,parts):
+        return None
+    return header_witness(page,words,region,visual[1])
+
+
+def header_witness(page,words,read_region,reading_sha):
+    line = normalize('NFC',quote(words))
+    role,name = titled_header(line)
+    if not (name or (name:=header_literal(line))):
+        return None
+    region = bounds(words)
+    if not header_overlap(region,read_region):
+        return None
+    region = locations.box([(max(region['x'],read_region['x']),max(region['y'],read_region['y'])),
+                            (min(right(region),right(read_region)),min(bottom(region),bottom(read_region)))])
+    return {'name':name,'role':role,'quote':line,'region':region,'readRegion':read_region,
+            'page':page['number'],'pageId':str(page['id']),'pageImageSha256':page['image_blob'],
+            'pageTextSha256':page['blob'],'visualReadingSha256':reading_sha}
+
+
+def header_context_candidates(measured):
+    for line in measured:
+        for parts in separated(line):
+            region = bounds(parts)
+            if not .09<=region['y']<=.34 or not .009<=region['height']<=.12:
+                continue
+            if titled_header(quote(parts))[0]:
+                yield parts,region
+
+
+def raster_header_anchors(page,image,reader):
+    """An opener without a usable text layer must still print an explicit typed title."""
+    region = locations.box([(.035,.087),(.965,.34)])
+    visual,_ = reader.read(image,region,segmentation='11',scale=1,contrast=True)
+    if not visual or not visual[0]:
+        return [],False
+    lines = []
+    for word in sorted(visual[0],key=center):
+        if not lines or center(word)-center(lines[-1][0])>.009:
+            lines.append([])
+        lines[-1].append(word)
+    candidates = list(header_context_candidates(sorted(line,key=lambda word:word[1]['x']) for line in lines))
+    if len(candidates)>3:
+        return [],True
+    anchors = [header_witness(page,parts,region,visual[1]) for parts,_ in candidates]
+    return [anchor for anchor in anchors if anchor],any(anchor is None for anchor in anchors)
+
+
+def read_running_header_page(page,reader,*,raster_opener=False):
+    """One independent page read. The caller can seal it without changing table optical receipts."""
+    measured = rows(page)
+    anchors = list(header_context_candidates(measured))
+    candidates = {'margin':None,'anchors':[],'marginAmbiguous':False,'anchorAmbiguous':len(anchors)>3}
+    image = rendered_page(page)
+    if not image:
+        return candidates
+    try:
+        bands = list(header_bands(image))
+        plain = [(parts,region) for line in measured for parts in separated(line) if
+                 (region:=bounds(parts))['y']<.080 and bottom(region)<=.10 and
+                 header_side(region) and (titled_header(quote(parts))[1] or header_literal(quote(parts))) and
+                 not any(header_overlap(region,bar) for bar in bands)]
+        if len(bands)+len(plain)>1:
+            candidates['marginAmbiguous'] = True
+        elif bands:
+            region = bands[0]
+            read = header_read(page,image,reader,region,bar=region)
+            if read:
+                candidates['margin'] = {**read,'side':header_side(region),'bandRegion':region}
+        elif plain:
+            parts,region = plain[0]
+            if read:=header_read(page,image,reader,expand_header(region),parts=parts):
+                candidates['margin'] = {**read,'side':header_side(region)}
+        if not candidates['anchorAmbiguous']:
+            for parts,region in anchors:
+                read = header_read(page,image,reader,expand_header(region),parts=parts)
+                if not read or not read['role']:
+                    candidates['anchorAmbiguous'] = True
+                else:
+                    candidates['anchors'].append(read)
+        if raster_opener and not anchors and not candidates['marginAmbiguous']:
+            candidates['anchors'],candidates['anchorAmbiguous'] = raster_header_anchors(page,image,reader)
+    finally:
+        image.close()
+    return candidates
+
+
+def expand_header(region):
+    return locations.box([(region['x']-.010,region['y']-region['height']*.43),
+                          (right(region)+.010,bottom(region)+region['height']*.43)])
+
+
+def matching_header(left,right):
+    return left['name'].casefold()==right['name'].casefold()
+
+
+def repeated_header(previous,current):
+    def outer(item,region):
+        return region['x'] if item['side']=='left' else 1-right(region)
+    left = previous.get('bandRegion',previous['region'])
+    right_box = current.get('bandRegion',current['region'])
+    return (matching_header(previous,current) and ('bandRegion' in previous)==('bandRegion' in current)
+            and abs(left['y']-right_box['y'])<=.025 and abs(left['height']-right_box['height'])<=.024
+            and abs(outer(previous,left)-outer(current,right_box))<=.16)
+
+
+def running_anchor(run,readings):
+    """Corroborate the literal on its local chapter boundary, never on a distant matching page."""
+    first = run[0]['page']
+    possible = []
+    for number in range(max(1,first-2),min(first+2,run[-1]['page']+1)+1):
+        page = readings.get(number,{})
+        anchors = page.get('anchors',())
+        if page.get('anchorAmbiguous') or page.get('marginAmbiguous'):
+            return None,None
+        if number<first and page.get('margin') and not matching_header(page['margin'],run[0]):
+            possible.clear()
+            continue
+        typed = [anchor for anchor in anchors if anchor['role']!='area']
+        if not typed:
+            continue
+        if any(not matching_header(anchor,run[0]) for anchor in typed):
+            if number>=first or any(matching_header(anchor,run[0]) for anchor in typed):
+                return None,None
+            possible.clear()
+            continue
+        areas = [anchor for anchor in anchors if anchor['role']=='area']
+        for anchor in typed:
+            parent = None
+            if anchor['role']=='sector' and len(areas)==1:
+                area = areas[0]
+                a,s = area['region'],anchor['region']
+                if bottom(a)<=s['y']<=bottom(a)+.11 and abs(a['x']-s['x'])<=.075:
+                    parent = area
+            possible.append((anchor,parent))
+    if not possible:
+        return None,None
+    typed_sectors = [(item,parent) for item,parent in possible if item['role'] in ('sector','mapSector')]
+    if len({area['name'].casefold() for _,area in typed_sectors if area})>1:
+        return None,None
+    return next(((item,parent) for item,parent in typed_sectors if parent),
+                typed_sectors[0] if typed_sectors else possible[0])
+
+
+def running_header_scopes(readings):
+    """Emit positive page-local observations only for repeated and corroborated chapter labels."""
+    runs = []
+    for number,reading in sorted(readings.items()):
+        header = reading['margin']
+        if (not header or reading['marginAmbiguous'] or reading['anchorAmbiguous'] or
+                any(item['role']!='area' and not matching_header(item,header) for item in reading['anchors'])):
+            continue
+        if runs and runs[-1][-1]['page']==number-1 and repeated_header(runs[-1][-1],header):
+            runs[-1].append(header)
+        else:
+            runs.append([header])
+    result = {}
+    for run in runs:
+        if len(run)<2 or any(header['role']=='area' for header in run):
+            continue
+        anchor,area = running_anchor(run,readings)
+        if not anchor:
+            continue
+        kind = 'sector' if anchor['role'] in ('sector','mapSector') else 'printedChapter'
+        for i,header in enumerate(run):
+            adjacent = run[i-1] if i else run[1]
+            result[header['page']] = {'policy':RUNNING_HEADER_PHASE,'kind':kind,'name':anchor['name'],
+                'printedHeader':header,'repeatedHeader':adjacent,'sectionAnchor':anchor,'areaAnchor':area}
+    return result
 
 
 def scan_rows(measured, bar, start, end):
