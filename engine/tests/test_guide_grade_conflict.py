@@ -56,6 +56,70 @@ class NativeShape(TestCase):
         self.assertFalse(broker.grade_conflict_canary_matches(incorrect,expected))
 
 
+    def test_diagnostic_is_bounded_synthetic_and_reports_exact_difference(self):
+        _,_,expected=broker.grade_conflict_canary_fixture('931027')
+        answer=deepcopy(expected)
+        answer['observations'][-1]['literal']+=';'
+        answer['observations'][0]['name']='untrusted private content'
+        answer['observations'][1]['evidenceId']='untrusted provider identifier'
+        answer['observations'].append({'evidenceId':answer['observations'][2]['evidenceId'],'number':'999999',
+                                       'name':'untrusted extra','literal':'x'})
+        diagnostic=broker.grade_conflict_canary_diagnostics(answer,expected)
+        self.assertEqual(diagnostic['actualObservationCount'],6)
+        self.assertEqual(diagnostic['unknownEvidenceCount'],1)
+        self.assertEqual(diagnostic['readings'][0]['fields']['name']['status'],'different')
+        self.assertEqual(diagnostic['readings'][1]['observationCount'],0)
+        self.assertEqual(diagnostic['readings'][2]['observationCount'],2)
+        self.assertEqual(diagnostic['readings'][-1]['fields']['literal']['status'],'extra_print_delimiter')
+        self.assertNotIn('untrusted',json.dumps(diagnostic))
+        self.assertNotIn('999999',json.dumps(diagnostic))
+        self.assertFalse(broker.grade_conflict_canary_matches(answer,expected))
+
+    def test_legacy_profile_fingerprint_retained_and_failed_canary_diagnostic_is_durable(self):
+        from contextlib import closing
+        from test_guide_proposal_broker import ProposalBroker
+        test=ProposalBroker('test_anonymous_face_native_requires_own_canary_and_never_issues_mark')
+        test.setUp();self.addCleanup(test.doCleanups)
+        actual={'route':'24d82deb538cdb4478ffcac1d8bb33b6e0683c9de63284748b9f087ead02942d',
+                'provider':'openai','model':'gpt-6.1-sol'}
+        # Actual v1 route witness, no credentials or native output.
+        self.assertEqual(broker.grade_conflict_legacy_profile(actual),
+                         '2ae6767381037155398b5017046a702b0111ac383676a224933de728fbfd31ae')
+        self.assertNotEqual(broker.profile_route(actual,website_field=grade.FIELD)['route'],
+                            broker.grade_conflict_legacy_profile(actual))
+        fixture=broker.grade_conflict_canary_fixture
+        expected=[]
+        def challenge(nonce):
+            value=fixture(nonce);expected.append(value[2]);return value
+        calls=[]
+        def native(*args):
+            calls.append(1)
+            answer=deepcopy(expected[-1]);answer['observations'][-1]['literal']+=';'
+            return protocol.canonical(answer).decode(),{}
+        with (closing(broker.db_state(test.config)) as db,patch.object(broker,'native',side_effect=native),
+              patch.object(broker,'grade_conflict_canary_fixture',side_effect=challenge)):
+            route=broker.routing(broker.commissioned(test.config,broker.time()),'0'*64)[0]
+            old=broker.grade_conflict_legacy_profile(route);now=int(broker.time())
+            with db:db.execute('INSERT INTO route_wait VALUES(?,?)',(old,now+3600))
+            with self.assertRaises(broker.Refusal) as held:
+                broker.canary(db,test.config,'commissioning',route,website_field=grade.FIELD)
+            self.assertEqual(held.exception.reason,'proposal_grade_conflict_route_cooldown')
+            self.assertEqual(calls,[])
+            with db:db.execute('UPDATE route_wait SET next_at=? WHERE route=?',(now-1,old))
+            with self.assertRaises(broker.Refusal) as rejected:
+                broker.canary(db,test.config,'commissioning',route,website_field=grade.FIELD)
+            self.assertEqual(rejected.exception.reason,'proposal_website_assessment_canary_failed')
+            row=db.execute('SELECT receipt FROM calls').fetchone()
+            value=json.loads(row['receipt'])
+            self.assertEqual(value['outcome'],'canary_failed');self.assertFalse(value['visionAndStructured'])
+            self.assertEqual(value['canaryDiagnostics']['readings'][-1]['fields']['literal']['status'],'extra_print_delimiter')
+            self.assertTrue(protocol.checksum(value['nativeResponseSha256']))
+            self.assertEqual(db.execute('SELECT count(*) FROM canaries').fetchone()[0],0)
+            with self.assertRaises(broker.Refusal):
+                broker.canary(db,test.config,'commissioning',route,website_field=grade.FIELD)
+            self.assertEqual(len(calls),1)
+
+
 class Header(dict):
     def get_content_type(self):return self['mime']
 

@@ -309,3 +309,24 @@ native attempt: the ordinary worker retains the original job age and restores
 its run budget, with a minimum 15-minute cooldown until field commissioning
 becomes available. It can continue to other eligible work. Existing ambiguous
 native attempts and completed judgments never qualify for this deferral.
+
+#### Grade-conflict visual commissioning v2
+
+The first private grade field canary's provider response was rejected. Its
+native digest and usage survived, but the old broker did not retain enough
+safe structure to determine which expected field differed. The new synthetic
+canary uses an independently randomized visual grade and number, a separate
+printed grade label with no dangling row delimiter, and an unambiguous list
+of exactly five requested evidence IDs. The production prompt separately
+clarifies the captured whole table/caption reading versus a historical row's
+field delimiter. Neither the output schema, exact expected answer nor actual
+source-evidence audit is weakened.
+
+Canary attempts retain safe synthetic expectations, count/shape diagnostics,
+exact-reference match categories, bounded field comparison categories,
+known synthetic grade/delimiter alternatives and the original native and
+fixture digests. No arbitrary model text, unknown identifiers or account or
+guide data is copied into these diagnostics. The new profile is separately
+commissioned; cooldowns on its exact predecessor and base route continue to
+apply. Its source-question work identity is unchanged, preserving any
+existing completed or unconfirmed native job across commissioning upgrades.

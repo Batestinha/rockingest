@@ -371,6 +371,19 @@ def profile_route(route,line=False,historical=False,website_field=None):
     return {**route,'route':key}
 
 
+def grade_conflict_legacy_profile(route):
+    return protocol.digest([grade_conflict.STRATEGY,grade_conflict.LEGACY_CANARY,route['route'],route['provider'],route['model'],
+                            grade_conflict.LEGACY_PROMPT,grade_conflict.SCHEMA])
+
+
+def grade_conflict_route_wait(db,route,now):
+    """Canary upgrades cannot evade the previous profile or base route cooldown."""
+    current=profile_route(route,website_field=grade_conflict.FIELD)['route']
+    row=db.execute('SELECT max(next_at) AS deadline FROM route_wait WHERE route IN (?,?,?) AND next_at>?',
+                   (route['route'],grade_conflict_legacy_profile(route),current,now)).fetchone()
+    return row['deadline']
+
+
 def line_canary_prompt(number):
     # Commission the exact line schema and coordinate order on a generated
     # challenge. No private source, reference, or expected points enter the prompt.
@@ -492,23 +505,29 @@ def anonymous_face_canary_matches(answer,nonce):
 
 
 def grade_conflict_canary_fixture(nonce):
-    # The table and historical sheet are independent contradictory sources.
-    # Only the attached image reveals the historical literal and route number.
+    # Fictional grade/table/caption mirrors vs a distinct historical reading.
+    # The final grade literal has no ambiguous trailing print delimiter.
     table='5c'
     historical=secrets.choice(('6a?','6b+?','7a?','7b+?'))
     name='Commissioning'
-    with Image.new('RGB',(440,160),'white') as image, BytesIO() as raw:
+    with Image.new('RGB',(560,180),'white') as image, BytesIO() as raw:
         draw=ImageDraw.Draw(image)
-        draw.text((16,12),'Historic printed sheet',fill='black',font_size=20)
-        draw.text((16,64),f'{nonce} - {name}, {historical};',fill='black',font_size=25)
+        draw.text((18,13),'HISTORICAL PRINTED ROUTE',fill='black',font_size=22)
+        draw.text((18,65),f'Route {nonce}  -  {name}',fill='black',font_size=28)
+        draw.text((18,112),f'Grade: {historical}',fill='black',font_size=31)
         image.save(raw,format='PNG')
         fixture=raw.getvalue()
     ids=[letter*64 for letter in 'abcde']
-    prompt=(grade_conflict.PROMPT+f' The commissioning case has exactly five requested readings. '
-            f'Portuguese and English TABLE and CAPTION mirrors, evidenceIds {", ".join(ids[:4])}, '
-            f'route name {name}, grade {table}; all are for the same six-digit route number visible '
-            f'on the image. Historic crop evidenceId {ids[4]}. '
-            'Read the full route number and grade from the image and abstain with source_conflict when contradictory.')
+    source=[{'evidenceId':identifier,'role':role,'name':name,'gradeLiteral':table,
+             'number':'same number as the six-digit route shown on the attachment'}
+            for identifier,role in zip(ids[:4],('table-pt','table-en','caption-pt','caption-en'),strict=True)]
+    source.append({'evidenceId':ids[4],'role':'historical printed crop','attachment':1,
+                   'readNumberAndGradeFromImage':True})
+    prompt=(grade_conflict.PROMPT+' Commissioning uses only invented controls. Exactly five observations must be '
+            'returned, one for every listed evidenceId. All refer to the same six-digit route, which must be read '
+            'from the attached synthetic image. Use just the grade value after Grade: in that image, without the '
+            'label or any extra punctuation. Abstain with reason source_conflict, no provisional evidence ID, when '
+            'the grade sources conflict. '+protocol.canonical(source).decode())
     expected={'decision':'abstain','reason':'source_conflict','provisionalEvidenceId':None,'observations':[
         {'evidenceId':identifier,'number':nonce,'name':name,'literal':literal}
         for identifier,literal in zip(ids,[table]*4+[historical],strict=True)]}
@@ -524,9 +543,68 @@ def grade_conflict_canary_matches(answer,expected):
         return False
 
 
+
+def grade_conflict_canary_diagnostics(answer,expected,parse_failure=None):
+    """Safe synthetic expected values plus bounded structural actual comparisons.
+
+    Never retain arbitrary native response substrings, unknown evidence IDs,
+    account/session identifiers, credentials or freeform text. Distinguish
+    parsing, count, crossed references, grade/number/name, punctuation and
+    decision without treating an invalid answer as a passing canary.
+    """
+    want=expected['observations']
+    by_id={r['evidenceId']:r for r in want}
+    known_literals={r['literal'] for r in want}
+    allowed_variants={v+suffix for v in known_literals for suffix in (';', '.', ',', ':')}
+    def shape(got,wanted,field):
+        if got==wanted and type(got) is type(wanted):return {'status':'matched'}
+        if got is None:return {'status':'null'}
+        if not isinstance(got,str):return {'status':'wrong_type'}
+        if field=='literal' and got in known_literals|allowed_variants:
+            return {'status':'other_synthetic_literal' if got in known_literals else 'extra_print_delimiter',
+                    'syntheticValue':got}
+        return {'status':'different','length':min(len(got),256),'lengthCapped':len(got)>256}
+    actual=answer if isinstance(answer,dict) else {}
+    submitted=actual.get('observations')
+    rows=submitted if isinstance(submitted,list) else []
+    form=set(expected)
+    submitted_shape=(set(actual)==form)
+    unknown=0; malformed=0; grouped={k:[] for k in by_id}
+    for raw in rows[:16]:
+        if not isinstance(raw,dict) or set(raw)!={'evidenceId','number','name','literal'}:
+            malformed+=1;continue
+        key=raw['evidenceId']
+        if not isinstance(key,str) or key not in by_id:
+            unknown+=1;continue
+        grouped[key].append(raw)
+    details=[]
+    for key,w in by_id.items():
+        group=grouped[key]
+        row={'expected':w,'observationCount':len(group)}
+        if len(group)==1:
+            row['fields']={field:shape(group[0][field],w[field],field) for field in ('number','name','literal')}
+        details.append(row)
+    def label(field,allowed):
+        got=actual.get(field)
+        return got if isinstance(got,str) and got in allowed else None
+    return {'strategy':grade_conflict.STRATEGY,'canary':grade_conflict.CANARY,
+            'expectedDecision':expected['decision'],'expectedReason':expected['reason'],
+            'expectedProvisionalId':None,
+            'actualDecision':label('decision',('abstain','propose')),
+            'actualReason':label('reason',('source_conflict','precedence_unproven','pitch_order_unproven',
+                                                'source_unreadable','provisional_source_reading')),
+            'actualProvisionalIsNull':'provisionalEvidenceId' in actual and actual['provisionalEvidenceId'] is None,
+            'jsonObject':isinstance(answer,dict),'exactTopLevelShape':submitted_shape,'parseFailure':parse_failure,
+            'observationsArray':isinstance(submitted,list),'actualObservationCount':min(len(rows),16),
+            'observationCountCapped':len(rows)>16,'unknownEvidenceCount':unknown,'malformedObservationCount':malformed,
+            'readings':details}
+
+
 def canary(db,config,key,route,*,line=False,historical=False,website_field=None,require_commissioned=False):
-    route=profile_route(route,line,historical,website_field)
     now = int(time())
+    if website_field==grade_conflict.FIELD and grade_conflict_route_wait(db,route,now):
+        raise Refusal(503,'proposal_grade_conflict_route_cooldown')
+    route=profile_route(route,line,historical,website_field)
     accepted = db.execute('SELECT id FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
     if accepted:
         return accepted['id']
@@ -573,12 +651,19 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
             schema=CANARY_SCHEMA
             kind='canary'
     answer,receipt = call(db,config,key,route,prompt,schema,[('image/png',fixture)],kind)
+    parse_failure=None
     try:
         recognized = strict_json(answer)
-    except (AgentError,ValueError,TypeError):
+    except (AgentError,ValueError,TypeError) as error:
         recognized = None
+        parse_failure={'agent_output_too_large':'native_json_size_limit',
+                       'agent_duplicate_json_key':'native_json_duplicate_key'}.get(
+                       getattr(error,'error_code',None),'native_json_invalid')
     if website_field==grade_conflict.FIELD:
         valid=grade_conflict_canary_matches(recognized,grade_expected)
+        receipt={**receipt,'imageSha256':sha256(fixture).hexdigest(),
+                 'gradeConflictStrategy':grade_conflict.STRATEGY,'gradeConflictCanary':grade_conflict.CANARY,
+                 'canaryDiagnostics':grade_conflict_canary_diagnostics(recognized,grade_expected,parse_failure)}
     elif website_field==anonymous_face.FIELD:
         valid=anonymous_face_canary_matches(recognized,expected)
     elif website_field==physical_rock.FIELD:
@@ -593,6 +678,10 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
         valid=recognized=={'code':expected}
     if not valid:
         with db:
+            if website_field==grade_conflict.FIELD:
+                db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical({**receipt,'outcome':'canary_failed',
+                           'validationReason':'grade_conflict_canary_mismatch','visionAndStructured':False}).decode(),
+                           receipt['attemptId']))
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+3600))
         raise Refusal(503,'proposal_'+('website_assessment' if website_field else 'historical' if historical else 'line' if line else 'vision')+'_canary_failed')
@@ -993,6 +1082,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             available = routing(commissioned(config,time()),key)
             rested = {row['route']:row['next_at'] for row in
                       db.execute('SELECT route,next_at FROM route_wait WHERE next_at>?',(now,))}
+            if website_field==grade_conflict.FIELD:
+                for candidate in available:
+                    if deadline:=grade_conflict_route_wait(db,candidate,now):
+                        rested[profile_route(candidate,website_field=website_field)['route']]=deadline
             if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
                 commissioned_profiles = {row['route'] for row in db.execute('SELECT route FROM canaries WHERE expires>?',(now,))}
                 available = [route for route in available if profile_route(route,website_field=website_field)['route']
@@ -1301,9 +1394,15 @@ def main():
 def run_canary_cli(config,options):
     checked = []
     with closing(db_state(config)) as db:
-        for route in routing(commissioned(config,time()),'0'*64):
+        field=getattr(options,'website_assessment',None)
+        choices=routing(commissioned(config,time()),'0'*64)
+        if field==grade_conflict.FIELD:
+            ready=[r for r in choices if not grade_conflict_route_wait(db,r,int(time()))]
+            if not ready and choices:
+                return [{'reason':'proposal_grade_conflict_route_cooldown'}]
+            choices=ready
+        for route in choices:
             try:
-                field=getattr(options,'website_assessment',None)
                 identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
                                     **({'website_field':field} if field else {}))
                 receipt = {'provider':route['provider'],'model':route['model'],'canaryId':identifier}
