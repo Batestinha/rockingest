@@ -35,9 +35,10 @@ from .notifications import router as notifications_router
 app.include_router(notifications_router)
 from .source_categories import router as categories_router
 app.include_router(categories_router)
-from . import guide_marked_delivery, guide_observer
+from . import guide_marked_delivery, guide_observer, guide_external_findings
 from .guide_literal_offer import PATH as MARKED_PATH
 app.include_router(guide_observer.router)
+app.include_router(guide_external_findings.router)
 app.include_router(guide_marked_delivery.router)
 
 
