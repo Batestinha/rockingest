@@ -1068,3 +1068,39 @@ calls and delivery attempts measure different stages.
 ### Rockexplorer 2.15.1 reader release
 
 The producer bundle reads a source-cited pending assessment for a cliff position or a sector guide map. The record carries its original edition, scoped question and evidence. A pending position supplies no map pin. A pending map assessment keeps the guide’s map status open. Both apps must display these states and their source marks before the owner can accept them. Ordinary production imports remain retired pending unattended qualification and an authorized rollout.
+
+### Pending whereabouts with a marked source cliff association
+
+In Rules 9, a first website climb may carry a pending individual cliff
+location beside its explicitly doubtful physical-cliff association, only
+when both marked-public capabilities and pending-source-assessments are
+available and the source is in automatic mode. The selected, approved
+source relation must be the current deterministic publisher panel
+association, with its exact current bilingual catalogue row, panel
+original, citation region, named cliff and same source/edition/sector.
+The producer reopens that one elected Raw Fact's full citation (the normal
+bulk assembly projection intentionally strips locator/text), checks the
+existing panel unit and all the current scope originals, and binds exactly
+the ordinary location question to the same relation revision that is
+marked. The mark is provisional until the ordinary mark and review path
+actually stamps it on the transmitted record; failure, conflicting
+individual position, a moved parent, wrong original, competing verified
+relation, missing independent cliff name, stale/missing question or a
+changed owner head remains a hold.
+
+This is neither a geographical assertion nor a verified omission. It
+does not add or correct a grade, expose a route drawing, permit an
+arbitrarily selected cliff, substitute a native offer, change an accepted
+climb's parent or relax a verifier. An unlocated marked placement is
+currently restricted to a new exact same-source cliff context; existing
+owner reference cases keep their separate established path. The current
+owner proof and capability checks still run before sending.
+
+The original publisher image and the normalized full gallery frame are
+separate identities: the original must remain in the closed source scope;
+the elected citation's raster and page identity must match the same
+panel's current registered full frame. A catalogue numeral retained in the
+root's approved source-label evidence may identify a route that does not
+surface its numerical label in the published fields. A missing, mismatched
+or competing approved numeral is not a pending-line or pending-location
+basis.

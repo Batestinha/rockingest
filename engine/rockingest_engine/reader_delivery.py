@@ -117,6 +117,21 @@ def existing_drawn_originals(fields,version):
     return drawn,pages
 
 
+def source_number_evidence(root,raw_rows,version,subject,number):
+    """Catalogue numeral is source identity, even when a ROUTE displays only its name."""
+    fields=root['fields']
+    if (not isinstance(number,str) or not number or
+            fields.get('printedLabel') not in (number,None) or
+            fields.get('printedLabel') is None and fields.get('kind') not in ('ROUTE','PITCH')):
+        return []
+    labels=[r for r in raw_rows if canonical_source_fact(r,version,subject) and
+            r['payload'].get('field')=='source_label' and not r['payload'].get('uncertain') and
+            str(r['revision_id']) in root['evidenceIds']]
+    if not labels or any(r['payload'].get('value')!=number for r in labels):
+        return []
+    return sorted({str(r['revision_id']) for r in labels})
+
+
 def missing_line(db,version,candidate,raw_rows,section):
     if (not section or version.get('media_type')!='application/zip' or candidate.get('_workId') or
             'photograph' in candidate.get('missing',()) or not candidate.get('records')):
@@ -126,17 +141,13 @@ def missing_line(db,version,candidate,raw_rows,section):
     climb = fields.get('climb') or {}
     if (not climb.get('rockId') or climb.get('ownership')!='ROCK' or
             any(omission['element']=='line' for omission in climb.get('omissions',())) or
-            not fields.get('printedLabel') or (drawn:=existing_drawn_originals(fields,version)) is None):
+            (drawn:=existing_drawn_originals(fields,version)) is None):
         return None
     subject = candidate['subjectId']
     row = current_inventory(db,version,section,subject)
-    if (not row or row.get('number')!=fields['printedLabel'] or row.get('climbId') not in (None,root['id']) or
+    if (not row or row.get('climbId') not in (None,root['id']) or
+            not (labels:=source_number_evidence(root,raw_rows,version,subject,row.get('number'))) or
             not (held:=blocked_appearances(db,version,row,section))):
-        return None
-    labels = sorted({str(r['revision_id']) for r in raw_rows if canonical_source_fact(r,version,subject) and
-                     r['payload'].get('field')=='source_label' and not r['payload'].get('uncertain') and
-                     r['payload'].get('value')==row['number'] and str(r['revision_id']) in root['evidenceIds']})
-    if not labels:
         return None
     projected_drawings, drawn_pages = drawn
     readings = []
@@ -180,6 +191,50 @@ def keep_only_authorized_combination(candidate):
     del witness['line']
     if not witness:
         del candidate['readerDelivery']
+
+
+def marked_location_records(records,assessment):
+    cliff=assessment.get('markedCliffPlacement')
+    if not cliff:
+        return True
+    roots=[row for row in records if row['id']==cliff['rootId']]
+    cliffs=[row for row in records if row['id']==cliff['cliffId']]
+    if len(roots)!=1 or len(cliffs)!=1:
+        return False
+    root,wall=roots[0],cliffs[0]
+    from .reader_pending_assessments import unknown_position
+    marks=[mark for mark in root.get('unverified',()) if (mark['field'],mark.get('key'))==('climb','rockId')]
+    evidence=cliff['statement']['evidenceIds']
+    return (marks==[cliff['statement']] and len(evidence)==1 and
+            set(evidence)<=set(root['evidenceIds']) and set(evidence)<=set(wall['evidenceIds']) and
+            assessment['statement']['sourceAssessment']['evidenceIds']==evidence and
+            root['fields']['parentId']==cliff['cliffId']==root['fields']['climb']['rockId'] and
+            wall['fields']['kind']=='CLIFF' and unknown_position(wall['fields']) and unknown_position(root['fields']))
+
+
+def exact_marked_location(candidate,assessment):
+    cliff=assessment.get('markedCliffPlacement')
+    if not cliff:
+        return True
+    witness=candidate.get('readerDelivery') or {}
+    return bool(witness.get('cliff')==cliff and candidate.get('humanReview')=='REQUIRED' and
+                marked_location_records(candidate['records'],assessment))
+
+
+def keep_marked_location_combination(candidate):
+    """A prospective doubtful association never leaves as an unmarked pending assessment."""
+    witness=candidate.get('readerDelivery') or {}
+    assessments=witness.get('assessments') or []
+    kept=[item for item in assessments if exact_marked_location(candidate,item)]
+    if len(kept)==len(assessments):
+        return
+    if kept:
+        witness['assessments']=kept
+    else:
+        witness.pop('assessments',None)
+    if not witness:
+        candidate.pop('readerDelivery',None)
+    candidate['errors']=sorted(set(candidate['errors'])|{'pending_work:location'})
 
 
 def assessed_scope(candidate,*,provisional_line=False):
@@ -308,8 +363,10 @@ def recheck(db,version,candidate,rows,owner):
             return False
     if assessments:=expected.get('assessments'):
         from .reader_pending_assessments import binding
-        if not automatic_source(db,version) or any(binding(db,version,candidate,rows,witness['statement']['element'],reopen=True)!=witness
-                                                    for witness in assessments):
+        if not automatic_source(db,version) or any(
+                not exact_marked_location(candidate,witness) or
+                binding(db,version,candidate,rows,witness['statement']['element'],reopen=True,
+                        cliff_owner=owner if witness.get('markedCliffPlacement') else None)!=witness for witness in assessments):
             return False
     if cliff:=expected.get('cliff'):
         from .operation_modes import approves_doubts
@@ -346,7 +403,9 @@ def pending_assessment_bindings(candidate,payload):
     root=next((record for record in payload.get('records',()) if record['id']==payload['climbId']),{})
     statements=[entry for entry in (root.get('fields',{}).get('climb') or {}).get('processing',()) if entry.get('sourceAssessment')]
     retained=(candidate.get('readerDelivery') or {}).get('assessments') or []
-    if statements!=[item['statement'] for item in retained]:
+    if statements!=[item['statement'] for item in retained] or any(
+            not exact_marked_location(candidate,item) or
+            not marked_location_records(payload['records'],item) for item in retained):
         raise ValueError('reader_pending_assessment_binding_changed')
     return [{'key':statement['key'],'element':statement['element'],'source':statement['sourceAssessment'],
              'originals':item['originals']} for statement,item in zip(statements,retained,strict=True)]
