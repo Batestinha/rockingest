@@ -117,6 +117,21 @@ def existing_drawn_originals(fields,version):
     return drawn,pages
 
 
+def source_number_evidence(root,raw_rows,version,subject,number):
+    """Catalogue numeral is source identity, even when a ROUTE displays only its name."""
+    fields=root['fields']
+    if (not isinstance(number,str) or not number or
+            fields.get('printedLabel') not in (number,None) or
+            fields.get('printedLabel') is None and fields.get('kind') not in ('ROUTE','PITCH')):
+        return []
+    labels=[r for r in raw_rows if canonical_source_fact(r,version,subject) and
+            r['payload'].get('field')=='source_label' and not r['payload'].get('uncertain') and
+            str(r['revision_id']) in root['evidenceIds']]
+    if not labels or any(r['payload'].get('value')!=number for r in labels):
+        return []
+    return sorted({str(r['revision_id']) for r in labels})
+
+
 def missing_line(db,version,candidate,raw_rows,section):
     if (not section or version.get('media_type')!='application/zip' or candidate.get('_workId') or
             'photograph' in candidate.get('missing',()) or not candidate.get('records')):
@@ -126,17 +141,13 @@ def missing_line(db,version,candidate,raw_rows,section):
     climb = fields.get('climb') or {}
     if (not climb.get('rockId') or climb.get('ownership')!='ROCK' or
             any(omission['element']=='line' for omission in climb.get('omissions',())) or
-            not fields.get('printedLabel') or (drawn:=existing_drawn_originals(fields,version)) is None):
+            (drawn:=existing_drawn_originals(fields,version)) is None):
         return None
     subject = candidate['subjectId']
     row = current_inventory(db,version,section,subject)
-    if (not row or row.get('number')!=fields['printedLabel'] or row.get('climbId') not in (None,root['id']) or
+    if (not row or row.get('climbId') not in (None,root['id']) or
+            not (labels:=source_number_evidence(root,raw_rows,version,subject,row.get('number'))) or
             not (held:=blocked_appearances(db,version,row,section))):
-        return None
-    labels = sorted({str(r['revision_id']) for r in raw_rows if canonical_source_fact(r,version,subject) and
-                     r['payload'].get('field')=='source_label' and not r['payload'].get('uncertain') and
-                     r['payload'].get('value')==row['number'] and str(r['revision_id']) in root['evidenceIds']})
-    if not labels:
         return None
     projected_drawings, drawn_pages = drawn
     readings = []

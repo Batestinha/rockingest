@@ -1095,3 +1095,12 @@ climb's parent or relax a verifier. An unlocated marked placement is
 currently restricted to a new exact same-source cliff context; existing
 owner reference cases keep their separate established path. The current
 owner proof and capability checks still run before sending.
+
+The original publisher image and the normalized full gallery frame are
+separate identities: the original must remain in the closed source scope;
+the elected citation's raster and page identity must match the same
+panel's current registered full frame. A catalogue numeral retained in the
+root's approved source-label evidence may identify a route that does not
+surface its numerical label in the published fields. A missing, mismatched
+or competing approved numeral is not a pending-line or pending-location
+basis.

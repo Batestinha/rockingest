@@ -9,7 +9,7 @@ from rockingest_engine.db import digest
 from test_reader_pending_delivery import candidate,VERSION,SUBJECT,CLIFF,ROOT,PLACE,SECTION,ident,fact
 
 SECTOR=ident(80); SECTOR_SUBJECT=ident(81)
-PHOTO_SHA='c'*64; PT_SHA='d'*64; EN_SHA='e'*64
+PHOTO_SHA='c'*64; PT_SHA='d'*64; EN_SHA='e'*64; STAGED_SHA='f'*64
 PHOTO=SECTION+'/photo.jpg'; PT=SECTION; EN=SECTION+'?en'
 REGION={'x':0.1,'y':0.2,'width':0.3,'height':0.2}
 
@@ -20,7 +20,7 @@ def case():
     cliff['fields']['parentId']=SECTOR
     sample['records'].append({'id':SECTOR,'evidenceIds':[],'fields':{'name':'Sector','kind':'SECTOR',
         'media':[],'sources':[{'sourceId':VERSION['source_id'],'subjectId':SECTOR_SUBJECT}]}})
-    sample.update(dependencies=[SUBJECT,PLACE],evidenceRevisionIds=[ident(10),ident(11)])
+    sample.update(dependencies=[SUBJECT,PLACE],evidenceRevisionIds=[ident(9),ident(10),ident(11)])
     scope={'section':SECTION,'complete':True,'holds':[],'originalSha256':VERSION['sha256'],
         'pages':[{'url':url,'sha256':ref,'language':lang,'links':[]} for url,ref,lang in [(PT,PT_SHA,'pt'),(EN,EN_SHA,'en')]],
         'images':[{'url':PHOTO,'sha256':PHOTO_SHA,'pageUrls':[PT,EN]}],'mapSha256':None}
@@ -31,16 +31,19 @@ def case():
            'sourceId':VERSION['source_id'],'editionId':VERSION['id'],'originalSha256':VERSION['sha256'],
            'section':SECTION,'publisherRows':[{'record':{'sourceRowId':'publisher-row'},'locator':c} for c in gallery],
            'original':{'imageUrl':PHOTO,'originalSha256':PHOTO_SHA,'pixels':[100,100],'routeRowBox':[10,20,40,40],
-                       'heading':cliff['fields']['name'],'panelId':'panel-id','printedRow':{'number':'14'},'galleryCitations':gallery}}
-    row={'subjectId':SUBJECT,'climbId':ROOT,'number':'14','websiteCliffAssociation':proof}
-    cite={'sourceDocumentId':VERSION['id'],'sourceText':proof['cliffName'],'locator':{
+                       'heading':cliff['fields']['name'],'panelId':'panel-id','printedRow':{'number':'14'},'galleryCitations':gallery,
+                       'slot':2,'traceRequirementId':ident(101)}}
+    row={'subjectId':SUBJECT,'climbId':ROOT,'number':'14','websiteCliffAssociation':proof,
+         'appearances':[{'slot':2,'originalSha256':PHOTO_SHA,'traceRequirementId':ident(101),'panel':{'panelId':'panel-id'},
+                        'galleryFrame':{'sourceUrl':PHOTO,'stagedFrameSha256':STAGED_SHA,'pageId':ident(102),'page':3}}]}
+    cite={'sourceDocumentId':VERSION['id'],'sourceText':proof['cliffName'],'pageId':ident(102),'pageNumber':3,'locator':{
         'publisherCliffLegend':proof,'panelAssociationKey':digest(proof),'sourceUrl':PHOTO,'sourceOriginalSha256':PHOTO_SHA,
-        'sourceSha256':PHOTO_SHA,'imageSha256':PHOTO_SHA,'region':REGION}}
+        'sourceSha256':PHOTO_SHA,'imageSha256':STAGED_SHA,'region':REGION}}
     cite['evidenceSha256']=digest(cite)
     relation=fact(10,SUBJECT,'subject_relation',{'relation':'parent','targetSourceSubjectId':PLACE},uncertain=True,
         verificationNote=legend.NOTE,derivation={'recipe':legend.RECIPE+'/revision'},revisionId=ident(10),citation=cite)
     named=fact(11,PLACE,'name',proof['cliffName'])
-    return sample,scope,row,relation,[relation,named]
+    return sample,scope,row,relation,[relation,named,fact(9,SUBJECT,'source_label','14')]
 
 class Projection:
     def __init__(self,row,relation):
@@ -71,6 +74,7 @@ class MarkedCliffPending(unittest.TestCase):
         sample,scope,row,relation,rows=case()
         db=Projection(row,relation)
         original_grade=sample['records'][0]['fields']['grade']
+        del sample['records'][0]['fields']['printedLabel'] # ordinary ROUTE projection hides the numeral
         # Simulate the exact approved_rows hot projection; the nominated
         # revision is reopened from storage rather than trusting a caller.
         relation['payload']['citation']={**relation['payload']['citation'],'sourceText':'','locator':{}}
@@ -111,7 +115,8 @@ class MarkedCliffPending(unittest.TestCase):
             reader.pending_assessment_bindings(sample,payload)
     def test_crossed_source_edition_parent_panel_or_mark_and_positive_position(self):
         for test in ('edition','source','parent','panel','name','gallery','no_mark','old_owner','wrong_fact',
-                     'positive_position','wrong_root_subject','no_current_unit','different_proof','no_approval','scope_signal'):
+                     'positive_position','wrong_root_subject','no_current_unit','different_proof','no_approval','scope_signal',
+                     'wrong_frame','missing_frame','wrong_original','wrong_page','wrong_number'):
             with self.subTest(test=test):
                 sample,scope,row,relation,rows=case()
                 db=Projection(row,relation)
@@ -130,6 +135,11 @@ class MarkedCliffPending(unittest.TestCase):
                 if test=='wrong_root_subject': sample['records'][0]['fields']['sources'][0]['subjectId']=ident(99)
                 if test=='no_current_unit': db.proof['original']['panelId']='other'
                 if test=='different_proof': row['websiteLocationProof']={'scopeSha256':'f'*64}
+                if test=='wrong_frame': row['appearances'][0]['galleryFrame']['stagedFrameSha256']='0'*64
+                if test=='missing_frame': row['appearances'][0].pop('galleryFrame')
+                if test=='wrong_original': row['appearances'][0]['originalSha256']='0'*64
+                if test=='wrong_page': row['appearances'][0]['galleryFrame']['pageId']=ident(99)
+                if test=='wrong_number': rows[-1]['payload']['value']='15'
                 with patch('rockingest_engine.operation_modes.approves_doubts',return_value=test!='no_approval'), \
                      patch.object(pending,'scope_locations',return_value=test!='scope_signal'):
                     self.assertIsNone(self.bind(sample,scope,row,relation,rows,db=db,owner=owner))

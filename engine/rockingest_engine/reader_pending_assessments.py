@@ -210,12 +210,22 @@ def marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_re
         digest_url=(original['imageUrl'],original['originalSha256'])
         px=original['pixels']; x,y,x1,y1=original['routeRowBox']
         region={'x':x/px[0],'y':y/px[1],'width':(x1-x)/px[0],'height':(y1-y)/px[1]}
+        appearances=[view for view in row.get('appearances',()) if view.get('slot')==original['slot']]
+        if len(appearances)!=1:
+            return None
+        appearance=appearances[0]
+        frame=appearance.get('galleryFrame') or {}
+        if (appearance.get('originalSha256')!=original['originalSha256'] or
+                appearance.get('traceRequirementId')!=original['traceRequirementId'] or
+                (appearance.get('panel') or {}).get('panelId')!=original['panelId'] or
+                frame.get('sourceUrl')!=original['imageUrl'] or not frame.get('stagedFrameSha256')):
+            return None
         if ((proof['sourceId'],proof['editionId'],proof['originalSha256'],proof['section'])!=
                 (str(version['source_id']),str(version['id']),version['sha256'],scope['section']) or
                 (proof['sourceSubjectId'],proof['cliffSourceSubjectId'],proof['sectorSourceSubjectId'])!=
                 (subject,parent,same_source(sector_record,version)) or
-                (proof['name'],proof['number'],proof['cliffName'])!=
-                (fields['name'],fields['printedLabel'],cliff['fields']['name']) or
+                (proof['name'],proof['cliffName'])!=(fields['name'],cliff['fields']['name']) or
+                not reader.source_number_evidence(root,raw_rows,version,subject,proof['number']) or
                 (mark['rootId'],mark['cliffId'],mark['cliffSubjectId'])!=(root['id'],cliff['id'],parent) or
                 row.get('number')!=proof['number'] or row.get('climbId') not in (None,root['id']) or
                 not original['panelId'] or original['heading']!=cliff['fields']['name'] or
@@ -257,7 +267,10 @@ def marked_location_relation(db,version,candidate,raw_rows,scope,cliff,sector_re
             evidence[0]!=p.get('revisionId') or evidence[0] not in accepted or evidence[0] not in root['evidenceIds'] or
             loc.get('publisherCliffLegend')!=proof or loc.get('panelAssociationKey')!=digest(proof) or
             (loc.get('sourceUrl'),loc.get('sourceOriginalSha256'))!=digest_url or
-            loc.get('sourceSha256')!=original['originalSha256'] or loc.get('imageSha256')!=original['originalSha256'] or
+            loc.get('sourceSha256')!=original['originalSha256'] or
+            (citation.get('pageId'),citation.get('pageNumber'),loc.get('imageSha256'))!=
+                (frame.get('pageId'),frame.get('page'),frame.get('stagedFrameSha256')) or
+            not frame.get('pageId') or type(frame.get('page')) is not int or
             loc.get('region')!=region or citation.get('sourceText')!=proof['cliffName'] or
             citation['evidenceSha256']!=digest({k:v for k,v in citation.items() if k!='evidenceSha256'})):
         return None
