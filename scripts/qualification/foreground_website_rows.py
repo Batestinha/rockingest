@@ -414,6 +414,7 @@ def gallery_subject(db, version, page, unit, entry, views, parent, counts):
     return entity, subject
 
 
+@climb_assembly.compiler_session()
 def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None, *, section_subjects=None,
              reader_section=None, reader_capabilities=frozenset()):
     edition, source = str(version["id"]), str(version["source_id"])
