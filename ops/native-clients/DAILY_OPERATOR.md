@@ -334,3 +334,19 @@ is not a proven no-start collision, and modified intent/expired window cannot
 be resumed. Run `python3 -m unittest discover -s ops/native-clients -p
 test_update.py -v` with the normal engine PYTHONPATH. No host action is
 claimed by this local test.
+
+Initial independent benchmark checks run in explicit observation mode. A
+settled model comparison can be re-opened without any model invocation:
+
+    python3 ops/native-clients/benchmark-qualify.py --recheck-only STUDY \
+      --manifest EXACT_REGISTERED_RUNNER_MANIFEST
+
+An independent checker continuation may be commissioned on the exact same
+settled run identity with the optional aggregate `--deadline-seconds`
+(60–86400). It passes only the remaining deadline to the registered checker,
+allows its bounded settlement margin, and never launches another actor or
+returns acceptance for an incomplete recheck. No new physical side may be
+started unless the registered checker admits it within that budget. Use
+the actual protected board lease and retain custody of any active or
+uncertain physical side; never retry the native request. Automatic use of
+this continuation must await the checker’s typed physical-custody result.

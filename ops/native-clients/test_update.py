@@ -522,3 +522,35 @@ class ActualHeavyLaneTests(unittest.TestCase):
                 (attempt/'routes.intent.json').unlink();f['state']='clear'
                 with self.assertRaisesRegex(ValueError,'resume_window_expired'):update.resume_lane_deferral(config,pending,attempt)
                 self.assertEqual(cont.call_count,1)
+
+class CheckerContinuationTests(unittest.TestCase):
+    def test_checker_only_budget_and_expired_remaining_no_actor(self):
+        with TemporaryDirectory() as root:
+            root=Path(root);d=root/'six-case';d.mkdir()
+            manifest={'cases':{case:S for case in bench.CASES},'checker':{'sha256':S}}
+            update.dump(root/'benchmark-qualification.json',{'benchmarkStatus':'independent_replay_pending',
+                        'assignmentDecision':'preserve_current','runnerManifestSha256':S})
+            pending=None
+            for case in bench.CASES:
+                for arm,sha in [('old',S),('new',T)]:
+                    r=d/(case+'-'+arm);r.mkdir()
+                    update.dump(r/'run.json',{'settled':True,'case':case,'arm':arm,'replaySha256':sha})
+                    current={**check(['a'],[],[],sha),'case':case}
+                    if arm=='new':
+                        current.update(complete=False,checkPassed=False,status='independent_replay_pending')
+                    update.dump(r/'check.json',current)
+                    if pending is None and arm=='new':pending=r
+            call=[]
+            times=iter([0.,0.,0.,600.,600.,600.,600.,600.,600.,600.,600.,600.,600.])
+            def execute(tool,*argv,timeout):
+                call.append((tool,argv,timeout));self.assertEqual(tool,manifest['checker'])
+                self.assertIn('--mode',argv);self.assertIn('continue',argv)
+                self.assertIn('--deadline-seconds',argv);self.assertIn(pending/'run.json',argv)
+                return {**check(['a'],[],[],T),'case':bench.CASES[0]}
+            with patch.object(bench,'load_manifest',return_value=(manifest,S)),patch.object(bench,'read',side_effect=lambda p:update.read(p,owner=False)):
+                result=bench.recheck_only(root,root/'manifest',execute=execute,deadline_seconds=600,clock=lambda:next(times))
+            self.assertEqual(len(call),1);self.assertEqual(call[0][2],720)
+            self.assertEqual(result['benchmarkStatus'],'independent_replay_pending')
+            self.assertEqual(len(result['pendingIndependentChecks']),len(bench.CASES)-1)
+            self.assertEqual(result['providerCalls'],0)
+            self.assertEqual(result['assignmentDecision'],'preserve_current')

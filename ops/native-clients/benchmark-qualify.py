@@ -13,6 +13,7 @@ import os
 import importlib.util
 from pathlib import Path
 import subprocess
+import time
 from datetime import datetime,timezone
 
 from update import need,read,dump,now
@@ -156,7 +157,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
             # Independently registered checker alone sees protected original
             # measurement artifacts; native runner gets no checker scores.
             check=execute(manifest['checker'],'check','--manifest',manifest_path,'--manifest-sha',manifest_sha,
-                '--run',output/'run.json','--run-sha',r_sha,'--out',output,timeout=1200)
+                '--run',output/'run.json','--run-sha',r_sha,'--out',output,'--mode','observe',timeout=1200)
             need(check['checkerSha256']==manifest['checker']['sha256'] and check['replaySha256']==receipt['replaySha256'],'native_client_benchmark_replay_changed')
             if check.get('complete') is not True:
                 need(check.get('status')=='independent_replay_pending' and check.get('case')==case and
@@ -176,8 +177,11 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
             'candidateAssignment':selection['new'] if accepted else None,
             'candidateCommissioning':commissioned,'candidateCommissioningSha256':commission_sha}
 
-def recheck_only(root,manifest_path,*,execute=invoke):
+def recheck_only(root,manifest_path,*,execute=invoke,deadline_seconds=None,clock=time.monotonic):
     """Reopen already settled native runs; never invoke the native actor."""
+    need(deadline_seconds is None or type(deadline_seconds) is int and 60<=deadline_seconds<=86400,
+         'native_client_recheck_invalid_deadline')
+    deadline=clock()+deadline_seconds if deadline_seconds is not None else None
     original,original_sha=read(root/'benchmark-qualification.json')
     need(original['benchmarkStatus']=='independent_replay_pending' and original['assignmentDecision']=='preserve_current',
          'native_client_recheck_not_pending')
@@ -193,10 +197,13 @@ def recheck_only(root,manifest_path,*,execute=invoke):
             run,raw=read(source/'run.json');check,_=read(source/'check.json')
             need(run['settled'] is True and run['case']==case and run['arm']==arm and check['replaySha256']==run['replaySha256'],
                  'native_client_recheck_run_changed')
-            if check.get('complete') is not True:
+            remaining=int(deadline-clock()) if deadline is not None else None
+            if check.get('complete') is not True and (remaining is None or remaining>=60):
                 target=out/(case+'-'+arm);target.mkdir(mode=0o700)
+                options=['--mode','observe'] if remaining is None else ['--mode','continue','--deadline-seconds',remaining]
                 check=execute(manifest['checker'],'check','--manifest',manifest_path,'--manifest-sha',manifest_sha,
-                              '--run',source/'run.json','--run-sha',raw,'--out',target,timeout=1200)
+                              '--run',source/'run.json','--run-sha',raw,'--out',target,*options,
+                              timeout=1200 if remaining is None else remaining+120)
                 need(check['replaySha256']==run['replaySha256'] and check['checkerSha256']==manifest['checker']['sha256'],
                      'native_client_recheck_readback_changed')
                 dump(target/'check.json',check,immutable=True)
@@ -230,13 +237,15 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--discover',type=Path)
     p.add_argument('--recheck-only',type=Path)
+    p.add_argument('--deadline-seconds',type=int)
     p.add_argument('--root',type=Path)
     p.add_argument('--plan-sha');p.add_argument('--qualification-sha')
     p.add_argument('--route-evidence',type=Path);p.add_argument('--route-sha');p.add_argument('--expected-selection',type=Path)
     p.add_argument('--manifest',type=Path,required=True);a=p.parse_args()
     need(os.geteuid()==0,'native_client_benchmark_root_required')
     if a.recheck_only:
-        print(json.dumps(recheck_only(a.recheck_only,a.manifest),sort_keys=True));return
+        print(json.dumps(recheck_only(a.recheck_only,a.manifest,deadline_seconds=a.deadline_seconds),sort_keys=True));return
+    need(a.deadline_seconds is None,'native_client_recheck_invalid_deadline')
     if a.discover:
         print(json.dumps(discover(a.discover,a.manifest),sort_keys=True));return
     need(a.root and a.plan_sha and a.qualification_sha and a.route_evidence and a.route_sha,'native_client_benchmark_input_missing')
