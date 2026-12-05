@@ -1129,3 +1129,14 @@ delivery path. Fresh, changed or missing content, released context,
 and stale or newly marked references do not qualify for this no-op.
 The existing owner history stays intact; the producer records an unchanged
 pending receipt rather than sending a second envelope.
+
+For the ordinary website path an open archive can still have an exact,
+independently established sector and current source-scoped pending
+location and pending line statements. When those individual witnesses
+exhaust every missing element, there are no omission statements to verify;
+the producer materializes the mark and both pending work statements without
+requiring an empty whole-archive absence assessment. Any additional actual
+missing element still uses the existing omission verifier, and a failed
+placement/line/current-scope/election check prevents the combined delivery.
+An uncertain grade is not made definitive and no route or cliff coordinate
+is inferred by this combination.
