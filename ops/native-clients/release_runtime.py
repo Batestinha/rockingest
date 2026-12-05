@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ordinary reader-only 75->75 deployment or rollback. No feature activation."""
+"""Current live Rockingest and signed public reader invariant observation."""
 import argparse,datetime,fcntl,hashlib,json,os,re,shlex,stat,subprocess as sp,time
 from pathlib import Path
 TREES={}
@@ -41,11 +41,14 @@ def event(p,v):
     raw=(json.dumps(v,sort_keys=True,separators=(',',':'))+'\n').encode()
     with p.open('xb') as f:f.write(raw);f.flush();os.fsync(f.fileno())
     return sha(raw)
-def pressure():
+def pressure(running=False):
+    kernel=float(next(x for x in Path('/proc/pressure/io').read_text().splitlines() if x.startswith('full ')).split()[1].split('=')[1])
+    need((kernel<=8) if running else (kernel<5),'kernel_io_pressure_refused')
     for path in ('/run/topomare/pressure-state.json','/run/topomare/workload-summary/background-throttle.json'):
         d=json.loads(Path(path).read_bytes())
         need(-4<=time.time()-datetime.datetime.fromisoformat(d['observedAt'].replace('Z','+00:00')).timestamp()<100,'pressure_witness_stale')
-        if 'ioFullAvg10' in d:need(d['ioFullAvg10']<5 and not d['consecutiveIoSamples'] and not d['emergencyMode'],'io_pressure_refused')
+        if 'ioFullAvg10' in d:
+            need(d['ioFullAvg10']<(8 if running else 5) and not d['consecutiveIoSamples'] and not d['emergencyMode'] and d['containerEngine']['stalled'] is False,'io_pressure_refused')
         else:need(not d['starving'] and not d['throttled'],'wabp_refused')
 def image(ref):return json.loads(run('docker','image','inspect','--format','{{json .}}',ref))
 def peer(name):

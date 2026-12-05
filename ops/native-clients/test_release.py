@@ -44,7 +44,7 @@ class NativeReleaseTest(unittest.TestCase):
   with patch.object(m,'git_file',return_value=(here.parent.parent/'engine/Dockerfile').read_bytes()):
    x=m.engine_dockerfile(here,self.plan['source']).decode()
   self.assertIn('FROM '+self.prior['engineReference'],x)
-  self.assertIn('install.mjs engine '+m.PREFIX,x)
+  self.assertIn('install.mjs engine /payload'+m.PREFIX,x)
   self.assertIn('COPY --chmod=0644',x)
   self.assertIn('COPY --link --from=clients /payload/ /',x)
   for n in m.VERSIONS:self.assertIn(m.PREFIX+'/bin/'+n+' /payload/usr/local/bin/'+n,x)

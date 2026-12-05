@@ -151,7 +151,11 @@ def plan(args):
     result={'contract':'rockingest.native-client-release-plan.v1','source':s,'sourcePath':str(args.source),'priorSourcePath':str(args.prior_source),'prior':prior,'baseReference':BASE_REF,'baseImageId':BASE_ID,'before':before,'readersSha256':args.readers_sha,'decisionSha256':args.sha256,'root':str(args.root),'oldVersions':old_versions,'rollbackAutomation':qualify_old_auto(OLD_AUTOMATION),'activationPermittedWithoutSeparateApproval':False,'builds':{'engine':{'growthGiB':6,'kind':'pinned-native-dependency-overlay'},'automation':{'growthGiB':24,'kind':'stock-clean-main-full'}}}
     set_runtime(result)
     require(args.root.is_absolute() and args.root.parent==HOST_ROOT and args.root.name.startswith('rockingest-native-release-') and args.root.resolve()==args.root,'release_stage_bad_scope')
-    args.root.mkdir(mode=0o700);pin=write(args.root/'plan.json',result);print(json.dumps({'planSha256':pin,'planPath':str(args.root/'plan.json'),**result},sort_keys=True))
+    args.root.mkdir(mode=0o700,exist_ok=True);require(args.root.stat().st_uid==0 and stat.S_IMODE(args.root.stat().st_mode)==0o700,'plan_stage_not_private')
+    p=args.root/'plan.json'
+    if p.exists():require(json.loads(direct(p))==result,'prior_plan_or_live_basis_changed');pin=sha(direct(p))
+    else:pin=write(p,result)
+    print(json.dumps({'planSha256':pin,'planPath':str(args.root/'plan.json'),**result},sort_keys=True))
 def plan_open(args):
     global ACTIVE_PRIOR_SOURCE
     x=pinned(args.plan,args.sha256)
@@ -187,17 +191,17 @@ def guarded(args,role,expected,body):
     log=args.root/(role+'-build.log')
     require(not log.exists(),'one_build_attempt_requires_independent_reconcile')
     with log.open('xb') as f:
-        child=sp.Popen(guard,stdout=f,stderr=sp.STDOUT);cancelled=False;peak=0.0;started=time.monotonic()
+        child=sp.Popen(guard,stdout=f,stderr=sp.STDOUT);cancelled=False;cancelled_at=None;peak=0.0;started=time.monotonic()
         while child.poll() is None:
             time.sleep(1);value=current_pressure();peak=max(peak,value)
             if not cancelled:
-                try:m.pressure();hold=False
+                try:m.pressure(running=True);hold=False
                 except Exception:hold=True
-                if value>8 or hold or time.monotonic()-started>(1200 if role=='automation' else 480):
+                if value>8 or hold or time.monotonic()-started>(4200 if role=='automation' else 2100):
                     matches=[p for p in descendants(child.pid) if verify_build_child(p,expected)]
                     if len(matches)==1 and verify_build_child(matches[0],expected):
-                        os.kill(matches[0],signal.SIGINT);cancelled=True
-            if cancelled and time.monotonic()-started>1800:raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
+                        os.kill(matches[0],signal.SIGINT);cancelled=True;cancelled_at=time.monotonic()
+            if cancelled and time.monotonic()-cancelled_at>300:raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
         f.flush();os.fsync(f.fileno())
     report={'returncode':child.returncode,'cancelledByGuard':cancelled,'maxKernelIoFullAvg10':peak}
     write(args.root/(role+'-build-exit.json'),report)
@@ -214,8 +218,7 @@ def engine_dockerfile(source,meta):
     # A same-layer move avoids another gigabyte-scale dependency copy.
     return (start+'\n'
       'COPY --chmod=0644 '+INSTALLER+' '+PINS+' /native-install/\n'
-      'RUN node /native-install/install.mjs engine '+PREFIX+' /native-install/pins.json\n'
-      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/app && mv '+PREFIX+' /payload/opt/ && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
+      'RUN mkdir -p /payload/opt /payload/usr/local/bin /payload/app && NODE_OPTIONS=--max-old-space-size=1024 node /native-install/install.mjs engine /payload'+PREFIX+' /native-install/pins.json && cp /native-install/install.mjs /payload/app/native-client-install.mjs && cp /native-install/pins.json /payload/app/native-client-pins.json && chmod 0644 /payload/app/native-client-install.mjs /payload/app/native-client-pins.json && '
       +' && '.join('ln -s '+PREFIX+'/bin/'+p+' /payload/usr/local/bin/'+p for p in VERSIONS)+'\n'
       'FROM '+BASE_REF+'\n'
       'ENV ROCKINGEST_ENGINE_REVISION='+meta['commit']+'\n'
@@ -223,21 +226,31 @@ def engine_dockerfile(source,meta):
 def role_tag(role,commit):
     return (ENGINE_REPO if role=='engine' else AUTOMATION_REPO)+':native-clients-'+commit[:16]
 def engine_labels(x):
-    s=x['source'];return {'org.opencontainers.image.revision':s['commit'],'de.topomare.source.tree':s['tree'],'de.topomare.native-client.pins-sha256':s['nativePinsSha256'],'de.topomare.native-client.base':BASE_REF}
+    s=x['source'];return {'org.opencontainers.image.revision':s['commit'],'de.topomare.source.tree':s['tree'],'de.topomare.rockingest.native-client-pins-sha256':s['nativePinsSha256'],'de.topomare.native-client.base':BASE_REF}
 def verify_engine_config(base,new,x):
     require(new['RootFS']['Layers'][:-1]==base['RootFS']['Layers'] and len(new['RootFS']['Layers'])==len(base['RootFS']['Layers'])+1,'engine_base_diffid_lineage_changed')
     a,b=(json.loads(json.dumps(i['Config'])) for i in (base,new));envkey='ROCKINGEST_ENGINE_REVISION='
     require(b.pop('Labels')==(a.pop('Labels') or {})|engine_labels(x),'engine_runtime_label_changed')
     old,newenv=(i.pop('Env') for i in (a,b))
     require([v for v in old if not v.startswith(envkey)]==[v for v in newenv if not v.startswith(envkey)] and newenv.count(envkey+x['source']['commit'])==1 and a==b,'engine_runtime_config_changed')
-def registry_ref(tag):
-    value=json.loads(cmd('docker','buildx','imagetools','inspect',tag,'--format','{{json .Manifest}}',timeout=40))
-    digest=value.get('digest') or value.get('Digest')
+def registry_lookup(tag,allow_absent=False):
+    result=sp.run(['docker','buildx','imagetools','inspect',tag,'--format','{{json .Manifest}}'],stdout=sp.PIPE,stderr=sp.PIPE,timeout=40)
+    if result.returncode:
+        # Registry transport, auth and arbitrary stderr are not absence.
+        # Docker/BuildKit's canonical registry not-found carries the exact
+        # requested repository/tag; all other failures remain a hold.
+        error=result.stderr.decode(errors='replace').strip()
+        require(allow_absent and result.returncode==1 and error in ('ERROR: '+tag+': not found','ERROR: '+tag+' not found','ERROR: failed to resolve '+tag+': '+tag+': not found'),'registry_tag_state_unconfirmed')
+        return None
+    value=json.loads(result.stdout);digest=value.get('digest') or value.get('Digest')
     require(isinstance(digest,str) and DIGEST.fullmatch(digest),'registry_result_digest_unavailable')
     return tag.rsplit(':',1)[0]+'@'+digest
+def registry_ref(tag):
+    return registry_lookup(tag)
 def engine_build(args,x,src):
     m=module();base=engine_base(m);s=x['source'];tag=role_tag('engine',s['commit']);context=args.root/'engine-context'
     require(not (args.root/'engine-build.log').exists(),'engine_prior_attempt_needs_reconcile')
+    require(registry_lookup(tag,allow_absent=True) is None,'engine_candidate_tag_already_exists_without_receipt')
     context.mkdir(mode=0o700,exist_ok=True)
     for name in (INSTALLER,PINS):
         dest=context/name;dest.parent.mkdir(parents=True,exist_ok=True);raw=git_file(src,s['commit'],name)
@@ -278,10 +291,11 @@ def automation_publish(args,x,i,stock):
         cmd('docker','pull','--platform','linux/amd64',ref,timeout=300)
         remote=image(ref);require(remote['Id']==i['Id'] and ref in remote['RepoDigests'],'automation_unknown_publication_not_exact')
     else:
+        require(registry_lookup(tag,allow_absent=True) is None,'automation_candidate_tag_already_exists_without_receipt')
         write(intent,{'tag':tag,'imageId':i['Id'],'stockPlan':stock})
         local=maybe_image(tag);require(local is None or local['Id']==i['Id'],'automation_tag_already_different')
         cmd('docker','tag',i['Id'],tag)
-        out=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','12','--label','rockingest immutable automation publication','--','docker','push',tag,timeout=960)
+        out=cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','12','--label','rockingest immutable automation publication','--','docker','push',tag,timeout=1800)
         matches=re.findall(r'digest:\s*(sha256:[a-f0-9]{64})',out.decode())
         require(len(set(matches))==1,'automation_registry_push_digest_missing')
         ref=AUTOMATION_REPO+'@'+matches[0]
@@ -303,7 +317,7 @@ assert len(r['providers'])==len(expected) and {x['command']:x['version'] for x i
 out={}
 # No persisted auth or provider traffic. Docker network is disabled.
 with tempfile.TemporaryDirectory(dir='/tmp') as home:
- env={'PATH':os.environ['PATH'],'HOME':home,'CODEX_HOME':home+'/.codex','GROK_HOME':home+'/.grok','LANG':'C.UTF-8','TERM':'dumb'}
+ env={'PATH':os.environ['PATH'],'HOME':home,'CODEX_HOME':home+'/.codex','GROK_HOME':home+'/.grok','LANG':'C.UTF-8','TERM':'dumb','NODE_OPTIONS':'--max-old-space-size=384'}
  for entry in r['providers']:
   name=entry['command'];path=pathlib.Path(shutil.which(name,path=env['PATH'])).resolve()
   assert path==prefix/entry['actualBin'] and path.is_relative_to(prefix/'lib/node_modules') and h(path)==entry['executableSha256']
@@ -312,7 +326,7 @@ with tempfile.TemporaryDirectory(dir='/tmp') as home:
   actual=subprocess.check_output([str(path),'--version'],env=env,text=True,stderr=subprocess.PIPE,timeout=30).strip()
   assert re.search(r'(?<![0-9.])'+re.escape(expected[name])+r'(?![0-9.])',actual),name
   out[name]={'version':expected[name],'sha256':entry['executableSha256'],'nativePackageProofCount':len(entry['platformPackages'])}
- verifier=subprocess.check_output(['node','/app/native-client-install.mjs','verify',p['role'],str(prefix),'/app/native-client-pins.json'],env=env,text=True,stderr=subprocess.PIPE,timeout=120)
+ verifier=subprocess.check_output(['node','/app/native-client-install.mjs','verify',p['role'],str(prefix),'/app/native-client-pins.json'],env=env,text=True,stderr=subprocess.PIPE,timeout=1200)
  checked=json.loads(verifier);assert checked['contract']=='rockingest.native-client-runtime.v1' and checked['pinSha256']==p['pinsSha256'] and {x['provider']:x['version'] for x in checked['providers']}=={x['provider']:x['version'] for x in r['providers']}
  if p['role']=='engine':
   import rockingest_engine.main
@@ -324,18 +338,19 @@ def offline_probe(role,ref,x):
     m=module();m.pressure();s=x['source'];name='rk-native-release-'+role+'-'+s['commit'][:12]
     require(not cmd('docker','ps','-aq','--filter','name=^/'+name+'$').strip(),'owned_probe_name_exists')
     p={'role':'engine' if role=='engine' else 'auto_patch','prefix':PREFIX if role=='engine' else '/usr/local','pinsSha256':s['nativePinsSha256'],'versions':declared_versions(role),'schemaVersion':x['prior']['schemaVersion']}
-    args=['docker','run','--rm','--pull=never','--name',name,'--network','none','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=96m,mode=1777','--memory','512m','--memory-swap','512m','--cpus','.5','--pids-limit','64','--cgroup-parent','topomare-work-heavy.slice','--cap-drop','ALL','--security-opt','no-new-privileges','--user','62005:62005' if role=='engine' else '62010:62010','-i','--entrypoint','python' if role=='engine' else 'python3',ref,'-B','-c',PROBE]
-    try:return json.loads(cmd(*args,body=canonical(p),timeout=300))
+    args=['docker','run','--rm','--pull=never','--name',name,'--label','de.topomare.task='+name,'--network','none','--read-only','--tmpfs','/tmp:rw,nosuid,nodev,size=96m,mode=1777','--memory','512m','--memory-swap','512m','--cpus','.5','--pids-limit','64','--cgroup-parent','topomare-work-heavy.slice','--cap-drop','ALL','--security-opt','no-new-privileges','--user','62005:62005' if role=='engine' else '62010:62010','-i','--entrypoint','python' if role=='engine' else 'python3',ref,'-B','-c',PROBE]
+    try:return json.loads(cmd(*args,body=canonical(p),timeout=1500))
     finally:
         # Only clean exact task-created container name, never broader filtering.
         ids=cmd('docker','ps','-aq','--filter','name=^/'+name+'$').decode().splitlines()
         if ids:
             require(len(ids)==1 and re.fullmatch('[a-f0-9]{12,64}',ids[0]),'probe_container_identity_unresolved')
+            child=json.loads(cmd('docker','inspect','--format','{{json .}}',ids[0]));require(child['Config']['Labels'].get('de.topomare.task')==name and child['Image']==image(ref)['Id'] and child['Name']=='/'+name,'probe_cleanup_ownership_unproven')
             cmd('docker','rm','-f',ids[0],timeout=30)
 def qualify_role(args,x,role,ref):
     module().pressure()
     immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,ref)
-    cmd('docker','pull','--platform','linux/amd64',ref,timeout=300)
+    cmd('docker','pull','--platform','linux/amd64',ref,timeout=1200)
     i=image(ref);require(ref in i['RepoDigests'] and i['Config']['Labels']['org.opencontainers.image.revision']==x['source']['commit'],'qualified_role_image_wrong_source')
     if role=='engine':verify_engine_config(engine_base(module()),i,x)
     test=offline_probe(role,ref,x)
@@ -421,7 +436,10 @@ def validate_route_evidence(route,plan_sha,qualify_sha,qualification,now=None):
         image=qualification['roles'][role]
         require(value['imageId']==image['imageId'] and value['reference']==image['reference'],'native_route_wrong_immutable_role')
         wanted={key:keyset for key,keyset in expect.items() if role in keyset[1]}
-        rows=value['routes'];require(len(rows)==len(wanted) and {r['routeKey'] for r in rows}==set(wanted),'native_route_coverage_incomplete')
+        rows=value['routes'];unavailable=value.get('unavailableRoutes',[])
+        require(len(rows)+len(unavailable)==len(wanted) and len({r['routeKey'] for r in rows+unavailable})==len(wanted) and {r['routeKey'] for r in rows+unavailable}==set(wanted),'native_route_coverage_incomplete')
+        groups=lambda r:canonical({k:r[k] for k in ('provider','model','reasoningSettings','tasks')})
+        require({groups(r) for r in rows}=={groups(r) for r in rows+unavailable},'assigned_route_group_has_no_eligible_canary')
         for r in rows:
             require(route_key(r)==wanted[r['routeKey']][0] and r['passed'] is True and all(HEX.fullmatch(r[k]) for k in ('nativeResponseSha256','imageSha256','schemaSha256')),'native_route_model_effort_or_canary_mismatch')
             require(isinstance(r['attemptId'],str) and len(r['attemptId'])<=128 and r['attemptId'] and r['attemptId'] not in attempts,'native_route_attempt_reused')
@@ -431,17 +449,20 @@ def validate_route_evidence(route,plan_sha,qualify_sha,qualification,now=None):
         for c in catalogs:
             require(isinstance(c['models'],list) and len(c['models'])<=512 and HEX.fullmatch(c['catalogSha256']),'native_catalog_content_invalid')
             evidence_time(c['checkedAt'],now)
-        for r in rows:
+        for r in rows+unavailable:
             require(r['accountRef'] in mapped,'native_assigned_account_catalog_missing')
             catalog=mapped[r['accountRef']]
             require(catalog['provider']==r['provider'],'native_catalog_provider_mismatch')
-            require(any(r['model']==(m.get('id',m.get('model')) if isinstance(m,dict) else m) for m in catalog['models']),'assigned_model_not_in_authenticated_catalog')
+            offered=any(r['model']==(m.get('id',m.get('model')) if isinstance(m,dict) else m) for m in catalog['models'])
+            if r in rows:require(offered,'assigned_model_not_in_authenticated_catalog')
+            else:require(route_key(r)==wanted[r['routeKey']][0] and not offered and r.get('reason')=='model_not_offered' and not r.get('attemptId') and r.get('passed') is not True,'unavailable_route_not_proven')
     require(route['providerCalls']>=total,'native_canary_call_accounting_inconsistent')
 def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
     require(bench['contract']=='rockingest.native-client-benchmark-qualification.v1' and bench['planSha256']==plan_sha and bench['qualificationSha256']==qualify_sha and bench['routeEvidenceSha256']==route_sha and bench['passed'] is True,'native_benchmark_wrong_subject_or_not_accepted')
-    require(bench['assignmentDecision'] in ('preserve_current','assign_stronger'),'native_assignment_change_not_evidenced')
-    if bench['assignmentDecision']=='assign_stronger':
-        require(bench.get('independentChecksPassed') is True and isinstance(bench.get('pairedCases'),list) and len(bench['pairedCases'])==6 and len({c['caseId'] for c in bench['pairedCases']})==6 and all(c['passed'] is True and HEX.fullmatch(c['receiptSha256']) for c in bench['pairedCases']),'stronger_assignment_missing_independent_paired_checks')
+    require(bench['assignmentDecision'] in ('preserve_current','candidate_eligible'),'native_assignment_change_not_evidenced')
+    if bench['assignmentDecision']!='preserve_current':
+        checks=bench.get('independentChecks')
+        require(isinstance(checks,list) and len(checks)==6 and len({c['caseId'] for c in checks})==6 and all(c['passed'] is True and HEX.fullmatch(c['receiptSha256']) for c in checks),'stronger_assignment_missing_independent_paired_checks')
 def _approval_ref(p,a,x,q,qualification):
     # Require exact independently evidenced route/model/effort and paired
     # benchmark disposition, never generic self-attestation.
@@ -535,6 +556,6 @@ if __name__=='__main__':
     try:main()
     except (ValueError,RuntimeError,sp.TimeoutExpired,sp.CalledProcessError,OSError) as e:
         reason=str(e)[:240]
-        if isinstance(e,BlockingIOError) or reason in ('pressure_witness_stale','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
+        if isinstance(e,BlockingIOError) or reason in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','guarded_engine_build_pressure_refused'):
             print(json.dumps({'contract':'rockingest.native-client-release-deferred.v1','reason':reason,'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False},sort_keys=True));sys.exit(75)
         print('native release refused: '+reason,file=sys.stderr);sys.exit(1)
