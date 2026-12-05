@@ -70,12 +70,14 @@ def reopen_presence(view):
     proof=view.get('pendingLinePresence')
     if not proof:
         return True
+    if not isinstance(proof,dict) or not isinstance(proof.get('attachments'),list) or not 1<=len(proof['attachments'])<=12:
+        return False
     from hashlib import sha256
     import struct
     from . import blobs
     for attachment in proof['attachments']:
-        crop=attachment['crop']
         try:
+            crop=attachment['crop']
             with blobs.path(crop['sha256']).open('rb') as stream:
                 raw=stream.read(512*1024+1)
             if (len(raw)>512*1024 or len(raw)<24 or raw[:8]!=b'\x89PNG\r\n\x1a\n' or raw[12:16]!=b'IHDR' or

@@ -221,11 +221,71 @@ def reliable_marks(plate, label):
     return legacy
 
 
+def swatch_photo_membership(entry,plate,src,variants,languages):
+    """Scoped source photograph, independent from any complete route ink."""
+    from rockingest_engine.web_sector_reading import caption_rows,normalized
+    from website_cross_view_wall import foreign_wall_mark
+    from website_swatch_numbers import RECIPE,same_disc
+    reading=plate['reading'];number=entry['label'];name=entry.get('name')
+    if (not name or src.get('label')!=number or plate.get('renumbered') or src.get('embeddedKey') or
+            not reading.get('panorama') or reading.get('originalSha256')!=plate.get('original',{}).get('original') or
+            len(variants)!=len(languages) or len(languages)<2 or len(entry.get('table',()))!=len(languages)):
+        return None
+    table=entry['table']; urls={row['citation']['sourceUrl'] for row in table}
+    if ({row['citation']['language'] for row in table}!=languages or
+            {ref['citation']['sourceUrl'] for ref in variants}!=urls or
+            any(normalized(ref.get('name') or '')!=normalized(name) or ref['label']!=number or ref.get('embeddedKey')
+                for ref in variants) or
+            any(normalized(row['fields'].get('Route Name') or '')!=normalized(name) for row in table)):
+        return None
+    captions=[v for v in caption_rows(reading.get('caption') or '') if v['label']==number]
+    if (len(captions)!=1 or captions[0]['quote']!=src.get('quote') or captions[0]['grade']!=src.get('grade') or
+            normalized(captions[0]['name'] or '')!=normalized(name)):
+        return None
+    original=reading['originalSha256']
+    numerals=[m for m in reading.get('swatchNumerals',()) if m.get('label')==number and
+              m.get('originalSha256')==original and m.get('recipe')==RECIPE and not foreign_wall_mark(reading,m)]
+    if (not 2<=len(numerals)<=8 or any(not isinstance(m.get('colour'),str) for m in numerals)
+            or len({m['colour'] for m in numerals})!=1):
+        return None
+    width,height=reading['pixels']
+    if any(not isinstance(m.get('centre'),list) or len(m['centre'])!=2 or
+           not all(type(v) in (int,float) for v in m['centre']) or
+           not all(type(m.get(k)) in (int,float) for k in ('x','y','radiusPixels','rimAgreement','outerPaintFraction')) or
+           not 0<m['x']<1 or not 0<m['y']<1 or not 4<=m['radiusPixels']<=90 or
+           abs(m['x']*width-m['centre'][0])>1 or abs(m['y']*height-m['centre'][1])>1
+           for m in numerals):
+        return None
+    for mark in numerals:
+        if (mark.get('legend')!={'label':number,'name':captions[0]['name'],'grade':captions[0]['grade']} or
+                not .77<=mark['rimAgreement']<=1 or not 0<=mark['outerPaintFraction']<=.29 or
+                not isinstance(mark.get('inkContinuations'),list) or not 1<=len(mark['inkContinuations'])<=3 or
+                any(same_disc(mark,other) for other in numerals if other is not mark)):
+            return None
+        observations=mark.get('observations',())
+        # Preserve the same independent printed numeral votes, not the expected
+        # catalogue string as an OCR hint.
+        if (not isinstance(observations,list) or not 2<=len(observations)<=8 or
+                any(not isinstance(v,dict) or type(v.get('confidence')) not in (int,float) or
+                    v.get('glyphScore') is not None and type(v['glyphScore']) not in (int,float) for v in observations) or
+                sum(v.get('ocr')==number and v['confidence']>=60 for v in observations)<2 or
+                sum(v.get('glyph')==number for v in observations)<2 or
+                any(v.get('ocr')!=number and v['confidence']>=75 or
+                    v.get('glyph')!=number and (v.get('glyphScore') or 0)>=.84 for v in observations)):
+            return None
+    if any(issue.get('label')==number and issue.get('code')=='panorama_swatch_number_ambiguous'
+           for issue in reading.get('held',())):
+        return None
+    return {'recipe':'paired-captioned-swatch-photo-membership-v1','originalSha256':original,
+            'number':number,'name':name,'captionCitations':[ref['citation'] for ref in variants],
+            'tableCitations':[row['citation'] for row in table],'numerals':numerals}
+
+
 def matched_views(entry, plates, primary, languages):
     refs = {}
     for ref in entry["legends"]:
         refs.setdefault((ref["slot"], ref["label"], ref["name"], ref["grade"]), []).append(ref)
-    result = []
+    result, photo_only = [], []
     for (slot, label, _, _), variants in refs.items():
         if slot not in plates or {r["citation"]["language"] for r in variants} != languages:
             continue
@@ -256,6 +316,17 @@ def matched_views(entry, plates, primary, languages):
             marks=[m for m in marks if math.dist(anchor,(m["x"],m["y"]))<.002]
         if src and marks:
             result.append((slot, src, marks))
+        elif src and (proof:=swatch_photo_membership(entry,plate,src,variants,languages)):
+            photo_only.append((slot,{**src,'swatchPhotoMembership':proof},proof['numerals']))
+    # Never add incidental photos to already-attributed routes through this
+    # new fallback. A completely missing photo needs paired independent
+    # originals before the ordinary source-photo approval/asset path.
+    if not result and len(photo_only)>=2 and len({slot for slot,_,_ in photo_only})==len(photo_only):
+        originals={ref['swatchPhotoMembership']['originalSha256'] for _,ref,_ in photo_only}
+        if len(originals)==len(photo_only):
+            for _,ref,_ in photo_only:
+                ref['swatchPhotoMembership']['pairedOriginals']=sorted(originals)
+            return photo_only
     return result
 
 
@@ -385,6 +456,14 @@ def visual_fields(photo, plate, ref, marks, rgb):
                            sourceOriginalSha256=reading["originalSha256"], numeralEvidence=marks)
     value = {"imageSha256": photo["image_blob"], "meaning": reading["title"], "label": ref["label"]}
     fields = {"rock_photo": {**value, "geometry": {"type": "box", "points": [{"x":0,"y":0},{"x":1,"y":1}]}}}
+    if proof:=ref.get("swatchPhotoMembership"):
+        if (proof["originalSha256"]!=photo["sha256"] or proof["originalSha256"]!=reading["originalSha256"] or
+                proof["number"]!=ref["label"] or proof["numerals"]!=marks or
+                ref["citation"] not in proof["captionCitations"] or len(set(proof["pairedOriginals"]))<2 or
+                photo["sha256"] not in proof["pairedOriginals"]):
+            raise ValueError("Swatch photo membership no longer binds the original")
+        cite["locator"]["swatchPhotoMembership"]=proof
+        return cite,fields
     found = [l for l in reading["lines"] if l["label"] == ref["label"]]
     if len(found) == 1:
         line = found[0]

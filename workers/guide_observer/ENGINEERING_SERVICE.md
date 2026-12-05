@@ -379,3 +379,18 @@ questions against that original, even when no subject has safely been
 assigned. Photo preparation and pending Catalog projection holds are
 visible per appearance. A result cannot create an automatic route or
 approve an unprepared annotated photo.
+
+A newly identified route photograph is separate from drawing completion.
+If no ordinary photo association exists for a named route, two distinct
+original panoramas can corroborate its photo-only membership with the
+existing native swatch-numeral reader: at least two unambiguous same-colour
+numbers per view, original frame locations, rim/attached pigment, multiple
+independent OCR/glyph votes, exact unique authored number/name/grade rows
+and their matching language citations. Only this positive membership
+enters the existing `rock_photo` source fact path. The ordinary registered
+frame and Catalog asset/preparation receipt are still required; no false
+photograph omission, raw-annotated image relabel, full line, or pitch
+sequence is synthesized. This fallback neither adds incidental media to
+an already photo-attributed route nor identifies a differently numbered
+historical plate. Unknown artwork and other per-view requirements remain
+independently visible to the observer.
