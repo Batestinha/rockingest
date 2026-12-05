@@ -167,7 +167,8 @@ def photo_asset(archive, original):
 
 
 def stage_documentary(db, version, entity, subject, photo, plate, raw_archive, originals, archive_pages, primary,
-                      counts, fields_for):
+                      counts, fields_for, *, put=None):
+    put=put or blobs.put
     original = bound_original(plate,originals)
     data,(width,height) = photo_asset(raw_archive,original)
     projected = sha256(data).hexdigest()
@@ -178,7 +179,7 @@ def stage_documentary(db, version, entity, subject, photo, plate, raw_archive, o
     page,unit,_ = archive_pages[primary]
     cite = semantics.citation(page,placement["caption"])
     cite["locator"].update(documentaryPhoto=proof)
-    asset = climb_assets.remember(db,version["id"],{"imageSha256":projected,"width":width,"height":height},blobs.put(data))
+    asset = climb_assets.remember(db,version["id"],{"imageSha256":projected,"width":width,"height":height},put(data))
     value = {"assetId":asset,"assetSha256":projected,"attribution":placement["caption"].strip()}
     fields_for(db,version,unit,entity,subject,cite,{climb_assets.DOCUMENTARY_PHOTO:value},counts,
                placement="gallery:"+str(photo["slot"]))
