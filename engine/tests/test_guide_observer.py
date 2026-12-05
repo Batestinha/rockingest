@@ -935,6 +935,38 @@ class GuideObserverAPI(unittest.TestCase):
             observed.assert_called_once_with(SOURCE)
         self.assertEqual((len(recorded),len(queued)),(1,1))
 
+    def test_related_surface_ordinary_scope_uses_expiring_signed_current_grant(self):
+        # This isolates HTTP routing and authorization; the genuine source
+        # packet itself is exercised through its retained-original regression.
+        from test_guide_capture_coverage import SECTOR,original_capture
+        from rockingest_engine import guide_related_surface as related,guide_capture_accounting as accounting
+        from rockingest_guide_observer import related_surface as profile,website_assessment as web
+        self.website_sha,_=original_capture();self.website_section=SECTOR
+        key,question='a'*64,'b'*64
+        item={'kind':web.KIND,'key':key,'field':profile.FIELD,'targeted':True,'questionKey':question,
+              'scopeSha256':question,'number':'11','name':None,'place':'Local','slot':4}
+        selector={'kind':web.MANIFEST,'role':'inspectionScope','page':None,'sha256':question,
+                  'relatedSurfaceItem':key,'targetSubjectId':uid(91),'questionKey':question}
+        native={'contract':web.CONTRACT,'field':profile.FIELD,'scopeSha256':question}
+        from rockingest_engine.db import canonical
+        root=self.section+f'/{INVENTORY}'
+        with patch.object(accounting,'current_inputs',return_value=({},'c'*64,False)), \
+             patch.object(accounting,'account',side_effect=lambda item,*_:dict(item,accounting=[])), \
+             patch.object(related,'packets',return_value=[(item,[selector],native)]), \
+             patch.object(related,'read',return_value=(canonical(native),'application/json',question)) as reader:
+            listing=self.get(root+'/coverage',limit=32)
+            self.assertEqual(listing.status_code,200,listing.text)
+            page=listing.json();selected=[i for i in page['items'] if i.get('field')==profile.FIELD]
+            self.assertEqual(len(selected),1)
+            selected=selected[0];ref=selected['evidence'][0];target=root+'/evidence/'+ref['id']
+            self.assertEqual(self.client.get(target).status_code,403)
+            self.assertEqual(self.evidence(target,ref,key,page['snapshot']).json(),native)
+            self.assertEqual(self.evidence(target,ref,key,'0'*64).status_code,404)
+            self.assertEqual(self.evidence(target,ref,key,page['snapshot'],ref['capability']+'0').status_code,403)
+            with patch.object(guide_observer.time,'time',return_value=time()+3*guide_observer.WEBSITE_CAPABILITY_WINDOW):
+                self.assertEqual(self.evidence(target,ref,key,page['snapshot']).status_code,403)
+            reader.assert_called_once()
+
     def test_scoped_website_assessment_signs_exact_page_map_and_image_roles(self):
         from test_guide_capture_coverage import SECTOR, original_capture
         from rockingest_engine import guide_website_assessment as assessment, website_sector_capture

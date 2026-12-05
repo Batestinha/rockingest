@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 from uuid import UUID
-from . import anonymous_face, grade_conflict, historical_protocol, line_protocol, physical_rock, website_assessment
+from . import anonymous_face, grade_conflict, historical_protocol, line_protocol, physical_rock, related_surface, website_assessment
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
@@ -205,6 +205,8 @@ def proposal_key(item, refs, *, legacy_historical=False, legacy_physical=False):
     identity = [CONTRACT,stable,sorted((ref['itemKey'],ref['evidenceId']) for ref in refs)]
     if item['field'] in website_assessment.FIELDS:
         identity.append(website_assessment.CONTRACT)
+    if item['field']==related_surface.FIELD:
+        identity.append(related_surface.STRATEGY)
     if item['field']==grade_conflict.FIELD:
         identity.append(grade_conflict.STRATEGY)
     if item['field']==anonymous_face.FIELD:

@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, anonymous_face, anonymous_face_optical, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, anonymous_face, anonymous_face_optical, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, related_surface, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import (Feed, FeedError, bounded, cursor_after, database, packed, scope,
                        record_feed_diagnostic, feed_diagnostics, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT)
@@ -930,6 +930,7 @@ def transport_deferral(error,now,interval):
     if error.status==429 and error.reason in ('proposal_qualification_attempt_cap_exhausted','proposal_qualification_window_expired','proposal_qualification_canary_cap_exhausted'):
         return now+max(3600,interval)
     if error.status==503 and error.reason in ('proposal_grade_conflict_strategy_uncommissioned','proposal_anonymous_face_strategy_uncommissioned',
+                                          'proposal_related_surface_strategy_uncommissioned',
                                               'proposal_qualification_commissioned_routes_changed','proposal_qualification_route_cooldown'):
         # The broker refused before begin_job/native reservation. Preserve
         # its first age and run budget until ordinary field commissioning.

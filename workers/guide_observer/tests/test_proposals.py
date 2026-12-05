@@ -317,13 +317,13 @@ class CaptureCases(unittest.TestCase):
                         website_assessment.TEXT,website_assessment.MAP,website_assessment.IMAGE,website_assessment.MANIFEST)]}
         items=[packet('map held','websiteGuideMapImage',True),packet('place held','websiteLocation',True),
                packet('physical held','websitePhysicalRock',True),packet('grade conflict','websiteGradeConflict',True),
-               packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
+               packet('related surface','websiteRelatedSurfaceIdentity',True),packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
         self.store('A',page('A',A,[]))
         self.capture('A',coverage([*items,capture_row('unrelated','6')]))
         with self.db:
             proposals.choose_targets(self.db,120,'stable',1)
         cases=[json.loads(row[0]) for row in self.db.execute('SELECT case_json FROM proposal_targets')]
-        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},{'websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict'})
+        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},{'websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict','websiteRelatedSurfaceIdentity'})
         self.assertEqual(sum(case['kind']=='sample' and case['field'] in website_assessment.FIELDS for case in cases),1)
         physical = next(case for case in cases if case['field']=='websitePhysicalRock')
         self.assertEqual((physical['slot'],physical['panelId']),(2,'f'*64))
