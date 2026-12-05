@@ -69,7 +69,29 @@ TRACE_EXTRA_READS=frozenset((
 ))
 
 
+def benchmark_answer_path(path):
+    """Mask frozen benchmark inputs/answers, not ordinary checker algorithms."""
+    if not isinstance(path,str):return True
+    parts=path.lower().split('/')
+    groups=[i for i,part in enumerate(parts) if re.search(r'(?:^|[_-])benchmarks?(?:[0-9]+)?(?:$|[_-])',part)]
+    protected={'check','checks','reference','references','case','cases','answer','answers','expected','expectation','expectations','gold','golden','threshold','thresholds',
+               'rubric','rubrics','oracle','oracles','measurement','measurements','fixture','fixtures','evidence','score','scores','results','verdicts'}
+    for index in groups:
+        inside=parts[index+1:]
+        for part in inside[:-1]:
+            if set(re.split(r'[_-]',part))&protected:return True
+        if inside:
+            name=Path(inside[-1]).stem
+            tokens=set(re.split(r'[_-]',name))
+            if tokens&{'answer','answers','expected','expectation','expectations','gold','golden','threshold','thresholds','rubric','rubrics','oracle','oracles','measurement','measurements'}:
+                return True
+            if Path(inside[-1]).suffix in ('.json','.yaml','.yml','.toml','.ini','.conf') and tokens&{'check','checks','reference','references','case','cases','score','scores','result','results','verdict','verdicts'}:
+                return True
+    return False
+
+
 def historical_code_path(gate,path,mode):
+    if benchmark_answer_path(path):return False
     if mode=='trace-v1':
         return isinstance(path,str) and (gate.code_path(path) or path in TRACE_EXTRA_READS)
     return (gate.code_path if mode else gate.legacy_code_path)(path)
