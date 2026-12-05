@@ -32,13 +32,12 @@ def roster(scope, *, reopen=False):
     if reopen:
         from .linked_maps import MOST_BYTES
         from .website_map_capture import kml_root
-        from .website_sector_capture import image_frame
         try:
             for kind,role,ref,url in items:
                 if kind==website.MAP:
                     kml_root(read_blob(ref,MOST_BYTES))
                 elif kind==website.IMAGE:
-                    image_frame(read_blob(ref,capture.MAX_IMAGE))
+                    read_blob(ref,capture.MAX_IMAGE)
                 else:
                     read_blob(ref,capture.MAX_HTML)
         except (ValueError,OSError,RuntimeError):
@@ -110,7 +109,37 @@ def same_source(record,version):
     return matches[0] if len(matches)==1 else None
 
 
-def scope_locations(scope,root,cliff,sector_record):
+def raw_map_geometry(raw,links,sector_name):
+    """Check the original XML, including feature forms omitted by a compact marker projection."""
+    from .website_map_capture import kml_root
+    from .linked_maps import KML, parse_map
+    from .web_sector_reading import normalized
+    from xml.etree.ElementTree import ParseError
+    try:
+        root=kml_root(raw)
+        markers=[]
+        for place in root.iter(KML+'Placemark'):
+            name=(place.findtext(KML+'name') or '').strip()
+            geometry=[part for part in place if part.tag in {KML+name for name in (
+                'Point','LineString','Polygon','MultiGeometry','Model','LinearRing')}]
+            if not name or len(geometry)!=1 or geometry[0].tag not in (KML+'Point', KML+'LineString'):
+                return False
+            # A complex/nested geometry or unsupported extension does not certify this scope.
+            if any(part.tag.rsplit('}',1)[-1] in ('Track','MultiTrack') for part in place.iter()):
+                return False
+            if geometry[0].tag==KML+'Point':
+                markers.append(name)
+        found=parse_map(raw)
+        if len(markers)!=len(found['markers']) or sorted(markers)!=sorted(marker['name'] for marker in found['markers']):
+            return False
+        if any(marker['kind']!='parking' and normalized(marker['name'])!=sector_name for marker in found['markers']):
+            return False
+        return bool(links) and all(link.get('map',{}).get('markers')==found['markers'] for link in links)
+    except (AttributeError,KeyError,ValueError,TypeError,IndexError,ParseError):
+        return False
+
+
+def scope_locations(scope,root,cliff,sector_record,*,reopen=False):
     """Do not mislabel a mapped cliff or a competing geometry as merely unplaced."""
     from . import original_signals as signals
     from .web_sector_reading import normalized
@@ -128,6 +157,15 @@ def scope_locations(scope,root,cliff,sector_record):
                 # A different direct position linked by the source needs attribution.
                 if normalized(link.get('text') or '')!=sector_name:
                     return False
+    links=[link for page in scope['pages'] for link in page['links'] if link['kind']=='my_map']
+    if reopen and scope.get('mapSha256'):
+        from .linked_maps import MOST_BYTES
+        from fastapi import HTTPException
+        try:
+            if not raw_map_geometry(read_blob(scope['mapSha256'],MOST_BYTES),links,sector_name):
+                return False
+        except (HTTPException,OSError):
+            return False
     return True
 
 
@@ -149,7 +187,7 @@ def binding(db,version,candidate,raw_rows,element,*,scope=None,reopen=False):
         cliff=next((r for r in candidate['records'][1:] if r['id']==climb.get('rockId') and r['fields']['kind']=='CLIFF'),None)
         if (not cliff or not cliff['fields'].get('name') or cliff['fields'].get('generated') or not same_source(cliff,version) or
                 fields.get('parentId')!=cliff['id'] or climb.get('ownership')!='ROCK' or
-                not unknown_position(fields) or not unknown_position(cliff['fields']) or not scope_locations(scope,root,cliff,sector_record)):
+                not unknown_position(fields) or not unknown_position(cliff['fields']) or not scope_locations(scope,root,cliff,sector_record,reopen=True)):
             return None
         from .reader_delivery import current_inventory, canonical_source_fact
         subject=candidate['subjectId']; row=current_inventory(db,version,scope['section'],subject)

@@ -45,6 +45,16 @@ class PendingAssessments(unittest.TestCase):
         markers[-1]['name']='Unnamed other wall'
         self.assertFalse(subject.scope_locations(source,root,cliff,sector))
 
+    def test_raw_kml_has_no_hidden_unlabelled_or_competing_geometry(self):
+        begin=b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+        end=b'</Document></kml>'
+        point=b'<Placemark><name>Sector wall</name><Point><coordinates>-9,40</coordinates></Point></Placemark>'
+        links=[{'map':{'markers':[{'name':'Sector wall','kind':'place','point':[-9.0,40.0]}]}}]
+        self.assertTrue(subject.raw_map_geometry(begin+point+end,links,'sector wall'))
+        self.assertFalse(subject.raw_map_geometry(begin+point+b'<Placemark><Point><coordinates>-9,40</coordinates></Point></Placemark>'+end,links,'sector wall'))
+        self.assertFalse(subject.raw_map_geometry(begin+point+b'<Placemark><name>Cliff North</name><Point><coordinates>-8,40</coordinates></Point></Placemark>'+end,links,'sector wall'))
+        self.assertFalse(subject.raw_map_geometry(begin+point+b'<Placemark><name>Unknown contour</name><Polygon /></Placemark>'+end,links,'sector wall'))
+
     def test_fresh_caps_and_exact_retained_binding_not_generic_pending(self):
         refs=subject.roster(fixture_scope())
         statement={'element':'location','key':'loc','status':'PENDING','sourceAssessment':{'originalsSha256':wire_digest(refs)}}
