@@ -818,3 +818,8 @@ installed verifier and native pin bytes and retain that role-specific
 lineage. The source transition does not claim new worker modules on
 automation; a future true worker change needs its own qualified runtime
 code release.
+
+The credential-free, networkless immutable role version probe runs in
+topomare-work-light.slice with CPU shares 128, in addition to its
+existing memory/PID/time caps and the caller's real heavy-work lock.
+The role's installed verifier lineage and observed bytes remain unchanged.

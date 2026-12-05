@@ -79,7 +79,8 @@ if receipt:
 print(json.dumps(result))
 """
     args=['docker','run','--rm','--pull','never','--network','none','--read-only','--cap-drop','ALL',
-          '--security-opt','no-new-privileges','--memory','384m','--memory-swap','384m','--pids-limit','32',
+          '--security-opt','no-new-privileges','--cgroup-parent','topomare-work-light.slice','--cpu-shares','128',
+          '--memory','384m','--memory-swap','384m','--pids-limit','32',
           '--tmpfs','/tmp:rw,nosuid,nodev,size=32m',*mounted,'--entrypoint',python,identity,
           '-B','-c',probe,role,label or '-']
     result=json.loads(command(args,timeout=60))
