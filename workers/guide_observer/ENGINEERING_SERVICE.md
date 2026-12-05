@@ -563,3 +563,61 @@ qualification evidence and original baseline. Static acceptance does not
 prove the named hold was clearable, the prior native task was substantively
 correct, or any affected/unchanged official route is safe. Do not publish,
 retry or promote on the strength of static recheck alone.
+
+### External targeted negative review of a rechecked native reader
+
+The full independent gate still requires the complete edition/corpus,
+receipt and comparison manifest for a pass. A statically accepted historical
+recheck can separately have one decisive **negative**: its independently
+reopened original and exact paired detector still produce the same nonempty
+targeted failure. A previous owner drawing can be valid independently of
+that retained low-level diagnostic. Neither conclusion certifies the rest
+of that edition.
+
+The external checker (never the reader worker or publisher) can issue an
+immutable standard review envelope with a separate rejection-only evidence
+domain using `engineering_targeted_review.py`. The checker-owned trust
+manifest uses contract `rockingest.reader-engineering-targeted-negative.v1`,
+profile `website-unchanged-numbered-marker-diagnostic.v1`, and independent
+`checkerId` / `runnerId`. Its seven exact path/SHA descriptors are:
+
+- `handoff`: the candidate emitted by the ordinary static recheck.
+- `staticRecheck`: its retained independently verified recheck report.
+- `workerPlan`: the exact original **inner** worker plan pinned in that
+  report (not an outer subprocess receipt wrapper); `scopeRegistry` is
+  the original independent scope registry.
+- `currentInventory`: a trusted current head census with source/edition,
+  heads including the exact current section inventory ID and canonical
+  input hash, and its `currentInput` entries/appearances.
+- `auditProgram` and `auditResult`: the independently assessed executed
+  audit source and retained result. This external checker authorizes the
+  **report**; neither source nor candidate code is executed by the receipt
+  writer. The website marker profile requires the actual target row,
+  source subject/slot/original/numeral, preserved current requirement and
+  exact marker point/crop roster, same nonempty before/after issue count
+  and one digest attesting identical actual detector outputs; the independent
+  audit must really have compared both outputs, not inferred equality
+  from their counts. The changed files and unchanged detector bytes are
+  rechecked from the original Git objects.
+
+All inputs remain protected checker-owned files outside repository
+worktrees, with exact hashes externally supplied. Start with a no-write
+validation:
+
+```sh
+python3 -I /trusted/rockingest/workers/guide_observer/engineering_targeted_review.py \
+  --git-dir /checker/reader.git --baseline EXACT_ORIGINAL_BASE \
+  --trust /checker/targeted/trust.json --trust-sha256 EXACT_MANIFEST_SHA \
+  --review-directory /checker/reviews
+```
+
+For a verified negative, repeat with `--record`. Exact replay is immutable
+and idempotent; malformed, stale, wrong-source or ambiguous measurements
+produce no receipt. There is no passing outcome in this domain. Its
+standard review envelope says rejected, target coverage is exactly one,
+and the separate gate-result contract explicitly reports
+`independent_full_corpus_not_run`, with owner receipts not requalified.
+The existing publisher refuses it. The original coordinator terminal
+history, hold age, native journal and work state are not rewritten; this
+review is durable against the same original work and rechecked handoff.
+No native retry, owner operation or automatic reader promotion results.
