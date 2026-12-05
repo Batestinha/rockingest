@@ -38,9 +38,14 @@ def validate(fence):
             (0 if multi else 1)<=limit<=200 and 0<=fence['maxCanaries']<=limit)
     routes=fence['routes']
     require(isinstance(routes,list) and (0 if multi else 1)<=len(routes)<=8)
+    # A new aggregate grant can explicitly admit a commissioned xAI
+    # subscription, already supported by ordinary last-resort routing. Keep
+    # historical single-source v1 admission unchanged and never widen an
+    # already issued immutable scope by implication.
+    providers=('openai','anthropic','xai') if multi else ('openai','anthropic')
     for route in routes:
         require(isinstance(route,dict) and set(route)=={'connectionId','provider','model','settingsSha256','route'} and
-                route['provider'] in ('openai','anthropic') and protocol.checksum(route['route']) and protocol.checksum(route['settingsSha256']) and
+                route['provider'] in providers and protocol.checksum(route['route']) and protocol.checksum(route['settingsSha256']) and
                 isinstance(route['model'],str) and 1<=len(route['model'])<=160 and uuid(route['connectionId']))
     require(len({r['route'] for r in routes})==len(routes) and len({r['connectionId'] for r in routes})==len(routes))
     if not multi:

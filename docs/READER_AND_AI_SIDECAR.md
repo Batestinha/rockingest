@@ -436,6 +436,15 @@ work; the same broker journal reserves profile canaries and calls atomically.
 An empty approved route roster still provides complete read-only planning,
 subject hold accounting and explicit unscored fields. The shared-face ledger
 retains distinct held subjects rather than adding up group membership rows.
+For newly issued aggregate qualification windows, a reviewed scope may also
+explicitly admit an actually commissioned Grok/xAI **subscription** route.
+The ordinary broker continues to rank Claude/OpenAI first and xAI last
+within the exact admitted routes. Each provider/model/profile needs its own
+vision and structured canary; API access, an unknown credential generation
+or an unlisted route is not admitted. The stored window digest and prior
+calls, caps and source route roster remain immutable: a historical grant
+cannot gain a route or budget from this contract extension. Legacy
+single-source v1 window admission remains unchanged.
 The ordinary finite watch parks once all due work is settled or durably
 waiting, without interrupting a native call and without claiming source
 completion. Per-source current deterministic matches/mismatches and unscored

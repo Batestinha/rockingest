@@ -35,6 +35,19 @@ class FrozenWindow(unittest.TestCase):
         for bad in (source[:2],source+[{**source[0],'sourceId':uid(99)}],[{**source[0],'state':'edition_superseded'},*source[1:]]):
             with self.assertRaises(ValueError):frozen_guide_window.plan(FeedFixture(bad),reviewed(rows))
 
+    def test_explicit_aggregate_grok_subscription_does_not_widen_legacy_grant(self):
+        rows=roster()
+        route={'connectionId':uid(51),'provider':'xai','model':'grok-fixture','settingsSha256':sha(40),'route':sha(41)}
+        rows[1]['routes']=[route['route']]
+        requested={**reviewed(rows),'routes':[route],'maxAttempts':2,'maxCanaries':1}
+        window=frozen_guide_window.plan(FeedFixture(feed_rows(rows)),requested)
+        self.assertEqual(scope.scope_routes(window,{**rows[1],'field':'grade'}),{route['route']})
+        self.assertEqual(scope.scope_routes(window,{**rows[0],'field':'grade'}),set())
+        legacy={k:window[k] for k in ('id','notBefore','expires','maxAttempts','maxCanaries','routes','priorCallsSha256')}
+        legacy.update(contract=scope.CONTRACT,scope={k:rows[1][k] for k in ('sourceId','editionId','editionSha256')},fields=['grade'])
+        with self.assertRaises(scope.FenceError):scope.validate(legacy)
+        with self.assertRaises(scope.FenceError):scope.validate({**window,'routes':[dict(route,provider='unknown')]})
+
     def test_sleep_and_durable_no_op_when_all_due_targets_wait_or_abstain(self):
         with TemporaryDirectory(prefix='guide-frozen-schedule-') as tmp,closing(proposals.proposal_db(Path(tmp)/'holds.sqlite')) as db:
             s,e,i=uid(1),uid(2),uid(3);now=1000

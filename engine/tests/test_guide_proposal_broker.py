@@ -294,6 +294,50 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(calls,['related_canary','related_proposal'])
             self.assertEqual(self.post({'contract':protocol.CONTRACT,'case':passive,'evidence':[REF]}).status_code,503)
 
+    def test_aggregate_explicit_grok_subscription_last_resort_and_replay(self):
+        from rockingest_engine import guide_qualification_fence as fence
+        path=Path(self.config['commissionedFile'])
+        c=json.loads(path.read_bytes())
+        grok={**c['connections'][0],'id':uid(12),'provider':'xai'}
+        c['connections'].append(grok)
+        c['routing']['tasks']['topo_verification']['fallbacks'].append(
+            {'provider':'xai','accessType':'subscription','model':'model-one','reasoningSettings':{}})
+        path.write_text(json.dumps(c))
+        registry={'providers':{k:{'endpoint':'https://'+k+'.invalid/v1'} for k in ('openai','anthropic','xai')}}
+        calls=[]
+        def native(route,prompt,schema,images,config,identifier):
+            calls.append((route['provider'],'canary' if schema==broker.CANARY_SCHEMA else 'proposal'))
+            return protocol.canonical(self.canary_answer if schema==broker.CANARY_SCHEMA else ANSWER).decode(),{}
+        peer={**SCOPE,'sourceId':uid(25),'editionId':uid(26),'targetKey':'e'*64}
+        passive={**SCOPE,'sourceId':uid(27),'editionId':uid(28),'targetKey':'a'*64}
+        with patch.object(broker.task_routing,'registry',return_value=registry),patch.object(broker,'native',side_effect=native):
+            window=self.aggregate_window([SCOPE,peer,passive],max_attempts=4,max_canaries=2)
+            grok_route=next(r['route'] for r in window['routes'] if r['provider']=='xai')
+            regular_route=next(r['route'] for r in window['routes'] if r['provider']=='openai')
+            self.assertEqual([r['provider'] for r in broker.routing(broker.commissioned(self.config,broker.time()),'0'*64)],
+                             ['openai','xai'])
+            window['scopes'][1]['routes']=[grok_route]
+            window['scopes'][2]['routes']=[]
+            self.headers['X-Guide-Qualification-Window']=protocol.digest(window)
+            # API access cannot become an admitted subscription by reusing
+            # the same route/hash.
+            choices=broker.commissioned(self.config,broker.time())
+            self.assertEqual(fence.routes(self.config,[dict(choices[0],access='api')]),[])
+            first=self.post()
+            second=self.post({'contract':protocol.CONTRACT,'case':peer,'evidence':[REF]})
+            self.assertEqual((first.status_code,second.status_code),(200,200),(first.text,second.text))
+            self.assertEqual(calls,[('openai','canary'),('openai','proposal'),('xai','canary'),('xai','proposal')])
+            self.assertEqual(self.post().json(),first.json())
+            self.assertEqual(self.post({'contract':protocol.CONTRACT,'case':peer,'evidence':[REF]}).json(),second.json())
+            refused=self.post({'contract':protocol.CONTRACT,'case':passive,'evidence':[REF]})
+            self.assertEqual(refused.status_code,503)
+            # Changing the same issued source grant to add another account
+            # cannot reopen the existing journal, even with a new header.
+            window['scopes'][1]['routes'].append(regular_route)
+            self.headers['X-Guide-Qualification-Window']=protocol.digest(window)
+            self.assertEqual(self.post({'contract':protocol.CONTRACT,'case':peer,'evidence':[REF]}).status_code,409)
+            self.assertEqual(len(calls),4)
+
     def test_aggregate_atomic_cap_across_two_sqlite_connections(self):
         from threading import Barrier
         from rockingest_engine import guide_qualification_fence as fence
