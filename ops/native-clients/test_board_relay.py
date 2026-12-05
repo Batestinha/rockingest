@@ -77,6 +77,82 @@ class RelayTest(unittest.TestCase):
   # A later same-owner active claim defeats an earlier completion.
   lines.insert(lines.index('## Messages')+1,'- 2026-12-03 18:00Z | Claude sidecar-f1 to all | Taking the heavy slot now.')
   self.assertEqual(m.conflicts(lines,A),[active[0],active[-2],active[-1]])
+ def observed_queue(self):
+  return json.loads((HERE/'test-fixtures/native-board-priority-observed-lines.json').read_bytes())
+ def queue_board(self,messages,active=(),done=()):
+  return ['## Active',*active,'## Messages',*messages,'## Done',*done]
+ def test_actual_queued_release_claim_blocks_before_active_and_not_double_counted(self):
+  v=self.observed_queue()
+  messages=[v['grant'],v['request']]
+  lines=self.queue_board(messages,done=[v['actualPreviousHandback']])
+  self.assertEqual(m.conflicts(lines,A),[v['request']])
+  self.assertEqual(m.conflicts(self.queue_board(messages,[v['active']]),A),[v['active']])
+  # Same-minute grant identifies #263 but does not settle the queue.
+  self.assertEqual(m.grant_anchors(m.board_entry(v['request']),m.queued_entries(lines)),{'#263'})
+  self.board.write_text('# Agent board\n'+'\n'.join(lines)+'\n')
+  before=self.board.read_bytes();self.assertEqual(self.do(self.req('acquire'))['reason'],'shared_board_conflict')
+  self.assertEqual(self.board.read_bytes(),before)
+ def test_queued_wabp_yields_only_at_safe_renewal_and_release_ack_unchanged(self):
+  v=self.observed_queue();a=self.do(self.req('acquire'));self.assertEqual(a['state'],'acquired')
+  old=self.board.read_text();self.board.write_text(old.replace('## Messages','## Messages\n'+v['request']))
+  before=self.board.read_bytes();r=self.do(self.req('heartbeat'))
+  self.assertEqual(r['reason'],'shared_board_conflict')
+  self.assertEqual(r['boardLineSha256'],a['boardLineSha256'])
+  self.assertEqual(self.board.read_bytes(),before)  # never interrupt/remove owned lease
+  req=self.req('release',outcome='blocked');released=self.do(req)
+  self.assertEqual(released['state'],'released')
+  self.assertEqual(self.do(req)['boardLineSha256'],released['boardLineSha256'])
+  self.assertIn(v['request'],self.board.read_text())
+  self.assertEqual(self.do(self.req('acquire'))['reason'],'shared_board_conflict')
+ def test_same_sender_task_and_actual_prior_handbacks(self):
+  v=self.observed_queue()
+  historical=[x for group in v['historicalCompletedRequests'] for x in group]
+  # Actual old lane requests remain in Messages but each has affirmative
+  # same-sender handling/handback; no age heuristic is necessary.
+  self.assertEqual(m.conflicts(self.queue_board(historical,done=[v['actualPreviousHandback']]),A),[])
+  # Exact actual 20:20 handback uses PR 262 rather than #262, normalize
+  # both without conflating #263 or another sender's completion.
+  q262='- 2026-12-05 20:18Z | Codex wabp-console-native-update | Requesting the shared release lane for WABP #262.'
+  self.assertEqual(m.conflicts(self.queue_board([q262],done=[v['actualPreviousHandback']]),A),[])
+  p=[v['grant'],v['request']]
+  wrong='- 2026-12-05 20:55Z | Claude wabp-native-invariant | SLOT FREE: WABP PR 262 completed.'
+  other='- 2026-12-05 20:55Z | Codex other to Claude wabp-native-invariant | SLOT FREE: WABP #263 completed.'
+  later='- 2026-12-05 20:55Z | Claude wabp-native-invariant | SLOT FREE: WABP #263 completed; heavy lane is yours.'
+  self.assertEqual(m.conflicts(self.queue_board(p+[wrong,other]),A),[v['request']])
+  self.assertEqual(m.conflicts(self.queue_board(p+[later]),A),[])
+ def test_matching_completed_or_withdrawn_message_but_not_build_done(self):
+  q='- 2026-12-05 10:00Z | Claude wabp-release | Requesting the shared release lane for WABP #123.'
+  build='- 2026-12-05 11:00Z | Claude wabp-release | BUILD DONE: WABP #123. Next activation pending.'
+  self.assertEqual(m.conflicts(self.queue_board([q,build]),A),[q])
+  completed='- 2026-12-05 12:00Z | Claude wabp-release | DONE: WABP #123 release verified.'
+  withdrawn='- 2026-12-05 12:00Z | Claude wabp-release | WITHDRAWN: WABP #123 release.'
+  returned='- 2026-12-05 12:00Z | Claude wabp-release | Returning the shared release lane now.'
+  for x in (completed,withdrawn,returned):
+   self.assertEqual(m.conflicts(self.queue_board([q,build,x]),A),[])
+ def test_same_minute_exact_withdrawal_obeys_message_order(self):
+  q='- 2026-12-05 10:00Z | Claude wabp-release | Requesting the shared release lane for WABP #123.'
+  withdraw='- 2026-12-05 10:00Z | Claude wabp-release | WITHDRAWN: WABP #123 release.'
+  self.assertEqual(m.conflicts(self.queue_board([withdraw,q]),A),[])
+  self.assertEqual(m.conflicts(self.queue_board([q,withdraw]),A),[q])
+ def test_unwithdrawn_request_has_no_age_expiry_and_future_promise_is_not_handback(self):
+  q='- 2026-01-01 01:00Z | Claude wabp-release | Requesting the heavy release lane for WABP #123.'
+  future='- 2026-01-01 02:00Z | Claude wabp-release | I will be returning the heavy lane after the release.'
+  ask='- 2026-01-01 03:00Z | Claude wabp-release | Please signal when the lane is free.'
+  planned='- 2026-01-01 04:00Z | Claude wabp-release | Handoff to Rockingest after my release.'
+  self.assertEqual(m.conflicts(self.queue_board([q,future,ask,planned]),A),[q])
+  withdraw='- 2026-01-01 05:00Z | Claude wabp-release | I withdraw my shared release lane request.'
+  self.assertEqual(m.conflicts(self.queue_board([q,future,ask,planned,withdraw]),A),[])
+ def test_distinct_request_crossed_completion_and_generic_fixture(self):
+  a='- 2026-12-05 10:00Z | Claude wabp-release | Requesting the shared release lane for WABP #123.'
+  b='- 2026-12-05 11:00Z | Claude wabp-release | Requesting the shared release lane for WABP #124.'
+  cancel='- 2026-12-05 12:00Z | Claude wabp-release | I withdraw my shared release lane request.'
+  self.assertEqual(m.conflicts(self.queue_board([b,a,cancel]),A),[a])
+  fixture='- 2026-12-05 11:00Z | Codex wabp-settings-live-checks | Requesting the next safe slot for one short isolated WABP fixture run on strongsidecar. Local preparation only until handoff.'
+  quoted='- 2026-12-05 11:00Z | Codex rockingest-test | Acknowledged WABP request: shared release lane. Local-only.'
+  indirect='- 2026-12-05 11:00Z | Codex rockingest-test | Claude X is requesting the shared WABP release lane.'
+  self.assertEqual(m.conflicts(self.queue_board([fixture,quoted,indirect]),A),[])
+  repeated=a.replace('10:00Z','10:01Z')
+  self.assertEqual(len(m.conflicts(self.queue_board([repeated,a]),A)),1)
  def test_attempt_can_resume_after_real_release_without_erasing_history(self):
   a=self.req('acquire');self.assertEqual(self.do(a)['state'],'acquired')
   later=self.t+datetime.timedelta(seconds=5)

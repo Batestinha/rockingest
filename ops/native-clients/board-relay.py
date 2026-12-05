@@ -206,6 +206,158 @@ def newer_completion(entry,lines):
                   (terminal_message(v[2]) or v[2].casefold().startswith(('installed:','release live','live:')))]
         return bool(matching)
     return False
+def message_request(text,owner=''):
+    """Explicit WABP release-lane ask, not incidental historic slot chatter."""
+    low=text.casefold()
+    if not re.search(r'\bwabp\b',low) and not re.match(r'^(codex|claude) wabp(?:[- ]|$)',owner.casefold()):return False
+    # Acknowledge/quote another agent's request is not a self-assertion.
+    if re.search(r'\b(?:acknowledged|acknowledging|received|noted)\b[^.]{0,100}\brequest\b',low):return False
+    direct=None
+    for clause in re.split(r'[.!?;]',low):
+        direct=re.match(r'^(?:to [^:]{1,150}:\s*)?(?:(?:i am )?requesting|i request|request:)\s+(.{1,200})',clause.strip())
+        if direct:break
+    if not direct:return False
+    ask=direct.group(1)
+    lane=bool(re.search(r'\b(?:shared (?:release |heavy )?(?:lane|slot)|(?:strongsidecar )?heavy (?:release )?(?:lane|slot)|(?:strongsidecar |wabp )?release (?:lane|slot))\b',ask))
+    activation=bool(re.search(r'\bwabp\b[^.]{0,100}\bactivation window\b',ask))
+    handoff=bool(re.search(r'\bwabp handoff\b',ask) and re.search(r'\b(?:release|refresh|activation|rollout)\b',low))
+    release=bool(re.search(r'\b(?:release|activation|activate|rollout|refresh)\b',low))
+    return activation or handoff or lane and release
+
+def affirmative_clause(clause,pattern):
+    # No future promise, conditional handback, recipient request or quoted
+    # signal is evidence that this sender actually returned the lane.
+    m=re.search(pattern,clause)
+    if not m:return False
+    before=clause[:m.start()]
+    after=clause[m.end():]
+    if re.search(r'\b(?:after|when|once|until|will)\b',after) and not re.search(r'\b(?:now|completed|finished|verified|returned|handed)\b',clause):return False
+    return not re.search(r'\b(?:please|when|once|after|until|will|would|if|expect(?:ed)?|request(?:ing)?|may|can)\b',before)
+
+def queued_release(text):
+    """Affirmative same-sender terminal lane event (not a promise to yield)."""
+    low=text.casefold()
+    if any(x in low for x in ('taking the heavy slot','retaking the heavy slot','starting one guarded','activating wabp','installing now')):return False
+    patterns=(r'^(?:slot free|handoff|handback)\s*[:.!]|^handoff to\b',
+        r'\b(?:returning|returned|handing|handed|yielding|yielded) (?:the |my )?(?:(?:shared|strongsidecar|wabp|heavy|release) )*(?:lane|slot)s?\b',
+        r'\b(?:(?:the )?(?:shared|strongsidecar|wabp|heavy|release) )*(?:lane|slot)s? (?:is|are) (?:now )?(?:free|yours(?: again)?|handed back)\b',
+        r'\b(?:withdraw(?:n|ing)?|cancel(?:led|ling)?) (?:my |the )?(?:wabp |shared |heavy |release )*(?:lane|slot|handoff) request\b',
+        r'\b(?:lane|slot|handoff) request (?:is |was )?(?:withdrawn|cancelled)\b')
+    return any(affirmative_clause(clause.strip(),pattern) for clause in re.split(r'[.;!?]',low) for pattern in patterns)
+
+def queued_claim(text):
+    low=text.casefold()
+    pattern=r'\b(?:holds the shared lane|taking (?:the |your |this )?(?:(?:wabp|heavy|shared|release) )*(?:lane|slot|window)|using the lane|build started|activating wabp)\b'
+    return any(affirmative_clause(c.strip(),pattern) for c in re.split(r'[.;!?]',low))
+
+def queue_anchors(text):
+    prs={x for x in task_anchors(text) if x.startswith('#')}
+    prs|={'#'+x for x in re.findall(r'\b(?:PR|pull request)s?\s+#?(\d{2,6})\b',text,re.I)}
+    return prs or task_anchors(text)
+
+def queued_withdrawal(text):
+    low=text.casefold()
+    if re.match(r'^(?:withdrawn|cancelled):',low) and re.search(r'\b(?:wabp|lane|slot|handoff|release)\b',low):return True
+    pattern=r'\b(?:withdraw(?:n|ing)?|cancel(?:led|ling)?) (?:my |the )?(?:wabp |shared |heavy |release )*(?:lane|slot|handoff) request\b|\b(?:lane|slot|handoff) request (?:is |was )?(?:withdrawn|cancelled)\b'
+    return any(affirmative_clause(c.strip(),pattern) for c in re.split(r'[.;!?]',low))
+
+def grant_anchors(entry,requests):
+    """Bind an anchorless request to an exact contemporaneous named grant.
+
+    Another sender's handoff may identify the task, never cancel the queue.
+    """
+    stamp,owner,_=entry;key=owner.casefold();matches=[]
+    for line,other in requests:
+        if other[0]!=stamp or other[1]==owner:continue
+        low=other[2].casefold()
+        # Require exact named recipient before a definite grant, not a
+        # mention of that sender elsewhere in the board entry.
+        raw_sender=line.split('|',2)[1].strip().casefold()
+        recipient=low.startswith('to '+key+':') or raw_sender.endswith(' to '+key)
+        if recipient and re.search(r'\b(?:hands? (?:the )?(?:shared |heavy |release )*lane to you now|(?:lane|slot) is yours(?: now)?)\b',low):
+            a=queue_anchors(other[2])
+            if a:matches.append(a)
+    return matches[0] if matches and all(v==matches[0] for v in matches) else set()
+
+def queued_done(text):
+    low=text.casefold()
+    return bool(re.search(r'^(?:done|finished|complete|pass)[.:, ]',low) or
+                re.search(r'\b(?:release|rollout|activation|deployment|build) (?:is )?(?:complete|completed|verified|finished|live)\b',low) or
+                re.search(r'\b(?:deployed signed wabp|wabp[^.]{0,100} is live)\b',low))
+
+def queued_completed_message(text):
+    # BUILD DONE is not the requested WABP release done. A new activation
+    # or still-running host phase after a purported terminal is not a yield.
+    low=text.casefold()
+    if re.search(r'\b(?:pending|queued|not started|waiting|still running|will activate|next activation|build done)\b',low):return False
+    return bool(re.match(r'^(?:done|finished|completed)[.:, ]',low) or
+                re.search(r'\b(?:release|rollout|activation|deployment) (?:is )?(?:complete|completed|verified|finished|live)\b',low))
+
+def queued_entries(lines):
+    # The board keeps Messages and rolling Done. Process actual explicit
+    # release requests only from Messages; Active remains stock authority.
+    _,b,d=active_bounds(lines)
+    if b>=len(lines) or lines[b]!='## Messages':return []
+    return [(line,e) for line in lines[b+1:d] if (e:=board_entry(line))]
+
+def queue_conflicts(lines,active):
+    """Unresolved explicit requests, exactly attributed to the same sender.
+
+    No age expiration or recipient-as-sender. A later owning Active line
+    replaces the queue evidence while conflicting. Explicit completed or
+    withdrawn lane claims settle it, including historical handbacks. A
+    grant by a *different* sender alone does not settle the request.
+    """
+    requests=queued_entries(lines)
+    _,_,d=active_bounds(lines)
+    history=[(entry,False,i) for i,(_,entry) in enumerate(requests)]
+    history += [(entry,True,None) for line in lines[d+1:] if (entry:=board_entry(line))]
+    by_owner={}
+    for e,done,idx in history:by_owner.setdefault(e[1],[]).append((e,done,idx))
+    active_by_owner={}
+    for line in active:
+        if (entry:=board_entry(line)):active_by_owner.setdefault(entry[1],[]).append(entry)
+    for line in active_entries(lines):
+        if (e:=board_entry(line)):by_owner.setdefault(e[1],[]).append((e,False,None))
+    out=[];seen=set()
+    for request_idx,(line,entry) in enumerate(requests):
+        if not message_request(entry[2],entry[1]):continue
+        stamp,owner,text=entry;anchors=queue_anchors(text) or grant_anchors(entry,requests)
+        # If the exact owner already has a conflicting Active claim for this
+        # request, don't count that very same lane request a second time.
+        if any(a[0]>=stamp and (not anchors or anchors==queue_anchors(a[2]))
+               for a in active_by_owner.get(owner,[])):continue
+        # Walk affirmative later events in timestamp order. A claim can
+        # supply a missing task anchor, but a crossed new request/claim
+        # cannot be used to discharge an older anchored obligation.
+        # For minute-resolution ties only a newer Messages row (newest
+        # first) or an exact anchored Done row can settle this request.
+        events=[(e,done,idx) for e,done,idx in by_owner.get(owner,[])
+                if e[0]>stamp or e[0]==stamp and (idx is not None and idx<request_idx or
+                    done and bool(anchors) and anchors==queue_anchors(e[2]))]
+        events.sort(key=lambda x:(x[0][0],-x[2] if x[2] is not None else 1))
+        claimed=False;closed=False;crossed=False
+        for e,done,_ in events:
+            t=e[2];other=queue_anchors(t)
+            if message_request(t,owner):
+                if not (anchors and other and anchors==other) and t.casefold()!=text.casefold():crossed=True
+                continue
+            if queued_claim(t):
+                if anchors and other and anchors!=other:crossed=True
+                elif not crossed:claimed=True;anchors=anchors or other
+                continue
+            same=bool(anchors) and anchors==other
+            if queued_withdrawal(t) and (same or not crossed and not other):
+                closed=True;break
+            if queued_release(t) and (same or not crossed and not other):
+                closed=True;break
+            if (done and queued_done(t) or queued_completed_message(t)) and (same or not crossed and (claimed and not other or not anchors and owner.startswith('Codex '))):
+                closed=True;break
+        if not closed:
+            key=(owner,tuple(sorted(anchors)) if anchors else text.casefold())
+            if key not in seen:seen.add(key);out.append(line)
+    return out
+
 def conflicts(lines,attempt):
     out=[]
     for line in active_entries(lines):
@@ -216,7 +368,7 @@ def conflicts(lines,attempt):
         text=entry[2] if entry else line
         if direct_inactive(text) or safe_local(text) or (entry and newer_completion(entry,lines)):continue
         out.append(line)
-    return out
+    return out+queue_conflicts(lines,out)
 def board_state(board):
     raw=read_direct(board,2*1024*1024,os.getuid());need(raw.endswith(b'\n'),'board_not_complete')
     return raw,raw.decode('utf-8').splitlines()
