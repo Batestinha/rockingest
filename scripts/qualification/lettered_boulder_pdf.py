@@ -42,6 +42,7 @@ FADING_LAYOUT = 'fading_lettered_boulder_table'
 FADING_TITLE = r'(?:Boulder|Bloc|Bloco|Bloque)\s+([0-9]{1,6}[A-Z]?)'
 TABLE_MARKS = '*★☆✶✦'
 RUNNING_HEADER_PHASE = 'printed_running_header_v1'
+RUNNING_HEADER_LANGUAGES = 'por+spa+eng'
 RUNNING_HEADER_TYPES = (
     ('mapSector', r'(?:sector|setor|secteur)\s+(?:map|mapa|carte)|(?:map|mapa|carte)\s+(?:(?:of|de|du|del|do)\s+)?(?:sector|setor|secteur)'),
     ('sector', r'(?:sector|setor|secteur|settore)'),
@@ -253,7 +254,8 @@ class ScanReads:
         self.remaining = 640
         self.seconds = 150.
 
-    def read(self, image, region, *, bar=None, alphabet=None, segmentation=None, scale=1, contrast=False):
+    def read(self, image, region, *, bar=None, alphabet=None, segmentation=None, scale=1, contrast=False,
+             languages='eng+por'):
         if self.remaining<=0 or self.seconds<=0:
             return None, 'lettered_table_scan_budget'
         self.remaining -= 1
@@ -282,7 +284,7 @@ class ScanReads:
             with TemporaryFile() as output:
                 segmentation = segmentation or ('10' if alphabet else '6' if bar else '7')
                 symbols = ['-c',f'tessedit_char_whitelist={alphabet}'] if alphabet else []
-                subprocess.run(['tesseract','stdin','stdout','-l','eng+por','--dpi','200',
+                subprocess.run(['tesseract','stdin','stdout','-l',languages,'--dpi','200',
                                 '--psm',segmentation,*symbols,'tsv'],input=source.getvalue(),
                                      stdout=output,stderr=subprocess.DEVNULL,check=True,
                                      env={'PATH':os.defpath,'LC_ALL':'C.UTF-8','OMP_THREAD_LIMIT':'1'},preexec_fn=bounded_secondary,
@@ -430,7 +432,8 @@ def header_bands(image):
 
 
 def header_read(page,image,reader,region,*,parts=(),bar=None):
-    visual,_ = reader.read(image,region,bar=bar,segmentation='7',scale=2,contrast=True)
+    visual,_ = reader.read(image,region,bar=bar,segmentation='7',scale=2,contrast=True,
+                           languages=RUNNING_HEADER_LANGUAGES)
     if not visual or not visual[0]:
         return None
     words = sorted(visual[0],key=lambda item:item[1]['x'])
@@ -474,7 +477,7 @@ def header_context_candidates(measured):
 def raster_header_anchors(page,image,reader):
     """An opener without a usable text layer must still print an explicit typed title."""
     region = locations.box([(.035,.087),(.965,.34)])
-    visual,_ = reader.read(image,region,segmentation='11',scale=1,contrast=True)
+    visual,_ = reader.read(image,region,segmentation='11',scale=1,contrast=True,languages=RUNNING_HEADER_LANGUAGES)
     if not visual or not visual[0]:
         return [],False
     lines = []
