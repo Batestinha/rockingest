@@ -637,6 +637,30 @@ class GuideObserverAPI(unittest.TestCase):
                 self.assertEqual(self.evidence(target,scope,item['key'],snapshot).status_code,403)
             coverage=self.get(root+'/coverage',limit=32).json()
             self.assertNotIn(face.FIELD,{i.get('field') for i in coverage['items']})
+            with patch.dict(os.environ,{'ENGINE_GUIDE_OBSERVER_ANONYMOUS_FACE_QUESTIONS':'enabled'}):
+                offset,basis,ordinary=0,None,[]
+                while offset is not None:
+                    params={'offset':offset,'limit':16}
+                    if basis:params['snapshot']=basis
+                    page=self.get(root+'/coverage',**params)
+                    self.assertEqual(page.status_code,200,page.text)
+                    page=page.json();basis=page['snapshot'];offset=page['nextOffset']
+                    ordinary.extend(i for i in page['items'] if i.get('field')==face.FIELD)
+                self.assertEqual(len(ordinary),len({i['sharedReviewScope']['key'] for i in ordinary}))
+                self.assertTrue(ordinary)
+                first=ordinary[0]
+                self.assertIn(first['sourceSubjectId'],first['sharedReviewScope']['subjectIds'])
+                ordinary_ref=next(e for e in first['evidence'] if e['role']=='inspectionScope')
+                ordinary_target=root+'/evidence/'+ordinary_ref['id']
+                signed=self.evidence(ordinary_target,ordinary_ref,first['key'],basis)
+                self.assertEqual(signed.status_code,200,signed.text)
+                self.assertEqual(signed.json()['sourceProof']['targetSubjectId'],first['sourceSubjectId'])
+                self.assertEqual(signed.json()['scopeSha256'],first['questionKey'])
+                self.assertEqual(self.evidence(ordinary_target,ordinary_ref,first['key'],'0'*64).status_code,404)
+                study=self.get(root+'/anonymous-face-study/'+first['sourceSubjectId']).json()
+                self.assertEqual(study['item']['key'],first['key'])
+                self.assertEqual([e['id'] for e in study['item']['evidence']],[e['id'] for e in first['evidence']])
+            self.assertEqual(self.evidence(ordinary_target,ordinary_ref,first['key'],basis).status_code,409)
             row=next(r for r in self.physical_entries if r['subjectId']==subject)
             row['assemblyErrors']=[]
             self.assertEqual(self.evidence(target,scope,item['key'],snapshot).status_code,409)

@@ -13,9 +13,10 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, anonymous_face, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
 from . import proposal_protocol as protocol
-from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
+from .__main__ import (Feed, FeedError, bounded, cursor_after, database, packed, scope,
+                       record_feed_diagnostic, feed_diagnostics, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS capture_scans(
@@ -46,6 +47,12 @@ CREATE TABLE IF NOT EXISTS proposal_source_rechecks(
  result_key TEXT NOT NULL, policy TEXT NOT NULL, target_key TEXT NOT NULL, attempts INTEGER NOT NULL,
  next_at INTEGER, state TEXT NOT NULL, reason TEXT, PRIMARY KEY(result_key,policy));
 CREATE TABLE IF NOT EXISTS proposal_budget_reopens(result_key TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS anonymous_face_members(
+ target_key TEXT NOT NULL,source TEXT NOT NULL,edition TEXT NOT NULL,section TEXT NOT NULL,
+ scope_key TEXT NOT NULL,subject_id TEXT NOT NULL,representative INTEGER NOT NULL,hold_key TEXT,
+ inventory TEXT NOT NULL,capture_snapshot TEXT NOT NULL,first_seen INTEGER NOT NULL,
+ PRIMARY KEY(target_key,subject_id));
+CREATE INDEX IF NOT EXISTS anonymous_face_members_hold ON anonymous_face_members(hold_key,inventory,capture_snapshot);
 """
 
 
@@ -157,6 +164,8 @@ def scan_step(db,feed,now,interval,warm_due):
         page = feed.page(path,row['cursor'],row['snapshot'],20)
         with db:
             unchanged=store_capture_page(db,row,page,now,interval)
+            if page['nextOffset'] is None:
+                record_feed_diagnostic(db,feed,'coverage/'+protocol.digest(scope(row)),now)
         if unchanged:
             warm_due[(*scope(row),row['inventory'])]=now+interval
         return 'coverage_page_observed'
@@ -164,6 +173,7 @@ def scan_step(db,feed,now,interval,warm_due):
         issue = error if isinstance(error,FeedError) else FeedError(422,'proposal_coverage_invalid')
         reset = issue.status==409
         with db:
+            record_feed_diagnostic(db,feed,'coverage/'+protocol.digest(scope(row)),now,issue)
             db.execute("""UPDATE capture_scans SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=?
               WHERE (source,edition,section)=(?,?,?)""",(0 if reset else row['cursor'],None if reset else row['snapshot'],
                    now+max(60,interval),now,issue.reason,*scope(row)))
@@ -220,12 +230,20 @@ def candidate(case,source,edition,section,*,kind,field,key,inventory):
 
 
 def target(db,case,now,*,capture_snapshot=None):
+    first_seen = now
+    if case.get('field')==anonymous_face.FIELD:
+        earliest=db.execute('SELECT min(first_seen) FROM anonymous_face_members WHERE target_key=?',
+                            (case['targetKey'],)).fetchone()[0]
+        if earliest is not None:
+            first_seen=min(now,earliest)
     db.execute("""INSERT INTO proposal_targets(key,source,edition,section,kind,case_json,first_seen,next_at)
        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET case_json=excluded.case_json,
-       next_at=CASE WHEN proposal_targets.result_key IS NULL AND proposal_targets.evidence_state IS NOT ?
+       first_seen=min(proposal_targets.first_seen,excluded.first_seen),
+       next_at=CASE WHEN proposal_targets.case_json<>excluded.case_json
+                         AND proposal_targets.result_key IS NULL AND proposal_targets.evidence_state IS NOT ?
                    THEN excluded.next_at ELSE proposal_targets.next_at END
-       WHERE proposal_targets.case_json<>excluded.case_json""",
-       (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),now,now,
+       WHERE proposal_targets.case_json<>excluded.case_json OR proposal_targets.first_seen>excluded.first_seen""",
+       (case['targetKey'],case['sourceId'],case['editionId'],case['section'],case['kind'],packed(case),first_seen,now,
         protocol.DEFERRED))
     if capture_snapshot:
         old=db.execute("""SELECT p.result_key,p.runs,p.next_at,r.record FROM proposal_targets p
@@ -236,13 +254,49 @@ def target(db,case,now,*,capture_snapshot=None):
                 WHERE key=? AND result_key=?""",(max(now,old['next_at']),case['targetKey'],old['result_key']))
 
 
-def website_placements(db,row):
+def retain_face_scope(db,row,item,target_key,now):
+    group=item.get('sharedReviewScope')
+    subjects=(group or {}).get('subjectIds') if isinstance(group,dict) else None
+    if (not isinstance(group,dict) or set(group)!={'key','subjectIds'} or
+            not protocol.checksum(group['key']) or not isinstance(subjects,list) or
+            not 2<=len(subjects)<=5 or not all(isinstance(v,str) for v in subjects) or
+            len(set(subjects))!=len(subjects) or item.get('sourceSubjectId') not in subjects):
+        return False
+    try:
+        if any(protocol.identifier(v)!=v for v in subjects):
+            return False
+    except ValueError:
+        return False
+    for subject in subjects:
+        holds=db.execute("""SELECT key,first_seen FROM holds WHERE (source,edition,section)=(?,?,?)
+                AND state='open' AND json_extract(observation,'$.inventoryId')=?
+                AND json_extract(observation,'$.sourceSubjectId')=?
+                AND json_extract(observation,'$.hold.code')='physical_rock_unresolved' ORDER BY key LIMIT 2""",
+                (*scope(row),row['inventory'],subject)).fetchall()
+        unique=holds[0] if len(holds)==1 else None
+        db.execute("""INSERT INTO anonymous_face_members VALUES(?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(target_key,subject_id) DO UPDATE SET hold_key=excluded.hold_key,inventory=excluded.inventory,
+                capture_snapshot=excluded.capture_snapshot,first_seen=min(anonymous_face_members.first_seen,excluded.first_seen)
+            WHERE (anonymous_face_members.hold_key,anonymous_face_members.inventory,anonymous_face_members.capture_snapshot)
+                IS NOT (excluded.hold_key,excluded.inventory,excluded.capture_snapshot) OR
+                anonymous_face_members.first_seen>excluded.first_seen""",
+            (target_key,*scope(row),group['key'],subject,int(subject==item['sourceSubjectId']),
+             unique['key'] if unique else None,row['inventory'],row['complete_snapshot'],unique['first_seen'] if unique else now))
+    return True
+
+
+def website_placements(db,row,now):
     from . import website_assessment as website
 
     placements = []
     for item in capture_rows(db,row,(website.KIND,)):
         kind = 'held' if item['targeted'] else 'sample'
-        key = protocol.digest([website.CONTRACT,*scope(row),item['key']])
+        # Anonymous face already has a manual study's exact wire identity.
+        # The normal worker must reuse its broker journal result rather than
+        # issue a different key merely because selection is now autonomous.
+        key = item['key'] if item['field']==anonymous_face.FIELD else protocol.digest([website.CONTRACT,*scope(row),item['key']])
+        if item['field']==anonymous_face.FIELD and not retain_face_scope(db,row,item,key,now):
+            continue
         case = candidate({**item,'source':{k:item[k] for k in ('slot','panelId') if k in item}},*scope(row),
                          kind=kind,field=item['field'],key=key,inventory=row['inventory'])
         case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
@@ -272,7 +326,7 @@ def choose_targets(db,now,seed,samples):
         if row['planned']==basis:
             continue
         inventory = row['inventory']
-        scoped_website = website_placements(db,row)
+        scoped_website = website_placements(db,row,now)
         accounted = capture_rows(db,row,('tableRow','gallery','pdfPage','uncataloguedImage','captureHold','sectionText'))
         db.execute("""INSERT INTO proposal_admission_plans VALUES(?,?,?,?)
             ON CONFLICT(source,edition,section) DO UPDATE SET basis=excluded.basis
@@ -429,6 +483,9 @@ def selection(db,row,case):
     capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'),
                            keys=(capture_key,*location.get('companionItemKeys',[])) if capture_key else ())
     if case['field']=='physicalRock' and data:
+        if db.execute("""SELECT 1 FROM anonymous_face_members WHERE hold_key=? AND inventory=?
+                AND capture_snapshot=? LIMIT 1""",(row['key'],case['inventoryId'],active['complete_snapshot'])).fetchone():
+            return [],'physical_rock_shared_face_review_pending'
         observed = db.execute("""SELECT document FROM observed_items
             WHERE (source,edition,section,item_key,inventory)=(?,?,?,?,?)""",
             (*scope(row),data['itemKey'],case['inventoryId'])).fetchone()
@@ -584,7 +641,7 @@ def fair_target(db,now):
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
-                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict'),
+                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict','websiteAnonymousFace'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 
@@ -866,7 +923,7 @@ def transport_deferral(error,now,interval):
         return None
     if error.status==429 and error.reason==protocol.BUDGET_REASON:
         return protocol.budget_reset(now)
-    if (error.status,error.reason)==(503,'proposal_grade_conflict_strategy_uncommissioned'):
+    if error.status==503 and error.reason in ('proposal_grade_conflict_strategy_uncommissioned','proposal_anonymous_face_strategy_uncommissioned'):
         # The broker refused before begin_job/native reservation. Preserve
         # its first age and run budget until ordinary field commissioning.
         return now+max(900,interval)
@@ -937,9 +994,16 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         db.execute('UPDATE proposal_targets SET last_attempt=?,next_at=?,runs=runs+1,evidence_state=NULL WHERE key=?',
                    (now,now+max(60,interval),row['key']))
 
-    def attempted_hold():
+    def attempted_hold(receipt=None):
         db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
                    (now,now+max(60,interval),row['key']))
+        if case['field']==anonymous_face.FIELD and receipt and (receipt.get('provider') or receipt.get('attempts')):
+            # Mentioning neighbours in the shared roster is not an
+            # independent model reading or disposition of their holds.
+            db.execute("""UPDATE holds SET last_attempt=?,next_eligible=? WHERE state='open' AND key IN (
+                SELECT hold_key FROM anonymous_face_members WHERE target_key=? AND representative=1
+                AND inventory=? AND capture_snapshot=?)""",
+                (now,now+max(60,interval),row['key'],case['inventoryId'],row['complete_snapshot']))
 
     def defer(receipt,deadline):
         recorded={**receipt,'case':case}
@@ -1022,7 +1086,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
            and retry!=attempt)
     with db:
         if row['kind']=='held' and (case['field']!='physicalRock' or receipt.get('provider') or receipt.get('attempts')):
-            attempted_hold()
+            attempted_hold(receipt)
         if retain_marked and signed:
             marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
@@ -1063,7 +1127,16 @@ def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
         rechecks=[{'originalResultKey':row['result_key'],'policy':row['policy'],'targetKey':row['target_key'],
                    'attempts':row['attempts'],'state':row['state'],'reason':row['reason'],'nextAt':row['next_at']}
                   for row in db.execute('SELECT * FROM proposal_source_rechecks ORDER BY rowid DESC LIMIT ?',(limit,))]
-    return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
+    faces=[]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='anonymous_face_members'").fetchone():
+        faces=[dict(r) for r in db.execute("""SELECT m.scope_key,m.target_key,m.subject_id,m.representative,
+                    m.hold_key,m.first_seen,t.evidence_state,t.result_key,
+                    (s.status='active' AND m.inventory=s.inventory AND m.capture_snapshot=c.complete_snapshot) AS current
+             FROM anonymous_face_members m JOIN sections s USING(source,edition,section)
+             LEFT JOIN capture_scans c USING(source,edition,section)
+             LEFT JOIN proposal_targets t ON t.key=m.target_key ORDER BY m.first_seen,m.target_key,m.subject_id LIMIT ?""",(limit,))]
+    return {'contract':protocol.CONTRACT,'anonymousFaceReviewMembers':faces,'feedDiagnostics':feed_diagnostics(db,limit),
+            'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
             **marked_delivery.export(db,now,limit,marked_after),
             'independentReview':review.export(db,findings_after,limit),
             'providerLivenessAlarm':proposal_liveness.alarm(db,now,3600,limit),
@@ -1138,6 +1211,7 @@ def main():
     parser.add_argument('--control',type=Path,help='Operator-provisioned pause directory')
     parser.add_argument('--feed-origin')
     parser.add_argument('--feed-token-file',type=Path)
+    parser.add_argument('--feed-timeout-seconds',type=bounded(1,MAX_FEED_TIMEOUT),default=DEFAULT_FEED_TIMEOUT)
     parser.add_argument('--broker-origin')
     parser.add_argument('--broker-token-file',type=Path)
     parser.add_argument('--marked-delivery-origin',default=os.environ.get('GUIDE_MARKED_DELIVERY_ORIGIN') or None)
@@ -1178,7 +1252,7 @@ def main():
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error('another proposal runner owns this state file')
-        feed = Feed(args.feed_origin,args.feed_token_file,8)
+        feed = Feed(args.feed_origin,args.feed_token_file,args.feed_timeout_seconds)
         broker = None if args.review_only else Broker(args.broker_origin,args.broker_token_file,2000)
         submitter = (marked_delivery.Submitter(args.marked_delivery_origin,args.marked_delivery_token_file,12)
                      if args.marked_delivery_origin else None)

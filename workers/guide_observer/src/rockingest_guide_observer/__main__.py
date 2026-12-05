@@ -22,6 +22,8 @@ from . import supervision
 PREFIX = '/guide-observer/v1'
 MAX_BODY = 540 * 1024
 MAX_EVIDENCE = 1024 * 1024
+DEFAULT_FEED_TIMEOUT = 20
+MAX_FEED_TIMEOUT = 60
 SHA = re.compile(r'[a-f0-9]{64}\Z')
 NAME = re.compile(r'[a-z0-9_]{1,120}\Z')
 
@@ -34,6 +36,7 @@ class FeedError(Exception):
     def __init__(self,status,reason):
         super().__init__(reason)
         self.status,self.reason = status,reason
+        self.diagnostic = None
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -54,6 +57,7 @@ class Feed:
         self.origin = origin.rstrip('/')
         self.header = {'X-Guide-Observer-Token':token.decode('ascii')}
         self.timeout = timeout
+        self.last_request = None
         self.opener = build_opener(ProxyHandler({}),NoRedirect())
 
     def body(self,response,limit,deadline):
@@ -70,19 +74,47 @@ class Feed:
     def request(self,path,params,limit,*,capability=None):
         headers = self.header if capability is None else {**self.header,'X-Guide-Evidence-Capability':capability}
         request = Request(self.origin+PREFIX+path+'?'+urlencode(params),headers=headers)
-        deadline = time.monotonic()+self.timeout
+        started = time.monotonic()
+        deadline = started+self.timeout
+        operation = ('reader-evidence' if '/reader-evidence/' in path else 'evidence' if '/evidence/' in path else
+                     'anonymous-face-study' if '/anonymous-face-study/' in path else path.rsplit('/',1)[-1])
+        if operation not in ('editions','sections','items','coverage','reader-evidence','evidence','anonymous-face-study'):
+            operation = 'other'
+        def diagnostic(status,phase,reason=None):
+            self.last_request={'method':'GET','operation':operation,'phase':phase,'httpStatus':status or None,
+                'elapsedMs':max(0,round((time.monotonic()-started)*1000)),
+                'deadlineSeconds':self.timeout,'byteLimit':limit,
+                **{k:params[k] for k in ('offset','limit') if type(params.get(k)) is int},
+                **({'reason':reason} if reason else {})}
+            return self.last_request
+        def failed(status,phase,reason):
+            error=FeedError(status,reason)
+            error.diagnostic=diagnostic(status,phase,reason)
+            return error
+        phase='headers'
         try:
             with self.opener.open(request,timeout=self.timeout) as response:
-                return self.body(response,limit,deadline),response.headers
+                phase='body'
+                raw=self.body(response,limit,deadline)
+                diagnostic(response.status,'complete')
+                return raw,response.headers
         except HTTPError as error:
             with closing(error):
                 try:
                     code = json.loads(self.body(error,4096,deadline)).get('error')
                 except (ValueError,TypeError,AttributeError,OSError,FeedError):
                     code = None
-                raise FeedError(error.code,code if isinstance(code,str) and NAME.fullmatch(code) else 'feed_http_error') from None
-        except (URLError,TimeoutError,OSError):
-            raise FeedError(0,'feed_transport_error') from None
+                raise failed(error.code,'http_error',code if isinstance(code,str) and NAME.fullmatch(code) else 'feed_http_error') from None
+        except FeedError as error:
+            error.diagnostic=diagnostic(error.status,phase,error.reason)
+            raise
+        except TimeoutError:
+            raise failed(0,phase,'feed_response_deadline') from None
+        except URLError as error:
+            reason='feed_response_deadline' if isinstance(error.reason,TimeoutError) else 'feed_transport_error'
+            raise failed(0,phase,reason) from None
+        except OSError:
+            raise failed(0,phase,'feed_transport_error') from None
 
     def page(self,base,offset,snapshot,limit):
         args = {'offset':offset,'limit':limit}
@@ -122,6 +154,8 @@ class Feed:
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS feed_diagnostics(
+ key TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS discovery(
     key TEXT PRIMARY KEY, source TEXT, edition TEXT, cursor INTEGER NOT NULL DEFAULT 0, snapshot TEXT,
     next_at INTEGER NOT NULL DEFAULT 0, last_scan INTEGER NOT NULL DEFAULT 0,
@@ -173,6 +207,24 @@ def database(path):
 
 def scope(row):
     return row['source'],row['edition'],row['section']
+
+
+def record_feed_diagnostic(db,feed,key,now,issue=None):
+    details=getattr(issue,'diagnostic',None) or getattr(feed,'last_request',None)
+    if not details:
+        return
+    if issue:
+        details={**details,'reason':issue.reason}
+    db.execute("""INSERT INTO feed_diagnostics VALUES(?,?,?)
+        ON CONFLICT(key) DO UPDATE SET observed_at=excluded.observed_at,details=excluded.details
+        WHERE feed_diagnostics.details<>excluded.details""",(key,now,packed(details)))
+
+
+def feed_diagnostics(db,limit=30):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='feed_diagnostics'").fetchone():
+        return []
+    return [{'key':r['key'],'observedAt':r['observed_at'],**json.loads(r['details'])} for r in db.execute(
+        'SELECT * FROM feed_diagnostics ORDER BY observed_at DESC,key LIMIT ?',(limit,))]
 
 
 def observation_fields(value):
@@ -492,11 +544,14 @@ def catalog_step(db,feed,row,now,interval):
                 discover_editions(db,page,now)
             db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=? WHERE key=?""",
                        (*cursor_after(page,now,interval),now,reader_error,row['key']))
+            if page['nextOffset'] is None:
+                record_feed_diagnostic(db,feed,'catalog/'+row['key'],now)
         return reader_error or 'feed_page_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_catalog_invalid')
         with db:
             reset = issue.status==409
+            record_feed_diagnostic(db,feed,'catalog/'+row['key'],now,issue)
             db.execute("""UPDATE discovery SET cursor=?,snapshot=?,next_at=?,last_scan=?,error=? WHERE key=?""",
                        (0 if reset else row['cursor'],None if reset else row['snapshot'],
                         now+interval,now,issue.reason,row['key']))
@@ -515,11 +570,13 @@ def section_step(db,feed,row,now,interval):
             if page['nextOffset'] is None and row['status']=='active':
                 db.execute("""UPDATE sections SET last_complete=?,item_count=? WHERE (source,edition,section)=(?,?,?)""",
                            (now,page['total'],source,edition,section))
+                record_feed_diagnostic(db,feed,'items/'+sha256(packed(scope(row)).encode()).hexdigest(),now)
         return 'section_observed'
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'feed_inventory_invalid')
         with db:
             reset = issue.status==409
+            record_feed_diagnostic(db,feed,'items/'+sha256(packed(scope(row)).encode()).hexdigest(),now,issue)
             failures = min(row['failures']+1,12)
             db.execute("""UPDATE sections SET cursor=?,snapshot=?,next_at=?,last_scan=?,failures=?,error=?
                 WHERE (source,edition,section)=(?,?,?)""",(0 if reset else row['cursor'],None if reset else row['snapshot'],
@@ -555,7 +612,7 @@ def report(db,now,overdue):
         FROM holds h LEFT JOIN discovery d ON d.key=h.source||'/'||h.edition
         WHERE h.section='' AND h.state='open' ORDER BY h.first_seen,h.key LIMIT 100""")]
     return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
-            'feedIssues':scopes,'catalogIssues':catalogs,'editionReaderHolds':reader_jobs,
+            'feedIssues':scopes,'catalogIssues':catalogs,'feedDiagnostics':feed_diagnostics(db),'editionReaderHolds':reader_jobs,
             'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
             'independentReviewAlarm':review.alarm(db,now,overdue),
             'providerLivenessAlarm':proposal_liveness.alarm(db,now,overdue)}
@@ -626,7 +683,7 @@ def main():
     parser.add_argument('--origin',help='Pinned observer HTTP origin on the isolated network')
     parser.add_argument('--token-file',type=Path,help='Observer token only')
     parser.add_argument('--poll-seconds',type=bounded(5,3600),default=30)
-    parser.add_argument('--timeout-seconds',type=bounded(1,20),default=8)
+    parser.add_argument('--timeout-seconds',type=bounded(1,MAX_FEED_TIMEOUT),default=DEFAULT_FEED_TIMEOUT)
     parser.add_argument('--batch',type=bounded(1,16),default=4,help='Discovery and section request slots per poll')
     parser.add_argument('--overdue-seconds',type=bounded(60,30*86400),default=3600)
     parser.add_argument('--once',action='store_true',help='Perform one bounded polling turn')

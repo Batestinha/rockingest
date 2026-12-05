@@ -330,3 +330,26 @@ guide data is copied into these diagnostics. The new profile is separately
 commissioned; cooldowns on its exact predecessor and base route continue to
 apply. Its source-question work identity is unchanged, preserving any
 existing completed or unconfirmed native job across commissioning upgrades.
+### Shared physical-photo scope and immutable website pages
+
+A current website inventory can advertise ordinary anonymous-face review
+packets with the read API's explicitly enabled
+`ENGINE_GUIDE_OBSERVER_ANONYMOUS_FACE_QUESTIONS` (off by default).
+The normal worker schedules the deterministic representative of each exact
+publisher-row/photo scope; identical manual-study request identities replay
+the existing broker result. All members' ages/holds remain independently
+visible, and a native answer is review-only even if it describes a shared
+face. No automatic cliff, line, coordinate, mark or owner write follows
+from this field. The normal separately commissioned field-specific vision
+and structured canary plus provider policy are required.
+
+Website item pages reuse only bounded unsigned indexes in the service process.
+Authorization and the current inventory/edition are tested on every request;
+a repeatable-read dependency roster covers the current source's facts,
+approvals, revocations, publication heads, receipts and proof registrations,
+and original file identities. Any relevant change rebuilds normally and
+rejects a changed continuation snapshot. The cache neither supplies evidence
+authority nor changes the independent checks. If it exceeds the cap, the
+stock uncached reading remains authoritative. Transport observations
+separate deadline exhaustion from network failure and hold the latest safe
+request category/phase/status/timing instead of raw sensitive request data.

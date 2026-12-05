@@ -294,7 +294,10 @@ def bound_inventory(db, edition, inventory):
     bound = db.execute("""SELECT s.section,s.updated_at,octet_length(u.input::text) AS bytes,
           u.input->>'basis' AS basis,u.input->'stage' AS stage,
           u.input->'captureScope'->>'complete'='true' AS website_scope_ready,
-          jsonb_array_length(u.input->'entries') AS count
+          jsonb_array_length(u.input->'entries') AS count,
+          ARRAY(SELECT DISTINCT appearance->>'originalSha256' FROM jsonb_array_elements(u.input->'entries') AS entry
+             CROSS JOIN LATERAL jsonb_array_elements(entry->'appearances') AS appearance
+             WHERE appearance ? 'originalSha256' ORDER BY appearance->>'originalSha256' LIMIT 257) AS originals
         FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
         WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory' AND u.input->>'section'=s.section""",
         (edition,inventory)).fetchone()
@@ -647,8 +650,21 @@ def visible(db, request, source, edition, inventory, expected):
     if row['media_type']=='application/zip':
         from . import website_inventory_continuity as continuity
         bound['inventoryContinuity']=continuity.summary(db,edition,bound['section'])
-    index = ledger(db,row,bound)
-    snapshot = digest([str(inventory),'guide-observer-acknowledged-records-v2',list(item for item,specs in index.values())])
+    # Cached values are unsigned and never substitute for the fresh grant,
+    # source/edition, current pointer, or current scoped dependency checks.
+    stamp = scope = cached = None
+    if row['media_type']=='application/zip' and 'originals' in bound:
+        from . import guide_item_snapshot as pages
+        scope=(str(source),str(edition),str(inventory))
+        stamp=pages.basis(db,row,bound)
+        cached=pages.get(scope,stamp)
+    if cached:
+        index,snapshot=cached
+    else:
+        index=ledger(db,row,bound)
+        snapshot=digest([str(inventory),'guide-observer-acknowledged-records-v2',list(item for item,specs in index.values())])
+        if scope and stamp:
+            pages.put(scope,stamp,index,snapshot)
     if expected is not None and snapshot != expected:
         raise HTTPException(409, 'guide_observer_snapshot_changed')
     return row,bound,index,snapshot
@@ -713,7 +729,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs, disposition
     from .guide_historical_questions import evidence as question_evidence
-    from . import guide_grade_conflict as grades, guide_physical_rock as physical, guide_website_assessment as website
+    from . import guide_anonymous_face as faces, guide_grade_conflict as grades, guide_physical_rock as physical, guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
@@ -730,7 +746,8 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
         if row['media_type']=='application/zip' and not limited and not refreshing:
             physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
             grade_packets = grades.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
-            found = [*found,*((item,specs) for item,specs,_ in (*physical_packets,*grade_packets))]
+            face_packets = faces.ordinary_packets(row,inventory,bound['section'],found,index.get('entries',[]))
+            found = [*found,*((item,specs) for item,specs,_ in (*physical_packets,*grade_packets,*face_packets))]
         if bound.get('website_scope_ready') and not refreshing:
             found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
@@ -812,14 +829,14 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
                                                 website(row,bound['section'],db))
             elif spec.get('anonymousFaceItem'):
                 from .guide_capture_coverage import website
-                from .guide_anonymous_face import read
+                from .guide_anonymous_face import read,ordinary_enabled
                 bound = bound_inventory(db,edition,inventory)
                 if row['media_type']!='application/zip':
                     raise HTTPException(409,'anonymous_face_scope_unavailable')
                 found = website(row,bound['section'],db)
                 entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
                                      (inventory,edition)).fetchone()['entries']
-                data,mime,source_digest = read(row,inventory,bound['section'],item,spec,entries,found,snapshot)
+                data,mime,source_digest = read(row,inventory,bound['section'],item,spec,entries,found,snapshot,ordinary=ordinary_enabled())
             elif spec.get('physicalRockItem'):
                 from .guide_capture_coverage import website
                 from .guide_physical_rock import read

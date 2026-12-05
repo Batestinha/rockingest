@@ -212,3 +212,43 @@ The engineering intake does not open a reader-ready job or infer missing
 geometry from the refusal, and the observer has no retry, refresh or
 publication authority. Unknown/malformed/foreign/over-limit response detail
 is never exposed as a scoped typed witness.
+
+### Ordinary shared-face questions and website paging
+
+The observer and proposal service can now discover the already-supported
+review-only anonymous-face field without an operator choosing a climb.
+Set `ENGINE_GUIDE_OBSERVER_ANONYMOUS_FACE_QUESTIONS=enabled` on the
+engine's **read API only**, after admitting its normal private source grant.
+The default is off. This only enumerates exact existing signed study packets
+on current captured/inventoried website sections. The ordinary proposal
+worker leases these with the field's existing, separately commissioned
+vision/structured-output canary and provider policy. No new importer model
+permission or owner/marked-delivery authority is conferred. An uncommissioned
+strategy defers with preserved age; do not enable an unapproved paid fallback.
+
+Packets for the same source-photo/legible publisher-row roster are grouped
+and a deterministic representative reuses its existing exact manual-study
+request identity. All member subjects/hold IDs and first-seen ages remain
+accounted in `anonymousFaceReviewMembers`; only the representative can be
+an attempted hold. A model result remains a review observation and does not
+close the neighboring physical holds, establish a physical cliff, or permit
+publication. Toggle off revokes coverage-issued anonymous-face handles;
+the existing explicitly scoped manual read-study ABI remains independent.
+
+The website `/items` feed verifies the grant and fresh source, edition and
+inventory pointer per page, then may reuse a private, unsigned process-local
+index only against an exact committed source/approval/receipt/projection
+roster and original-photo file identities. The cache is capped (8 scopes,
+24 MiB serialized total, 60,000 dependency rows per scope, 180 s absolute
+life); oversize scopes use the uncached normal path. It never stores evidence
+capabilities or changes receipt/optical/review checks. New input, withdrawal
+or visible receipt changes are re-read; a changed page snapshot is rejected.
+A retry on another replica can reconstruct from the database. PDF behavior
+and coverage's separate captured-source analysis are unchanged.
+
+Observer and proposal workers accept `--feed-timeout-seconds` (default 20,
+range 1–60). The broker's scoped source transport config accepts
+`feedTimeoutSeconds` with the same bound. Latest sanitized method/category,
+phase, HTTP status, elapsed time and page bounds are retained in
+`feedDiagnostics`; source capabilities, raw URLs, provider text, credentials,
+and error bodies are not recorded.

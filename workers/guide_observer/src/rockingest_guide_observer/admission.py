@@ -360,14 +360,19 @@ def plan(db,row,placements,now,seed,samples,enqueue):
         state,reason=states[p.identity]
         rows=previous[p.field,p.item['key'],p.location['accountingKey']]
         first=min((old['first_seen'] for old in rows),default=now)
+        if p.item.get('sharedReviewScope'):
+            age=db.execute("SELECT min(first_seen) FROM anonymous_face_members WHERE target_key=?",(p.target,)).fetchone()[0]
+            if age is not None:
+                first=min(first,age)
         db.execute("""INSERT INTO proposal_admission VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
             ON CONFLICT(key) DO UPDATE SET inventory=excluded.inventory,capture_snapshot=excluded.capture_snapshot,
               case_json=excluded.case_json,state=excluded.state,reason=excluded.reason,source_reason=excluded.source_reason,
-              target_key=excluded.target_key,reference_key=excluded.reference_key
+              target_key=excluded.target_key,reference_key=excluded.reference_key,
+              first_seen=min(proposal_admission.first_seen,excluded.first_seen)
             WHERE (proposal_admission.inventory,proposal_admission.capture_snapshot,proposal_admission.case_json,
                    proposal_admission.state,proposal_admission.reason,proposal_admission.source_reason,
                    proposal_admission.target_key,proposal_admission.reference_key)
                IS NOT (excluded.inventory,excluded.capture_snapshot,excluded.case_json,excluded.state,excluded.reason,
-                       excluded.source_reason,excluded.target_key,excluded.reference_key)""",
+                       excluded.source_reason,excluded.target_key,excluded.reference_key) OR proposal_admission.first_seen>excluded.first_seen""",
             (p.identity,*scope(row),row['inventory'],row['complete_snapshot'],packed(p.case),
              first,state,reason,p.reading['reason'],p.target,references.get(p.identity)))

@@ -89,6 +89,17 @@ class RetainedSource(TestCase):
         by_number={r['number']:r for r in current['entries']}
         plans={n:producer.packets(edition,inventory,section,found,current['entries'],r['subjectId']) for n,r in by_number.items()}
         self.assertEqual({n for n,p in plans.items() if len(p)==1},set(map(str,range(3,11))))
+        with patch.dict(os.environ,{producer.GLOBAL_ENV:'disabled'}):
+            self.assertEqual(producer.ordinary_packets(edition,inventory,section,found,current['entries']),[])
+        with patch.dict(os.environ,{producer.GLOBAL_ENV:'enabled'}):
+            automatic=producer.ordinary_packets(edition,inventory,section,found,current['entries'])
+            self.assertEqual(automatic,producer.ordinary_packets(edition,inventory,section,list(reversed(found)),list(reversed(current['entries']))))
+            self.assertEqual(len(automatic),len({i['sharedReviewScope']['key'] for i,_,_ in automatic}))
+            self.assertLess(len(automatic),8)
+            for selected,specs,manifest in automatic:
+                manual,=plans[selected['number']]
+                self.assertEqual(({k:v for k,v in selected.items() if k!='sharedReviewScope'},specs,manifest),manual)
+                self.assertIn(selected['sourceSubjectId'],selected['sharedReviewScope']['subjectIds'])
         item,selectors,manifest=plans['4'][0]
         self.assertEqual([p['slot'] for p in manifest['sourceProof']['photos']],[1,2,3])
         self.assertEqual({p['role'] for p in manifest['sourceProof']['photos']},{face.PRIMARY,face.CONTEXT})

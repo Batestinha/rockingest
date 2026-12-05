@@ -27,7 +27,7 @@ from climbing_ingest_worker.agent_runtime import AgentError, AgentNotDispatched,
 from climbing_ingest_worker.codex_environment import (
     codex_child_process_config, disposable_codex_directory, prepare_codex_workspace,
 )
-from rockingest_guide_observer.__main__ import Feed, FeedError
+from rockingest_guide_observer.__main__ import Feed, FeedError, DEFAULT_FEED_TIMEOUT, MAX_FEED_TIMEOUT
 from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck, physical_rock
 from rockingest_guide_observer import proposal_protocol as protocol, supervision
 from rockingest_guide_observer import anonymous_face, grade_conflict, website_assessment as website
@@ -95,14 +95,18 @@ def configuration():
     if not path:
         raise ValueError('proposal_broker_disabled')
     config = bounded_json(path,24_000)
-    if not isinstance(config,dict) or set(config)!={'token','feedOrigin','feedTokenFile','state','commissionedFile',
-            'credentialDirectory','callSeconds','outputTokens','dailyAttempts'}:
+    required={'token','feedOrigin','feedTokenFile','state','commissionedFile',
+              'credentialDirectory','callSeconds','outputTokens','dailyAttempts'}
+    if not isinstance(config,dict) or not required<=set(config)<=required|{'feedTimeoutSeconds'}:
         raise ValueError('proposal_broker_configuration_invalid')
     if not isinstance(config['token'],str) or not re.fullmatch(r'[!-~]{32,256}',config['token']):
         raise ValueError('proposal_broker_configuration_invalid')
     for key,lo,hi in (('callSeconds',15,300),('outputTokens',256,4096),('dailyAttempts',1,200)):
         if type(config[key]) is not int or not lo<=config[key]<=hi:
             raise ValueError('proposal_broker_configuration_invalid')
+    timeout=config.get('feedTimeoutSeconds',DEFAULT_FEED_TIMEOUT)
+    if type(timeout) is not int or not 1<=timeout<=MAX_FEED_TIMEOUT:
+        raise ValueError('proposal_broker_configuration_invalid')
     return config
 
 
@@ -186,7 +190,7 @@ def db_state(config):
 
 
 def acquire_evidence(config,case,refs):
-    read = Feed(config['feedOrigin'],Path(config['feedTokenFile']),min(8,config['callSeconds']))
+    read = Feed(config['feedOrigin'],Path(config['feedTokenFile']),config.get('feedTimeoutSeconds',DEFAULT_FEED_TIMEOUT))
     result,images,skips = [],[],[]
     bundle_size = 0
     website_field = case['field'] in website.FIELDS
@@ -195,7 +199,8 @@ def acquire_evidence(config,case,refs):
             raw,headers = read.evidence(case['sourceId'],case['editionId'],case['inventoryId'],ref['itemKey'],
                                         ref['evidenceId'],ref['snapshot'],ref['capability'])
         except FeedError as error:
-            skips.append({'evidenceId':ref['evidenceId'],'reason':error.reason})
+            skips.append({'evidenceId':ref['evidenceId'],'reason':error.reason,
+                          **({'transport':error.diagnostic} if error.diagnostic else {})})
             continue
         if headers.get('X-Evidence-Edition-Sha256')!=case['editionSha256']:
             raise Refusal(409,'proposal_evidence_wrong_edition')
