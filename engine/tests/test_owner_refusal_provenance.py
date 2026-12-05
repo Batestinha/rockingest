@@ -28,7 +28,7 @@ def envelope():
         return {'id':i,'fields':{'kind':'PATH_SEGMENT','traceComparisons':[{'chunkId':c,
             'proofSha256':'b'*64,'graphSha256':'c'*64,'traceSha256':'d'*64,'first':0,'last':4}]}}
     payload={'idempotencyKey':DELIVERY,'sourceId':SOURCE,'sourceDocumentId':EDITION,'sourceSha256':'a'*64,
-             'climbId':CLIMB,'revision':3,'revisionId':REVISION,'operation':'UPSERT',
+             'climbId':CLIMB,'revision':3,'revisionId':REVISION,'operation':'UPSERT','assembly':{'id':ASSEMBLY},
              'records':[segment(SEGMENT,CHUNK),segment(OTHER_SEGMENT,OTHER_CHUNK),
                         {'id':CLIMB,'fields':{'kind':'ROUTE'}}]}
     return {'id':DELIVERY,'source_id':SOURCE,'version_id':EDITION,'assembly_id':ASSEMBLY,
@@ -92,6 +92,12 @@ class RefusalProvenance(unittest.TestCase):
             self.assertIsNone(owner.approach(409,reply(**detail),row),detail)
         self.assertIsNone(owner.approach(422,reply(),row))
         self.assertIsNone(owner.approach(409,reply(),{**row,'payload_sha256':'0'*64}))
+        self.assertIsNone(owner.approach(409,reply(),{**row,'assembly_id':uid(55)}))
+        crossed=deepcopy(row);crossed['payload']['assembly']['id']=uid(55)
+        self.assertIsNone(owner.approach(409,reply(),redigest(crossed)))
+        missing=deepcopy(row);del missing['payload']['assembly']
+        self.assertIsNone(owner.approach(409,reply(),redigest(missing)))
+
         reference=deepcopy(row);reference['payload']['records'][0]['referenceRevision']=4
         self.assertIsNone(owner.approach(409,reply(),redigest(reference)))
         duplicate=deepcopy(row);duplicate['payload']['records'][0]['fields']['traceComparisons']*=2
