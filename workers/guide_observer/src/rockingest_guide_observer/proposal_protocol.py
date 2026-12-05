@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 from uuid import UUID
-from . import historical_protocol, line_protocol, physical_rock, website_assessment
+from . import historical_protocol, line_protocol, pdf_name_vision, physical_rock, website_assessment
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
@@ -28,7 +28,7 @@ PDF_FIELDS = frozenset(('pdfName','pdfGrade','pdfDescription','pdfSourceOmission
 SEMANTIC = frozenset(('captionName','photoMembership','documentaryAttribution','panelHeading','printedKey',
                       'pdfName','pdfGrade','pdfDescription','pdfSourceOmission',*historical_protocol.FIELDS))
 FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral',
-                    line_protocol.FIELD,*website_assessment.FIELDS))
+                    line_protocol.FIELD,pdf_name_vision.FIELD,*website_assessment.FIELDS))
 LOCATION = frozenset(('captureItemKey','accountingKey','column','label','line','byteSpan','box','printedLabel','language',
                        'entryLine','endLine','omission','companionItemKeys','companionTruncated','originalSha256'))
 TASKS = {
@@ -122,7 +122,9 @@ def request(value):
     if not isinstance(item,dict) or set(item)-required not in (set(),{'sourceLocation'}) or not required<=item.keys():
         raise ValueError('proposal_case_invalid')
     loc = item.get('sourceLocation',{})
-    if not isinstance(loc,dict) or not loc.keys()<=LOCATION:
+    pdf_vision = item['field']==pdf_name_vision.FIELD
+    location_fields = LOCATION | {'pageId','cellBox'} if pdf_vision else LOCATION
+    if not isinstance(loc,dict) or not loc.keys()<=location_fields:
         raise ValueError('proposal_locator_invalid')
     if any(key in loc for key in ('captureItemKey','accountingKey')) and not all(
             checksum(loc.get(key)) for key in ('captureItemKey','accountingKey')):
@@ -167,6 +169,15 @@ def request(value):
                 historical_protocol.number(item['number'])!=item['number'] or companions or
                 not loc.keys()<={'originalSha256','captureItemKey','accountingKey','language'}):
             raise ValueError('proposal_numbered_visual_scope_invalid')
+    elif pdf_vision:
+        if (set(loc)!={'captureItemKey','accountingKey','pageId','originalSha256','box','cellBox'} or
+                not isinstance(loc['pageId'],str) or identifier(loc['pageId'])!=loc['pageId'] or
+                not checksum(loc['originalSha256']) or not pdf_name_vision.box(loc['box']) or
+                not pdf_name_vision.box(loc['cellBox']) or not pdf_name_vision.inside(loc['box'],loc['cellBox']) or
+                not slot(item['page']) or item['slot'] is not None or any(item[k] is not None for k in ('place','name','panelId')) or
+                not isinstance(item['number'],str) or not re.fullmatch(r"[A-Z]'?",item['number']) or not item['section'] or
+                item['holdCode'] not in pdf_name_vision.AUDIT_REASONS or item['kind']!='sample' or 'retryOf' in value):
+            raise ValueError('proposal_pdf_name_vision_scope_invalid')
     elif 'originalSha256' in loc:
         raise ValueError('proposal_locator_invalid')
     refs = value['evidence']
@@ -191,6 +202,9 @@ def request(value):
                     {ref['itemKey'] for ref in refs}!={loc['captureItemKey']} or
                     len({ref['snapshot'] for ref in refs})!=1 or 'retryOf' in value):
         raise ValueError('proposal_website_assessment_scope_invalid')
+    if pdf_vision and (len(refs) not in (3,4) or {ref['itemKey'] for ref in refs}!={loc['captureItemKey']} or
+                       len({ref['snapshot'] for ref in refs})!=1):
+        raise ValueError('proposal_pdf_name_vision_scope_invalid')
     if 'physicalUpgradeOf' in value and (
             item['field']!=physical_rock.FIELD or identifier(value['physicalUpgradeOf'])!=value['physicalUpgradeOf']):
         raise ValueError('proposal_physical_upgrade_identity_invalid')
@@ -198,6 +212,10 @@ def request(value):
 
 
 def proposal_key(item, refs, *, legacy_historical=False, legacy_physical=False):
+    if item['field']==pdf_name_vision.FIELD:
+        loc = item['sourceLocation']
+        return digest([CONTRACT,pdf_name_vision.STRATEGY,*[item[k] for k in ('sourceId','editionId','editionSha256','section','page')],
+                       *[loc[k] for k in ('pageId','captureItemKey','originalSha256','box','cellBox')]])
     stable = {key:value for key,value in item.items() if key!='inventoryId'}
     if item['field'] in website_assessment.FIELDS:
         stable.pop('kind')

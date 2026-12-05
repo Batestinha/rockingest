@@ -180,13 +180,17 @@ def read(db,edition,inventory,section,item_key,spec):
     data = db.execute("""SELECT input FROM units WHERE id=%s AND version_id=%s AND kind='source_entry_inventory'""",
                       (inventory,edition['id'])).fetchone()
     defined = packets(edition,section,(data or {}).get('input') or {},[(captured,[])])
-    matching = [refs for item,refs in defined if item['key']==item_key]
-    if (len(matching)!=1 or not any({**r,'id':digest([item_key,r])}==spec for r in matching[0]) or
-            spec['textOrigin']=='capture_pdf_text' and not native_witness(page['geometry'],spec['expectedTextSha256'],matching[0])):
+    matching = [(item,refs) for item,refs in defined if item['key']==item_key]
+    if len(matching)!=1:
         raise HTTPException(409,'pdf_name_review_row_unverified')
+    item, refs = matching[0]
+    if (not any({**r,'id':digest([item_key,r])}==spec for r in refs) or
+            spec['textOrigin']=='capture_pdf_text' and not native_witness(page['geometry'],spec['expectedTextSha256'],refs)):
+        raise HTTPException(409,'pdf_name_review_row_unverified')
+    scope = {'row':item['locator']['rowRegion'],'label':item['number']}
     text = read_blob(spec['expectedTextSha256'],MAX_TEXT)
     if spec['role']==ROLES[0]:
-        return text,'text/plain',spec['expectedTextSha256']
+        return text,'text/plain',spec['expectedTextSha256'],scope
     raw = read_blob(spec['imageSha256'],MAX_SOURCE_IMAGE)
     try:
         with Image.open(BytesIO(raw)) as image:
@@ -204,4 +208,4 @@ def read(db,edition,inventory,section,item_key,spec):
             canvas.save(output,format='PNG')
     except (OSError,ValueError,Image.DecompressionBombError) as error:
         raise HTTPException(409,'pdf_name_review_frame_unverified') from error
-    return output.getvalue(),'image/png',spec['imageSha256']
+    return output.getvalue(),'image/png',spec['imageSha256'],scope
