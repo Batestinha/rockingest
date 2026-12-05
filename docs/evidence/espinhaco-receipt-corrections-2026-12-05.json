@@ -1,0 +1,392 @@
+{
+  "accepted": [
+    {
+      "change": "french_grade",
+      "climbId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+      "climbName": "O raspador",
+      "payloadSha256": "1672f2ef9b71f2e480aaf44e1ed84615d69d325a673a4fe1c92342061dc6c87f",
+      "receiptId": "beafc5dc-e1ac-44a5-a6a6-9d385b3eea7a",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+      "climbName": "Escalador-salvador",
+      "payloadSha256": "6a9c393dd9d22ad4389890aa5043257f88201127d34653a583d479c8a7ed4b11",
+      "receiptId": "8d95e711-66d7-4640-8870-891487cee598",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "16f64c03-8e5d-571f-ac63-9e3462051107",
+      "climbName": "O rei do aço inox",
+      "payloadSha256": "300094335f0e9b9b41c1e66443e28747f2b674151751953cc513baaaf1a9822a",
+      "receiptId": "e305ec8c-789a-4488-a1e5-2bc78b6e2ece",
+      "revision": 9
+    },
+    {
+      "change": "french_grade",
+      "climbId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+      "climbName": "Palacete",
+      "payloadSha256": "e651b89bc466c7473ea203eec0707ddea160adbf468e4687f0fb20c13b6a876d",
+      "receiptId": "81eb095d-a5a6-4b51-acf9-5dc169bf8795",
+      "revision": 3
+    },
+    {
+      "change": "french_grade",
+      "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+      "climbName": "Canto do cisne",
+      "payloadSha256": "0640611a61a81f59b28c9b7f4416c0c4470a19d59f1b85e9eeaf6820944080f0",
+      "receiptId": "bdf5780d-e0b7-43d2-94b1-f34f175f64e6",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+      "climbName": "",
+      "payloadSha256": "ba38961fde852f292c2c13facb0f9c4ba519f56ec4221d084ff303ce5d5e0da5",
+      "receiptId": "6fa53b5c-fb70-4067-8335-687d6853a4f6",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+      "climbName": "Telefuncken",
+      "payloadSha256": "56e2df6c31c3cf5571738041eef1e5b95f77d0493bc1eafe3a26ff5274d87f3d",
+      "receiptId": "4a0b8c3d-4784-4124-a28e-d2e391b08569",
+      "revision": 8
+    },
+    {
+      "change": "development_history",
+      "climbId": "49bed1da-f9f8-5dd8-aaf9-79f4b47704e5",
+      "climbName": "Heróis da BD",
+      "payloadSha256": "3e7e44e3f7dedc1c7fe9b3483a8f6d1973f4c2996e4bba2365d907dbf5f19004",
+      "receiptId": "0f8d9d61-599d-45aa-85e1-30abcf8fbabf",
+      "revision": 5
+    },
+    {
+      "change": "french_grade",
+      "climbId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "climbName": "Mundo de sombras",
+      "payloadSha256": "35321fdf83f1b2691c1191894c424370313ef52e0843eb7d1a255e6b83a28068",
+      "receiptId": "224c0e74-3e2b-46cf-aa37-5a33daa0f50b",
+      "revision": 3
+    },
+    {
+      "change": "french_grade",
+      "climbId": "5a610353-4f3f-5f90-a2d3-47c7c65aa801",
+      "climbName": "Diagonal",
+      "payloadSha256": "6c8be1ab39e7d23fef7e695f239b55fc62f06c14c6373fa98b14937df0867502",
+      "receiptId": "3808c7e1-d765-4d73-a4a4-00dd21fe26e1",
+      "revision": 16
+    },
+    {
+      "change": "french_grade",
+      "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "climbName": "3000 lagos",
+      "payloadSha256": "a3845f32e2e9e53022d61599fefde15d1ff39fa01fe4f31d6eb0d6e6b97851c5",
+      "receiptId": "6e5f7fef-ff0f-4fdc-bbd2-5bca9c659c35",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "5d9b138f-890d-5471-ae7e-097822d8ad4a",
+      "climbName": "Esporão dos percebes",
+      "payloadSha256": "16a30f81f3a1de4e414b542507a073b45b09a645dd4a40f6f4269aedfa717844",
+      "receiptId": "b5fa8b59-e2b5-47c0-bf77-f164d54929f6",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "climbName": "Espuma branca",
+      "payloadSha256": "851947b35dee3864d96d01c1cacea4a26707ff2a95b62931740499385a2f094e",
+      "receiptId": "5ffee2ef-1d40-43e1-a3cb-d4631f663f1b",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "76373d21-4aa8-55a2-ab5f-e11ab4e8731c",
+      "climbName": "Logicamente ilógica",
+      "payloadSha256": "95e1bb6f3e4826f105fba52ea8bd9f4243ce48363c47b65045ef722c3d5796c4",
+      "receiptId": "c66e3bbf-6a31-46f0-9d30-1b695c38272d",
+      "revision": 17
+    },
+    {
+      "change": "french_grade",
+      "climbId": "775f13c5-71d4-5d08-afa2-db0d2df69f20",
+      "climbName": "Long life",
+      "payloadSha256": "7aa4d6fa94875b1fd87223a23603529dc13adc9c8a72006022a841e02c239733",
+      "receiptId": "439fb2c5-0f60-4dd8-9ab8-2c76853e7d5c",
+      "revision": 17
+    },
+    {
+      "change": "french_grade",
+      "climbId": "84d56a65-9c4e-523a-a163-ea99cda9a3b9",
+      "climbName": "A metamorfose do animal num dia quente de Inverno",
+      "payloadSha256": "543fa0f94803e1240ee0fde9131d5ebf1ead571ee1da54ac122dbb0de832020f",
+      "receiptId": "b5f7823f-4ba9-47c2-8580-dd01f78638ab",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "8ede460c-4d94-53c3-ae26-cae3d86926cb",
+      "climbName": "Alá, que é cardoso!",
+      "payloadSha256": "ef72a3163c7931a3f0ed704fa7769aa533192882a1e7e9ee9365536b270a77db",
+      "receiptId": "f24c38ce-45d1-491f-844f-a7be1c9ee4c0",
+      "revision": 11
+    },
+    {
+      "change": "french_grade",
+      "climbId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+      "climbName": "Baieta",
+      "payloadSha256": "1efc91e4cb5b21e4b4bc8d6993656ff744c6fc1a3cfe902dad385d1bac83e7bb",
+      "receiptId": "6e9cc8ca-6e32-4572-adda-bcb6eb00624e",
+      "revision": 3
+    },
+    {
+      "change": "french_grade",
+      "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+      "climbName": "",
+      "payloadSha256": "2f194542dededb1ab07a0d6799c727beff5b79595a0ece4a20024184ac12dfb0",
+      "receiptId": "fdacc0bc-bbdd-4bb7-89a4-6f6d4cf8b9c5",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+      "climbName": "Nadador-escalador",
+      "payloadSha256": "24c455955c546aecccdadcdd775234975afc741a1bcdc568c468b947741e2711",
+      "receiptId": "16ee28f3-6ce8-413b-a8ae-b74bfee32231",
+      "revision": 3
+    },
+    {
+      "change": "development_history",
+      "climbId": "b321ef58-45d5-54ce-ad8e-693171637395",
+      "climbName": "Paralelismos",
+      "payloadSha256": "b81e988f9df2b92217432fefd73bf4e846ad7e865e6373eca81193438c8f3b21",
+      "receiptId": "df2479dd-d318-4663-8451-21e0e25fdacf",
+      "revision": 5
+    },
+    {
+      "change": "french_grade",
+      "climbId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+      "climbName": "A raspadinha",
+      "payloadSha256": "ea151688e8634082a6564654566d5b273194ec42fded4da4f1db92d68d0e63d5",
+      "receiptId": "d1328bdc-3ab0-4040-bf38-b57ffb819fdf",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "b9affd8d-835f-5c36-ae64-7cfb29586947",
+      "climbName": "Herói cornudo",
+      "payloadSha256": "642ec4f214a3c15a1c3f1b00fc2ba7f79927b31b8ef49c29d04dc15f32d11f83",
+      "receiptId": "b47dc8a0-df5d-4727-bf4a-a9cad56d4b51",
+      "revision": 16
+    },
+    {
+      "change": "french_grade",
+      "climbId": "bc1f3fe6-48f0-5d02-a85e-a748669dd7ce",
+      "climbName": "O assassino do pescador",
+      "payloadSha256": "9e63bc8270ef2b3dcfa732d5666f91608ce70e40cb4a6c6d720b94fc465beaf6",
+      "receiptId": "4ddcde03-e0b3-49d6-81b6-d8ffe232988d",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+      "climbName": "Coxos do oeste",
+      "payloadSha256": "cbb8c36a4da313ab87ec1f795dcaed079be233efcc508b6c0e8a3bfbbb6c9d98",
+      "receiptId": "05c6707f-2bd7-4d16-8729-439a27a3190b",
+      "revision": 4
+    },
+    {
+      "change": "french_grade",
+      "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+      "climbName": "Hard-grito",
+      "payloadSha256": "dea07cfdf09a911448c6be13453945ff26dd78f5166306f2dfc32b7451418ed1",
+      "receiptId": "b8e7b382-c627-44c4-a78b-9bb930ff8559",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "cefe969b-9271-520f-a8d6-137c9d026c9c",
+      "climbName": "",
+      "payloadSha256": "f47b63f15ea12899bd2a98a070f281c91e3a9a33ed7f46876f1ca2a2706dbee0",
+      "receiptId": "cc9435a6-8067-4c03-acd8-4a80de5ef442",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "d24e4f40-80c4-5b0d-abd8-6f98881c365e",
+      "climbName": "Guantanamo",
+      "payloadSha256": "0cf678deb04736de61ff6ed89b6436ed849cc63ab56a9a4b0f7dcc030db79740",
+      "receiptId": "ae8eeec4-79cd-4e75-ba23-70be10f4c7d2",
+      "revision": 12
+    },
+    {
+      "change": "french_grade",
+      "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+      "climbName": "",
+      "payloadSha256": "b1eb78e38b0d9b1d0b9d73696b885eb8cd46e90c70b17ce111ec15621cb8c1c7",
+      "receiptId": "22fb6c2e-38fb-40a4-9774-08ee5cdbc09d",
+      "revision": 8
+    },
+    {
+      "change": "french_grade",
+      "climbId": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+      "climbName": "Meio grau… marca a diferença",
+      "payloadSha256": "cd2923ddb09c41bd3933aa746e5b6740afec6a711874ea8b67c726dcc0216980",
+      "receiptId": "f98187bf-200b-4ef3-a0f4-090a15525959",
+      "revision": 9
+    },
+    {
+      "change": "french_grade",
+      "climbId": "e0bafed8-51c7-5310-a57a-3aefc5102fc8",
+      "climbName": "",
+      "payloadSha256": "2ce4f619a0b7bad646540fa6d80de21ac5a6ae982b29d18f92738d3d58e5ccde",
+      "receiptId": "7cc68615-3a7a-4481-96ce-4cff71d2af7e",
+      "revision": 7
+    },
+    {
+      "change": "french_grade",
+      "climbId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+      "climbName": "Pregador",
+      "payloadSha256": "ecfe1e3bcf47e2d7b7ddf966435c7851b5cdfe9139df1f0e6d551de63440d9d1",
+      "receiptId": "036085b9-1dae-4e61-9c3b-d454836dbe09",
+      "revision": 6
+    },
+    {
+      "change": "french_grade",
+      "climbId": "f309e0fc-8415-5c5e-a7be-ace5869eda60",
+      "climbName": "Os três aleijadinhos",
+      "payloadSha256": "1b9bf30a31811dbbe588091d034bc54978dfaf7536dbc946353f980b6ae4292b",
+      "receiptId": "01b7ea21-5922-407e-9244-7069af9022f4",
+      "revision": 9
+    },
+    {
+      "change": "french_grade",
+      "climbId": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+      "climbName": "Três tristes trintões",
+      "payloadSha256": "580f73ce88036a4a596686debb912aad75ba8e7508248815b7d0deb44323c7da",
+      "receiptId": "b1560b3b-af6a-4fec-aa21-0a076811bb67",
+      "revision": 10
+    },
+    {
+      "change": "french_grade",
+      "climbId": "fde44bf6-99e9-5025-ad90-f88e28e20f46",
+      "climbName": "Esta via não é para velhos",
+      "payloadSha256": "1208e7f43e294af61fd8daba24df8c23a7dd513f84c9be870d2e464412e62c75",
+      "receiptId": "be359155-9259-4acf-ad45-7bc4a6d2bc52",
+      "revision": 5
+    }
+  ],
+  "acceptedRevisionsByKind": {
+    "development_history": 2,
+    "french_grade": 33
+  },
+  "changedCliffSourceLocationEvidence": {
+    "cliffId": "0f12ff2e-b332-56a6-a4a5-5cf9198ac1b4",
+    "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+    "newEffectiveRevision": 17,
+    "newSourceRevision": 2,
+    "previousEffectiveRevision": 16,
+    "previousSourceRevision": 1,
+    "removedFromLocation": [
+      "5aa77fa6-1846-5de4-bd98-e56c5c40a74c",
+      "af10fcdf-ad3c-5467-b065-9ad2e317f4b0"
+    ],
+    "retainedClaimIds": [
+      "5aa77fa6-1846-5de4-bd98-e56c5c40a74c",
+      "acee3b80-f0e4-5c1e-baec-96e0759344e5",
+      "af10fcdf-ad3c-5467-b065-9ad2e317f4b0"
+    ],
+    "status": "owner_verified"
+  },
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "held": [
+    {
+      "change": "french_grade",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "climbName": "Palácio da lua",
+      "historicalResponse": "HTTP 422 climb_rules_refused",
+      "independentlyReproducedReason": "documentary_photos_disabled",
+      "payloadSha256": "4ae934dd881afedd75e4eab4270a7d5394e198221e13e0046a398a4357ec844e",
+      "sealId": "671d3033-ecd4-5580-8140-bd2996b028c9",
+      "sourceDocumentaryPhotos": 4,
+      "state": "pending"
+    },
+    {
+      "change": "development_history",
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "climbName": "Imaginária",
+      "historicalResponse": "HTTP 422 climb_rules_refused",
+      "independentlyReproducedReason": "documentary_photos_disabled",
+      "payloadSha256": "1483e7817e892d67aa6056d2d0ae06acd06123999a1f1ad9fbec6a4392ee7279",
+      "sealId": "35f424b9-9bcf-5b1d-bd04-8cfa11ec17a5",
+      "sourceDocumentaryPhotos": 1,
+      "state": "pending"
+    },
+    {
+      "change": "development_history",
+      "climbId": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "climbName": "Miradouro",
+      "historicalResponse": "HTTP 422 climb_rules_refused",
+      "independentlyReproducedReason": "documentary_photos_disabled",
+      "payloadSha256": "3ea23c6b71fd0879aa2af578a95f239e339ba13233a89ad8838cf84d8ad7c091",
+      "sealId": "26c4d932-aaf5-57e5-a4ce-52a898949f60",
+      "sourceDocumentaryPhotos": 1,
+      "state": "pending"
+    },
+    {
+      "change": "development_history",
+      "climbId": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "climbName": "Via da direita",
+      "historicalResponse": "HTTP 422 climb_rules_refused",
+      "independentlyReproducedReason": "documentary_photos_disabled",
+      "payloadSha256": "c639ccd65971e232a4d078c8d947578e6d9f8bbd68868bae1e76bc92557f744d",
+      "sealId": "ae163517-6367-59ff-8efd-75d9c6e691d9",
+      "sourceDocumentaryPhotos": 1,
+      "state": "pending"
+    }
+  ],
+  "independentCheck": "Replayed all 39 original sealed bodies through the exact receiver revision and compared all 98 latest receiver receipts. Seven documentary assets occur in the four refused bodies. With the documentary field enabled in the offline replay, all 39 reached the source-proof boundary. Live acceptance of those four and public presentation of the corrections are outstanding.",
+  "independentContextChecks": {
+    "acknowledgedPath": 312,
+    "identicalOtherContext": 584,
+    "oneCliffLocationRevision": 1
+  },
+  "newGuideFirstReceipts": 0,
+  "privateOwnerCapability": "CLIMBING_DOCUMENTARY_PHOTOS absent, stock default off",
+  "rawEvidenceSha256": {
+    "actualRefusals": "a18815bdaba6afe23d65cdcb3237d4a9dad3760f16e3694c7ca0ae4f1462921d",
+    "currentGuide": "30c43cc9e11d5689b01b7e0bdb9650055fd1b626aeb16c13555d647fecb7dd25",
+    "documentaryReaderProjection": "13d23f280537d79fca7364ee55f16a14f997c8a6bb76c48befb0332699bf22d8",
+    "exactReceiptPairsFor35": "e4e2253621a7aafb811f63bea6b2401d6fafe8fe6dfa96dd85ae47b301835f1e",
+    "merged98LatestWires": "33062e70355d95fceb1824b32830510d5181e88536161a76add5545d32984df5",
+    "owner": "d390f1e7d54a88aa7adbdf59817d6b5ddac05188261ec3e6ab4496aa9977b718",
+    "ownerGateReplay": "ba334eda7bde39e402df51d1edcb9645f8235cd265b3bb13c2ebcab1e071d0e9",
+    "postHistory": "826ac062b85d1bd875df7570e1ab4301923b6ddd4b5dc47a1afb41b84072b6bf",
+    "postOpenSeals": "793525a8f77c4f4a2bef5550cd1ee6edf6c050516cb46f9bf2f248703bf680a4",
+    "priorHistory": "321008c9722ddcee23570d3fff31257089c169f41aaafb85f42ebcf34b1edb16",
+    "sourceComparison": "c27717b51feecd5505c909b519b17ac50a30ef47dc6455112435d99016bf49a0"
+  },
+  "reviewed": 39,
+  "scopeAfterTrial": {
+    "guideClimbs": 102,
+    "guideClimbsWithReceipt": 98,
+    "openSeals": 13,
+    "ownerMarkedComplete": 53,
+    "readerModelCalls": 0,
+    "sourceAppearances": 210
+  },
+  "source": "Espinhaço",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "sourceOriginalSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "stockOwnerCommit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+  "stockOwnerImageId": "sha256:068915ff5f85a7658c354360553eda847f5c995264bc4700a5126a97c50ad3d4",
+  "trial": "Private continuation of the frozen Cabo URL capture",
+  "unmodifiedLatestGuideReceipts": 63,
+  "wholeSourceOwnerReceiptsAfter": 909,
+  "wholeSourceOwnerReceiptsBefore": 874
+}

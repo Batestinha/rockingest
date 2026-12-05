@@ -113,6 +113,44 @@
     "sameFaceMembershipMatchesReference": true
   },
   "editionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "fullCaptureBrokerRecheck": {
+    "coordinateFrame": "whole-signed-preview-normalized-per-axis-0-1000",
+    "currentGuideOwnerHeads": 98,
+    "evidenceItemsReopened": 7,
+    "journalDerivations": 1,
+    "linePending": true,
+    "matchedOldSourceAndRenditionDigests": 7,
+    "newNativeCalls": 0,
+    "newOwnerPosts": 0,
+    "photoReadings": [
+      {
+        "fragmentSamples": 41,
+        "maximumDistanceInSignedPreviewPixels": 1.771,
+        "number": "12",
+        "samplesOnOwnNumberedInk": 41
+      },
+      {
+        "fragmentSamples": 42,
+        "maximumDistanceInSignedPreviewPixels": 1.7,
+        "number": "13",
+        "samplesOnOwnNumberedInk": 42
+      }
+    ],
+    "physicalParentPending": true,
+    "priorCallRowsPreserved": 2,
+    "priorJobKey": "f0e9e399da085bbb9877fa302dc7349899261187149dda575ac657bbca367278",
+    "priorNativeAttempt": "2c94b816-e30e-494c-a9d0-d89aa860ed29",
+    "rawEvidenceSha256": {
+      "closure.json": "211092dba5d106f819895a9a8f506f8f78ad81fe1bb4a89982a6fe8ed00dfc40",
+      "optical-recheck.json": "7f26ed6ce6af2a1c0954071b0280e8b984bcd25fde3c88c360197108fe135187",
+      "retained-journal-after.json": "dd2c3666d3acc1ebce2ca08bc9ac2f704c3ef64681ad3f58ded4140088b640b2",
+      "source-after.json": "95c77c54fecde8e9d41ed119574e2d0f68e56dd0cff21d89241d23cd8ea62ee6",
+      "source-before.json": "95c77c54fecde8e9d41ed119574e2d0f68e56dd0cff21d89241d23cd8ea62ee6"
+    },
+    "sameResultOnReplay": true,
+    "source": "Current private Rockingest source API and prior immutable native result",
+    "status": "partial_fragments_supported"
+  },
   "kind": "Espinhaço read-only native study on the four pending Moedinhas physical assignments",
   "priorAndCurrentOwnerHistory": {
     "distinctGuideEntries": 98,
