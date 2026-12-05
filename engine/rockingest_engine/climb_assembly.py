@@ -975,7 +975,6 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     from .pending_delivery import apply as apply_pending_delivery
     allow_cliff = bool(reader_section and {'markedCliffPlacement','markedPublicReview'}<=reader_capabilities and
                        not any(head['climb_id']==candidate['id'] for head in owner['heads']))
-    apply_pending_delivery(db, version, candidate, raw_rows,cliff_owner=owner if allow_cliff else None)
     if (line_pending is None and not candidate['errors'] and 'line' not in candidate['missing'] and
             'pendingSourceLines' in reader_capabilities and
             (mixed:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
@@ -983,6 +982,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         line_pending = mixed
     if line_pending:
         reader_delivery.bind_line(candidate,line_pending)
+    apply_pending_delivery(db,version,candidate,raw_rows,cliff_owner=owner if allow_cliff else None)
+    reader_delivery.keep_only_authorized_combination(candidate)
     dependency = [candidate['dependencySha256'],candidate['records']]
     if reader_evidence:=reader_delivery.evidence_fingerprint(candidate):
         dependency.append(reader_evidence)

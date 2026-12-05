@@ -23,19 +23,36 @@ def need(condition, reason):
         raise ValueError(reason)
 
 
+def claim_from_receipt(retained):
+    checks = retained.get('checks') or {}
+    proof = checks.get('sourceProof') or {}
+    panel = proof.get('panel') or {}
+    heading = (panel.get('heading') or {}).get('text')
+    trace = (panel.get('trace') or {}).get('requirementId')
+    if (not isinstance(heading,str) or not heading.strip() or len(heading)>100 or
+            not identifier(proof.get('sourceSubjectId')) or not identifier(trace) or
+            not sha(panel.get('originalSha256')) or not sha(checks.get('questionKey'))):
+        return None
+    return {'field':'climb','key':'rockId','reason':'DOUBTFUL','cliffName':heading,
+            'sourceSubjectId':proof.get('sourceSubjectId'),'originalPhotoSha256':panel.get('originalSha256'),
+            'traceRequirementId':trace,'questionKey':checks.get('questionKey')}
+
+
 def checked_envelope(body, signing):
     offered = body.get('offer') if isinstance(body,dict) else None
     need(isinstance(offered,dict) and set(body)=={'offer','signature'} and sha(body.get('signature')) and
          hmac.compare_digest(signed(signing,offered)['signature'],body['signature']),
          'guide_marked_cliff_signature_invalid')
-    names = {'contract','sourceId','editionId','editionSha256','inventoryId','section','field','jobKey','native','receipt'}
+    names = {'contract','sourceId','editionId','editionSha256','inventoryId','section','field','jobKey','native','receipt','claim'}
     native = offered.get('native') or {}
     retained = offered.get('receipt') or {}
     need(set(offered)==names and offered['contract']==CONTRACT and offered['field']==guide_physical_rock.FIELD and
          all(identifier(offered[k]) for k in ('sourceId','editionId','inventoryId')) and
          all(sha(offered[k]) for k in ('editionSha256','jobKey')) and isinstance(offered['section'],str) and
-         len(offered['section'])<=300 and NATIVE==native.keys() and
-         all(native[k]==(retained.get('provider') or {}).get(k) for k in NATIVE) and retained.get('key')==offered['jobKey'],
+         0<len(offered['section'])<=300 and isinstance(native,dict) and isinstance(retained,dict) and
+         NATIVE==native.keys() and isinstance(retained.get('provider'),dict) and
+         all(native[k]==(retained.get('provider') or {}).get(k) for k in NATIVE) and retained.get('key')==offered['jobKey'] and
+         isinstance(offered['claim'],dict) and offered['claim']==claim_from_receipt(retained),
          'guide_marked_cliff_offer_invalid')
     return offered,digest(offered)
 
@@ -53,6 +70,9 @@ def broker_attestation(db,case,receipt):
             (checks.get('sourceProof',{}).get('panel') or {}).get('trace',{}).get('state')!='confined_to_panel' or
             not NATIVE<=provider.keys() or not fresh(provider.get('startedAt'),int(time()))):
         return None
+    claim = claim_from_receipt(receipt)
+    if claim is None:
+        return None
     job = db.execute('SELECT input_sha,receipt,status FROM jobs WHERE key=?',(receipt['key'],)).fetchone()
     native = db.execute('SELECT receipt FROM calls WHERE job=? AND id=? AND route=? AND kind=\'proposal\'',
                         (receipt['key'],provider['attemptId'],provider['route'])).fetchone()
@@ -61,7 +81,8 @@ def broker_attestation(db,case,receipt):
             json.loads(native['receipt'])!={name:value for name,value in provider.items() if name!='canaryId'}):
         return None
     payload = {'contract':CONTRACT,**{name:case[name] for name in ('sourceId','editionId','editionSha256','inventoryId',
-               'section','field')},'jobKey':receipt['key'],'receipt':receipt,'native':{k:provider[k] for k in NATIVE}}
+               'section','field')},'jobKey':receipt['key'],'receipt':receipt,'native':{k:provider[k] for k in NATIVE},
+               'claim':claim}
     value = signed(key_file(path),payload)
     return value if len(canonical(value))<=18_000 else None
 

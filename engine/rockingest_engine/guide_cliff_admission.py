@@ -43,7 +43,14 @@ def current_proof(db,offer):
            offer['section'],offer['inventoryId'])).fetchone():
         fail('guide_marked_cliff_inventory_replaced')
     try:
-        return offer_wire.inspect(db,offer['sourceId'],offer['editionId'],offer['section'],offer['receipt'],readonly=False)
+        proof = offer_wire.inspect(db,offer['sourceId'],offer['editionId'],offer['section'],offer['receipt'],readonly=False)
+        evidence = proof['sourceEvidence']
+        photo = evidence['photograph']
+        fitted = {**proof['field'],'cliffName':proof['cliff']['name'],'sourceSubjectId':proof['sourceSubjectId'],
+                  'originalPhotoSha256':photo['sourceSha256'],'traceRequirementId':photo['traceRequirementId'],
+                  'questionKey':evidence['questionKey']}
+        offer_wire.need(fitted==offer['claim'],'native_cliff_claim_changed')
+        return proof
     except (ValueError,TypeError,KeyError,AttributeError,OSError) as exc:
         raise HTTPException(409,'guide_marked_cliff_evidence_changed') from exc
 

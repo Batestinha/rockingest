@@ -163,6 +163,27 @@ class ReaderDelivery(unittest.TestCase):
         owner['aliases'] = []
         self.assertIsNone(reader_delivery.marked_cliff(VERSION,sample,[relation,named],owner))
 
+    def test_scoped_line_may_accompany_exact_mark_but_not_unrelated_review(self):
+        rows = [fact(9,SUBJECT,'source_label','14'),
+                fact(10,SUBJECT,'subject_relation',{'relation':'parent','targetSourceSubjectId':PLACE},uncertain=True),
+                fact(11,PLACE,'name','Quiet Wall')]
+        db = Projection()
+        standalone = candidate()
+        standalone['errors'] = ['pending_work:line']
+        line = reader_delivery.missing_line(db,VERSION,standalone,rows,SECTION)
+        reader_delivery.bind_line(standalone,line)
+        combined = deepcopy(standalone)
+        mark = reader_delivery.marked_cliff(VERSION,combined,rows,{'records':[],'aliases':[]})
+        reader_delivery.record_cliff_mark(combined,mark)
+        reader_delivery.keep_only_authorized_combination(combined)
+        self.assertEqual(caps.flags_of({'assembly':reader_delivery.assembly_fields(combined),'climbId':ROOT,
+                                       'records':combined['records']}),caps.FLAGS)
+        self.assertEqual(combined['errors'],[])
+        standalone['humanReview'] = 'REQUIRED'
+        reader_delivery.keep_only_authorized_combination(standalone)
+        self.assertEqual(standalone['errors'],['pending_work:line'])
+        self.assertNotIn('processing',standalone['records'][0]['fields']['climb'])
+
     def test_fresh_authenticated_capability_precedes_new_post_old_payload_needs_none(self):
         events = []
         allowed = True
@@ -194,7 +215,8 @@ class ReaderDelivery(unittest.TestCase):
                     'access':'subscription','startedAt':now,'nativeResponseSha256':'2'*64}
         receipt = {'key':'a'*64,'inputSha256':'b'*64,'provider':provider,'status':'website_assessment_observed',
                    'physicalStrategy':reader_cliff_offer.STRATEGY,'checks':{'photographedSurfaceReading':'rock_surface_along_trace',
-                   'sourceProof':{'panel':{'trace':{'state':'confined_to_panel'}}}}}
+                   'questionKey':'c'*64,'sourceProof':{'sourceSubjectId':ident(92),'panel':{'heading':{'text':'Split face'},
+                   'originalSha256':'d'*64,'trace':{'state':'confined_to_panel','requirementId':ident(93)}}}}}
         case = {'field':'websitePhysicalRock','kind':'held','sourceId':VERSION['source_id'],'editionId':VERSION['id'],
                 'editionSha256':VERSION['sha256'],'inventoryId':ident(99),'section':SECTION}
         with TemporaryDirectory() as directory:
@@ -211,7 +233,9 @@ class ReaderDelivery(unittest.TestCase):
                             json.dumps({key:value for key,value in provider.items() if key!='canaryId'})))
                 signed = reader_cliff_offer.broker_attestation(db,case,receipt)
                 self.assertIsNotNone(signed)
-                self.assertEqual(reader_cliff_offer.checked_envelope(signed,bytes.fromhex('f'*64))[0]['receipt'],receipt)
+                offer = reader_cliff_offer.checked_envelope(signed,bytes.fromhex('f'*64))[0]
+                self.assertEqual(offer['receipt'],receipt)
+                self.assertEqual((offer['claim']['cliffName'],offer['claim']['traceRequirementId']),('Split face',ident(93)))
                 replaced = {**receipt,'output':{'reading':'different'}}
                 self.assertIsNone(reader_cliff_offer.broker_attestation(db,case,replaced))
                 with self.assertRaisesRegex(ValueError,'signature_invalid'):
