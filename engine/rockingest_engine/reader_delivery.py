@@ -162,6 +162,17 @@ def bind_line(candidate, binding):
     candidate['errors'] = []
 
 
+def keep_only_authorized_combination(candidate):
+    witness = candidate.get('readerDelivery') or {}
+    if not witness.get('line') or not (candidate['errors'] or candidate.get('humanReview') and not witness.get('cliff')):
+        return
+    candidate['records'][0]['fields']['climb'].pop('processing',None)
+    candidate['errors'] = sorted(set(candidate['errors'])|set(witness.pop('lineBlockers')))
+    del witness['line']
+    if not witness:
+        del candidate['readerDelivery']
+
+
 def assessed_scope(candidate):
     return {**candidate,'missing':[part for part in candidate['missing'] if part!='line']}
 

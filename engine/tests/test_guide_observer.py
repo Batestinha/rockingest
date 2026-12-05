@@ -10,13 +10,14 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import UUID
 
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from rockingest_engine import api, blobs, guide_observer, guide_observer_evidence as evidence, guide_review_source
 
@@ -521,7 +522,7 @@ class GuideObserverAPI(unittest.TestCase):
         with Image.open(BytesIO(readback.content)) as shown:
             self.assertEqual((shown.format,shown.size),('JPEG',(16,12)))
 
-    def test_physical_rock_packet_attests_native_row_and_exact_numbered_panel(self):
+    def physical_rock_archive(self):
         from test_guide_capture_coverage import PHOTO, SECTOR, archive, gallery
         from rockingest_engine import guide_physical_rock as physical
         from rockingest_engine.db import canonical, digest
@@ -529,6 +530,16 @@ class GuideObserverAPI(unittest.TestCase):
 
         self.website_section = SECTOR
         self.capture_closed = False
+        picture = Image.new('RGB',(160,120),(123,116,95))
+        printed = ImageDraw.Draw(picture)
+        printed.rectangle([0,0,100,39],fill='white')
+        printed.text((10,2),'Split face',fill='black')
+        printed.text((10,20),'8 Corner',fill='black')
+        printed.text((20,50),'8',fill='green')
+        printed.line([(40,100),(40,70),(50,50)],fill='green',width=3)
+        with BytesIO() as data:
+            picture.save(data,'PNG')
+            self.raw = data.getvalue()
         original = sha256(self.raw).hexdigest()
         raw = b'<html><main>Captured publisher guide</main></html>'
         source = sha256(raw).hexdigest()
@@ -550,13 +561,14 @@ class GuideObserverAPI(unittest.TestCase):
                                     'originals':[{'url':PHOTO,'original':original,'image':original}]},
                                    {source:raw,dataset_sha:dataset,inventory_sha:inventory,original:self.raw})
         gallery_cite = {'block':photo['key'],'domPath':photo['domPath'],'language':'en','sourceUrl':SECTOR,'sourceSha256':source}
-        panel_box = [0,4,10,12]
+        panel_box = [0,40,100,120]
         panel_id = digest([original,panel_box])
         stroke = {'number':'8','panelId':panel_id,'originalSha256':original,'panelBox':panel_box,
-                  'numeralBox':[2,5,4,7],'printedKeyBox':[1,2,7,3],'points':[[4,10],[4,7],[5,5]],'pigment':'green'}
-        panel = {'slot':1,'originalSha256':original,'imageUrl':PHOTO,'pixels':[16,12],
-                 'panelId':panel_id,'panelBox':panel_box,'legendBox':[0,0,10,4],
-                 'galleryCitations':[gallery_cite],'heading':{'text':'Split face','box':[1,0,8,2],'ocrConfidence':90},
+                  'numeralBox':[20,50,40,70],'printedKeyBox':[10,20,70,30],
+                  'points':[[40,100],[40,70],[50,50]],'pigment':'green'}
+        panel = {'slot':1,'originalSha256':original,'imageUrl':PHOTO,'pixels':[160,120],
+                 'panelId':panel_id,'panelBox':panel_box,'legendBox':[0,0,100,40],
+                 'galleryCitations':[gallery_cite],'heading':{'text':'Split face','box':[10,0,80,20],'ocrConfidence':90},
                  'numeral':{'number':'8','box':stroke['numeralBox'],'pigment':'green'},
                  'printedLegendRow':{'number':'8','name':'Corner','box':stroke['printedKeyBox']},'solidStroke':stroke}
         view = {'originalSha256':original,'trace':'verified','traceRequirementId':uid(18),
@@ -567,7 +579,12 @@ class GuideObserverAPI(unittest.TestCase):
         self.physical_traces = [{'id':uid(18),'state':'verified',
                                  'input':{**panel,'subjectId':uid(17),'number':'8','geometrySha256':'f'*64},
                                  'receipt':{'originalSha256':original,'geometrySha256':'f'*64}}]
+        return original,panel,stroke,cite
 
+    def test_physical_rock_packet_attests_native_row_and_exact_numbered_panel(self):
+        from rockingest_engine import guide_physical_rock as physical
+
+        original,panel,stroke,cite = self.physical_rock_archive()
         endpoint = self.section+f'/{INVENTORY}'
         def packet():
             listing = self.get(endpoint+'/coverage').json()
@@ -578,7 +595,7 @@ class GuideObserverAPI(unittest.TestCase):
             return self.evidence(endpoint+'/evidence/'+ref['id'],ref,question['key'],snapshot)
 
         question,snapshot = packet()
-        self.assertEqual((question['slot'],question['panelId'],question['sourceSubjectId']),(1,panel_id,uid(17)))
+        self.assertEqual((question['slot'],question['panelId'],question['sourceSubjectId']),(1,panel['panelId'],uid(17)))
         manifest = open_role(question,snapshot,'inspectionScope').json()
         proof = manifest['sourceProof']
         self.assertEqual(proof['publisherRows'][0]['publisherRecord']['sourceRowId'],'row-8')
@@ -588,7 +605,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(row_bytes.json()['locator']['block'],'capture-block')
         image = open_role(question,snapshot,'physicalRockSheet')
         self.assertEqual(image.headers['X-Evidence-Source-Sha256'],original)
-        self.assertEqual(Image.open(BytesIO(image.content)).size,(16,12))
+        self.assertEqual(Image.open(BytesIO(image.content)).size,(160,120))
 
         self.physical_traces.clear()
         partial,partial_snapshot = packet()
@@ -599,7 +616,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.physical_traces.append({'id':uid(18),'state':'verified',
                                      'input':{**panel,'subjectId':uid(17),'number':'8','geometrySha256':'f'*64},
                                      'receipt':{'originalSha256':original,'geometrySha256':'f'*64}})
-        stroke['points'] = [[4,10],[11,7],[5,5]]
+        stroke['points'] = [[40,100],[110,70],[50,50]]
         crossing,crossing_snapshot = packet()
         crossing_proof = open_role(crossing,crossing_snapshot,'inspectionScope').json()['sourceProof']
         self.assertEqual(crossing_proof['panel']['trace']['state'],'leaves_panel')
@@ -609,6 +626,163 @@ class GuideObserverAPI(unittest.TestCase):
         panel['printedLegendRow']['name'] = 'Corner'
         cite['stateRow'] = 1
         self.assertIsNone(packet()[0])
+
+    def test_signed_cliff_offer_queues_from_current_originals_and_recovers_scoped_receipt(self):
+        from rockingest_engine import guide_cliff_admission as admission, guide_literal_offer as wire
+        from rockingest_engine import guide_marked_delivery, guide_physical_rock, reader_cliff_offer, source_readers
+        from rockingest_engine.db import digest
+
+        original,_,_,_ = self.physical_rock_archive()
+        endpoint = self.section+f'/{INVENTORY}'
+        listing = self.get(endpoint+'/coverage').json()
+        question = next(row for row in listing['items'] if row.get('field')==guide_physical_rock.FIELD)
+        inspected = []
+        observations = []
+        for ref in question['evidence']:
+            res = self.evidence(endpoint+'/evidence/'+ref['id'],ref,question['key'],listing['snapshot'])
+            self.assertEqual(res.status_code,200)
+            inspected.append({'evidenceId':ref['id'],'readSha256':sha256(res.content).hexdigest(),
+                              'sourceSha256':res.headers['X-Evidence-Source-Sha256'],'websiteRole':ref['role'],
+                              'representation':res.headers['X-Evidence-Representation']})
+            if ref['role']=='inspectionScope':
+                manifest = res.json()
+            else:
+                observations.append({'evidenceId':ref['id'],'reading':'rock_surface_along_trace'
+                                     if ref['role']==guide_physical_rock.SHEET else 'context_only'})
+        positive = [row['evidenceId'] for row in inspected if row['websiteRole']==guide_physical_rock.SHEET]
+        provider = {'attemptId':uid(76),'canaryId':uid(77),'provider':'openai','model':'controlled','route':'native',
+                    'access':'subscription','startedAt':int(time()),'nativeResponseSha256':'b'*64}
+        receipt = {'key':'a'*64,'status':'website_assessment_observed','physicalStrategy':reader_cliff_offer.STRATEGY,
+                   'websiteAssessment':manifest['contract'],'evidence':inspected,'provider':provider,
+                   'output':{'observations':observations},'checks':{'sourceProof':manifest['sourceProof'],
+                   'questionKey':manifest['questionKey'],'scopeSha256':manifest['scopeSha256'],
+                   'independentReviewRequired':True,'potentialPositiveEvidenceIds':positive,
+                   'photographedSurfaceReading':'rock_surface_along_trace'}}
+        offer = {'contract':reader_cliff_offer.CONTRACT,**{name:manifest[name] for name in (
+                 'sourceId','editionId','editionSha256','inventoryId','section')},'field':guide_physical_rock.FIELD,
+                 'jobKey':receipt['key'],'native':provider,'receipt':receipt,'claim':reader_cliff_offer.claim_from_receipt(receipt)}
+        signing = bytes.fromhex('e'*64)
+        credential = 'qualification-fixture-cliff-token-01'
+        keyfile,config = Path(self.temp)/'cliff-signing',Path(self.temp)/'cliff-grant'
+        keyfile.write_text(signing.hex())
+        config.write_text(json.dumps({'token':credential,'signingKeyFile':str(keyfile),'editions':[{
+            'sourceId':SOURCE,'editionId':EDITION,'originalSha256':self.website_sha}],
+            'routes':[{name:provider[name] for name in ('provider','model','route')}]}))
+        self.enterContext(patch.dict(os.environ,{guide_marked_delivery.GRANT_FILE:str(config),
+                              'ROCKINGEST_READER_DELIVERY_RULES8':'1'}))
+        self.enterContext(patch.object(guide_marked_delivery.operation_modes,'approves_doubts',return_value=True))
+        self.enterContext(patch.object(admission,'available',return_value={'markedCliffPlacement','markedPublicReview'}))
+        recorded,queued = {},{}
+        unit_id,outbox_id,revision_id,fact_id,rock_id = (uid(i) for i in range(80,85))
+        db_context = {'inventory':INVENTORY,'owner':None}
+        scene = {'input':{'reader':'pinned','step':'website:'+self.website_section,'sha256':self.website_sha},'basis':'8'*64}
+
+        def capture_unit(db,version,kind,key,data):
+            self.assertEqual((db,version,kind),(local,EDITION,reader_cliff_offer.UNIT))
+            recorded[key] = {'id':unit_id,'input':data}
+            return unit_id
+
+        def execute(sql,params=()):
+            when = ' '.join(sql.split())
+            rows = []
+            if when.startswith('SELECT * FROM units'):
+                retained = recorded.get(params[-1])
+                rows = [retained] if retained else []
+            elif when.startswith('SELECT 1 FROM versions v JOIN source_import_sections'):
+                if params==(EDITION,SOURCE,self.website_sha,self.website_section,db_context['inventory']):
+                    rows = [{'current':True}]
+            elif when.startswith('SELECT v.id,v.source_id') and "u.input->'entries' AS entries" in sql:
+                self.assertEqual(params,(self.website_section,EDITION,SOURCE))
+                rows = [{**self.db.edition((SOURCE,EDITION)),'inventory_id':db_context['inventory'],
+                         'entries':self.physical_entries}]
+            elif when.startswith('SELECT input,basis FROM source_import_runs'):
+                self.assertEqual(params,(EDITION,scene['input']['step'],'pinned',self.website_sha))
+                rows = [scene]
+            elif when.startswith('SELECT id,sha256,source_id,media_type FROM versions'):
+                self.assertEqual(params,(EDITION,))
+                rows = [self.db.edition((SOURCE,EDITION))]
+            elif when.startswith('INSERT INTO source_import_runs'):
+                job_id,version,basis,inputs,_ = params
+                queued[job_id] = {'id':job_id,'version_id':version,'basis':basis,'input':inputs.obj,
+                                  'state':'ready','outcome':{},'due_at':None}
+            elif when.startswith('SELECT state,outcome,due_at FROM source_import_runs'):
+                rows = [queued[params[0]]]
+            elif when.startswith('SELECT o.*,f.delivery_revision_id'):
+                self.assertEqual(params,(EDITION,unit_id))
+                rows = [db_context['owner']] if db_context['owner'] else []
+            elif when.startswith('UPDATE units SET receipt='):
+                item, = recorded.values()
+                item['receipt'] = params[0].obj
+                rows = [{'id':unit_id}]
+            elif when.startswith('SELECT climb_id,payload FROM climb_outbox'):
+                owner = db_context['owner']
+                self.assertEqual(params,(SOURCE,EDITION,outbox_id,owner['payload_sha256'],revision_id))
+                rows = [owner]
+            elif not when.startswith(('SELECT pg_advisory_xact_lock','SELECT pg_notify','SELECT id FROM source_import_runs',
+                                      'UPDATE source_import_runs')):
+                return self.db.execute(sql,params)
+            return SimpleNamespace(fetchone=lambda:next(iter(rows),None),fetchall=lambda:rows)
+
+        local = SimpleNamespace(execute=execute)
+
+        @contextmanager
+        def connect():
+            yield local
+
+        self.enterContext(patch.object(admission,'connect',connect))
+        self.enterContext(patch.object(admission,'foreground_unit',side_effect=capture_unit))
+        self.enterContext(patch.object(admission,'audit'))
+        self.enterContext(patch.object(admission.source_imports,'reader_revision',return_value='pinned'))
+
+        def post(data):
+            return self.client.post(wire.PATH,json=wire.signed(signing,data),headers={wire.TOKEN:credential})
+
+        db_context['inventory'] = uid(79)
+        expired = {**provider,'startedAt':int(time())-wire.OFFER_SECONDS-1}
+        self.assertEqual(post({**offer,'native':expired,'receipt':{**receipt,'provider':expired}}).json()['error'],
+                         'guide_marked_cliff_offer_expired')
+        self.assertEqual(post(offer).json()['error'],'guide_marked_cliff_inventory_replaced')
+        db_context['inventory'] = INVENTORY
+        trace = self.physical_traces.pop()
+        self.assertEqual(post(offer).json()['error'],'guide_marked_cliff_evidence_changed')
+        self.assertEqual((recorded,queued),({},{}))
+        self.physical_traces.append(trace)
+        response = post(offer)
+        self.assertEqual(response.status_code,202,response.text)
+        job = queued[response.json()['jobId']]
+        key = digest(offer)
+        self.assertEqual(job['input']['step'],reader_cliff_offer.STEP+key)
+        proof = recorded[key]['input']['proof']
+        self.assertEqual((proof['cliff']['name'],proof['sourceSubjectId'],proof['sourceEvidence']['photograph']['sourceSha256']),
+                         ('Split face',uid(17),original))
+        root = {'id':uid(86),'parentId':rock_id,'fields':{'climb':{'rockId':rock_id}}}
+        payload = {'revisionId':revision_id,'records':[root]}
+
+        def owner_ack(ordinary):
+            self.assertEqual(ordinary['input'],{**scene['input'],'markedCliffPlacement':{'proof':proof,'unitId':unit_id}})
+            db_context['owner'] = {'id':outbox_id,'climb_id':root['id'],'payload_sha256':digest(payload),'payload':payload,
+                                  'delivery_revision_id':fact_id,'receipt':{'id':uid(87),'idempotencyKey':outbox_id,
+                                  'payloadSha256':digest(payload),'revisionId':revision_id}}
+            return 'completed',{'reason':'ordinary_source_completed'}
+
+        with patch.object(source_readers,'run',side_effect=owner_ack) as ordinary:
+            self.assertEqual(admission.process(job),('completed',{'reason':'guide_marked_cliff_owner_acknowledged',
+                             'deliveryId':outbox_id,'payloadSha256':digest(payload),'revisionId':revision_id,
+                             'factRevisionId':fact_id,'receiptId':uid(87)}))
+            self.assertEqual(admission.process(job)[1]['deliveryId'],outbox_id)
+            self.assertEqual(ordinary.call_count,1)
+        queued[job['id']]['state'] = 'completed'
+        db_context['inventory'] = uid(79)
+        heads = {'heads':[{'climb_id':root['id'],'revision_id':revision_id,'operation':'UPSERT'}],
+                 'records':[{'record':{'id':root['id'],'parentId':rock_id,'climb':{'rockId':rock_id},'verification':{
+                     'unverified':[{'field':'climb','key':'rockId','sourceIds':[SOURCE]}]}}}]}
+        with patch('rockingest_engine.guide_marked_publication.snapshot',return_value=heads) as observed:
+            replay = post(offer).json()
+            self.assertEqual((replay['replay'],replay['jobState'],replay['receipt']['deliveryId']),
+                             (True,'completed',outbox_id))
+            self.assertEqual(replay['ownerCliffPlacement']['state'],'displayed_marked')
+            observed.assert_called_once_with(SOURCE)
+        self.assertEqual((len(recorded),len(queued)),(1,1))
 
     def test_scoped_website_assessment_signs_exact_page_map_and_image_roles(self):
         from test_guide_capture_coverage import SECTOR, original_capture
