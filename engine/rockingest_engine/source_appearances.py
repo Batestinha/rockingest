@@ -150,6 +150,13 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None, histor
             (row.get('verifiedLineOmission') or (any(v['publicationCheck'] for v in views) and
                 all(v['publicationCheck'] or v.get('absenceChecked') for v in views))))
         groups.setdefault(row.get('subjectId') or row.get('sourceRowKey') or (row['section'],row['place'],row['number'],row['name']),[]).append(row)
+    if website:
+        from .source_appearance_media import annotate
+        annotate(db,source,edition,[r for r in rows if 'inventoryState' not in r],deliveries)
+        for row in rows:
+            if 'inventoryState' in row:
+                for v in row['appearances']:
+                    v['photoPublication']={'state':'held','code':'source_appearance_inventory_refresh_pending'}
     overview_subjects={}
     for row in rows:
         if row.get('subjectId'):

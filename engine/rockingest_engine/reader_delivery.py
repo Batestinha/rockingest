@@ -112,7 +112,11 @@ def pending_gallery_views(row,*,db=None,version=None,section=None):
         if current(db,version,association):
             original = association['original']
 
+    from . import website_historical_photo_presence as historical
+
     def held_extent(view):
+        if historical.occurrence(row,view)==view.get('historicalPhotoPresence') and view.get('historicalPhotoPresence'):
+            return True
         if view.get('extent')=='partial' and not view.get('panel'):
             return True
         if repeated_presence(view,row) and not any(peer.get('trace')=='verified' for peer in views):
@@ -127,7 +131,7 @@ def pending_gallery_views(row,*,db=None,version=None,section=None):
     # A true sibling absence does not erase the visible, unfinished placement.
     held = [v for v in views if ((v.get('trace')=='blocked' and v.get('visibility')=='visible' and
             held_extent(v) and v.get('issues')) or pending_panel_cleanup(v)) and v.get('traceRequirementId') and
-            v.get('number')==row.get('number') and isinstance(v.get('originalSha256'),str) and
+            (v.get('number')==row.get('number') or v.get('historicalPhotoPresence') and historical.occurrence(row,v)==v['historicalPhotoPresence']) and isinstance(v.get('originalSha256'),str) and
             HEX.fullmatch(v['originalSha256']) and type(v.get('slot')) is int and v['slot']>0 and
             isinstance(v.get('source'),dict) and v['source']]
     if any(sum(peer.get('slot')==view['slot'] for peer in views)!=1 for view in held):
@@ -142,6 +146,7 @@ def gallery_projection(view):
 
 def blocked_appearances(db,version,row,section):
     from .website_catalog_frames import registered_frame
+    from . import website_historical_photo_presence as historical
 
     accepted = []
     for view in pending_gallery_views(row,db=db,version=version,section=section):
@@ -158,11 +163,15 @@ def blocked_appearances(db,version,row,section):
         else:
             held=(req and req['state']=='blocked' and req['receipt'] is None and
                   all(req['input'].get(k)==v for k,v in expected.items()))
-        if not held or not reopen_presence(view) or not view.get('galleryFrame') or not (frame:=registered_frame(db,version,section,gallery_projection(view))):
+        historical_proof=view.get('historicalPhotoPresence')
+        if (not held or not reopen_presence(view) or historical_proof and not historical.reopen(historical_proof) or
+                not view.get('galleryFrame') or not (frame:=registered_frame(db,version,section,gallery_projection(view)))):
+            if historical_proof:continue
             return []
         witness={k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}
         if 'pendingLinePresence' in view:
             witness['pendingLinePresence']=view['pendingLinePresence']
+        if historical_proof:witness['historicalPhotoPresence']=historical_proof
         if cleanup:
             witness.update(trace='verified',panelId=view['panel']['panelId'],photoHold=view['photoHold'],
                            geometrySha256=req['receipt']['geometrySha256'])
@@ -239,10 +248,17 @@ def missing_line(db,version,candidate,raw_rows,section):
             return None
         if hashes['projectedPhotoSha256'] in projected_drawings:
             continue
+        evidence=labels
+        if appearance['view'].get('historicalPhotoPresence'):
+            from .website_historical_photo_presence import evidence_ids
+            source_views=[v for v in row['appearances'] if v.get('traceRequirementId')==appearance['traceRequirementId']]
+            if len(source_views)!=1 or not (historical_ids:=evidence_ids(raw_rows,version,row,source_views[0],root,frame)):
+                continue
+            evidence=sorted(set(labels)|set(historical_ids))
         statement = {'key':stable_id(POLICY,version['id'],subject,'line',hashes['originalPhotoSha256']),
                      'element':'line','status':'PENDING','reason':LINE_CLEANUP_REASON if appearance['view'].get('photoHold') else LINE_REASON,
                      'source':{'sourceDocumentId':str(version['id']),'sourceSha256':version['sha256'],
-                               'evidenceIds':labels,**hashes}}
+                               'evidenceIds':evidence,**hashes}}
         readings.append({**appearance,'statement':statement})
     if (not readings or any(len({r['statement']['source'][field] for r in readings})!=len(readings)
                             for field in ('originalPhotoSha256','projectedPhotoSha256'))):
