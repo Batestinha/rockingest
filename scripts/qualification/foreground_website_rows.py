@@ -6,6 +6,7 @@ import json
 import re
 from collections import Counter, defaultdict
 from contextlib import nullcontext
+from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 from uuid import UUID
@@ -653,9 +654,20 @@ def run(args):
     linked_pitch_layouts = {}
     linked_manifest=manifest
     supplement=getattr(args,'linked_pitch_supplement',None)
+    optical_entries=None
     with ZipFile(blobs.path(args.sha256)) as archive:
         if supplement:
             from rockingest_engine.website_linked_pdf_supplement import MemberArchive,merge_documents
+            # The original optical extraction consumed the original catalogue
+            # plus its then available (or missing) linked readings. A new document
+            # can enrich downstream facts, but is not a new browser/photo input.
+            # Keep the exact old extraction input, not a generalized cache hit.
+            # The optical register_pitch_views only consumes table/legend identity.
+            optical_entries=deepcopy(readings["tableClimbs"])
+            read_linked_pitches(archive,manifest,[d for _,d in docs],optical_entries)
+            for entry in optical_entries:
+                entry.pop('linkedHistoryReadings',None)
+                entry.pop('linkedHistoryHolds',None)
             _,supplement_path,documents=supplement
             linked_manifest=merge_documents(manifest,documents,supplement_sha=supplement[0])
             with ZipFile(supplement_path) as extra:
@@ -739,6 +751,17 @@ def run(args):
     checked = [e for e in readings["tableClimbs"] if not e.get("identityHold") and len(e["table"]) == len(docs) and
                all(r.get("publisherRecord") for r in e["table"]) and
                len({(r["publisherRecord"]["sourceRowId"], digest(r["fields"])) for r in e["table"]}) == 1]
+    if optical_entries is not None:
+        optical_checked=[e for e in optical_entries if not e.get("identityHold") and len(e["table"])==len(docs) and
+                         all(r.get("publisherRecord") for r in e["table"]) and
+                         len({(r["publisherRecord"]["sourceRowId"],digest(r["fields"])) for r in e["table"]})==1]
+        # Guard against an unexpected effect on every actual photo/identity input.
+        photo_inputs=lambda rows:[{k:v for k,v in e.items() if k not in
+                 ('linkedPitchReadings','linkedPitchHolds','linkedHistoryReadings','linkedHistoryHolds')} for e in rows]
+        if photo_inputs(optical_checked)!=photo_inputs(checked):
+            raise ValueError("linked_pdf_changed_optical_catalogue_identity")
+    else:
+        optical_checked=[{k:v for k,v in e.items() if k not in ('linkedHistoryReadings','linkedHistoryHolds')} for e in checked]
     documentary,caption_holds = documentary_captions([doc for _,doc in docs],readings["tableClimbs"],checked)
     documentary_holds.extend(caption_holds)
     documentary_errors = {photo["slot"]:None for photo in documentary}
@@ -767,7 +790,7 @@ def run(args):
                 ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
             gallery_plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                             primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                            source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id,
+                                            source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=optical_checked,version=args.version_id,
                                             documentary_errors=documentary_errors)
             documentary_sources = defaultdict(set)
             for photo in documentary:
