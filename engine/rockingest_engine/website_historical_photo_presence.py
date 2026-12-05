@@ -148,7 +148,7 @@ def evidence_ids(db,raw_rows,version,row,view,root,frame):
               val.get('geometry')=={'type':'box','points':[{'x':0,'y':0},{'x':1,'y':1}]} and
               loc.get('historicalPhotoPresence')==proof and str(r['revision_id']) in original):
             facts.append(('photograph',str(r['revision_id'])))
-    if {k for k,_ in facts}!={'listing','photograph'} or len(facts)!=2:return []
+    if {k for k,_ in facts}!={'listing','photograph'} or len(facts)!=2 or any(i not in original for _,i in facts):return []
     # A registered asset alone is not the source's delivered photo. The
     # normal assembled original must actually belong to this same root.
     media=[m for m in fields.get('media',()) if m.get('kind')=='PHOTO' and (m.get('assetId'),m.get('sha256'))==
