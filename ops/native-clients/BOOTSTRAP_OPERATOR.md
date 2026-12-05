@@ -1,0 +1,127 @@
+# First-release daily controller (known-good old engine)
+The daily updater is a **host** service. Its initial installation need not
+claim that the candidate app is active. In the 2026-12-05 transition the active
+88e7c262 engine and disabled automation reference remain unchanged; the BBA
+engine artifact is independently qualified, but automation and live assigned
+canaries are not yet complete. BBA is not installed by this command.
+
+Use a clean, reviewed, root-owned checkout of this controller at exactly
+`/opt/topomare/rockingest/native-client-controller` (not a symlink, no build).
+It may equal a later active source, but is independently retained during this
+transition. Keep the existing stock daily config
+`/etc/topomare/rockingest/native-clients.json` with its ordinary dedicated
+sourceCheckout, controlDir, and registered benchmark manifest. No producer
+credential or publisher private key is copied into this checkout.
+The distinct protected bootstrap manifest is root-owned mode 0400, exact
+SHA-256 on the command line. Format (values of PATH/COMMIT/TREE/CONFIG_SHA
+are those independently verified on the actual host):
+```json
+{
+  "contract": "rockingest.native-client-bootstrap.v1",
+  "controllerCommit": "COMMIT",
+  "controllerTree": "TREE",
+  "stockConfigSha256": "CONFIG_SHA",
+  "engineRoleSha256": "eb2809e4fee7febdd24fe47c55e4787da1babf34997aba10b9f97dcef10c1e0a",
+  "engineIsolationSha256": "048814e06a1a3b537a55423ff43f851f4fac72f44cf2a7e68013d48253659fec",
+  "probe": {
+    "path": "/PATH/d50-metadata-probe.py",
+    "sha256": "e3fa94bf6bb27598d9ace103f6f949b9dbb74f15fd4f79e03640b0712974f09a"
+  },
+  "releaseOperator": {
+    "path": "/PATH/release-hosted.py",
+    "sha256": "12bada7f839dbedee3926f62267e7caecb9c6ac6c166f81849da92d99f48fa3d"
+  }
+}
+```
+The named paths refer to the actual retained hosted-fallback qualification
+tools (with their original separately verified sibling dependencies), not new
+copies compiled into the deployed engine. The BBA stage and plan bytes are
+unchanged. These engine role/isolation/probe hashes are from the real
+47559146545-1 hosted artifact admission, not fixtures.
+
+## Canonical workstation relay
+Update only the ordinary installed Fedora user relay script to this reviewed
+`board-relay.py`, preserving its existing service, state dir/inbox and
+credentials. The trusted Strongsidecar endpoint is now
+`/opt/topomare/rockingest/native-client-controller/ops/native-clients/board-relay.py`.
+It remains there even when the app changes. Copy the exact script to
+`~/.local/libexec/topomare-native-client-board-relay.py` mode 0755, verify
+its hash on both sides, then `systemctl --user daemon-reload` and
+`systemctl --user enable --now topomare-native-client-board-relay.service`.
+Use existing ordinary Fedora login/startup or already commissioned user
+lingering; if not commissioned, do not falsely report unattended relay.
+The script still uses strict existing SSH identity and known_hosts, one
+root-owned durable broker inbox, and the real flocked workstation board.
+
+After ensuring no existing updater service is executing, run as root:
+```sh
+B=/opt/topomare/rockingest/native-client-controller/ops/native-clients/bootstrap-update.py
+M=/etc/topomare/rockingest/native-client-bootstrap.json
+# Independently compare checksum to approved receipt before executing.
+H=$(sha256sum "$M" | cut -d' ' -f1)
+python3 -B "$B" board-check --manifest "$M" --manifest-sha "$H"
+python3 -B "$B" install --manifest "$M" --manifest-sha "$H" --enable
+systemctl is-enabled topomare-rockingest-native-client-update.timer
+systemctl list-timers topomare-rockingest-native-client-update.timer
+systemctl start topomare-rockingest-native-client-update.service
+```
+The real board acquire and release receipts share the same line digest and
+are retained under `/var/lib/topomare/rockingest/native-clients/bootstrap`.
+Do not claim relay operational if either receipt is absent. This installs
+only the existing named daily timer/oneshot; the same single-flight lock
+prevents two schedules. The existing 04:00 UTC timer, 30m jitter and
+persistent scheduling are unchanged. Do not use a timer restart to redeem
+quota. An ordinary manual service start is another source-free check only.
+
+## Behavior and holds
+Each unfrozen tick confirms exact actual old engine ID/current source, BBA
+candidate source/tree and pins, obtains fresh official package metadata and
+reads live public main. Different main or official pin identity is an
+actionable blocked state, never blind promotion. It reads actual Fedora
+model visibility without claiming same-account identity; candidate visibility
+comes from the authenticated isolated actual engine d50 zero-turn probe. The
+old active image identity is distinct; its catalogue is not independently
+reprobed by this bridge. Private scan evidence contains exact candidate model
+IDs and authentic quota windows. On 96% weekly use with reset 2026-12-12
+09:00:19Z, the 30% reserve is not satisfied; no model turn occurs. Every tick
+checks again rather than treating the reset date as a permission or a dead
+generation. A fresh lower measured quota alone can unblock.
+
+The same exact stage still requires both stock qualified role receipts,
+ordinary isolation proof, actual route canaries on current assigned roles
+and exact independent stock packaging/promotion/rollback. The bootstrap
+does not repeat a canceled cold automation build or fabricate its receipt.
+Once that package is genuinely supplied, it may continue through stock
+qualification and promotion. Client-only disposition preserves every
+assignment, does not claim a stronger-model benchmark. The regular scheduled
+comparator handles stronger models after the new controller runtime is live.
+The complete current registry and both applicable roles are rechecked by the
+actual route tool and normal release gate; a d50 metadata result is never a
+canary permit for an unmetered route. No automatic processing unit resumes.
+
+A route zero-dispatch refusal is retryable only with settled stock receipt,
+no intent/native receipt on **any** scoped route and an exact account/role/
+settings-bound quota reserve failure. It retains the attempt and opens a
+new scoped attempt on a later fresh actual reserve observation. Partial
+spend, ambiguous native intent, unconfirmed peer cleanup, and stale passed
+native evidence remain held; no new budget or repeat is inferred. On a fully
+settled promotion and failed normal verification, the ordinary stock rollback
+is used. An unknown activation is independently read back; never a repeated
+unattributed activation. The dormant historical automation reference is
+not represented as a runnable rollback image.
+
+Public status is the same canonical workload-summary JSON and durable
+status, with the standard blocked reason/codes. Additional private scan and
+quota/visibility details are in bootstrap/status.json and exact scan dirs.
+Old API/web versions may not expose the status; systemd and the genuine
+host workload summary remain the interim channel, not a claim of deployed
+admin UI. Do not delete pending attempt or stage evidence.
+
+After actual full follow-on deployment, the ordinary updater can take over
+when its root-owned active code matches the reviewed controller modules
+and authenticated public main (otherwise explicit hold). The normal active
+source `install-timer.py` may restore the ordinary service ExecStart with
+the same names and same state root, once actual runtime, registered
+benchmark, publisher, monitor and relay have been independently verified.
+Keep the stable relay controller directory or deliberately rebind both sides
+of the single relay at a verified boundary; no competing daemon.

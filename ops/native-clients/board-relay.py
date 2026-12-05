@@ -4,7 +4,7 @@ import argparse,datetime,fcntl,hashlib,json,os,re,sqlite3,stat,subprocess,tempfi
 from pathlib import Path
 UTC=datetime.timezone.utc
 ROOT=Path('/var/lib/topomare/rockingest/native-client-update/board-relay')
-REMOTE='/opt/topomare/rockingest/direct-current/ops/native-clients/board-relay.py'
+REMOTE='/opt/topomare/rockingest/native-client-controller/ops/native-clients/board-relay.py'
 HEX=re.compile('[a-f0-9]{64}\\Z')
 UUID=re.compile('[a-f0-9]{32}\\Z')
 CONTRACT='rockingest.native-client-board-lease.v1'
