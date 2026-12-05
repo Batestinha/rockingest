@@ -204,3 +204,11 @@ stock receipt digest when applicable. A healthy recreation of an unchanged
 signed reader container is an observation, not an app semantic revision;
 the current container must independently pass stock verification with exact
 same image/config service and its current identity remains in the witness.
+
+The Fedora Grok visibility check uses the normally logged-in official
+grok models metadata command, not an empty-home fallback or a model turn.
+It requires the explicit logged-in header and exact available/default model
+roster, emits only concrete model IDs (reasoning effort unknown), and does
+not bind the workstation login to any remote provider account. The user unit
+is ordered by the normal default target dependency, never After=default.target
+while also WantedBy it.

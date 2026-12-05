@@ -107,6 +107,13 @@ class RelayTest(unittest.TestCase):
    return subprocess.CompletedProcess(argv,0,r.stdout+m.canonical({'type':'assistant','message':'never expected'}),b'')
   with patch.object(m,'installed_client',return_value=self.root/'claude'),patch.object(m.subprocess,'run',side_effect=extra_turn):
    self.assertEqual(m.claude_control(self.root,'2.1.337',self.t)['visibility'],'model_catalog_unavailable')
+ def test_logged_in_grok_model_list_has_no_credential_projection(self):
+  import subprocess
+  body=b'You are logged in with grok.com.\n\nDefault model: grok-4.7\n\nAvailable models:\n  * grok-4.7 (default)\n'
+  with patch.object(m,'installed_client',return_value=self.root/'grok'),patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,body,b'')) as call:
+   x=m.grok_models(self.root,'1.0.49',self.t);self.assertEqual(x['models'],[{'model':'grok-4.7','reasoningEfforts':[]}]);self.assertEqual(call.call_args.args[0][1:],['models'])
+  with patch.object(m,'installed_client',return_value=self.root/'grok'),patch.object(m.subprocess,'run',return_value=subprocess.CompletedProcess([],0,body+b'account:private@example.invalid\n',b'')):
+   self.assertEqual(m.grok_models(self.root,'1.0.49',self.t)['visibility'],'model_catalog_unavailable')
  def test_noncanonical_board_and_wrong_ack(self):
   self.board.write_text(self.base.replace('## Done','## Wrong'))
   with self.assertRaises(ValueError):self.do(self.req('acquire'))

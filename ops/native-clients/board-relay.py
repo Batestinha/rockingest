@@ -77,12 +77,12 @@ def validate_receipt(a,v):
     elif state=='observed':
         o=a['observation'];need(a['boardLineSha256'] is None and a['deadlineAt'] is None and a['reason'] is None and o['contract']==OBSERVATION and HEX.fullmatch(o['boardSha256']) and o['host']=='fedora' and o['accountIdentityBinding']=='not_proven' and type(o['conflicts']) is int and 0<=o['conflicts']<=1024 and set(o['providers'])=={'openai','anthropic','google','xai'},'relay_observation_invalid')
         commands={'openai':'codex','anthropic':'claude','google':'gemini','xai':'grok'}
-        visibility={'catalog_not_probed','client_not_installed','version_probe_unavailable','fresh_local_model_cache','stale_or_client_mismatched_cache','model_cache_unavailable','model_catalog_unavailable','local_cli_not_authenticated','fresh_local_authenticated_control'}
+        visibility={'catalog_not_probed','client_not_installed','version_probe_unavailable','fresh_local_model_cache','stale_or_client_mismatched_cache','model_cache_unavailable','model_catalog_unavailable','local_cli_not_authenticated','fresh_local_authenticated_control','fresh_local_cli_models'}
         for name,x in o['providers'].items():
             need(set(x)<={'command','reportedVersion','installed','visibility','executableBytes','executableMtimeNs','installedLocation','catalogSha256','fetchedAt','cacheClientVersion','catalogClientVersion','catalogSource','identityConfidence','models'} and isinstance(x.get('models'),list) and len(x['models'])<=128,'relay_observation_provider_fields_invalid')
-            need(x['command']==commands[name] and type(x['installed']) is bool and x['visibility'] in visibility and x['identityConfidence'] in ('unknown','cache_declared_unverified','local_authenticated_control_same_cli','local_authenticated_control_unmatched_account') and (x['reportedVersion'] is None or re.fullmatch(r'\d+\.\d+\.\d+',x['reportedVersion'])),'relay_observation_provider_identity_invalid')
+            need(x['command']==commands[name] and type(x['installed']) is bool and x['visibility'] in visibility and x['identityConfidence'] in ('unknown','cache_declared_unverified','local_authenticated_control_same_cli','local_authenticated_control_unmatched_account','local_authenticated_cli_declared') and (x['reportedVersion'] is None or re.fullmatch(r'\d+\.\d+\.\d+',x['reportedVersion'])),'relay_observation_provider_identity_invalid')
             if 'catalogSha256' in x:
-                need(HEX.fullmatch(x['catalogSha256']) and ((name=='openai' and re.fullmatch(r'\d+\.\d+\.\d+',x['cacheClientVersion'])) or (name=='anthropic' and x.get('catalogSource')=='claude_control_initialize' and re.fullmatch(r'\d+\.\d+\.\d+',x['catalogClientVersion']))),'relay_observation_cache_identity_invalid');parse(x['fetchedAt'])
+                need(HEX.fullmatch(x['catalogSha256']) and ((name=='openai' and re.fullmatch(r'\d+\.\d+\.\d+',x['cacheClientVersion'])) or (name in ('anthropic','xai') and x.get('catalogSource')==('claude_control_initialize' if name=='anthropic' else 'grok_models') and re.fullmatch(r'\d+\.\d+\.\d+',x['catalogClientVersion']))),'relay_observation_cache_identity_invalid');parse(x['fetchedAt'])
             need(all((set(m)=={'model','reasoningEfforts'} or (name=='anthropic' and set(m)=={'model','label','concrete','reasoningEfforts'} and type(m['concrete']) is bool and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['label']))) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}',m['model']) and isinstance(m['reasoningEfforts'],list) and len(m['reasoningEfforts'])<=12 and all(re.fullmatch(r'[a-zA-Z0-9_-]{1,40}',s) for s in m['reasoningEfforts']) for m in x['models']),'relay_observation_model_fields_invalid')
     else:need(isinstance(a['reason'],str) and re.fullmatch('[a-z0-9_]{1,80}',a['reason']) and a['deadlineAt'] is None and a['observation'] is None and (a['boardLineSha256'] is None or isinstance(a['boardLineSha256'],str) and HEX.fullmatch(a['boardLineSha256'])),'relay_refusal_invalid')
     return a
@@ -353,6 +353,25 @@ def claude_control(home,version,clock):
         return {'visibility':'fresh_local_authenticated_control','identityConfidence':'local_authenticated_control_same_cli' if local_bound else 'local_authenticated_control_unmatched_account','catalogSource':'claude_control_initialize','catalogSha256':sha(result.stdout),'fetchedAt':iso(clock),'catalogClientVersion':version,'models':models}
     except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired,UnicodeError):
         return unknown
+def grok_models(home,version,clock):
+    path=installed_client(home,'grok')
+    unknown={'visibility':'model_catalog_unavailable','identityConfidence':'unknown','models':[]}
+    if not path:return unknown
+    env={'HOME':str(home),'PATH':str(home/'.grok/bin')+':'+str(home/'.local/bin')+':/usr/local/bin:/usr/bin:/bin','LANG':'C.UTF-8','TERM':'dumb'}
+    try:
+        result=subprocess.run([str(path),'models'],env=env,cwd=home,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+        need(result.returncode==0 and 0<len(result.stdout)<=65536,'grok_models_unavailable')
+        lines=[x.strip() for x in result.stdout.decode().splitlines() if x.strip()]
+        need(len(lines)>=4 and lines[0]=='You are logged in with grok.com.' and lines[2]=='Available models:','grok_models_authenticated_header_missing')
+        default=re.fullmatch(r'Default model: (grok-[a-zA-Z0-9][a-zA-Z0-9._-]{0,120})',lines[1]);need(default is not None,'grok_models_default_invalid')
+        models=[];seen=set()
+        for line in lines[3:]:
+            m=re.fullmatch(r'(?:[*-] )?(grok-[a-zA-Z0-9][a-zA-Z0-9._-]{0,120})(?: \(default\))?',line)
+            need(m is not None and m.group(1) not in seen,'grok_models_row_invalid');seen.add(m.group(1))
+            models.append({'model':m.group(1),'reasoningEfforts':[]})
+        need(1<=len(models)<=128 and default.group(1) in seen,'grok_models_roster_invalid')
+        return {'visibility':'fresh_local_cli_models','identityConfidence':'local_authenticated_cli_declared','catalogSource':'grok_models','catalogSha256':sha(result.stdout),'fetchedAt':iso(clock),'catalogClientVersion':version,'models':models}
+    except (OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired,UnicodeError):return unknown
 def observe_host(board_sha,count,clock=None):
     clock=clock or now();home=Path.home()
     providers={}
@@ -362,6 +381,8 @@ def observe_host(board_sha,count,clock=None):
             info.update(codex_cache(home,info['reportedVersion'],clock))
         elif provider=='anthropic' and info['reportedVersion']:
             info.update(claude_control(home,info['reportedVersion'],clock))
+        elif provider=='xai' and info['reportedVersion']:
+            info.update(grok_models(home,info['reportedVersion'],clock))
         else:info.update({'identityConfidence':'unknown','models':[]})
         providers[provider]=info
     return {'contract':OBSERVATION,'host':'fedora','observedAt':iso(clock),'boardSha256':board_sha,'conflicts':count,'providers':providers,'accountIdentityBinding':'not_proven'}

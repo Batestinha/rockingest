@@ -1,6 +1,5 @@
 [Unit]
 Description=Rockingest native client update agent-board relay to Strongsidecar
-After=default.target
 
 [Service]
 Type=simple
