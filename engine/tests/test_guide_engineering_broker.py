@@ -808,6 +808,24 @@ class ExpandedBrokerTests(unittest.TestCase):
             self.assertEqual(broker.diagnostic_preflight(self.gate,self.config),'reader_diagnostic_repository_unavailable')
         self.assertEqual(self.db.execute('SELECT COUNT(*) FROM calls').fetchone()[0],before)
 
+    def test_new_index_mode_canary_and_scoped_paged_catalogue(self):
+        request=self.expanded()
+        request['codeIndexMode']='paged-v1';request['key']=wire.request_key(request)
+        request=wire.parse_request(self.gate,request)
+        self.assertIn('code_index',wire.PAGED_CANARY_SCHEMA['properties']['reads']['items']['properties']['kind']['enum'])
+        reads=[{'kind':'code_index','key':'scripts','page':0}]
+        self.assertEqual(wire.parse_answer({'decision':'read_context','reason':'','targets':[],'edits':[],'reads':reads},
+                                           request,[] )['reads'],reads)
+        page=broker.diagnostic_read(self.gate,self.config,request,reads[0],[])
+        self.assertIn('source_extra.py',page['content'])
+        row={'turn':1,'attemptId':str(uuid4()),'route':'b'*64,'nativeResponseSha256':'c'*64,
+             'requestsSha256':'d'*64,'resultsSha256':'e'*64,'pages':[{k:v for k,v in page.items() if k!='content'}]}
+        self.assertTrue(wire.valid_diagnostics([row],request))
+        row['pages'][0]['catalogueSha256']='0'*64
+        self.assertFalse(wire.valid_diagnostics([row],request))
+        with self.assertRaises(ValueError):
+            broker.diagnostic_read(self.gate,self.config,request,{'kind':'code_index','key':'gold','page':0},[])
+
     def test_real_broker_structured_code_read_then_final_or_budget_stop(self):
         result,calls,request=self.exercise()
         self.assertEqual(result['reason'],'outside_reader_scope')

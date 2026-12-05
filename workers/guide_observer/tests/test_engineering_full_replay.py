@@ -4,10 +4,17 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import unittest
+import sys
 
 from test_engineering_expanded import ExpandedGate, gate
-import engineering_full_replay as full
-import engineering_replay_admission as admission
+# The checker modules are standalone executables, not installed observer packages.
+# Match ordinary test discovery without requiring its directory in PYTHONPATH.
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+try:
+    import engineering_full_replay as full
+    import engineering_replay_admission as admission
+finally:
+    sys.path.pop(0)
 
 
 class Collector(unittest.TestCase):

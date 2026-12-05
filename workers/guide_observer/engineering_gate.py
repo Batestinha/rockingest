@@ -60,7 +60,7 @@ EXTENDED_PY={
     'engine/rockingest_engine/website_catalog_frames.py': frozenset(('projection_key',)),
     'engine/rockingest_engine/guide_legend_cliff.py': frozenset(('bound_proof',)),
     'engine/rockingest_engine/climb_assembly.py': frozenset(('owner_holds','record_revision','retained_path_revision','payload_basis')),
-} 
+}
 
 # Two pure source mapping modules, and bounded assembler production body.
 EXTENDED_TS={
@@ -336,7 +336,7 @@ def risky_literals(raw,blocked):
     return found
 
 
-def code_path(path):
+def legacy_code_path(path):
     if not isinstance(path,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+',path):
         return False
     parts=path.split('/')
@@ -346,6 +346,41 @@ def code_path(path):
     # historical production implementation and ordinary tests.
     if path.startswith('workers/guide_observer/tests/') or parts[-1].startswith(('score_','compare_')):return False
     return parts[0] in ('engine','workers','packages','scripts','services','web') and Path(path).suffix in ('.py','.ts','.tsx','.js','.mjs','.sql','.css','.html','.sh')
+
+
+# Read-only historical production/ordinary test code. Configuration source and
+# migrations are code; live configuration, reference measurements and provider
+# account values are not. Never use this policy as an edit allowlist.
+CODE_ROOTS=frozenset(('engine','workers','packages','scripts','apps','db','ops','tests','services','web','.github'))
+CODE_SUFFIXES=frozenset(('.py','.ts','.tsx','.js','.mjs','.cjs','.sql','.css','.html','.sh','.awk','.toml','.yaml','.yml','.json','.conf','.ini'))
+ROOT_CODE=frozenset(('package.json','package-lock.json','tsconfig.base.json','compose.development.yaml','.env.example','.dockerignore','.gitignore','.gitattributes'))
+
+
+def code_path(path):
+    if not isinstance(path,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*',path):
+        return False
+    parts=path.split('/');name=parts[-1];lower=name.lower()
+    if any(p in ('.','..','gold','baselines','fixtures','references','evidence','secrets','node_modules','dist',
+                  'benchmark','benchmarks','holdout','heldout','private','credentials','accounts','vendor','storage','data') or
+           (p.startswith('.') and p not in ('.github','.env.example','.dockerignore','.gitignore','.gitattributes')) for p in parts):
+        return False
+    # These paths contain checker-only expected answers, or are answer
+    # materializers. Keep their algorithms inaccessible only if answer-bearing.
+    if path.startswith('workers/guide_observer/tests/') or lower.startswith(('score_','compare_','build_topo_gold_fixture')):
+        return False
+    if lower.endswith(('.pem','.key','.p12','.sqlite','.db')) or lower.startswith(('.env','credentials','secrets','provider-accounts')):
+        return path=='.env.example'
+    if len(parts)==1:
+        return path in ROOT_CODE or (Path(name).suffix in CODE_SUFFIXES and not any(token in lower for token in
+            ('reference','gold','answer','secret','credential','account','benchmark','receipt','evidence')))
+    if parts[0] not in CODE_ROOTS:return False
+    # Real checked-in runtime config templates remain readable; recorded
+    # private/live/account/commissioning/answer artifacts do not.
+    if Path(name).suffix in ('.json','.yaml','.yml','.toml','.ini','.conf') and (
+            any(token in lower for token in ('reference','gold','answer','secret','credential','account','benchmark','receipt','evidence')) and
+            not lower.endswith(('.schema.json','.example.json','.example.yaml','.example.yml'))):
+        return False
+    return (Path(name).suffix in CODE_SUFFIXES or name.startswith(('Dockerfile','Caddyfile','Makefile')))
 
 
 def extended_paths(format_name):

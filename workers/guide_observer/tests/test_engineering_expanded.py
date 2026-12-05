@@ -24,6 +24,36 @@ class ExpandedGate(unittest.TestCase):
         f.request['candidate']=f.commit()
         return f.request['candidate']
 
+    def test_read_only_real_repository_roots_and_protected_material(self):
+        import os
+        from pathlib import Path
+        for path in ('apps/api/src/approvedDelivery.ts','apps/web/src/EvidenceWorkspace.tsx',
+              'db/migrations/054_unattended_agents_and_fact_decisions.sql','ops/database/provision-runtime-access.sql',
+              'workers/guide_observer/engineering_gate.py','package.json','.github/dependabot.yml','root_tool.py'):
+            with self.subTest(path=path):self.assertTrue(gate.code_path(path))
+        for path in ('reference.json','scripts/qualification/gold/baia.jsonl','docs/evidence/internal-engineering-six-inputs-2026-12-05.json',
+             'workers/guide_observer/tests/test_engineering_gate.py','ops/private/credentials.json','ops/release/commissioning-receipt.json',
+             'data/account.json','ops/keys/secret.pem'):
+            with self.subTest(path=path):self.assertFalse(gate.code_path(path))
+        repo=os.getenv('ROCKINGEST_ACTUAL_CODE_REPOSITORY')
+        commit=os.getenv('ROCKINGEST_ACTUAL_CODE_BASELINE')
+        if repo and commit:
+            content=gate.git(Path(repo),'ls-tree','-r','-l','-z',commit).split(b'\0')
+            rows=[]
+            for line in filter(None,content):
+                head,rawpath=line.split(b'\t',1);path=rawpath.decode()
+                if gate.code_path(path):
+                    mode,kind,blob,size=head.decode().split()
+                    rows.append({'path':path,'blob':blob,'byteSize':int(size)})
+            by_path={r['path']:r for r in rows}
+            for path in ('apps/api/src/approvedDelivery.ts','db/migrations/054_unattended_agents_and_fact_decisions.sql',
+                         'ops/database/provision-runtime-access.sql','package.json','engine/rockingest_engine/climb_assembly.py'):
+                row=by_path[path]
+                raw=gate.git(Path(repo),'cat-file','blob',row['blob'])
+                self.assertEqual(len(raw),row['byteSize'])
+            self.assertLess(len(gate.canonical(rows)),400*1024)
+            self.assertFalse(any('qualification/gold/' in path or 'docs/evidence/' in path for path in by_path))
+
     def test_mixed_function_verifier_and_authority_untouchable(self):
         path='scripts/qualification/foreground_website_rows.py'
         before='def row_parent(a):\n    return a\n\ndef verifier(a):\n    return bool(a)\n'

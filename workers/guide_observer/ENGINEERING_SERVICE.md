@@ -701,3 +701,29 @@ an exact source catalogue mismatch returns
 prerequisite/backoff rather than a completed negative or uncertain paid call.
 These are dependency diagnostics, not evidence that a reader failed. No
 credentials, file paths or Git stderr are reported.
+
+Expanded native requests now use the explicitly keyed paged-v1 code index.
+The independently reopened historical Git catalogue covers production source,
+ordinary tests, apps, SQL migrations, operations and root/build configuration.
+Checker algorithms are read-only; protected independent references, score
+fixtures, benchmark answers, live credential/account records, and private
+runtime state remain inaccessible. The model receives complete compact path
+names and may use code_index (root plus page) for exact catalogue metadata or
+code (file path plus page) for actual source bytes. Each index receipt binds
+baseline, catalogue checksum, byte range and page digest, independently
+validated by the worker. Eager editable bodies shrink to fit the fixed wire
+limit rather than discarding code paths. New mode and field-specific
+vision/JSON canary have distinct immutable identities; a settled old work
+journal cannot be reissued under the new mode. The edit allowlist is unchanged.
+
+Ordinary producer diagnostics use the dedicated engine-only
+ENGINE_GUIDE_OBSERVER_GRANT_FILE (exact sources/editions/originals/intake actor
+scopes, separate signing key). The broker receives only the observer HTTP token
+and current per-evidence capability. The current ordinary source projection
+and safe bounded operational log categories are reopened via the
+/guide-observer/v1/editions/{source}/{edition}/inventories/{inventory}/reader-diagnostics/{evidence}
+route (edition-level numbered-PDF route omits inventory); the engine performs
+a read-only repeatable-read transaction and checks current edition, item,
+snapshot, signature/expiry and original receipt. Unknown error text is digest
+only. No importer DB credentials, arbitrary SQL or raw sensitive logs are
+given to an engineering actor or broker.
