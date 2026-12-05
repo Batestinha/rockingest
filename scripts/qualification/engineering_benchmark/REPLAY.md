@@ -183,3 +183,13 @@ root/paused, not a per-case shadow. Existing paid stages remain immutable;
 on an unstarted stage an independently pinned additive host-mask launcher
 can reuse the exact already packaged stock runtime without modifying it.
 Portable test_shared_mounts.py rejects missing, crossed or writable masks.
+
+A stored historical receipt is never validated by recomputing its request under
+a newer installed context contract. The optional actual deferred-anchor regression
+opens the separately retained original request (via
+`ROCKINGEST_HISTORICAL_DEFERRED_REQUEST`, or the sealed-confirmation directory
+beside `ROCKINGEST_HISTORICAL_DEFERRED_REPLY`) and invokes the immutable stock
+client package named by `ROCKINGEST_HISTORICAL_DEFERRED_RUNTIME` in an isolated
+subprocess. It checks the original source/work binding, exact receipt/request
+digests and deferred-file anchors against the frozen historical repository,
+without native dispatch.

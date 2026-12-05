@@ -3,6 +3,8 @@ import argparse
 import os
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -58,19 +60,48 @@ class AdapterControls(unittest.TestCase):
         runtime=os.environ.get('ROCKINGEST_HISTORICAL_DEFERRED_RUNTIME')
         report=os.environ.get('ROCKINGEST_HISTORICAL_DEFERRED_REPLY')
         if not(stage and runtime and report):self.skipTest('exact historical source and stored reply not installed')
-        from rockingest_guide_observer import engineering_consumer as c,engineering_native_protocol as wire
         stage,rt,report=map(Path,(stage,runtime,report))
-        raw=replay.safe_file(report);self.assertEqual(replay.sha(raw),'f22bc3ca6ed80891abc5c5742bf9d8ee86f1dfdd441718320111530c7d73731b')
-        actual=replay.json_read(report);meta=replay.json_read(rt/'runtime.json')
-        a=argparse.Namespace(client=stage/'client',gate=rt/'runtime/workers/guide_observer/engineering_gate.py',
-            gate_sha=meta['gateSha256'],access_profile=wire.EXTENDED_PROFILE,context_mode=None,broker_origin='http://127.0.0.1:1',
-            broker_token=stage/'feed-token',policy_sha='2'*64,timeout=20)
-        with patch.object(c.Broker,'routes',return_value={'routeCount':1,'routeEpoch':'1'*64,'routes':[]}):
-            request,_,_,_,repo,_,_=replay.prepare_request(a)
-        self.assertIn(actual['path'],{r['path'] for r in request['editableIndex']})
-        self.assertNotIn(actual['path'],{r['path'] for r in request['readers']})
-        with self.assertRaisesRegex(c.WorkBlocked,'reader_edit_path_unavailable'):c.exact_replacements(request,actual['output'])
-        replacements=c.exact_replacements(request,actual['output'],repo=repo)
-        self.assertEqual(list(replacements),[actual['path']])
-        self.assertEqual(len(replacements[actual['path']]),26909)
+        request_path=Path(os.environ.get('ROCKINGEST_HISTORICAL_DEFERRED_REQUEST',
+            str(report.parent/'historical-sheet-v3-sealed-confirmation/request.json')))
+        self.assertTrue(request_path.is_file(),'original historical request required; do not reconstruct it under current policy')
+        self.assertEqual(replay.sha(replay.safe_file(request_path)),
+            '5ea4971012ebbd44b7906f086c26d0522a84e8d265b49b7a1ac177f21e0a13ef')
+        self.assertEqual(replay.sha(replay.safe_file(report)),
+            'f22bc3ca6ed80891abc5c5742bf9d8ee86f1dfdd441718320111530c7d73731b')
+        # The sealed V3 request must be checked by its own immutable client,
+        # not regenerated under the installed V4/V5 context-selection rules.
+        program = r"""
+from pathlib import Path
+import hashlib, json, sys
+from rockingest_guide_observer import engineering_consumer as c,engineering_native_protocol as wire
+rt,stage,request_path,report=map(Path,sys.argv[1:])
+meta=json.loads((rt/'runtime.json').read_text())
+for module in (c,wire):
+    path=Path(module.__file__).resolve()
+    relative=path.relative_to((rt/'runtime').resolve()).as_posix()
+    assert hashlib.sha256(path.read_bytes()).hexdigest()==meta['files'][relative]
+gate=wire.gate_module(str(rt/'runtime/workers/guide_observer/engineering_gate.py'),meta['gateSha256'])
+request=wire.parse_request(gate,json.loads(request_path.read_bytes()))
+actual=json.loads(report.read_bytes())
+observation=json.loads((stage/'client/observation.json').read_bytes())
+assert request['responseContract']=='reader-source-mapping-edits-v3'
+assert request['baseline']==observation['baseline']
+assert request['primaryWorkId']==observation['hold']['workId']
+repo=c.CandidateRepo(stage/'client/baseline.git',request['baseline'],gate,stage/'client',access_profile=request['accessProfile'])
+assert actual['path'] in {r['path'] for r in request['editableIndex']}
+assert actual['path'] not in {r['path'] for r in request['readers']}
+try:
+    c.exact_replacements(request,actual['output'])
+except c.WorkBlocked as error:
+    assert 'reader_edit_path_unavailable' in str(error)
+else:
+    raise AssertionError('unopened deferred anchor unexpectedly accepted')
+replacements=c.exact_replacements(request,actual['output'],repo=repo)
+assert list(replacements)==[actual['path']]
+assert len(replacements[actual['path']])==26909
+"""
+        env={**os.environ,'PYTHONPATH':str(rt/'runtime/workers/guide_observer/src')}
+        subprocess.run([sys.executable,'-c',program,str(rt),str(stage),str(request_path),str(report)],
+            env=env,check=True,timeout=60)
+
 if __name__=='__main__':unittest.main()
