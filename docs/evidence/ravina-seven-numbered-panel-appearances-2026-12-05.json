@@ -1,0 +1,264 @@
+{
+  "scope": "Independent check of a deterministic historical shared-photo numeral reader branch. The candidate produced source-only projections before the checker opened the pixel reference.",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "websiteArchiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "measuredPhotoSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+  "readerCandidate": "8e76a047daeb73ce91235ac055e414e19c057a31",
+  "sourceOnlyBaselineSha256": "d72eaf261d0d50d79b2acf5569d0b3f9020fe9eff8e9a4bf7f718538a2ab3fc6",
+  "sourceOnlyCandidateSha256": "0522ce26f4bacf6c476afc391f6e9fbba5e31a6138238c72c678c0b8ed2f75fa",
+  "independentReferenceSha256": "e5edbdf0b6832115f83354ad2f77736844e1f5532a5b19160b3a38f917cc4d9b",
+  "sourceProjectionScriptSha256": "bf5363b395ffe8be422a3667e674f2d69a8e90e04159479599c0a6b48e4b6a5b",
+  "viewsCompared": [
+    {
+      "gallerySlot": 1,
+      "before": 16,
+      "candidate": 16,
+      "identicalPageAndAppearances": true
+    },
+    {
+      "gallerySlot": 2,
+      "before": 4,
+      "candidate": 4,
+      "identicalPageAndAppearances": true
+    },
+    {
+      "gallerySlot": 3,
+      "before": 2,
+      "candidate": 7,
+      "identicalPageAndAppearances": false
+    }
+  ],
+  "independentMeasuredPairs": 23,
+  "matchedBaselinePairs": 2,
+  "matchedCandidatePairs": 7,
+  "remainingMeasuredPairs": 16,
+  "candidateAssertionsOutsideReference": 0,
+  "matchedReadings": [
+    {
+      "printedNumber": "1",
+      "sourceName": "Linha de tiro",
+      "panel": "left",
+      "readerPixelBox": [
+        13,
+        200,
+        19,
+        212
+      ],
+      "independentPixelBox": [
+        0,
+        194,
+        34,
+        220
+      ],
+      "independentRgbCropSha256": "806a90a26d9a6540004f09755e485c2791ca82e559fcf1a02826d9c95d9ca72f",
+      "previouslyRead": true
+    },
+    {
+      "printedNumber": "1",
+      "sourceName": "Linha de tiro",
+      "panel": "right",
+      "readerPixelBox": [
+        614,
+        359,
+        619,
+        372
+      ],
+      "independentPixelBox": [
+        596,
+        352,
+        632,
+        378
+      ],
+      "independentRgbCropSha256": "2bf069c6151b8bf8c531931048ac050d0346414d507d4a4c73055bed43b666bc",
+      "previouslyRead": true
+    },
+    {
+      "printedNumber": "3",
+      "sourceName": "Rimas de um antigo escalador",
+      "panel": "left",
+      "readerPixelBox": [
+        151,
+        349,
+        163,
+        365
+      ],
+      "independentPixelBox": [
+        140,
+        345,
+        176,
+        371
+      ],
+      "independentRgbCropSha256": "307cb911fdd5022c9318df561b6474e3768ec25622eeae01a1aec74b515fc4cc",
+      "previouslyRead": false
+    },
+    {
+      "printedNumber": "3",
+      "sourceName": "Rimas de um antigo escalador",
+      "panel": "right",
+      "readerPixelBox": [
+        658,
+        284,
+        669,
+        300
+      ],
+      "independentPixelBox": [
+        645,
+        278,
+        681,
+        304
+      ],
+      "independentRgbCropSha256": "7d44e5166fcc39773cacb58350a465d7e2e560b2f8333543de9d71f7cb3b2c52",
+      "previouslyRead": false
+    },
+    {
+      "printedNumber": "4",
+      "sourceName": "Mar de sonhos",
+      "panel": "left",
+      "readerPixelBox": [
+        183,
+        397,
+        193,
+        413
+      ],
+      "independentPixelBox": [
+        173,
+        394,
+        209,
+        420
+      ],
+      "independentRgbCropSha256": "3a74ca389fe73220878d0b7f58405c64318b025197b5950f809198e94fcd9f7e",
+      "previouslyRead": false
+    },
+    {
+      "printedNumber": "4",
+      "sourceName": "Mar de sonhos",
+      "panel": "right",
+      "readerPixelBox": [
+        679,
+        225,
+        691,
+        243
+      ],
+      "independentPixelBox": [
+        667,
+        219,
+        703,
+        245
+      ],
+      "independentRgbCropSha256": "d6bcbf60757549ffb82dff588eaf03b58b6717e4fef0dfe8d53742273aabc9e0",
+      "previouslyRead": false
+    },
+    {
+      "printedNumber": "9",
+      "sourceName": "Ambiente de parapente",
+      "panel": "right",
+      "readerPixelBox": [
+        708,
+        363,
+        719,
+        379
+      ],
+      "independentPixelBox": [
+        692,
+        359,
+        728,
+        385
+      ],
+      "independentRgbCropSha256": "97ec83c4ab2a853be8af505aadf672748c6fc1230164e5eda829f0411d7ae114",
+      "previouslyRead": false
+    }
+  ],
+  "visibleHoldCounts": {
+    "baseline": 29,
+    "candidate": 31,
+    "baselineByCode": {
+      "composite_legend_number_unlocated": 8,
+      "composite_numeral_capacity": 3,
+      "composite_numeral_context_unverified": 1,
+      "composite_panel_number_inventory_incomplete": 4,
+      "composite_shared_legend_transcription_incomplete": 1,
+      "composite_shared_roster_panel_coverage_unverified": 12
+    },
+    "candidateByCode": {
+      "composite_legend_number_unlocated": 7,
+      "composite_numeral_capacity": 3,
+      "composite_numeral_context_unverified": 1,
+      "composite_panel_number_inventory_incomplete": 4,
+      "composite_panel_number_unbound": 2,
+      "composite_shared_legend_transcription_incomplete": 1,
+      "composite_shared_outline_ambiguous": 3,
+      "composite_shared_roster_panel_coverage_unverified": 10
+    }
+  },
+  "newVisibleHolds": [
+    {
+      "hold": "composite_shared_outline_ambiguous",
+      "readerBox": [
+        643,
+        412,
+        655,
+        428
+      ],
+      "readerReportedNumber": null,
+      "independentReferenceNumbersAtCenter": [
+        "5"
+      ]
+    },
+    {
+      "hold": "composite_shared_outline_ambiguous",
+      "readerBox": [
+        711,
+        156,
+        722,
+        169
+      ],
+      "readerReportedNumber": null,
+      "independentReferenceNumbersAtCenter": []
+    },
+    {
+      "hold": "composite_shared_outline_ambiguous",
+      "readerBox": [
+        877,
+        338,
+        899,
+        354
+      ],
+      "readerReportedNumber": null,
+      "independentReferenceNumbersAtCenter": [
+        "13"
+      ]
+    },
+    {
+      "hold": "composite_panel_number_unbound",
+      "readerBox": [
+        647,
+        179,
+        660,
+        197
+      ],
+      "readerReportedNumber": "2",
+      "independentReferenceNumbersAtCenter": [
+        "2"
+      ]
+    },
+    {
+      "hold": "composite_panel_number_unbound",
+      "readerBox": [
+        787,
+        389,
+        813,
+        407
+      ],
+      "readerReportedNumber": "12",
+      "independentReferenceNumbersAtCenter": [
+        "12"
+      ]
+    }
+  ],
+  "promotionDecision": "held_new_holds",
+  "fullCorpusPromotionCheck": "not_reached",
+  "modelCalls": 0,
+  "ownerPosts": 0,
+  "newVerifiedLines": 0
+}

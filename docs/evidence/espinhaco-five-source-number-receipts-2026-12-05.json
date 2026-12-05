@@ -1,0 +1,415 @@
+{
+  "scope": "Supervised private Espinhaço URL edition, five ordinary first owner deliveries followed by private Catalog viewer reads.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "websiteArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "candidate": "31ddaf7598e640e26c7daf3ad12e01a79e49db35",
+  "previousCurrentInventoryId": "b9bc0434-1292-54d1-a09e-d288dc5b198f",
+  "currentInventoryId": "a08c774c-7b97-5b6d-b9a4-8d294a4e9354",
+  "currentInventoryKey": "ef7ba3bb3d98276fc0d2918e7ab7fcb001ed97f8f742d041edf9194820d6ce85",
+  "ownerRule": [
+    "pendingSourceLines"
+  ],
+  "sourceClimbs": 102,
+  "distinctReceiptsBefore": 93,
+  "distinctReceiptsAfter": 98,
+  "ownerCompleteReceipts": 53,
+  "priorUnchangedReceipts": 93,
+  "allOwnerEnvelopesBefore": 869,
+  "allOwnerEnvelopesAfter": 874,
+  "sourceAppearancesBeforeAndAfter": 210,
+  "unchangedVerifiedTraces": 125,
+  "unchangedSiblingSectionInventories": 20,
+  "outstandingSourceEnvelopes": {
+    "existingGradeOrDevelopment": 39,
+    "otherSectors": 9
+  },
+  "privateCatalogAudience": {
+    "authorizedDetailReads": 5,
+    "anonymousStatus": 401,
+    "outOfScopeStatus": 403,
+    "rockDevReadInThisTrial": false,
+    "browserReadInThisTrial": false
+  },
+  "firstReceipts": [
+    {
+      "otherSourceAppearancesAwaitingPublication": [],
+      "name": "Cavalgar o tigre",
+      "printedNumber": "1",
+      "sourceSubjectId": "00d58f59-ba37-56e4-b855-8911fa1f06dd",
+      "sourceRow": {
+        "block": "83",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(25)",
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "stateRow": 4,
+        "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605"
+      },
+      "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+      "cliffId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "receipt": {
+        "climbId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "bd048750-a543-4b4a-ba49-87c5c55e839e",
+        "idempotencyKey": "7219d13b-2b05-594d-8d67-3b61c4c43911",
+        "operation": "UPSERT",
+        "payloadSha256": "5c0dfd5710ddc656b1dca74c7fc24842c5f72b1fa500be0daa9e1279bd1a7c06",
+        "receivedAt": "2026-12-05T09:37:55.577Z",
+        "revision": 1,
+        "revisionId": "6a7751c4-21d0-553e-b08f-0b83e5d86ef3",
+        "schemaVersion": 1,
+        "through": "1843"
+      },
+      "registeredFrames": [
+        {
+          "gallerySlot": 6,
+          "printedNumber": "1",
+          "originalPhotoSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "projectedPhotoSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "catalogRegistrationSha256": "d0a00a1e6b7e9285988268036fbe9c823926b8f88906f6fd9cda3818e2102447",
+          "pendingLineKey": "5c9b9fbc-5f8f-52fb-9068-595035f5888c",
+          "traceRequirementId": "8536ed1d-180f-5217-9209-18b388d9db59"
+        },
+        {
+          "gallerySlot": 7,
+          "printedNumber": "1",
+          "originalPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "projectedPhotoSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "catalogRegistrationSha256": "68b60c9b336faa6b9299921be64f38042877f5319cd76f200e35ed159353d5eb",
+          "pendingLineKey": "96a957a9-da32-54a3-95c2-6c34100c99f7",
+          "traceRequirementId": "09f22388-cba6-5b35-bb63-a9ee0389a034"
+        }
+      ],
+      "catalog": {
+        "status": 200,
+        "bodySha256": "d757b2d5aaebba87627ccb8782e75889f8063e3a5191c0f2d5cf62674a3673cf",
+        "photoRegistrations": 4,
+        "drawings": 0,
+        "effectiveGrade": null
+      }
+    },
+    {
+      "otherSourceAppearancesAwaitingPublication": [],
+      "name": "Já não há heróis",
+      "printedNumber": "2",
+      "sourceSubjectId": "e1d16c9c-504b-5c2b-8d0f-a6ab8cb5cb3d",
+      "sourceRow": {
+        "block": "84",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(26)",
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "stateRow": 5,
+        "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605"
+      },
+      "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+      "cliffId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "receipt": {
+        "climbId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "625d4191-1058-4ff9-b1bf-53ff2059a17c",
+        "idempotencyKey": "1980014a-7182-51a8-870d-00ee17a2d7dd",
+        "operation": "UPSERT",
+        "payloadSha256": "6daf532ae64e7a09fbddeb349317a3f1295fbefdaa59249030f26d1a0b486e1a",
+        "receivedAt": "2026-12-05T09:37:59.427Z",
+        "revision": 1,
+        "revisionId": "2e56b2d6-b6e1-54a4-9940-65a958f10e51",
+        "schemaVersion": 1,
+        "through": "1844"
+      },
+      "registeredFrames": [
+        {
+          "gallerySlot": 6,
+          "printedNumber": "2",
+          "originalPhotoSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "projectedPhotoSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "catalogRegistrationSha256": "d0a00a1e6b7e9285988268036fbe9c823926b8f88906f6fd9cda3818e2102447",
+          "pendingLineKey": "bdb0152b-7e1f-5f1d-a029-32fad363e482",
+          "traceRequirementId": "d21d1825-ab4b-5967-a048-cc03b76a4baa"
+        },
+        {
+          "gallerySlot": 7,
+          "printedNumber": "2",
+          "originalPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "projectedPhotoSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "catalogRegistrationSha256": "68b60c9b336faa6b9299921be64f38042877f5319cd76f200e35ed159353d5eb",
+          "pendingLineKey": "75585a04-831b-5014-b873-97ab1adc751a",
+          "traceRequirementId": "a35def09-e8c3-5db9-9e84-8e1c013969db"
+        }
+      ],
+      "catalog": {
+        "status": 200,
+        "bodySha256": "757077f8012fe5c3a6db26bfe98573f34ba29dcfe4abc6ac5a6794f7ea1f3d15",
+        "photoRegistrations": 4,
+        "drawings": 0,
+        "effectiveGrade": null
+      }
+    },
+    {
+      "otherSourceAppearancesAwaitingPublication": [],
+      "name": "Kamikaze",
+      "printedNumber": "3",
+      "sourceSubjectId": "8af25a27-a2fd-5ce0-a8dd-232ddac04ffe",
+      "sourceRow": {
+        "block": "85",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(27)",
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "stateRow": 6,
+        "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605"
+      },
+      "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+      "cliffId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "receipt": {
+        "climbId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "32540049-ce33-4279-9916-75f8de944a0e",
+        "idempotencyKey": "647adba0-b2ca-529c-9341-57a8dc5691db",
+        "operation": "UPSERT",
+        "payloadSha256": "987e182572034dba0f8ec84b11691985dda8b97d74614fa699580d6a7314fcfc",
+        "receivedAt": "2026-12-05T09:38:06.954Z",
+        "revision": 1,
+        "revisionId": "5ea55109-0761-5eb4-9bfc-ea0debe9e262",
+        "schemaVersion": 1,
+        "through": "1846"
+      },
+      "registeredFrames": [
+        {
+          "gallerySlot": 6,
+          "printedNumber": "3",
+          "originalPhotoSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "projectedPhotoSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "catalogRegistrationSha256": "d0a00a1e6b7e9285988268036fbe9c823926b8f88906f6fd9cda3818e2102447",
+          "pendingLineKey": "ac5cdfc9-49fb-524e-b940-c9f89402a8e6",
+          "traceRequirementId": "049dd87d-80f6-59b9-8c48-f0383e67bac4"
+        },
+        {
+          "gallerySlot": 7,
+          "printedNumber": "3",
+          "originalPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "projectedPhotoSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "catalogRegistrationSha256": "68b60c9b336faa6b9299921be64f38042877f5319cd76f200e35ed159353d5eb",
+          "pendingLineKey": "0b87c7c4-1862-5a90-bb4b-3888ed2fc954",
+          "traceRequirementId": "33425ce5-3489-578e-92f9-341e8fbd7b32"
+        }
+      ],
+      "catalog": {
+        "status": 200,
+        "bodySha256": "ec557f18dba928a5d1689d6a1fe811f2f409b364fa1f70f383b66a076f30fc0f",
+        "photoRegistrations": 4,
+        "drawings": 0,
+        "effectiveGrade": null
+      }
+    },
+    {
+      "otherSourceAppearancesAwaitingPublication": [],
+      "name": "Tás-me cegando",
+      "printedNumber": "6",
+      "sourceSubjectId": "3c453379-cdcf-52a0-ba4b-a79c713ebbb0",
+      "sourceRow": {
+        "block": "88",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(30)",
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "stateRow": 9,
+        "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605"
+      },
+      "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+      "cliffId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "receipt": {
+        "climbId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "b5b0c197-f75a-43e4-88e5-1debcd9ebf89",
+        "idempotencyKey": "42650c82-36d0-5195-8040-dcb216525f30",
+        "operation": "UPSERT",
+        "payloadSha256": "4ab218bbeb2c9aad819b14669b0c7bb4bfcdfd29eff412dc0293d73202477a76",
+        "receivedAt": "2026-12-05T09:38:03.184Z",
+        "revision": 1,
+        "revisionId": "0b5aff47-6208-5490-bac4-8cb5ecbbce99",
+        "schemaVersion": 1,
+        "through": "1845"
+      },
+      "registeredFrames": [
+        {
+          "gallerySlot": 6,
+          "printedNumber": "6",
+          "originalPhotoSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "projectedPhotoSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "catalogRegistrationSha256": "d0a00a1e6b7e9285988268036fbe9c823926b8f88906f6fd9cda3818e2102447",
+          "pendingLineKey": "a2343f88-8c97-5dd4-bc1b-991152c92cbc",
+          "traceRequirementId": "f2fcd540-9021-5533-9ba7-21cf9ff88177"
+        },
+        {
+          "gallerySlot": 7,
+          "printedNumber": "6",
+          "originalPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "projectedPhotoSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "catalogRegistrationSha256": "68b60c9b336faa6b9299921be64f38042877f5319cd76f200e35ed159353d5eb",
+          "pendingLineKey": "d78a0b44-f8fe-599a-86c6-e1d629ca784c",
+          "traceRequirementId": "63d0cd7a-fde2-5425-8843-474a72c3f2e6"
+        }
+      ],
+      "catalog": {
+        "status": 200,
+        "bodySha256": "c6cb500badb1e1b5d5b4c7b1d7493f17d2829ae685297e940325238237a5d97c",
+        "photoRegistrations": 4,
+        "drawings": 0,
+        "effectiveGrade": null
+      }
+    },
+    {
+      "otherSourceAppearancesAwaitingPublication": [
+        {
+          "gallerySlot": 43,
+          "printedNumberOnThisSheet": "9",
+          "sourcePrintedName": "Cuba Livre",
+          "originalPhotoSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+          "cleanedAssetId": "13235f7c-3fd0-5009-8f1b-88217971379d",
+          "traceState": "blocked",
+          "traceRequirementId": "dd1daa31-f018-5b31-9b53-fd9990c067b7",
+          "sourceIssues": [
+            "insufficient_repeated_numerals",
+            "linked_pitch_prose_needs_photographic_stroke_and_station_corroboration"
+          ],
+          "catalogMediaRegisteredOnThisClimb": false,
+          "publicProcessingEntry": false
+        }
+      ],
+      "name": "Cuba livre",
+      "printedNumber": "15",
+      "sourceSubjectId": "43c400f0-fc79-5627-95e2-e9668fe0c8bd",
+      "sourceRow": {
+        "block": "96",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(38)",
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "stateRow": 7,
+        "stateSha256": "53baddf1ea007952141336402a1be2583c67459d1e81ee912b4b1198cab8355c"
+      },
+      "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+      "cliffId": "fc889d12-2e29-5055-aac7-7dc254ff83b4",
+      "receipt": {
+        "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "ed1dccae-4aa9-4849-a6c8-a7736bc4561a",
+        "idempotencyKey": "b371f82e-7d5a-52c4-8719-9bdec95685ca",
+        "operation": "UPSERT",
+        "payloadSha256": "fa26f111dac285d2305b67eb33f91a32ded005dd8f2a7acda389079aeeec8174",
+        "receivedAt": "2026-12-05T09:37:51.737Z",
+        "revision": 1,
+        "revisionId": "dbe3429b-7d92-5609-826b-c76969bd6ec8",
+        "schemaVersion": 1,
+        "through": "1842"
+      },
+      "registeredFrames": [
+        {
+          "gallerySlot": 6,
+          "printedNumber": "15",
+          "originalPhotoSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "projectedPhotoSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "catalogRegistrationSha256": "d0a00a1e6b7e9285988268036fbe9c823926b8f88906f6fd9cda3818e2102447",
+          "pendingLineKey": "dda28db0-b408-55e0-8b3e-ff979ae751ca",
+          "traceRequirementId": "1bfa232e-a722-5da3-9fa5-3d66f3b68f32"
+        },
+        {
+          "gallerySlot": 7,
+          "printedNumber": "15",
+          "originalPhotoSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "projectedPhotoSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "catalogRegistrationSha256": "68b60c9b336faa6b9299921be64f38042877f5319cd76f200e35ed159353d5eb",
+          "pendingLineKey": "618b1048-4a57-5f05-8ecc-b38bbf1b1d69",
+          "traceRequirementId": "afdfe0ff-ca1e-5d8b-a957-feb395da6148"
+        }
+      ],
+      "catalog": {
+        "status": 200,
+        "bodySha256": "23adf9730dc47577eaf00dcc73432e6e9286ee6722daaba5fa1dbeefa623269d",
+        "photoRegistrations": 4,
+        "drawings": 0,
+        "effectiveGrade": null
+      }
+    }
+  ],
+  "remainingWithoutReceipt": [
+    {
+      "place": "Moedinhas",
+      "printedNumber": "10",
+      "printedName": null,
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "subjectId": "b25f5e46-fc5c-5b38-99fd-da4e6b795bfd",
+      "hold": "physical_rock_unresolved",
+      "gallerySlot": 12,
+      "traceRequirement": "1237f3c0-3615-5bee-9174-e4e16b0b5d68",
+      "originalPhotoSha256": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+      "verifiedGeometrySha256": "06f33164638f833665359e9d3404c66ba42c9f28c0dc3413cb7ff1b716c1cc2d"
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "11",
+      "printedName": null,
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "subjectId": "05332207-f3a5-5e88-8433-957bd716a6b4",
+      "hold": "physical_rock_unresolved",
+      "gallerySlot": 13,
+      "traceRequirement": "f1a79d9b-7983-5def-a53c-454affe7105c",
+      "originalPhotoSha256": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+      "verifiedGeometrySha256": "ac4b754f2b75928638cec6fe8a6b5cbc0933b7e4c11f62f7be97aef3ae6e6824"
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "12",
+      "printedName": "Aresta do cão",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "subjectId": "45259ac2-19b8-5b3a-adac-2d27c8b53cfe",
+      "hold": "physical_rock_unresolved",
+      "gallerySlot": 14,
+      "traceRequirement": "97facc70-62f7-57d7-bd3f-256effca8523",
+      "originalPhotoSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "verifiedGeometrySha256": "5f3d254e88cc3e917053239ad3e8bcdb0421b3c15c4088228bf73705fe044a77"
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "13",
+      "printedName": null,
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "subjectId": "b6116864-0d47-57a7-a4c9-b589e8a9ae89",
+      "hold": "physical_rock_unresolved",
+      "gallerySlot": 14,
+      "traceRequirement": "8eecd1f1-5a1e-563f-93d0-6ce10479d410",
+      "originalPhotoSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "verifiedGeometrySha256": "156a43717e6ae88a0f4c047c0077d003e24423c1a67897ff9aa4e680510856f0"
+    }
+  ],
+  "sourceStudy": {
+    "outcome": {
+      "reason": "feed_http_error",
+      "status": "private_face_client_refused"
+    },
+    "databaseDiagnostic": "permission denied for table retired_reviewers",
+    "diagnosticScope": "Private producer database container log during this attempt.",
+    "modelCalls": 0,
+    "ownerPosts": 0,
+    "sourceBeforeAndAfterSha256": "0ea91cda9c3f9d1aea665920b2c7d16e9f486b5fb955707569f35256ad15f2e6",
+    "closureSha256": "b3896892c1a5e645c1eca51bcba408b59c8e08f0dd89b6dd1c8bbac00fefccc1"
+  },
+  "rawEvidenceSha256": {
+    "previousSource": "d9079213ce6e8425bffaa90f75fd7ad107f17ba59a1e0de162094a6d1e5dd72e",
+    "priorOwnerHistory": "c993734a44abcdf79ecab544dca8a08924c6f6ee8e3f979a8444d7ffe029a822",
+    "currentSource": "44783f90565473e2c13d9a0bb589fb651dc8819de6e6358a79a791a191486311",
+    "currentOwnerHistory": "321008c9722ddcee23570d3fff31257089c169f41aaafb85f42ebcf34b1edb16",
+    "currentPublicReadsAndSealedEnvelopes": "e7e068ce4adde113032de739c98201c65a1294d6969f6b0bdb8154ae79899747",
+    "terminal": "ff2597ecadd37ea5e0b1f783888561b81e12c8eab4e29dd86f20bb17735c10c5",
+    "result": "f6727a9ca455cc3714dc2b1daba858bfe3ab01810221a5eb73760e1793ead6c1"
+  },
+  "unattendedCompletion": false,
+  "qualificationWindowStarted": false
+}
