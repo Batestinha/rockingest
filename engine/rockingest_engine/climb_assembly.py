@@ -23,6 +23,8 @@ from psycopg.types.json import Jsonb
 
 from .db import connect, enqueue, stable_id, audit
 from .fact_revisions import wire_digest
+from . import assembly_session
+from .assembly_session import session as compiler_session
 from .delivery import checked_json, token, owner_deliveries_paused, owner_pacing_wait, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.source-contribution.v2'
@@ -139,14 +141,31 @@ def compiler(operation, value, raw=None):
             json.dumps(key).encode() + b':' + bytes(body) for key, body in raw.items()) + b'}}'
     if len(encoded) > 64 * 1024 * 1024:
         raise ValueError('climb_assembly_input_bound')
+    command=['node','--max-old-space-size=512',str(BUNDLE)]
+    code='invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed'
+    started=time.monotonic()
     try:
-        result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True,
-                                timeout=ASSEMBLER_TIMEOUT_SECONDS, check=False)
+        try:
+            framed=assembly_session.run(operation,command,encoded,ASSEMBLER_TIMEOUT_SECONDS)
+        except assembly_session.SessionFailed as error:
+            raise CompilerFailure(code,failure_detail(error.stderr,error.returncode)) from error
+        except ValueError as error:
+            raise CompilerFailure(code,str(error)) from error
+        if framed is not None:
+            try:
+                return json.loads(framed)
+            except ValueError as error:
+                assembly_session.invalidate()
+                raise CompilerFailure(code,'assembler output is not JSON') from error
+        remaining=ASSEMBLER_TIMEOUT_SECONDS-(time.monotonic()-started)
+        if remaining<=0:
+            raise subprocess.TimeoutExpired(command,ASSEMBLER_TIMEOUT_SECONDS)
+        result = subprocess.run(command, input=encoded, capture_output=True,
+                                timeout=remaining, check=False)
     except subprocess.TimeoutExpired as error:
-        raise AssemblerTimeout(operation,error.timeout) from error
+        raise AssemblerTimeout(operation,ASSEMBLER_TIMEOUT_SECONDS) from error
     if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
-        raise CompilerFailure('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed',
-                              failure_detail(result.stderr, result.returncode))
+        raise CompilerFailure(code,failure_detail(result.stderr, result.returncode))
     return json.loads(result.stdout)
 
 
