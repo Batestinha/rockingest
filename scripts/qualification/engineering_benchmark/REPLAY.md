@@ -109,3 +109,77 @@ The optional ROCKINGEST_HISTORICAL_REGRESSION_REPORT points at the exact
 parent retained source-number report; the genuine 114/114 vs 113/114
 ordinary regression is a negative control and remains independently
 unqualified.
+
+## Shared, bounded native campaign and settled receipt recovery
+
+The V3 first-round results remain immutable. A separately authorized changed
+response contract can be studied on exactly the same pre-fix source and
+historical tree after a genuinely settled failure. An unchanged, unconfirmed,
+or still-ambiguous native attempt is not eligible. A prior candidate requires
+an independently measured actual regression (not bare rejection or missing
+qualification) before another protocol is eligible. The historical baseline
+for the new round is the prior readonly baseline object repository, not the
+previous editable candidate repository or its refs.
+
+Shared_meter.py imports exact stock job/call/diagnostic rows from independently
+closed original journals into a new aggregate broker ledger; source DBs and
+first-round journals remain unchanged. Its authority binds exact prior
+closure collection, cumulative cap, current commissioned policy, expiry,
+and allowed case/profile/prior-key identities. The actual 2026-12-05
+authorization is 53 cumulative reservations (17 already settled), maximum
+5 per case/protocol, ending 20:00 UTC; all subsequent V3/V5 reservations
+including canaries debit the same ledger. A fresh V5 vision/structured
+canary is required by the stock profile key. Valid fully matched same-profile
+canaries can be reused under stock policy. The shared broker meter enforces
+both aggregate and case counts on every reservation; no API fallback or
+reset. Host operation and shared meter locks serialize the single active
+broker. Independent case approval must additionally bind campaignSha256;
+no other work, route, protocol, or allowance is implicit.
+
+Prepare_shared_round.py takes exact authorized old source stage, new private
+stage, independently verified grade runtime donor, program-only delta and
+campaign pin. It clones only the original source and exact shallow baseline
+object roster, never previous candidate/dispatch/receipt state. V5 mode is
+explicit trace-v1 through the stock pure expanded_reader_context helper;
+no V4 spend or fallback. A new host plan reopens actual broker Git,
+source HTTP and exact meter predecessor before opening the bounded approval
+window. Retain shared-meter-plan, admission, readback and closure with each
+native result. A pressure stop or uncertain reservation must remain counted.
+
+If a stock broker candidate was durably received but the local adapter
+failed to validate a deferred anchor, the historical adapter must pass
+the exact private historical CandidateRepo into stock confirmed_reply.
+Local post-reply validation/staging refusal is separately typed and retains
+the actual reply SHA, not a transport ambiguity. The trusted offline command
+resolve_stored_reply.py reopens the exact collector-pinned closed request,
+plan, actual settled broker job/receipt and provider attempt, private
+historical baseline, stock runtime modules/gate, then stages through normal
+stock candidate validation in a separate private output. It has no broker
+transport or provider capability. The deterministic resolution identity
+binds request/reply/journal/baseline/checker; exact repeated materialization
+returns the same immutable output, not another dispatch or revision.
+No independent acceptance/PR promotion is implied.
+
+Portable regression commands:
+  python -B -m unittest discover -s scripts/qualification/engineering_benchmark -p test_shared_meter.py
+  python -B -m unittest discover -s scripts/qualification/engineering_benchmark -p test_historical_adapter.py
+The latter can optionally reopen exact parent retained historical-sheet
+stage/runtime/reply via ROCKINGEST_HISTORICAL_DEFERRED_STAGE,
+ROCKINGEST_HISTORICAL_DEFERRED_RUNTIME, ROCKINGEST_HISTORICAL_DEFERRED_REPLY.
+It proves the real deferred path fails the old no-repo adapter and succeeds
+with the exact historical repo; actual full native receipt/static qualification
+are independently retained, not inferred from these tests.
+
+The shared journal is writable only because stock SQLite must durably create
+its WAL/SHM. Its independent-failures directory (checker-only historical
+regression) is masked by an exact task-owned empty readonly nested mount;
+campaign.json has a separate readonly bind; the parent operation lock is
+also masked by an empty readonly file. No unrelated meter artifact is
+permitted. Before any plan/permit, the host verifies actual container mount
+sources and read/write modes, plus in-container readonly statvfs, empty
+checker mask, exact campaign digest, writable stock journal and actual
+pauseFile=/journal/paused. The parent pause control is the shared meter
+root/paused, not a per-case shadow. Existing paid stages remain immutable;
+on an unstarted stage an independently pinned additive host-mask launcher
+can reuse the exact already packaged stock runtime without modifying it.
+Portable test_shared_mounts.py rejects missing, crossed or writable masks.

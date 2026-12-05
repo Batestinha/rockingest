@@ -17,17 +17,19 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--stage',type=Path,required=True)
     p.add_argument('--port',type=int,default=27117)
+    p.add_argument('--context-mode');p.add_argument('--runtime-stage',type=Path)
     a=p.parse_args()
     stage=a.stage.absolute()
     from rockingest_engine import guide_engineering_broker as stock
     from rockingest_guide_observer import engineering_consumer as c, engineering_native_protocol as wire
     from rockingest_guide_observer.__main__ import Feed,FeedError
-    meta=replay.json_read(stage/'runtime.json')
+    runtime_stage=a.runtime_stage.absolute() if a.runtime_stage else stage
+    meta=replay.json_read(runtime_stage/'runtime.json')
     for path,digest in meta['files'].items():
-        replay.need(replay.sha(replay.safe_file(stage/'runtime'/path))==digest,'runtime_file_changed')
-    options=argparse.Namespace(client=stage/'client',gate=stage/'runtime/workers/guide_observer/engineering_gate.py',
+        replay.need(replay.sha(replay.safe_file(runtime_stage/'runtime'/path))==digest,'runtime_file_changed')
+    options=argparse.Namespace(client=stage/'client',gate=runtime_stage/'runtime/workers/guide_observer/engineering_gate.py',
         gate_sha=meta['gateSha256'],access_profile=wire.EXTENDED_PROFILE,broker_origin='http://127.0.0.1:1',
-        broker_token=stage/'feed-token',policy_sha='2'*64,timeout=20)
+        broker_token=stage/'feed-token',policy_sha='2'*64,timeout=20,context_mode=a.context_mode)
     before=c.Broker.routes
     c.Broker.routes=lambda self:{'routeCount':1,'routeEpoch':'1'*64,'routes':[]}
     try:
@@ -41,7 +43,7 @@ def main():
     if hasattr(stock,'initial_baseline'):
         # This is the native gate before reservation, including exact Git bytes.
         stock.initial_baseline(repo.gate,cfg,request)
-    child=subprocess.Popen([sys.executable,'-B',str(stage/'runtime/operator/replay.py'),'serve','--source',
+    child=subprocess.Popen([sys.executable,'-B',str(runtime_stage/'runtime/operator/replay.py'),'serve','--source',
         str(stage/'source'),'--token',str(stage/'feed-token'),'--port',str(a.port)])
     try:
         time.sleep(.7)

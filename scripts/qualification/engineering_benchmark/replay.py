@@ -232,15 +232,20 @@ def prepare_request(a):
              'holds':[row['hold']],'refs':row['refs'],'readers':readers,'routeEpoch':routes['routeEpoch'],'policySha256':a.policy_sha}
     request['responseContract']=wire.EXTENDED_RESPONSE_CONTRACT if a.access_profile else wire.RESPONSE_CONTRACT
     if a.access_profile:
-        catalog=repo.source_index()
-        request.update(accessProfile=a.access_profile,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog))
-        if wire.EXTENDED_RESPONSE_CONTRACT=='reader-source-mapping-edits-v3':
-            editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
-            initial=[];size=0
-            for r in readers:
-                length=len(r['content'].encode())
-                if size+length<=wire.EXTENDED_CONTEXT_BYTES:initial.append(r);size+=length
-            request.update(editableIndex=editable,readers=initial)
+        if hasattr(consumer,'expanded_reader_context'):
+            need(a.context_mode is not None,'explicit_changed_context_profile_required')
+            consumer.expanded_reader_context(repo,row['format'],[row['hold']],request,mode=a.context_mode)
+        else:
+            need(a.context_mode is None,'historical_context_profile_unavailable')
+            catalog=repo.source_index()
+            request.update(accessProfile=a.access_profile,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog))
+            if wire.EXTENDED_RESPONSE_CONTRACT=='reader-source-mapping-edits-v3':
+                editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
+                initial=[];size=0
+                for r in readers:
+                    length=len(r['content'].encode())
+                    if size+length<=wire.EXTENDED_CONTEXT_BYTES:initial.append(r);size+=length
+                request.update(editableIndex=editable,readers=initial)
     if row.get('externalFinding'):
         need(a.access_profile==wire.EXTENDED_PROFILE,'external_finding_profile_required');request['externalFinding']=row['externalFinding']
     request['key']=wire.request_key(request);request=wire.parse_request(gate,request)
@@ -253,16 +258,31 @@ def plan(a):
          'responseContract':req['responseContract'],'nativeCalls':0,'historicalReplay':True,'refs':[r['evidenceId'] for r in req['refs']],
          'readerPaths':[r['path'] for r in req['readers']],'routes':routes['routes']}
     save(a.client/'plan.json',report);print(json.dumps(report,sort_keys=True))
+def confirm_native_reply(consumer,reply,request,routes,repo):
+    """Pass the exact private historical repo to stock deferred-anchor checks."""
+    parameters=inspect.signature(consumer.confirmed_reply).parameters
+    if request.get('accessProfile'):
+        need('repo' in parameters,'expanded_deferred_reader_confirmation_unavailable')
+    return consumer.confirmed_reply(reply,request,policy_routes=routes,
+        **({'repo':repo} if 'repo' in parameters else {}))
+
 def native(a):
     req,routes,wire,consumer,repo,broker,row=prepare_request(a)
     planned=json_read(a.client/'plan.json');old=json_read(a.client/'request.json')
-    auth=json_read(a.approval);need(sha(safe_file(a.approval))==a.approval_sha and auth['requestKey']==req['key']==planned['requestKey'] and auth['planSha256']==sha(safe_file(a.client/'plan.json')) and auth['expiresAt']>time.time()+a.timeout and type(auth['maxNativeAttempts']) is int and 2<=auth['maxNativeAttempts']<=5 and req==old,'historical_native_authorization_changed')
+    auth=json_read(a.approval);need(sha(safe_file(a.approval))==a.approval_sha and auth['requestKey']==req['key']==planned['requestKey'] and auth['planSha256']==sha(safe_file(a.client/'plan.json')) and auth['expiresAt']>time.time()+a.timeout and type(auth['maxNativeAttempts']) is int and 1<=auth['maxNativeAttempts']<=5 and req==old,'historical_native_authorization_changed')
     save(a.client/'dispatch.json',{'requestKey':req['key'],'planSha256':auth['planSha256'],'mayHaveDispatched':True,'at':time.time()})
+    persisted=False;phase='broker_transport'
     try:
-        reply=broker.propose(req);save(a.client/'native-reply.json',reply)
-        answer=consumer.confirmed_reply(reply,req,policy_routes=routes['routes'])
+        try:reply=broker.propose(req)
+        except getattr(consumer,'PreDispatchRefusal',type('_NoRefusal',(Exception,),{})) as refusal:
+            result={'historicalReplay':True,'requestKey':req['key'],'status':'predispatch_refused','reason':str(refusal),
+                    'stockJournalReconciliationRequired':True}
+            save(a.client/'native-outcome.json',result);print(json.dumps(result,sort_keys=True));return
+        phase='persist_reply';save(a.client/'native-reply.json',reply);persisted=True
+        phase='local_reply_validation';answer=confirm_native_reply(consumer,reply,req,routes['routes'],repo)
         result={'historicalReplay':True,'requestKey':req['key'],'provider':reply.get('provider'),'status':'no_code','reason':reply.get('reason'),'resultSha256':sha(safe_file(a.client/'native-reply.json'))}
         if answer:
+            phase='local_candidate_staging'
             try:
                 candidate=repo.stage(req,answer,row['firstSeen'])
                 repo.stage_ref(req['primaryWorkId'],candidate)
@@ -270,8 +290,21 @@ def native(a):
             except consumer.StaticGateBlocked as error:
                 result.update(status='static_rejected',staticReason=error.proof,candidate=getattr(error,'candidate',None))
         save(a.client/'native-outcome.json',result);print(json.dumps(result,sort_keys=True))
-    except BaseException as e:
-        save(a.client/'native-uncertain.json',{'requestKey':req['key'],'type':type(e).__name__,'replayForbiddenWithoutJournalResolution':True})
+    except BaseException as error:
+        if persisted:
+            # The broker reply is already durable on the client. An actual
+            # local validation/staging refusal is not a transport ambiguity;
+            # independent journal/receipt recheck can resolve it without spend.
+            reason=str(error)
+            result={'historicalReplay':True,'requestKey':req['key'],'status':'local_reply_validation_refused' if phase=='local_reply_validation' else 'local_candidate_staging_refused',
+                'reason':reason if re.fullmatch('[a-z0-9_]+',reason) else type(error).__name__,
+                'type':type(error).__name__,'phase':phase,'resultSha256':sha(safe_file(a.client/'native-reply.json')),
+                'stockJournalReconciliationRequired':True,'retryAuthorized':False}
+            save(a.client/'native-local-failure.json',result)
+            if not (a.client/'native-outcome.json').exists():save(a.client/'native-outcome.json',result)
+        else:
+            save(a.client/'native-uncertain.json',{'requestKey':req['key'],'type':type(error).__name__,'phase':phase,
+                'replayForbiddenWithoutJournalResolution':True})
         raise
 def main():
     p=argparse.ArgumentParser(description=__doc__);s=p.add_subparsers(dest='mode',required=True)
@@ -283,7 +316,7 @@ def main():
         q=s.add_parser(mode)
         for k in ('client','gate','broker-token'):q.add_argument('--'+k,type=Path,required=True)
         for k in ('gate-sha','broker-origin','policy-sha'):q.add_argument('--'+k,required=True)
-        q.add_argument('--access-profile',choices=(PROFILE,));q.add_argument('--timeout',type=int,default=300)
+        q.add_argument('--access-profile',choices=(PROFILE,));q.add_argument('--context-mode');q.add_argument('--timeout',type=int,default=300)
         if mode=='native':q.add_argument('--approval',type=Path,required=True);q.add_argument('--approval-sha',required=True)
     a=p.parse_args();{'prepare':prepare,'serve':serve,'plan':plan,'native':native}[a.mode](a)
 if __name__=='__main__':main()
