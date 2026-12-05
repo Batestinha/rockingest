@@ -63,7 +63,7 @@ def approach(status, body, row):
         digest = row['payload_sha256']
         if (not all(uuid_text(v) for v in (key,source,edition,assembly,payload.get('revisionId'))) or
                 not sha(digest) or wire_digest(payload)!=digest or payload.get('operation')!='UPSERT' or
-                payload.get('idempotencyKey')!=key or payload.get('sourceId')!=source or
+                payload.get('idempotencyKey')!=key or (payload.get('assembly') or {}).get('id')!=assembly or payload.get('sourceId')!=source or
                 payload.get('sourceDocumentId')!=edition or not sha(payload.get('sourceSha256')) or
                 payload.get('climbId')!=row['climb_id'] or not record_id(row['climb_id']) or
                 type(row['revision']) is not int or not 1<=row['revision']<=9007199254740991 or payload.get('revision')!=row['revision']):
