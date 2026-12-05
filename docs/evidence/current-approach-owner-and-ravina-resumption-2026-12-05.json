@@ -1,0 +1,206 @@
+{
+  "asOf": "2026-12-05T04:38Z",
+  "engineeringCommit": "50dd9153440ef69e810b0f2d66f7a7cf733be5db",
+  "privateEspinhacoUrlCut": {
+    "startedAt": "2026-12-05T04:01:03.863346+00:00",
+    "closedAt": "2026-12-05T04:05:10.400952+00:00",
+    "reader": "96535a5785ffbbb9bde31aa04988c5f0eeb966a7",
+    "previousOwnerEnvelopes": 862,
+    "ownerEnvelopesAfter": 862,
+    "guidebookIdentified": 102,
+    "guidebookWithReceipt": 88,
+    "distinctNewGuidebookReceipts": 0,
+    "result": "blocked",
+    "recoverySha256": "2bfc65c55562fb3b1c33455d1d179e1120161a994ea1f6b77dbb7d49841194cb",
+    "parkedPeers": 15,
+    "originalReceiptLookupForAttemptedKey": 0,
+    "priorHeadForAttemptedClimb": "Shanideom",
+    "refusal": {
+      "contract": "rockingest.owner-approach-refusal.v1",
+      "httpStatus": 409,
+      "code": "approach_valhalla_verification_required",
+      "reason": "geometry_mismatch",
+      "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+      "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+      "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "deliveryId": "a7ccee99-4392-5818-b4fe-539252ce472c",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "revision": 6,
+      "revisionId": "c6f80121-72c2-5033-a903-f59d22e38bc1",
+      "assemblyId": "9c62c62e-c43f-5998-9133-5eb2ba43edce",
+      "payloadSha256": "bffde557a086088439e49d124c9e71bc79c70c638ac0d5787e837720a1e4641d",
+      "recordId": "90cecf0e-251d-5709-a87c-622e5b8b36a5",
+      "chunkId": "90cecf0e-251d-5709-a87c-622e5b8b36a5",
+      "proofSha256": "8bd71771a34a955137a76db43748dbb2c8aee5de57b0012ef4d2e3b9578e7d8b",
+      "graphSha256": "cfa9dfb8d3cda74c2cf81fcfefe03944624a168c42308f6a174248669e8e292d",
+      "traceSha256": "70f0e024f65d820cb21895f1116092070c4e2042165294ca3ead33432c841b7f"
+    }
+  },
+  "checkedLocalApproachRepair": {
+    "sourceEvidenceSha256": "4025213b0912af4c8f1308aaaa9463409936ed2dcef5e43a14fbf05dac8bd4fd",
+    "networkManifestSha256": "158a19e0eac3ebd91cbd84725b1a726d644da40f2dc76e88e2fd39b370570d82",
+    "actualCompilerProjectionSha256": "170340010b5d981f09addb005d8e98b49f5193c293aa31bb90c9a56a4da664e1",
+    "officialOwnerTests": {
+      "2.14.0": {
+        "ownerCommit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+        "officialPackageSha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
+        "priorRejection": "geometry_mismatch",
+        "currentAcceptedProofs": 10,
+        "missingGapControl": "geometry_mismatch"
+      },
+      "2.15.1": {
+        "ownerCommit": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+        "officialPackageSha256": "7c6a93ed65999fccc8c37d07ee19ffbdb2a6572d8dd83e27624c5d3784c406cb",
+        "priorRejection": "geometry_mismatch",
+        "currentAcceptedProofs": 10,
+        "missingGapControl": "geometry_mismatch"
+      }
+    },
+    "pathSegments": [
+      {
+        "id": "4c035594-b3c7-550e-a7db-cdac91563989",
+        "proof": "4025213b0912af4c8f1308aaaa9463409936ed2dcef5e43a14fbf05dac8bd4fd",
+        "before": true,
+        "after": true,
+        "gapCount": 0,
+        "comparisonChanged": false
+      },
+      {
+        "id": "8fbedfa9-d1be-5aa0-aac6-7b4b4c9dea05",
+        "proof": "40479b8f9f84c254a31e3a3a0a3b4eb4de7cb0f6863d823f53dd72693e71b106",
+        "before": true,
+        "after": true,
+        "gapCount": 0,
+        "comparisonChanged": false
+      },
+      {
+        "id": "90cecf0e-251d-5709-a87c-622e5b8b36a5",
+        "proof": "8bd71771a34a955137a76db43748dbb2c8aee5de57b0012ef4d2e3b9578e7d8b",
+        "before": false,
+        "after": true,
+        "gapCount": 2,
+        "comparisonChanged": true
+      },
+      {
+        "id": "794a2f1a-8ab5-5f1e-aeb6-e0403ee2965c",
+        "proof": "3b7594b07fc79a7fb9b022244fde791b8ce0e50c3a5045806ea8a13ab622258a",
+        "before": false,
+        "after": true,
+        "gapCount": 1,
+        "comparisonChanged": true
+      },
+      {
+        "id": "f424a491-6ad4-5111-ad25-b760e0de7d7f",
+        "proof": "a6ac7892434775693688ee54dad5a298af000c26d7ca54fd1d74ebdfc393e2f7",
+        "before": false,
+        "after": true,
+        "gapCount": 1,
+        "comparisonChanged": true
+      },
+      {
+        "id": "93292e1c-e3ab-55e5-a81c-afcc33dd81ee",
+        "proof": "312f9e9502da6cf60155daa93d4cc9b1ce31ad6e74c948906c318a400126a8e0",
+        "before": false,
+        "after": true,
+        "gapCount": 2,
+        "comparisonChanged": true
+      },
+      {
+        "id": "1098a769-ca43-54ea-acc8-ba713988a4ee",
+        "proof": "59f67c2e9766f277ed16a1bd56d9170a12127fce86d13e5c58708777942a5807",
+        "before": false,
+        "after": true,
+        "gapCount": 4,
+        "comparisonChanged": true
+      },
+      {
+        "id": "b381a907-7f39-54ea-a3f7-705083cea9e7",
+        "proof": "1fb1eb24bbcb7adc8fbf558cccbe1aa29858110d4c6a0c7fc72c86d8bf27e139",
+        "before": false,
+        "after": true,
+        "gapCount": 1,
+        "comparisonChanged": true
+      },
+      {
+        "id": "82352120-319f-500d-ac77-dd1dda91a31c",
+        "proof": "0c77e6206bcbeebc1369ca76d692c1a9509cac6c59960a346fc88095a3a46dd4",
+        "before": false,
+        "after": true,
+        "gapCount": 1,
+        "comparisonChanged": true
+      },
+      {
+        "id": "ae0e15d5-9f85-5fc7-a598-212f250b71ce",
+        "proof": "8be60adb4c9b44dc4d8175c0bf047bf57febb24c5a96642f26c7cfccfcf67599",
+        "before": false,
+        "after": true,
+        "gapCount": 1,
+        "comparisonChanged": true
+      }
+    ],
+    "geometryChanges": 0,
+    "changedGapComparisons": 8,
+    "actualOwnerChecksSha256": "9c01c007a63ea00d730c1d293354b272c19e10c08f3ff945aae292e9ec1f66aa",
+    "regressionTestsWithPostgresAndCompiledAssembler": 38,
+    "integratedRegressionLogSha256": "2bb3234b95562a3c00b75027f90917cb7ef978235cb798c224c844d7767a9467",
+    "wrongAttributionControlsRejected": [
+      "crossedDelivery",
+      "crossedSource",
+      "crossedChunk",
+      "referenceOrOtherRecord",
+      "unknownReason",
+      "wrongHttpStatus",
+      "crossedAssembly",
+      "crossedPayloadDigest"
+    ],
+    "ownerReceiptsCreatedByLocalComparison": 0
+  },
+  "ravinaOrdinaryWorkerResumption": {
+    "workId": "075f31af078679145ec83e79855386d8055e5e8b3e8f13d94042a9cc30c1dd6f",
+    "holdCodes": [
+      "physical_rock_unresolved"
+    ],
+    "source": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+    "edition": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+    "inventory": "90951fbf-c9ba-556d-9e0f-6c4d706c2306",
+    "sourceSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "observedItems": 31,
+    "openWork": [
+      {
+        "count": 63,
+        "state": "open"
+      }
+    ],
+    "sourceCoverageElements": 77,
+    "signedPhotoReferences": 4,
+    "originalFirstSeen": 1796443843,
+    "oldGeneration": 1,
+    "renewedGeneration": 2,
+    "sameEvidence": true,
+    "planReceiptSha256": "d54264a1653b9d9b41a46f2aa6235449df8d28e067e114da63da02fa22217c72",
+    "nativePreflight": {
+      "reason": "resumption_previous_operation_not_closed_without_dispatch",
+      "nativeDispatchStarted": false,
+      "cleanupProven": true,
+      "receiptSha256": "d0efa054b1335b30432229cf32cc3c8c187bb11efc2c7330acdc445b1e042ac3"
+    },
+    "guidebookReceived": 0,
+    "guidebookExpected": 16
+  },
+  "publishedSharedSdkHistoricalReadback": {
+    "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.15.1",
+    "sha256": "7c6a93ed65999fccc8c37d07ee19ffbdb2a6572d8dd83e27624c5d3784c406cb",
+    "baselineSha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
+    "identical": {
+      "states": 145,
+      "receipts": 868,
+      "bodies": 11,
+      "pitch": 25
+    },
+    "orderedPitchCounts": 8,
+    "unknownPitchCounts": 17,
+    "multipitchShownAsSingle": 0
+  },
+  "frozenQualificationWindow": "not_started",
+  "productionAutomaticImports": "retired"
+}
