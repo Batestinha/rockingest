@@ -123,6 +123,11 @@ def photo_holds(reading, raw, save_crop):
     marks = reading.get("marks",[])
     with Image.open(io.BytesIO(raw)) as image:
         w,h = image.size
+        # Reuse this very original decode. A presence-only observation
+        # never upgrades the existing complete-path solver or its holds.
+        if panorama:
+            from website_pending_appearance import observations
+            reading["pendingRepeatedInk"] = observations(image,reading,save_crop)
         radius = max(6.,float(np.median([m["radiusPixels"] for m in marks]))) if marks else 8.
         for issue in issues:
             box = issue.get("box")

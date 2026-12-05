@@ -693,6 +693,29 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                                             for reading in row["linkedPitchReadings"]]})
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
+            # Repeated, independently read local numerals with attached pigment
+            # can establish this photograph's route membership while the full
+            # route remains unknown. Restrict to the exact authored count/name
+            # on that gallery caption, not to an embedded/transferred number.
+            if not geometry and visible and row.get("subjectId") and row.get("name") and number==row["number"] and (
+                    not any(key[0]==row["subjectId"] and value for key,value in bindings.items()) and
+                    not any(view.get(k) for k in ("embeddedKey","overlaidKey","sideLegend","unregisteredPanorama","crossViewWall"))):
+                from rockingest_engine.web_sector_reading import caption_rows
+                observed=photo.get("pendingRepeatedInk",{}).get(number)
+                legend=[ref for ref in caption_rows(photo.get("caption") or "") if ref["label"]==number]
+                if (observed and len(legend)==1 and legend[0]["quote"]==view.get("quote") and
+                        normalized(legend[0]["name"] or "")==normalized(row["name"]) and
+                        observed["originalSha256"]==basis["originalSha256"] and
+                        all(not foreign_wall_mark(photo,m) for m in observed["verifiedMarkers"]) and
+                        any(i["code"]=="disconnected_numbered_markers" for i in issues)):
+                    proof={**observed,"caption":view["quote"],"captionSource":view["source"]}
+                    view["pendingLinePresence"]=basis["pendingLinePresence"]=proof
+                    # Source observer's normal crop and original signing path;
+                    # individual crop IDs remain visible despite the hold.
+                    issues.extend({"code":"captioned_repeated_number_ink_present_full_trace_unverified",
+                                   "originalSha256":basis["originalSha256"],"label":number,
+                                   "point":[p["marker"]["x"],p["marker"]["y"]],"crop":p["crop"],
+                                   "presenceRecipe":observed["recipe"]} for p in observed["attachments"])
             partial=next((observation for issue in issues if (observation:=issue.get("decimalBoulderObservation"))
                           and observation["originalSha256"]==basis["originalSha256"]
                           and observation["number"]==number and view["source"] in observation["captionCitations"]),None)

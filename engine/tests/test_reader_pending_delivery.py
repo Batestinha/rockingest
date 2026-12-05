@@ -52,7 +52,7 @@ class Projection:
 
     def execute(self,statement,params):
         if 'FROM versions v' in statement:
-            return SimpleNamespace(fetchone=lambda:{'entries':[{'subjectId':SUBJECT,'number':'14','appearances':self.views}]})
+            return SimpleNamespace(fetchone=lambda:{'entries':[{'subjectId':SUBJECT,'number':'14','name':'Quiet Route','appearances':self.views}]})
         if 'FROM climb_requirements' in statement:
             view, = [v for v in self.views if v.get('traceRequirementId')==params[1]]
             record = {'input':{**view,'subjectId':SUBJECT if not self.drift else ident(42),'geometrySha256':None},
@@ -111,6 +111,44 @@ class ReaderDelivery(unittest.TestCase):
         reader_delivery.bind_line(sample,pending)
         self.assertEqual(len({entry['key'] for entry in sample['records'][0]['fields']['climb']['processing']}),2)
         self.assertEqual(sample['readerDelivery']['lineBlockers'],['pending_work:line'])
+
+    def test_repeated_presence_can_admit_missing_line_not_missing_photo(self):
+        from PIL import Image
+        from rockingest_engine import blobs
+        db = Projection()
+        path = Path(self.enterContext(TemporaryDirectory()))/'crop.png'
+        Image.new('RGB',(32,32),'green').save(path)
+        digest=sha256(path.read_bytes()).hexdigest()
+        for v in db.views[:2]:
+            marker={'label':'14','x':.2,'y':.3}
+            crop={'sha256':digest,'sourceOriginalSha256':v['originalSha256'],'pixels':[32,32]}
+            proof={'recipe':'repeated-caption-number-attached-ink-v1','originalSha256':v['originalSha256'],
+                   'number':'14','caption':'14 Quiet Route 5b','captionSource':v['source'],
+                   'verifiedMarkers':[marker,{'label':'14','x':.3,'y':.5}],
+                   'attachments':[{'marker':marker,'crop':crop}]}
+            v.pop('extent')
+            v['quote']=proof['caption']
+            v['pendingLinePresence']=proof
+            v['issues']=[{'code':'disconnected_numbered_markers'},
+                         {'code':'captioned_repeated_number_ink_present_full_trace_unverified','label':'14','crop':crop}]
+        sample=candidate();sample['missing']=['line'];sample['errors']=['pending_work:line']
+        facts=[fact(9,SUBJECT,'source_label','14')]
+        with patch.object(blobs,'path',return_value=path):
+            binding=reader_delivery.missing_line(db,VERSION,sample,facts,SECTION)
+            self.assertEqual(len(binding['readings']),2)
+            reader_delivery.bind_line(sample,binding)
+            self.assertEqual(len(sample['records'][0]['fields']['climb']['processing']),2)
+            self.assertEqual(sample['records'][0]['fields']['climb']['drawings'],[])
+            self.assertEqual(sample['records'][0]['fields']['media'],[])
+            self.assertNotIn('photograph',sample['missing'])
+            photo=deepcopy(sample);photo['missing']=['line','photograph']
+            self.assertIsNone(reader_delivery.missing_line(db,VERSION,photo,facts,SECTION))
+            self.assertIsNone(reader_delivery.missing_line(db,VERSION,sample,[fact(9,SUBJECT,'source_label','15')],SECTION))
+            db.views[-1].update(trace='verified',visibility='visible')
+            self.assertIsNone(reader_delivery.missing_line(db,VERSION,sample,facts,SECTION))
+            db.views[-1].update(trace='absent',visibility='absent')
+            path.write_bytes(b'changed')
+            self.assertIsNone(reader_delivery.missing_line(db,VERSION,sample,facts,SECTION))
 
     @unittest.skipUnless(os.environ.get('ROCKINGEST_SCOPED_PENDING_LINE_PAIR_EVIDENCE'),
                          'requires the independently exported mixed-view photo identities')

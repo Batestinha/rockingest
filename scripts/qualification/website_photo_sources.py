@@ -81,7 +81,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
             'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals','website_aid_stations','website_arrow_stations',
-            'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
+            'website_rock_faces','website_pending_appearance','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
     def save_crop(data):

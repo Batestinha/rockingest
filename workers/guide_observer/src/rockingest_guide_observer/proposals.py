@@ -180,12 +180,14 @@ def field_from(code):
         return 'name'
     if 'style' in value:
         return 'style'
-    if any(fragment in value for fragment in ('legend','printed_key','historical_key')):
+    if any(fragment in value for fragment in ('legend','printed_key','historical_key','overlaid_photo_key')):
         return 'printedKey'
     if 'panel' in value:
         return 'panel'
     if any(fragment in value for fragment in ('attachment','original_not_retained','photo_unmapped')):
         return 'attachment'
+    if value=='captioned_repeated_number_ink_present_full_trace_unverified':
+        return 'appearance'
     if 'caption' in value:
         return 'photoCaption'
     if any(fragment in value for fragment in ('line','appear','stroke','trace','terminal','station','junction','clean')):
@@ -208,6 +210,10 @@ def candidate(case,source,edition,section,*,kind,field,key,inventory):
             'kind':kind,'field':field,'holdCode':hold.get('code'),'targetKey':key}
     if compact:
         found['sourceLocation'] = {'box':compact.get('box'),'printedLabel':compact.get('number')}
+    elif nested.get('keyNamespace') in ('number','letter') and nested.get('box'):
+        # Unread column coverage has an actual source area, but no invented
+        # row number/name to ask the model to confirm.
+        found['sourceLocation'] = {'box':nested['box']}
     return found
 
 
