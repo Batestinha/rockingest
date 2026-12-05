@@ -149,11 +149,49 @@ class NativeReleaseTest(unittest.TestCase):
    with self.assertRaises(ValueError):m.validate_isolation(x,'p','q',q,'c'*64)
  def test_guarded_pull_exact_local_no_duplicate_network_copy(self):
   ref=m.ENGINE_REPO+'@sha256:'+'a'*64;x={'Id':'sha256:'+'b'*64,'RepoDigests':[ref]}
-  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=x),patch.object(m,'cmd') as run:
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=x),patch.object(m,'monitor_guarded_pull') as run:
    self.assertEqual(m.guarded_pull('engine',ref),x);run.assert_not_called()
-  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=None),patch.object(m,'image',return_value=x),patch.object(m,'cmd') as run:
-   self.assertEqual(m.guarded_pull('engine',ref),x)
-   argv=run.call_args.args;self.assertEqual(argv[0],m.GUARD);self.assertEqual(argv[-5:],('docker','pull','--platform','linux/amd64',ref))
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=None),patch.object(m,'image',return_value=x),patch.object(m,'monitor_guarded_pull') as run:
+   self.assertEqual(m.guarded_pull('engine',ref),x);run.assert_called_once_with('engine',ref)
+ def test_monitored_pull_stops_only_exact_owned_cli_on_inflight_pressure(self):
+  ref=m.ENGINE_REPO+'@sha256:'+'a'*64;state={'closed':False}
+  child=SimpleNamespace(pid=100,returncode=None)
+  child.poll=lambda:child.returncode
+  def pressure(running=False):
+   if running:raise ValueError('kernel_io_pressure_refused')
+  def stop(guard,argv):
+   self.assertIs(guard,child);self.assertEqual(argv,['docker','pull','--platform','linux/amd64',ref])
+   child.returncode=130;return True
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=pressure)),patch.object(m,'inherited_heavy_fd',return_value=9),patch.object(m.sp,'Popen',return_value=child) as spawn,patch.object(m,'interrupt_owned_pull',side_effect=stop) as cancel,patch.object(m.time,'sleep'):
+   with self.assertRaisesRegex(ValueError,'kernel_io_pressure_refused'):m.monitor_guarded_pull('engine',ref)
+   args=spawn.call_args.args[0];self.assertEqual(args[0],m.GUARD)
+   self.assertEqual(args[-5:],['docker','pull','--platform','linux/amd64',ref])
+   self.assertEqual(spawn.call_args.kwargs['pass_fds'],(9,));cancel.assert_called_once()
+ def test_pull_process_identity_requires_exact_immutable_arguments_and_executable(self):
+  ref=m.ENGINE_REPO+'@sha256:'+'a'*64;argv=['docker','pull','--platform','linux/amd64',ref]
+  stat='123 (docker) '+' '.join(['S']+['0']*18+['917'])
+  binary=pathlib.Path('/usr/bin/docker')
+  with patch.object(m.Path,'read_bytes',return_value=('\0'.join(argv)+'\0').encode()),patch.object(m.Path,'read_text',return_value=stat),patch.object(m.Path,'resolve',return_value=binary):
+   self.assertEqual(m.pull_child_identity(123,argv),'917')
+   self.assertIsNone(m.pull_child_identity(123,[*argv[:-1],m.ENGINE_REPO+'@sha256:'+'b'*64]))
+  with patch.object(m.Path,'read_bytes',return_value=('\0'.join(argv)+'\0').encode()),patch.object(m.Path,'read_text',return_value=stat),patch.object(m.Path,'resolve',side_effect=[pathlib.Path('/usr/bin/dockerd'),binary]):
+   self.assertIsNone(m.pull_child_identity(123,argv))
+ def test_pull_interrupt_rechecks_pid_and_never_signals_foreign_or_reused_child(self):
+  ref=m.ENGINE_REPO+'@sha256:'+'a'*64;argv=['docker','pull','--platform','linux/amd64',ref]
+  guard=SimpleNamespace(pid=100,poll=lambda:None)
+  with patch.object(m,'descendants',return_value={101,102}),patch.object(m,'pull_child_identity',side_effect=lambda p,a:'start' if p==101 else None),patch.object(m.os,'pidfd_open',return_value=9) as openfd,patch.object(m.os,'close') as closed,patch.object(m.signal,'pidfd_send_signal') as send:
+   self.assertTrue(m.interrupt_owned_pull(guard,argv));openfd.assert_called_once_with(101);send.assert_called_once_with(9,m.signal.SIGINT);closed.assert_called_once_with(9)
+  with patch.object(m,'descendants',return_value={101}),patch.object(m,'pull_child_identity',side_effect=['old','reused']),patch.object(m.os,'pidfd_open',return_value=9),patch.object(m.os,'close'),patch.object(m.signal,'pidfd_send_signal') as send:
+   self.assertFalse(m.interrupt_owned_pull(guard,argv));send.assert_not_called()
+  with patch.object(m,'descendants',return_value={101,102}),patch.object(m,'pull_child_identity',return_value='start'),patch.object(m.os,'pidfd_open') as openfd:
+   self.assertFalse(m.interrupt_owned_pull(guard,argv));openfd.assert_not_called()
+ def test_unresolved_guard_retains_exact_child_and_never_claims_cancel(self):
+  ref=m.ENGINE_REPO+'@sha256:'+'a'*64;child=SimpleNamespace(pid=100,poll=lambda:None)
+  def pressure(running=False):
+   if running:raise ValueError('wabp_refused')
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=pressure)),patch.object(m,'inherited_heavy_fd',return_value=9),patch.object(m.sp,'Popen',return_value=child),patch.object(m,'interrupt_owned_pull',return_value=False),patch.object(m.time,'sleep'),patch.object(m,'_PENDING_GUARDS',[]) as retained:
+   with self.assertRaisesRegex(RuntimeError,'pending_leave_lease'):m.monitor_guarded_pull('engine',ref,settle=0)
+   self.assertEqual(retained,[child])
  def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
  def test_inherited_lock_is_exact_exclusive_and_survives_parent_close(self):
   with tempfile.TemporaryDirectory() as directory:

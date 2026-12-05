@@ -780,15 +780,76 @@ def offline_probe(role,ref,x):
             require(len(ids)==1 and re.fullmatch('[a-f0-9]{12,64}',ids[0]),'probe_container_identity_unresolved')
             child=json.loads(cmd('docker','inspect','--format','{{json .}}',ids[0]));require(child['Config']['Labels'].get('de.topomare.task')==name and child['Image']==image(ref)['Id'] and child['Name']=='/'+name,'probe_cleanup_ownership_unproven')
             cmd('docker','rm','-f',ids[0],timeout=30)
+def pull_child_identity(pid,argv):
+    '''Identify only the exact immutable Docker CLI, not dockerd/buildx.'''
+    try:
+        root=Path('/proc')/str(pid)
+        actual=(root/'cmdline').read_bytes().decode().rstrip('\0').split('\0')
+        start=(root/'stat').read_text().rsplit(')',1)[1].split()[19]
+        if (root/'exe').resolve(strict=True)==Path('/usr/bin/docker').resolve(strict=True) and Path(actual[0]).name=='docker' and actual[1:]==argv[1:]:
+            return start
+    except (OSError,UnicodeError,IndexError):pass
+    return None
+
+def interrupt_owned_pull(guard,argv):
+    if guard.poll() is not None:return False
+    try:
+        matches=[(p,identity) for p in descendants(guard.pid) if (identity:=pull_child_identity(p,argv)) is not None]
+        if len(matches)!=1:return False
+        pid,started=matches[0]
+        # Pin this exact PID across the final ancestry/start/argv read and
+        # signal. A reused PID can never receive the cancellation.
+        fd=os.pidfd_open(pid)
+        try:
+            if guard.poll() is not None or pid not in descendants(guard.pid) or pull_child_identity(pid,argv)!=started:return False
+            signal.pidfd_send_signal(fd,signal.SIGINT)
+            return True
+        finally:os.close(fd)
+    except (OSError,AttributeError,ValueError):return False
+
+def monitor_guarded_pull(role,ref,*,timeout=1500,settle=300):
+    immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,ref)
+    require(role in ('engine','automation'),'guarded_immutable_pull_role_invalid')
+    m=module();m.pressure()
+    fd=inherited_heavy_fd(required=True)
+    argv=['docker','pull','--platform','linux/amd64',ref]
+    guard=[GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(4 if role=='engine' else 8),'--label','rockingest immutable '+role+' image pull','--',*argv]
+    with tempfile.TemporaryFile() as log:
+        child=sp.Popen(guard,stdout=log,stderr=log,pass_fds=(fd,))
+        started=time.monotonic();requested=None;reason=None;signalled=False
+        while child.poll() is None:
+            time.sleep(1)
+            if child.poll() is not None:break
+            if reason is None:
+                try:m.pressure(running=True)
+                except (ValueError,OSError,KeyError,TypeError,StopIteration) as error:
+                    value=str(error)
+                    reason=value if value in ('pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused') else 'guarded_immutable_pull_pressure_unavailable'
+                if reason is None and time.monotonic()-started>=timeout:reason='guarded_immutable_pull_wall_bound'
+                if reason is not None:requested=time.monotonic()
+            if reason is not None:
+                if not signalled:signalled=interrupt_owned_pull(child,argv)
+                if time.monotonic()-requested>=settle and child.poll() is None:
+                    # The guard still owns the storage lease and inherited
+                    # heavy FD. Do not kill it or permit another transfer.
+                    _PENDING_GUARDS.append(child)
+                    raise RuntimeError('guarded_build_cancel_is_pending_leave_lease')
+        if reason is not None:
+            if signalled or child.returncode==0:raise ValueError(reason)
+            raise ValueError('guarded_immutable_pull_outcome_unconfirmed')
+        require(child.returncode==0,'guarded_immutable_pull_failed')
+
 def guarded_pull(role,ref):
     # A published digest may already be in the service daemon. Never pull
     # it twice; a missing immutable ref uses the stock storage admission
     # outside (not nested in) the preceding completed build/push guard.
+    require(role in ('engine','automation'),'guarded_immutable_pull_role_invalid')
+    immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,ref)
     module().pressure();local=maybe_image(ref)
     if local is not None:
         require(ref in local.get('RepoDigests',[]) and DIGEST.fullmatch(local['Id']),'local_immutable_role_reference_unverified')
         return local
-    cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(4 if role=='engine' else 8),'--label','rockingest immutable '+role+' image pull','--','docker','pull','--platform','linux/amd64',ref,timeout=1800)
+    monitor_guarded_pull(role,ref)
     result=image(ref);require(ref in result['RepoDigests'],'guarded_immutable_role_pull_unverified')
     return result
 def qualify_role(args,x,role,ref):

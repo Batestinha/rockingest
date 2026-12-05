@@ -829,3 +829,11 @@ guard (current kernel PSI, fresh protected pressure and WABP) before
 even inspecting Docker metadata. A busy or failed start guard returns
 the ordinary no-start lane-deferral receipt (exit 75) and does not
 seal a partial unattended manifest.
+
+Immutable role pulls retain the normal storage guard and actual heavy-work
+FD. The supervisor checks the shared in-flight pressure guard every second,
+including current kernel PSI, and cancels only the unique matching Docker
+CLI descendant (exact executable, immutable pull arguments, process start
+and pinned PID handle). It never signals the daemon. A closed pressure stop
+defers; an unresolved child retains its guard/lease and blocks another pull.
+A complete exact local immutable ref is reopened without a second transfer.
