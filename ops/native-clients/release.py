@@ -303,8 +303,7 @@ def automation_publish(args,x,i,stock):
         # unconfirmed tag or issue a second push. Only reconcile exact bytes.
         saved=json.loads(direct(intent));require(saved=={'tag':tag,'imageId':i['Id'],'stockPlan':stock},'automation_publish_intent_changed')
         ref=registry_ref(tag)
-        cmd('docker','pull','--platform','linux/amd64',ref,timeout=300)
-        remote=image(ref);require(remote['Id']==i['Id'] and ref in remote['RepoDigests'],'automation_unknown_publication_not_exact')
+        remote=guarded_pull('automation',ref);require(remote['Id']==i['Id'] and ref in remote['RepoDigests'],'automation_unknown_publication_not_exact')
     else:
         require(registry_lookup(tag,allow_absent=True) is None,'automation_candidate_tag_already_exists_without_receipt')
         write(intent,{'tag':tag,'imageId':i['Id'],'stockPlan':stock})
@@ -371,11 +370,21 @@ def offline_probe(role,ref,x):
             require(len(ids)==1 and re.fullmatch('[a-f0-9]{12,64}',ids[0]),'probe_container_identity_unresolved')
             child=json.loads(cmd('docker','inspect','--format','{{json .}}',ids[0]));require(child['Config']['Labels'].get('de.topomare.task')==name and child['Image']==image(ref)['Id'] and child['Name']=='/'+name,'probe_cleanup_ownership_unproven')
             cmd('docker','rm','-f',ids[0],timeout=30)
+def guarded_pull(role,ref):
+    # A published digest may already be in the service daemon. Never pull
+    # it twice; a missing immutable ref uses the stock storage admission
+    # outside (not nested in) the preceding completed build/push guard.
+    module().pressure();local=maybe_image(ref)
+    if local is not None:
+        require(ref in local.get('RepoDigests',[]) and DIGEST.fullmatch(local['Id']),'local_immutable_role_reference_unverified')
+        return local
+    cmd(GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib',str(4 if role=='engine' else 8),'--label','rockingest immutable '+role+' image pull','--','docker','pull','--platform','linux/amd64',ref,timeout=1800)
+    result=image(ref);require(ref in result['RepoDigests'],'guarded_immutable_role_pull_unverified')
+    return result
 def qualify_role(args,x,role,ref):
     module().pressure()
     immutable_ref(ENGINE_REPO if role=='engine' else AUTOMATION_REPO,ref)
-    cmd('docker','pull','--platform','linux/amd64',ref,timeout=1200)
-    i=image(ref);require(ref in i['RepoDigests'] and i['Config']['Labels']['org.opencontainers.image.revision']==x['source']['commit'],'qualified_role_image_wrong_source')
+    i=guarded_pull(role,ref);require(ref in i['RepoDigests'] and i['Config']['Labels']['org.opencontainers.image.revision']==x['source']['commit'],'qualified_role_image_wrong_source')
     if role=='engine':verify_engine_config(engine_base(module()),i,x)
     test=offline_probe(role,ref,x)
     require(test['uid']==(62005 if role=='engine' else 62010) and test['noNetwork'] is True and test['pinSha256']==x['source']['nativePinsSha256'] and {k:v['version'] for k,v in test['providerPackages'].items()}==declared_versions(role),'native_role_qualification_incomplete')
@@ -488,8 +497,8 @@ def checked_pair(record):
     case=record['case'];expected=record['caseSha256']
     require(case in BENCHMARK_CASES and HEX.fullmatch(expected) and record['notRegressed'] is True,'stronger_case_binding_invalid')
     arms=[]
-    for value in (record['old'],record['new']):
-        require(value['contract']=='rockingest.native-client-independent-case-check.v1' and value['case']==case and value['caseSha256']==expected and all(value[k] is True for k in ('complete','checkPassed','independent')) and value['newFailures']==0 and all(HEX.fullmatch(value[k]) for k in ('replaySha256','checkerSha256','inputSha256','scopeSha256')) and type(value['score']) is int and type(value['maximum']) is int and 0<=value['score']<=value['maximum'] and value['maximum']>0,'stronger_independent_check_invalid')
+    for arm,value in enumerate((record['old'],record['new'])):
+        require(value['contract']=='rockingest.native-client-independent-case-check.v1' and value['case']==case and value['caseSha256']==expected and all(value[k] is True for k in ('complete','checkPassed','independent')) and type(value['newFailures']) is int and value['newFailures']>=0 and (arm==0 or value['newFailures']==0) and all(HEX.fullmatch(value[k]) for k in ('replaySha256','checkerSha256','inputSha256','scopeSha256')) and type(value['score']) is int and type(value['maximum']) is int and 0<=value['score']<=value['maximum'] and value['maximum']>0,'stronger_independent_check_invalid')
         roster=[]
         for key in ('passedChecks','failedChecks','heldChecks'):
             v=value[key];require(isinstance(v,list) and len(set(v))==len(v) and all(isinstance(x,str) and 0<len(x)<=160 for x in v),'stronger_check_roster_invalid');roster.append(set(v))

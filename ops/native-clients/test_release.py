@@ -58,12 +58,12 @@ class NativeReleaseTest(unittest.TestCase):
    p=pathlib.Path(root);e=p/'automation-publish-intent.json';tag=m.role_tag('automation',self.plan['source']['commit'])
    i={'Id':'sha256:'+'d'*64};stock={'stock':'exact'};ref=m.AUTOMATION_REPO+'@sha256:'+'e'*64
    e.write_bytes(m.canonical({'tag':tag,'imageId':i['Id'],'stockPlan':stock}))
-   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b'') as command,patch.object(m,'image',return_value={'Id':i['Id'],'RepoDigests':[ref]}):
+   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b'') as command,patch.object(m,'guarded_pull',return_value={'Id':i['Id'],'RepoDigests':[ref]}) as pull:
     self.assertEqual(m.automation_publish(SimpleNamespace(root=p),self.plan,i,stock),ref)
-    self.assertEqual(command.call_args_list[0].args[:2],('docker','pull'))
+    pull.assert_called_once_with('automation',ref);command.assert_not_called()
     self.assertFalse(any('push' in a.args for a in command.call_args_list))
    (p/'automation-registry-publish.json').unlink()
-   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b''),patch.object(m,'image',return_value={'Id':'other','RepoDigests':[ref]}):
+   with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'direct',side_effect=lambda p:p.read_bytes()),patch.object(m,'registry_ref',return_value=ref),patch.object(m,'cmd',return_value=b''),patch.object(m,'guarded_pull',return_value={'Id':'other','RepoDigests':[ref]}):
     with self.assertRaisesRegex(ValueError,'not_exact'):m.automation_publish(SimpleNamespace(root=p),self.plan,i,stock)
  def route(self):
   q={'roles':{r:{'imageId':'sha256:'+c*64,'reference':r+'@sha256:'+c*64} for r,c in [('engine','a'),('automation','b')]}}
@@ -96,13 +96,14 @@ class NativeReleaseTest(unittest.TestCase):
   def arm(replay,passed,held):
    return {'contract':'rockingest.native-client-independent-case-check.v1','case':'catalog-photo','caseSha256':'a'*64,'complete':True,'checkPassed':True,'independent':True,'newFailures':0,'replaySha256':replay*64,'checkerSha256':'c'*64,'inputSha256':'d'*64,'scopeSha256':'e'*64,'score':len(passed),'maximum':2,'passedChecks':passed,'failedChecks':[],'heldChecks':held}
   r={'case':'catalog-photo','caseSha256':'a'*64,'old':arm('1',['a'],['b']),'new':arm('2',['a','b'],[]),'notRegressed':True}
-  m.checked_pair(r)
-  for key in ('held','input','replay','oldpass'):
+  r['old']['newFailures']=1;m.checked_pair(r)
+  for key in ('held','input','replay','oldpass','newfail'):
    x=json.loads(json.dumps(r))
    if key=='held':x['new']['passedChecks']=['b'];x['new']['heldChecks']=['a'];x['new']['score']=1
    if key=='input':x['new']['inputSha256']='f'*64
    if key=='replay':x['new']['replaySha256']=x['old']['replaySha256']
    if key=='oldpass':x['old']['checkPassed']=False
+   if key=='newfail':x['new']['newFailures']=1
    with self.assertRaises(ValueError):m.checked_pair(x)
  def test_signed_wabp_only_rebase_preserves_actual_reader_scope(self):
   original={'live':{'schema':75,'services':{'engine':'id'}},'automationReference':'old','signedReaders':{'observedSignedSetSha256':'a'*64,'roles':{'rockdb-api':{'imageId':'same','containerId':'old-id'}},'toolSha256':{'release-manager':'same'},'relevantSignedServicesSha256':{'rockdb':'same','rockdev':'same'}}}
@@ -139,5 +140,12 @@ class NativeReleaseTest(unittest.TestCase):
    if mutation=='check':x['roles']['automation']['checks'].pop('real_child_uid_reaped')
    if mutation=='network':x['productionCredentialsMounted']=True
    with self.assertRaises(ValueError):m.validate_isolation(x,'p','q',q,'c'*64)
+ def test_guarded_pull_exact_local_no_duplicate_network_copy(self):
+  ref=m.ENGINE_REPO+'@sha256:'+'a'*64;x={'Id':'sha256:'+'b'*64,'RepoDigests':[ref]}
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=x),patch.object(m,'cmd') as run:
+   self.assertEqual(m.guarded_pull('engine',ref),x);run.assert_not_called()
+  with patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'maybe_image',return_value=None),patch.object(m,'image',return_value=x),patch.object(m,'cmd') as run:
+   self.assertEqual(m.guarded_pull('engine',ref),x)
+   argv=run.call_args.args;self.assertEqual(argv[0],m.GUARD);self.assertEqual(argv[-5:],('docker','pull','--platform','linux/amd64',ref))
  def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
 if __name__=='__main__':unittest.main()
