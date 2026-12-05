@@ -440,11 +440,11 @@ def update(config):
     prior_commit,prior_tree=active_identity(active)
     source=Path(config['sourceCheckout'])
     control=Path(config['controlDir'])
-    # Close the observe-vs-window-start race using the same ordinary freeze
-    # host lock as formal admission. A new formal DB window starts only
+    # Formal unattended admission also runs inside the engine and uses the
+    # ordinary PostgreSQL advisory lease, not only the host file lock. A new formal DB window starts only
     # after already-admitted bounded observation settles. No heavy/board
     # slot is held while waiting to acquire the fence.
-    with freeze.host_lock():
+    with freeze.host_lock(),freeze.database_lease():
         if formal_window_frozen():return
         root=ROOT/'observations';root.mkdir(mode=0o700,exist_ok=True)
         path=root/f'{int(time.time())}-{os.getpid()}';path.mkdir(mode=0o700)

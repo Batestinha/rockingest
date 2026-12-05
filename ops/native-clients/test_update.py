@@ -424,7 +424,7 @@ class FormalWindowEarlyAdmissionTests(unittest.TestCase):
     def test_formal_window_opens_between_initial_check_and_observation(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
-            with patch.object(update,'ROOT',root),patch.object(update,'CURRENT',root),patch.object(update.freeze,'host_lock',side_effect=lambda:nullcontext()),patch.object(update.freeze,'status',side_effect=[self.fence('daily_native_client_qualification','clear'),self.fence('unattended_48h_qualification')]),patch.object(update,'recover_transition',return_value=False),patch.object(update,'active_identity',return_value=('a'*40,'b'*40)),patch.object(update,'run') as run,patch.object(update,'publish') as publish:
+            with patch.object(update,'ROOT',root),patch.object(update,'CURRENT',root),patch.object(update.freeze,'host_lock',side_effect=lambda:nullcontext()),patch.object(update.freeze,'database_lease',side_effect=lambda:nullcontext()),patch.object(update.freeze,'status',side_effect=[self.fence('daily_native_client_qualification','clear'),self.fence('unattended_48h_qualification')]),patch.object(update,'recover_transition',return_value=False),patch.object(update,'active_identity',return_value=('a'*40,'b'*40)),patch.object(update,'run') as run,patch.object(update,'publish') as publish:
                 update.update({'sourceCheckout':str(root),'controlDir':str(root)})
                 run.assert_not_called();publish.assert_called_once_with('frozen','formal_48h_qualification_active',window=S)
                 self.assertFalse((root/'observations').exists())
