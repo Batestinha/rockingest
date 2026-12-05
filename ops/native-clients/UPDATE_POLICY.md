@@ -59,7 +59,7 @@ Separate **informational** host-versus-pipeline catalogue discrepancy:
 `accounts:[{accountRef,provider,accessType,roles}]` and every actual observed
 catalogue `catalogs:[{role,accountRef,provider,accessType,source,checkedAt,models,complete:true}]`.
 Do not infer the roster from successful reads. A fresh, complete subscription
-client listing (or explicitly labelled `subscription_client_cache`) on the
+client listing (or explicitly labelled `local_cache`, with subscription access type and unbound identity, or `subscription_client_cache`) on the
 host can use null accountRef; a provider API list is compared only with API
 access catalogues. A model missing from the union of **all** independently
 listed enabled account/role catalogues of that provider/access type opens a

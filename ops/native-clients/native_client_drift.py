@@ -182,7 +182,7 @@ def _observation(value,now):
     if ms not in ('observed','not_requested','unavailable','unsupported'):return None
     source=value.get('modelsSource')
     access=value.get('modelsAccessType',{'subscription_client':'subscription','subscription_client_cache':'subscription','provider_api':'api'}.get(source))
-    complete=(ms=='observed' and value.get('modelsComplete') is True and source in ('subscription_client','subscription_client_cache','provider_api','runtime_native') and isinstance(models,list) and len(models)<=512 and len(set(models))==len(models) and
+    complete=(ms=='observed' and value.get('modelsComplete') is True and source in ('subscription_client','subscription_client_cache','provider_api','runtime_native','local_cache') and (source!='local_cache' or ref is None and access=='subscription') and isinstance(models,list) and len(models)<=512 and len(set(models))==len(models) and
               all(matches(SAFE_MODEL,x) for x in models) and (ref is None or matches(ACCOUNT,ref)) and value['modelsObservedAt'] is not None and fresh(value['modelsObservedAt'],now))
     return {'version':v,'versionStatus':status,'models':set(models) if complete else None,'accountRef':ref if complete else None,'modelsSource':source,'accessType':access}
 
@@ -306,7 +306,7 @@ def plan(pins,pin_sha,official,official_sha,linux,linux_sha,observations,control
             elif i['version']!=pp[p]['version'] or not (row.get('pinsSha256')==pin_sha or row.get('rolePinsSha256')==role_pin_sha(pins,role)):
                 signal(key,'installed_source_pin_mismatch',p,role,{'installed':i['version'],'pinned':pp[p]['version'],'manifestMatched':row.get('pinsSha256')==pin_sha or row.get('rolePinsSha256')==role_pin_sha(pins,role)})
             compare=f'visibility:{role}:{p}:'
-            if not h or not i or h['versionStatus']!='observed' or i['versionStatus']!='observed' or h['models'] is None or i['models'] is None or not h['accountRef'] or h['accountRef']!=i['accountRef'] or h['modelsSource']=='subscription_client_cache' or i['modelsSource']=='subscription_client_cache' or h['accessType']!=i['accessType']:
+            if not h or not i or h['versionStatus']!='observed' or i['versionStatus']!='observed' or h['models'] is None or i['models'] is None or not h['accountRef'] or h['accountRef']!=i['accountRef'] or h['modelsSource'] in ('subscription_client_cache','local_cache') or i['modelsSource'] in ('subscription_client_cache','local_cache') or h['accessType']!=i['accessType']:
                 unknown.add(compare)
             else:
                 for model in sorted(h['models']-i['models']):

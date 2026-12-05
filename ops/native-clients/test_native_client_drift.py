@@ -59,7 +59,7 @@ class Drift(unittest.TestCase):
     def test_fedora_unbound_catalogue_discrepancy_requires_all_enabled_accounts(self):
         ob=obs()
         host=ob['host']['providers']['openai']
-        host.update(models=['gpt-6.2-astra','gpt-6.1-sol'],accountRef=None,modelsSource='subscription_client_cache')
+        host.update(models=['gpt-6.2-astra','gpt-6.1-sol'],accountRef=None,modelsSource='local_cache',modelsAccessType='subscription')
         accounts=[{'accountRef':a*12,'provider':'openai','accessType':'subscription','roles':['engine']} for a in ('c','d')]
         catalogue=[{'role':'engine','accountRef':a['accountRef'],'provider':'openai','accessType':'subscription',
                     'source':'subscription_client','checkedAt':d.iso(NOW),'models':['gpt-6.1-sol'],'complete':True} for a in accounts]
@@ -82,7 +82,7 @@ class Drift(unittest.TestCase):
         ob['pipelineCatalogs']['catalogs'][1]['models'].append('gpt-6.2-astra')
         self.assertEqual(self.plan(ob,first['nextState'])['nextState']['alerts'][key]['state'],'resolved')
         ob['pipelineCatalogs']['catalogs'][1]['models'].pop()
-        host['accountRef']='e'*12
+        host.update(accountRef='e'*12,modelsSource='subscription_client')
         self.assertEqual(self.plan(ob)['nextState']['alerts'][key]['detail']['hostIdentityConfidence'],'different_account')
 
     def test_host_missing_is_not_image_hidden_or_blocking(self):
