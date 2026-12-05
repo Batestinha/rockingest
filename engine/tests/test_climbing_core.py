@@ -67,6 +67,28 @@ class ClimbingCoreClaims(unittest.TestCase):
 class VendoredCoreSchemas(unittest.TestCase):
     """The claim schemas travel from Rockexplorer as generated files; they must be the owner's current ones."""
 
+    def test_documentary_photo_capability_has_its_own_strict_contract(self):
+        from jsonschema import Draft7Validator
+
+        def validator(schema_name):
+            path = climbing_core.DIRECTORY / f'rockexplorer.{schema_name}.schema.json'
+            return Draft7Validator(json.loads(path.read_text()))
+
+        documentary = validator('rocksuite_climb_documentary_capability_v1')
+        legacy = validator('rocksuite_climb_delivery_capabilities_v1')
+        name = 'rocksuite.climb-delivery-documentary-capability.v1'
+        for enabled in (False, True):
+            self.assertTrue(documentary.is_valid({'contract': name, 'documentaryPhotos': enabled}))
+        for invalid in ({'contract': name}, {'contract': name, 'documentaryPhotos': 1},
+                        {'contract': name, 'documentaryPhotos': True, 'rulesVersion': 9}):
+            self.assertFalse(documentary.is_valid(invalid))
+        for version in (8, 9):
+            old = {'contract': 'rocksuite.climb-delivery-capabilities.v1',
+                   'rulesVersion': version, 'pendingSourceLines': False,
+                   'markedCliffPlacement': False, 'markedPublicReview': False}
+            self.assertTrue(legacy.is_valid(old))
+            self.assertFalse(legacy.is_valid({**old, 'documentaryPhotos': True}))
+
     def test_the_vendored_files_are_the_ones_the_manifest_names(self):
         import hashlib, json
         manifest = json.loads((climbing_core.DIRECTORY / 'rockexplorer.manifest.json').read_text())

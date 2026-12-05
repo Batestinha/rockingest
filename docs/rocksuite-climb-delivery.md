@@ -1195,3 +1195,13 @@ not automatically reopened. The four actual W39 refusals were still pending;
 their prior independently diagnosed gate refusal does not become a fabricated
 audit event. A separately reviewed private capability trial may reconcile
 their original exact bodies, while release negotiation is separately qualified.
+
+### Documentary photo capability in Rockexplorer 2.15.3
+
+The assembler pins Rockexplorer 2.15.3 and its 36 published climbing schemas.
+Rockexplorer exposes documentary-photo support through the authenticated
+`GET /v1/climbing/climb-delivery-documentary-capability` endpoint. Its
+`documentaryPhotos` boolean says whether the owner accepts documentary photos.
+Rules 8 and 9 keep their existing capabilities response. A consumer can read
+a documentary photo's source evidence and credit from the short media summary.
+This package update grants no publication permission.
