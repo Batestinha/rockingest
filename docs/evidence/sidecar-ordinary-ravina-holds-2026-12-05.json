@@ -1,0 +1,216 @@
+{
+  "currentOpenHoldObservationsByKind": {
+    "ambiguous_junction": 9,
+    "ambiguous_numbered_marker": 1,
+    "appearance_publication_unverified": 3,
+    "awaiting_unverified_marking": 1,
+    "composite_legend_number_unlocated": 10,
+    "composite_numeral_capacity": 2,
+    "composite_numeral_context_unverified": 1,
+    "composite_panel_number_inventory_incomplete": 4,
+    "composite_panel_number_unbound": 1,
+    "composite_panel_trace_unverified": 4,
+    "composite_shared_legend_transcription_incomplete": 1,
+    "disconnected_numbered_markers": 6,
+    "graded_join_printed_grade_unverified": 2,
+    "historical_panel_unaccounted_neutral_or_access_ink": 2,
+    "no_unique_route_grade_on_stroke": 1,
+    "number_or_station_contacts_ambiguous": 2,
+    "numbered_trace_unbound": 2,
+    "pending_work:line": 3,
+    "pending_work:location": 4,
+    "physical_rock_unresolved": 12,
+    "printed_panel_grade_discrepancy": 2,
+    "source_appearance_panel_binding_unverified": 3,
+    "source_appearance_photo_not_in_current_receipt": 3
+  },
+  "currentOwner": {
+    "distinctClimbs": 4,
+    "newMarkedOffers": 0,
+    "newOwnerPosts": 0,
+    "ownerHistorySha256": "e44e28acb0a7284f57a833d86be90de071c54d4c78caf472ee0f4be4aea79205",
+    "receiptHistoryEntries": 5,
+    "sourceReadBeforeAndAfter": "4aea78b55f3a09881a05e2630504ef8580de2e3225a938edef286b6ab2f2d389"
+  },
+  "earlierIndependentArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "editionId": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+  "editionSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "evidence": {
+    "apply-1796470414626931774-closure.json": "f643e8ce4c3c72471a6610bee8f5c21689c173c26c3c6af7887bbd9ff5e399ad",
+    "apply-1796470414626931774-journal.json": "da46d3ab53b7b944a5ac92b6e57b42d13bdd4e123770e3473d4e725a93a267f1",
+    "apply-1796470414626931774-turn-42.json": "a5803917841d2a49e04db3c638503181a502dc70bbd86c43dac4424d7673f659",
+    "cabo-ravina-composite-panels-v1.json": "cc05f7db37388bc9d22b025950aa4dec0798c5f029528209c5ecaf4b8e20d185",
+    "cabo-ravina-first-pass-v1.json": "21689a0b42ed997e15ef4b9b392c0b84c7c887d3e5a0b91a4e00f296898b77e8",
+    "grade-source-census.json": "3fd3e507ea7ce6b3176271b7d7f64a5bae5543db223080c338c7e630b820463d",
+    "parent-v4-bound-observations.json": "25b3e06430362a219e203fb7e2b5fec9a66c4831dfd2f400d5bf305921502c3a",
+    "plan.json": "2eddb8c9188372852fbcabec255b2b5699b0e717e4b39569f21ccb9a9ba5f383",
+    "ravina-explicit-photo-legend-preregistration-2026-12-05.json": "9ce3c9080fd9ade38e3a5478978d7e5c2c3b2a7d7ae5f7004c345ae509b42a04"
+  },
+  "fieldProfiles": [
+    "websiteAnonymousFace",
+    "websitePhysicalRock",
+    "websiteGradeConflict"
+  ],
+  "inventoryId": "3cffeb67-4ee4-56f1-9605-df7daa08dbd3",
+  "lastNewResultAtZeroBasedTurn": 7,
+  "newCanaryCalls": 0,
+  "newNativeCalls": 4,
+  "observerTurns": 43,
+  "physicalAssignment": {
+    "abstentions": 4,
+    "distinctClimbsInGroups": 8,
+    "fullLineProposals": 0,
+    "groupMemberships": 20,
+    "groups": 4,
+    "notInAnyGroup": [
+      "2",
+      "11",
+      "12",
+      "16"
+    ],
+    "openClimbs": 12,
+    "readings": [
+      {
+        "evidenceReads": 9,
+        "groupNumbers": [
+          "3",
+          "4",
+          "5",
+          "6",
+          "7"
+        ],
+        "job": "d59bb4be5659168ebeb8d992b794ab0d32e5a63cfa1b5c220c51f5aefc274a8a",
+        "name": "Rimas de um antigo escalador",
+        "nativeAttemptId": "80fd7091-fe52-4411-82ad-53ff4fb5ef0e",
+        "nativeResponseSha256": "89656eac494c247684fb8dfb247e5d9895201bb3dcf4e06581709d8c1b10491e",
+        "newCall": true,
+        "number": "3",
+        "physicalAssignmentsProposed": 0
+      },
+      {
+        "evidenceReads": 9,
+        "groupNumbers": [
+          "4",
+          "5",
+          "6",
+          "7",
+          "8"
+        ],
+        "job": "23df99a56e9f10daf102a9651f5af97020d0be470cd8c809793f3594b2db4885",
+        "name": "Ciclone",
+        "nativeAttemptId": "19ed5979-59e0-45fd-8b3d-42499f68438d",
+        "nativeResponseSha256": "89656eac494c247684fb8dfb247e5d9895201bb3dcf4e06581709d8c1b10491e",
+        "newCall": true,
+        "number": "6",
+        "physicalAssignmentsProposed": 0
+      },
+      {
+        "evidenceReads": 9,
+        "groupNumbers": [
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ],
+        "job": "2eac032a78f600e8013c2d7c0ad5024c6ddd1002f13c01ceb97a2579a2b28cda",
+        "name": "Pfeiffer syndrome",
+        "nativeAttemptId": "a3f2b9a0-ca3f-48c9-9dbb-ee72c5bd1efb",
+        "nativeResponseSha256": "89656eac494c247684fb8dfb247e5d9895201bb3dcf4e06581709d8c1b10491e",
+        "newCall": false,
+        "number": "7",
+        "physicalAssignmentsProposed": 0
+      },
+      {
+        "evidenceReads": 9,
+        "groupNumbers": [
+          "6",
+          "7",
+          "8",
+          "9",
+          "10"
+        ],
+        "job": "7e9aa050dfbfd1a1f2b1de1c3a9ce0bac9cc03e7dafd17a0874da0561475ec11",
+        "name": "Ambiente de parapente",
+        "nativeAttemptId": "b1cc4d6d-ddda-4fbb-8ea9-5ce7b72b6a5a",
+        "nativeResponseSha256": "89656eac494c247684fb8dfb247e5d9895201bb3dcf4e06581709d8c1b10491e",
+        "newCall": true,
+        "number": "9",
+        "physicalAssignmentsProposed": 0
+      }
+    ],
+    "supportedPhysicalAssignmentsProposed": 0
+  },
+  "printedGradeConflict": {
+    "citedPrintedLiterals": 10,
+    "matchedPrintedLiterals": 10,
+    "newEffectiveGrades": 0,
+    "questions": 2,
+    "readings": [
+      {
+        "currentTableAndCaptions": "6c",
+        "effectiveGrade": null,
+        "evidenceReads": 10,
+        "historicalPhoto": "6c+?",
+        "historicalRowNativeBox": [
+          416,
+          51,
+          554,
+          61
+        ],
+        "job": "bde1855b8e0b8d765f0a65ff46f951e9986e784fe1c4b0185b53d1cb3f2c6c08",
+        "name": "Revelação",
+        "nativeAttemptId": "3a5aa871-7463-4017-ad94-a3cd9dc5ae21",
+        "nativeResponseSha256": "8797bc9dcde8d77bc08caded2f9c6c7865e3cad4305a3b34a0d2e3286c355402",
+        "newCall": true,
+        "number": "14",
+        "rowCropSha256": "eeef563c6fa39243dbb1b238a59ac992d01bcdae09feec5486576b4fcdc1cc4b",
+        "sourceReadingsMatched": 5
+      },
+      {
+        "currentTableAndCaptions": "6b, V+.",
+        "effectiveGrade": null,
+        "evidenceReads": 10,
+        "historicalPhoto": "6b?",
+        "historicalRowNativeBox": [
+          416,
+          65,
+          548,
+          75
+        ],
+        "job": "76538dd12937cb99b9b1d6d116303bbf6af21f9beb4f7a34ac44238d8ad91952",
+        "name": "Gendarme",
+        "nativeAttemptId": "3c9e801d-5a98-4302-8ba6-356398fcfc23",
+        "nativeResponseSha256": "ed1f58fb4a2b719c9eced87c714d2b28e44e9d533443b6e19df4af8ce6234aab",
+        "newCall": false,
+        "number": "15",
+        "rowCropSha256": "8e15dd4d54e47463946c14c7d4a2fc24db69b64943ce9da1069f3436e556b240",
+        "sourceReadingsMatched": 5
+      }
+    ]
+  },
+  "priorCallRows": 5,
+  "priorJobResultsReused": 2,
+  "qualifiesCompleteSource": false,
+  "routes": [
+    {
+      "admittedAccounts": 2,
+      "commissionedSubscriptionRoutes": 6,
+      "policySubscriptionChoices": 3,
+      "provider": "openai",
+      "reason": "commissioned_subscription_eligible",
+      "state": "eligible"
+    },
+    {
+      "admittedAccounts": 0,
+      "commissionedSubscriptionRoutes": 0,
+      "policySubscriptionChoices": 0,
+      "provider": "anthropic",
+      "reason": "provider_subscription_policy_absent",
+      "state": "unavailable"
+    }
+  ],
+  "scope": "Ordinary read-only sidecar against the actual 16-row Ravina private source and retained independent references. No owner credentials or marked offers.",
+  "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+  "sourceRows": 16
+}
