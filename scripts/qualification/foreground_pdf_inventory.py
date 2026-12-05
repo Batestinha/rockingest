@@ -66,6 +66,8 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
             sourceRowKey=digest(key),source={'page':printed['page'],'panel':printed['panel'],'table':table,
                 'unassignedScope':printed['unassignedScope']},sourceHolds=printed['sourceHolds'],
             missing=sorted({'photograph','line','location',*(('grade',) if not printed['grade'] else ())}))
+        if scope:=printed.get('printedScope'):
+            entries[key]['source']['printedScope'] = scope
     for pos,panel in panels.items():
         for line in panel['lines']:
             row=entries.get((None,panel['rock'],line['number'],None))

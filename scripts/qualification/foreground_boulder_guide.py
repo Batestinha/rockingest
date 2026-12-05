@@ -153,6 +153,32 @@ def optical_page(page, measured, consumed, table_panels, scanned_page, reader):
     return scanned, fading, holds, sorted(scan_consumed), anchor, has_anchor
 
 
+def read_printed_scopes(pages,unassigned,scan_resume):
+    # Keep these reads after the complete row pass and outside table receipts.
+    # Adjacent pages can supply a running title or a separately printed opener.
+    target_pages = {row['page'] for row in unassigned}
+    nearby = {near for n in target_pages for near in range(max(1,n-2),min(len(pages),n+2)+1)}
+    budget = lettered.ScanReads()
+    readings = {}
+    for number in sorted(nearby):
+        page = pages[number-1]
+        opener = number not in target_pages
+        def measure(reader):
+            return lettered.read_running_header_page(page,reader,raster_opener=opener)
+        try:
+            phase = lettered.RUNNING_HEADER_PHASE+('_opener' if opener else '')
+            readings[number] = (scan_resume.page(page,phase,budget.read,measure)
+                                if scan_resume else measure(budget))
+        except ScanPending:
+            return {**scan_resume.progress(len(pages),len(pages)),
+                    'headerPagesThrough':max(readings,default=0),'nextHeaderPage':number}
+    scopes = lettered.running_header_scopes(readings)
+    for row in unassigned:
+        if scope:=scopes.get(row['page']):
+            row['printedScope'] = scope
+    return None
+
+
 def read_source(args):
     pages = list(captured_pages(args.sha256, args.version_id))
     area = sector = None
@@ -322,6 +348,10 @@ def read_source(args):
         source["unassignedTableRows"] = unassigned
     if next_page:
         source["scanReading"] = scan_resume.progress(next_page-1,len(pages))
+        source["sharedRouteChecks"] = {"policy":POLICY,"code":SCAN_PENDING_REASON}
+        return source
+    if unassigned and (scope_progress:=read_printed_scopes(pages,unassigned,scan_resume)):
+        source["scanReading"] = scope_progress
         source["sharedRouteChecks"] = {"policy":POLICY,"code":SCAN_PENDING_REASON}
         return source
     if table_contexts:

@@ -146,6 +146,6 @@ def progressed_after(db, job):
 def advanced(previous, outcome):
     before = previous.get('scanReading') or {}
     after = outcome['scanReading']
-    keys = ('processedPageThrough','sealedOpticalReads')
-    return (all(after[key]>=before.get(key,0) for key in keys) and
-            any(after[key]>before.get(key,0) for key in keys))
+    keys = ('processedPageThrough','sealedOpticalReads','headerPagesThrough')
+    return (all(after.get(key,0)>=before.get(key,0) for key in keys) and
+            any(after.get(key,0)>before.get(key,0) for key in keys))
