@@ -7,7 +7,10 @@
     },
     "rulesVersion": {
       "type": "number",
-      "const": 8
+      "enum": [
+        8,
+        9
+      ]
     },
     "pendingSourceLines": {
       "type": "boolean"
@@ -16,6 +19,9 @@
       "type": "boolean"
     },
     "markedPublicReview": {
+      "type": "boolean"
+    },
+    "pendingSourceAssessments": {
       "type": "boolean"
     }
   },

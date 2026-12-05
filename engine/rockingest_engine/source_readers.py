@@ -1,6 +1,7 @@
 """Discover deterministic import work from archived source bytes and registered captures."""
 import hashlib
 import json
+import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -350,6 +351,12 @@ def run(job):
         args.scheduled_receipt_recovery=True
         args.receipt_recovery_cursor=(job.get('outcome') or {}).get('receiptRecovery')
         args.marked_cliff_placement=data.get('markedCliffPlacement')
+        # Optional private qualification-only delivery cut. It cannot alter the source or assessment.
+        args.reader_first_release=None
+        target=os.environ.get('ROCKINGEST_QUALIFICATION_DELIVERY_TARGET')
+        if target and os.environ.get('ROCKINGEST_QUALIFICATION_SOURCE_EDITION')==str(row['id']):
+            from uuid import UUID
+            args.reader_first_release={'climbId':str(UUID(target)), 'section':data['section']}
         args.sector_page_urls=data.get('sectorPages')
         args.overview_path=data['overviews']
         args.gallery_supplement_sha256=data.get('gallery')
