@@ -316,14 +316,14 @@ class CaptureCases(unittest.TestCase):
                     'evidence':[signed([key,role],role) for role in (
                         website_assessment.TEXT,website_assessment.MAP,website_assessment.IMAGE,website_assessment.MANIFEST)]}
         items=[packet('map held','websiteGuideMapImage',True),packet('place held','websiteLocation',True),
-               packet('physical held','websitePhysicalRock',True),
+               packet('physical held','websitePhysicalRock',True),packet('grade conflict','websiteGradeConflict',True),
                packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
         self.store('A',page('A',A,[]))
         self.capture('A',coverage([*items,capture_row('unrelated','6')]))
         with self.db:
             proposals.choose_targets(self.db,120,'stable',1)
         cases=[json.loads(row[0]) for row in self.db.execute('SELECT case_json FROM proposal_targets')]
-        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},set(website_assessment.FIELDS))
+        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},{'websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict'})
         self.assertEqual(sum(case['kind']=='sample' and case['field'] in website_assessment.FIELDS for case in cases),1)
         physical = next(case for case in cases if case['field']=='websitePhysicalRock')
         self.assertEqual((physical['slot'],physical['panelId']),(2,'f'*64))
@@ -335,6 +335,35 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(len(refs),4)
         self.db.execute('DELETE FROM observed_evidence WHERE id=?',(refs[0]['evidenceId'],))
         self.assertEqual(proposals.selection(self.db,row,case),([], 'website_assessment_scope_unavailable'))
+
+    def test_grade_conflict_uncommissioned_wait_does_not_consume_ordinary_work_or_lose_hold(self):
+        code='printed_panel_grade_discrepancy'
+        # The raw hold by itself is not a table-only proposal.
+        self.assertEqual(proposals.field_from(code),'websiteGradeConflict')
+        raw_hold=entry(HOLD1,code)
+        self.store('A',page('A',A,[raw_hold]))
+        item={'kind':website_assessment.KIND,'key':protocol.digest('grade packet'),'field':'websiteGradeConflict',
+              'targeted':True,'questionKey':protocol.digest('question'),'place':'Spur','name':'Moon','number':'4',
+              'slot':2,'evidence':[signed(['grade packet',r],r) for r in (website_assessment.TEXT,website_assessment.IMAGE,website_assessment.MANIFEST)]}
+        self.capture('A',coverage([item]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+        calls=[]
+        class Broker:
+            def propose(the,case,refs):
+                calls.append(case['field'])
+                if len(calls)==1:
+                    raise observer.FeedError(503,'proposal_grade_conflict_strategy_uncommissioned')
+                return {'key':protocol.proposal_key(case,refs),'status':'website_assessment_observed',
+                        'provider':None,'checks':{'ownerDisposition':'refused'}}
+        for tick in range(120,125):
+            proposals.run_one(self.db,Broker(),tick,30)
+        self.assertEqual(calls,['websiteGradeConflict'])
+        row=self.db.execute("SELECT first_seen,runs,next_at FROM proposal_targets WHERE json_extract(case_json,'$.sourceLocation.captureItemKey') IS NOT NULL").fetchone()
+        self.assertEqual(tuple(row)[:2],(120,0))
+        proposals.run_one(self.db,Broker(),row['next_at'],30)
+        self.assertEqual(calls,['websiteGradeConflict','websiteGradeConflict'])
+        self.assertEqual(self.db.execute('SELECT state,first_seen FROM holds WHERE key=?',(HOLD1,)).fetchone()['state'],'open')
 
     def test_website_rejection_and_changed_source_do_not_close_or_starve_other_holds(self):
         requested = {
