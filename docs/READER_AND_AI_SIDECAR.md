@@ -545,3 +545,21 @@ journal, spend/route cooldowns, scope fence, pause and source evidence
 reopening remain mandatory. Never start a new broker database or repeat an
 unknown/ambiguous paid call merely because the previous source inventory or
 field name changed. A new canary cannot itself qualify source content.
+
+A settled website sector can refresh this one non-authoritative source
+observation without re-running unrelated optical, preparation, assembly, or
+publication work. The separate foreground
+`python -m website_related_surface_refresh --edition ... --section ... --inventory ... --source-job ...`
+defaults to a dry read. It reopens the exact current source job and settled
+inventory, all eligible held trace requirements, original page/frames and
+overview peers. A valid retained full-source optical checkpoint is preferred;
+otherwise it reruns the existing bounded reader on only the affected original
+frames and checks each complete geometry and bilingual placement against the
+native verified requirement. Under `--apply`, the same source/current
+scope and requirement receipts must still hold under the ordinary reader
+lease. It creates an immutable extension receipt and inventory only when
+there is a real observation difference. Every other entry/appearance and the
+prior reader and source-evidence bases must remain identical. No native
+proposal, model dispatch, owner send, new approval, source fact, or
+production automatic-import activation is invoked. The ordinary full
+foreground remains responsible for the main source interpretation/publication.
