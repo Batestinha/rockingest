@@ -651,9 +651,19 @@ def run(args):
         args.sector_overview_images,args.sector_overview_holds = load_overview()
     from website_linked_pitches import read_linked_pitches
     linked_pitch_layouts = {}
+    linked_manifest=manifest
+    supplement=getattr(args,'linked_pitch_supplement',None)
     with ZipFile(blobs.path(args.sha256)) as archive:
-        linked_pitch_holds = read_linked_pitches(archive, manifest, [d for _, d in docs], readings["tableClimbs"],
-                                                layouts=linked_pitch_layouts)
+        if supplement:
+            from rockingest_engine.website_linked_pdf_supplement import MemberArchive,merge_documents
+            _,supplement_path,documents=supplement
+            linked_manifest=merge_documents(manifest,documents,supplement_sha=supplement[0])
+            with ZipFile(supplement_path) as extra:
+                linked_pitch_holds=read_linked_pitches(MemberArchive(archive,extra,documents),linked_manifest,[d for _,d in docs],
+                                                      readings["tableClimbs"],layouts=linked_pitch_layouts)
+        else:
+            linked_pitch_holds = read_linked_pitches(archive, manifest, [d for _, d in docs], readings["tableClimbs"],
+                                                    layouts=linked_pitch_layouts)
     primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
     if not primary:
         raise ValueError("Missing primary-language page")
@@ -696,6 +706,8 @@ def run(args):
         basis.append(capture_scope["evidenceSha256"])
     elif sector_overviews:
         basis.append(sector_overviews)
+    if supplement:
+        basis.append({'linkedPitchSupplement':supplement[0]})
     inventory_basis=digest(basis)
     from website_inventory_progress import evidence_basis,inventory as website_inventory
     immutable_scope=evidence_basis(archive_sha=args.sha256,manifest_sha=hashlib.sha256(manifest_bytes).hexdigest(),
@@ -703,6 +715,9 @@ def run(args):
         records=records,pages=docs,overview_records=overview_records,overview_pages=overviews,
         capture_closed=version['capture_closed'],capture_scope=capture_scope,map_capture=map_capture,map_hold=map_hold,
         sector_overviews=sector_overviews,sector_overview_holds=getattr(args,'sector_overview_holds',()))
+    for entry in readings['tableClimbs']:
+        for hold in entry.get('linkedHistoryHolds',[]):
+            readings['unresolvedLegends'].append({**hold,'place':entry['place'],'number':entry['label'],'name':entry['name']})
     def save_inventory(db, stage):
         scoped = {"capture_scope":capture_scope,"sector_subject_id":sector_subject_id} if capture_scope else {}
         return website_inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
@@ -1128,11 +1143,14 @@ def run(args):
                 marked_subject = stage_marked_cliff(db,version,selection,context,sector_id,inventory,
                                                    {**plates,**composite_plates},route_entities,photo_archive,counts)
             facts_inventory=save_inventory(db,1)
-            linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments', [])
+            linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in linked_manifest.get('linkedPitchDocuments', [])
                                 if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
                                 re.fullmatch(r'[0-9a-f]{64}',item['sha256']) and isinstance(item.get('finalUrl'),str)]
             pitch_parents,pitch_names=stage_pitches(db,version,unit,multipitch,pitch_views,counts,fields_for,
-                                                   linked_layouts=linked_pitch_layouts,linked_documents=linked_documents)
+                                                   linked_layouts=linked_pitch_layouts,linked_documents=linked_documents,
+                                                   supplementary_documents=set(linked_documents)-
+                                                     {(item.get('sha256'),urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments',[])
+                                                      if isinstance(item,dict) and isinstance(item.get('finalUrl'),str) and isinstance(item.get('sha256'),str)})
             unnamed_by_subject.update(pitch_names)
             for slot, plate in plates.items():
                 guide_map = printed_access_map(photo_archive(plate), plate, {e["place"] for e in readings["tableClimbs"]})
@@ -1389,7 +1407,9 @@ def run(args):
               "printedAccessMaps": printed_maps,
               "printedGradeReadings":source_grades,
               "linkedPitchDocuments":{"holdCount":len(linked_pitch_holds),
-                                      "rows":sum(bool(row.get("linkedPitchReadings")) for row in inventory)},
+                                      "rows":sum(bool(row.get("linkedPitchReadings")) for row in inventory),
+                                      "historyRows":sum(bool(row.get("linkedHistoryReadings")) for row in inventory),
+                                      "historyHoldCount":sum(len(row.get("linkedHistoryHolds",[])) for row in inventory)},
               "crossPageListings":cross_listings,
               "mappedPhotographicFaces":photographed,
               "observedRockFaces":observed,"sharedPhotographicFaces":shared,

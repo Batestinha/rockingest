@@ -25,6 +25,8 @@ def inventory_rows(readings, primary, *, include_table=False):
                      "overviewCitations":[r["citation"] for r in entry.get("overview",[])],
                      **({"linkedPitchReadings":entry["linkedPitchReadings"]} if entry.get("linkedPitchReadings") else {}),
                      **({"linkedPitchHolds":entry["linkedPitchHolds"]} if entry.get("linkedPitchHolds") else {}),
+                     **({"linkedHistoryReadings":entry["linkedHistoryReadings"]} if entry.get("linkedHistoryReadings") else {}),
+                     **({"linkedHistoryHolds":entry["linkedHistoryHolds"]} if entry.get("linkedHistoryHolds") else {}),
                      **({"table":entry["table"]} if include_table and entry.get("table") else {}),
                      **({"assemblyErrors":[entry["identityHold"]],"sourceRowKey":digest(locator)} if entry.get("identityHold") else {}),
                      "appearances":[views[k] for k in sorted(views)]})

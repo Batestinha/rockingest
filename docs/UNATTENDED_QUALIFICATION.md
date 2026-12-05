@@ -1662,3 +1662,8 @@ but before this continuation existed. Its 102 entries, 210 original-bound
 appearances and 71 grade-system facts were retained, but were not
 retroactively fabricated into a complete checkpoint. A real first ordinary
 staging transaction with the new reader is required to use this recovery.
+
+Late, captured publisher PDFs can use the ordinary [edition-scoped PDF
+companion](GUIDE_LINKED_PDF_SUPPLEMENTS.md). Proven Route development prose
+is staged as cited DEVELOPMENT history; unsupported extent stays visible,
+and a deterministic event is not an AI marked revision qualification.

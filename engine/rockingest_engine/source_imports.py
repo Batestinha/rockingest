@@ -49,7 +49,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
     'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture','rockingest_engine.website_sector_image_evidence',
-    'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
+    'rockingest_engine.website_pitch_capture','rockingest_engine.website_linked_pdf_supplement','website_linked_history','website_linked_pitches','website_linked_pitch_traces',
     'website_authored_cliff','rockingest_engine.website_catalog_frames','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
     'rockingest_engine.guide_cliff_admission','rockingest_engine.reader_cliff_offer',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
@@ -115,8 +115,9 @@ def check_lane(db):
 def scoped_components(db, version, source_sha, inputs):
     components=db.execute("""SELECT input,receipt FROM units WHERE version_id=%s AND kind='source_sector_capture_component'
         AND input->>'section'=%s AND input->>'sourceArchiveSha256'=%s AND receipt IS NOT NULL
-        ORDER BY input_key LIMIT 3""",(version,inputs['section'],source_sha)).fetchall()
-    if len(components)>2 or len({item['input']['role'] for item in components})!=len(components):
+        ORDER BY input_key LIMIT 4""",(version,inputs['section'],source_sha)).fetchall()
+    roles={item['input']['role'] for item in components}
+    if len(components)>3 or len(roles)!=len(components) or roles-{'linkedMapTopoSupplement','sectorOverviewSupplement','linkedPitchSupplement'}:
         raise ValueError('conflicting_scoped_sector_capture_components')
     for item in components:
         if item['input']['role']=='linkedMapTopoSupplement':

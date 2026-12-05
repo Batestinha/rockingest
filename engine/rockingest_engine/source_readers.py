@@ -80,10 +80,14 @@ def companion(db, sha, manifest):
 def sector_component(db, archive, sha, manifest, uploader):
     from . import website_sector_overview as overview
 
+    from . import website_linked_pdf_supplement as linked_pdf
+
     authored = manifest['schema']==overview.SCHEMA
-    key, label = ('sectorOverviewSupplement','sector_overview') if authored else ('linkedMapTopoSupplement','linked_map_topo')
+    linked = manifest['schema']==linked_pdf.SCHEMA
+    key, label = ((linked_pdf.ROLE,linked_pdf.LABEL) if linked else
+                  ('sectorOverviewSupplement','sector_overview') if authored else ('linkedMapTopoSupplement','linked_map_topo'))
     source_sha = manifest.get('sourceArchiveSha256')
-    section = manifest.get('section' if authored else 'sectorPage')
+    section = manifest.get('section' if authored or linked else 'sectorPage')
     if not overview.digest(source_sha) or not overview.https_url(section) or not uploader:
         raise ValueError(label+'_supplement_identity_invalid')
     parents = db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
@@ -102,7 +106,7 @@ def sector_component(db, archive, sha, manifest, uploader):
     previous = db.execute("""SELECT input_key FROM units WHERE version_id=%s AND input->>'section'=%s AND
         (kind='source_sector_capture_component' AND input->>'role'=%s
          OR kind='source_capture_companion' AND input->>'role'='linkedMapTopo' AND %s)
-        ORDER BY input_key LIMIT 2""",(version,section,key,not authored)).fetchall()
+        ORDER BY input_key LIMIT 2""",(version,section,key,not authored and not linked)).fetchall()
     if conflicts := [item['input_key'] for item in previous if item['input_key']!=sha]:
         return 'blocked',{'reason':label+'_supplement_conflict','previousSha256':conflicts[0],
                           'submittedSha256':sha,'retryOn':'source_capture'}
@@ -128,7 +132,18 @@ def sector_component(db, archive, sha, manifest, uploader):
             return 'blocked', {'reason':label+'_sector_not_in_archive','retryOn':'source_capture'}
         if not job:
             return 'waiting', {'reason':label+'_awaiting_sector_discovery','retryOn':'service_recovery'}
-        if authored:
+        if linked:
+            try:
+                linked_pdf.verify_pack(blobs.path(sha),sha)
+                documents=linked_pdf.select_documents(archive,manifest,original,source,captured_sectors[section],source_sha,section)
+            except (BadZipFile,KeyError,OSError,TypeError,ValueError) as error:
+                detail=str(error)
+                return 'blocked', {'reason':detail if detail.startswith('linked_pitch_supplement_') else 'linked_pitch_supplement_invalid',
+                                   'retryOn':'source_or_reader_change'}
+            if not documents:
+                return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':str(job['id']),'unchanged':True}
+            registered={'inputs':{key:sha},'linkedPitchDocuments':documents}
+        elif authored:
             urls = set(captured_sectors[section])
             documents = [doc for doc in source['documents'] if doc['url'] in urls]
             images = overview.read_supplement(archive, manifest, original, documents, source_sha, sha)
@@ -164,7 +179,7 @@ def sector_component(db, archive, sha, manifest, uploader):
         raise ValueError(label+'_supplement_receipt_conflict')
     inputs = {k:v for k,v in job['input'].items() if k not in ('step','reader','sha256')}
     inputs.setdefault('sectorPages',sorted(captured_sectors[section]))
-    if not authored:
+    if not authored and not linked:
         inputs.pop('linkedMapHold',None)
     inputs.update(registered['inputs'])
     changed = submit(db,version,step,**inputs)
@@ -284,7 +299,8 @@ def run(job):
         with ZipFile(path) as archive:
             from .website_sector_overview import SCHEMA as SECTOR_OVERVIEW
             manifest=json_member(archive,'manifest.json')
-            if manifest.get('schema') in (SECTOR_OVERVIEW,SUPPLEMENT):
+            from .website_linked_pdf_supplement import SCHEMA as LINKED_PDF
+            if manifest.get('schema') in (SECTOR_OVERVIEW,SUPPLEMENT,LINKED_PDF):
                 with connect() as db:
                     return sector_component(db,archive,sha,manifest,row['actor_id'])
             if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1'):
@@ -355,6 +371,22 @@ def run(job):
         args.linked_map=blobs.path(data['linkedMap']) if data.get('linkedMap') else None
         args.linked_map_capture=data.get('linkedMapCapture')
         args.linked_map_hold=data.get('linkedMapHold')
+        args.linked_pitch_supplement=None
+        if supplement:=data.get('linkedPitchSupplement'):
+            from .website_linked_pdf_supplement import ROLE,select_documents,verify_pack
+            with connect() as db:
+                record=db.execute("""SELECT receipt FROM units WHERE version_id=%s AND input_key=%s
+                    AND kind='source_sector_capture_component' AND input->>'role'=%s AND input->>'section'=%s
+                    AND input->>'sourceArchiveSha256'=%s""",(row['id'],supplement,ROLE,data['section'],sha)).fetchone()
+            selected=((record or {}).get('receipt') or {}).get('linkedPitchDocuments')
+            verify_pack(blobs.path(supplement),supplement)
+            with ZipFile(blobs.path(supplement)) as extra, ZipFile(blobs.path(sha)) as original:
+                frozen=json_member(original,'manifest.json');pack=json_member(extra,'manifest.json')
+                sectors,_,_=sections(original,frozen)
+                if not selected or select_documents(extra,pack,original,frozen,sectors[data['section']],sha,data['section'])!=selected:
+                    raise ValueError('linked_pitch_supplement_receipt_stale_or_missing')
+            args.linked_pitch_supplement=(supplement,blobs.path(supplement),selected)
+
         args.sector_overview_images,args.sector_overview_holds=[],[]
         args.load_sector_overview=lambda: captured_sector_overview(row,data)
         args.source_settings=args.gallery_readings=args.photo_audit_dir=None
