@@ -65,8 +65,8 @@ systemctl is-enabled topomare-rockingest-native-client-update.timer
 systemctl list-timers topomare-rockingest-native-client-update.timer
 systemctl start topomare-rockingest-native-client-update.service
 ```
-The real board acquire and release receipts share the same line digest and
-are retained under `/var/lib/topomare/rockingest/native-clients/bootstrap`.
+The real board acquire and release receipts share the same attempt ID; the
+released line gains an explicit outcome and therefore a new digest. Both are retained under `/var/lib/topomare/rockingest/native-clients/bootstrap`.
 Do not claim relay operational if either receipt is absent. This installs
 only the existing named daily timer/oneshot; the same single-flight lock
 prevents two schedules. The existing 04:00 UTC timer, 30m jitter and

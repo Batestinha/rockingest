@@ -404,11 +404,11 @@ def main():
         ident=freeze.digest(['bootstrap-board-check',u.now()])
         end=(datetime.now(timezone.utc)+__import__('datetime').timedelta(minutes=3)).isoformat()
         acquire=u.run('board-relay.py','acquire','--attempt',ident,'--expected-end',end,timeout=660)
-        NEED(acquire['state']=='acquired' and acquire['attemptId']==ident,'native_client_bootstrap_board_acquire_unconfirmed')
+        NEED(acquire['contract']=='rockingest.native-client-board-lease.v1' and acquire['state']=='acquired' and acquire['attemptId']==ident and freeze.SHA.fullmatch(acquire['boardLineSha256']),'native_client_bootstrap_board_acquire_unconfirmed')
         receipt=root/('board-check-'+ident);directory(receipt)
         u.dump(receipt/'acquired.json',acquire,immutable=True)
         release=u.run('board-relay.py','release','--attempt',ident,'--outcome','completed',timeout=660)
-        NEED(release['state']=='released' and release['attemptId']==ident and release['boardLineSha256']==acquire['boardLineSha256'],
+        NEED(release['contract']=='rockingest.native-client-board-lease.v1' and release['state']=='released' and release['attemptId']==ident and freeze.SHA.fullmatch(release['boardLineSha256']),
              'native_client_bootstrap_board_release_unconfirmed')
         u.dump(receipt/'released.json',release,immutable=True)
         print(json.dumps({'receiptDirectory':str(receipt),'attemptId':ident,'acquiredAndReleased':True}))
