@@ -15,6 +15,8 @@ CONTRACT = 'rocksuite.climb-delivery-capabilities.v1'
 FLAGS = frozenset(('pendingSourceLines','markedCliffPlacement','markedPublicReview'))
 NOT_READY = 'reader_delivery_owner_capability_unavailable'
 OPT_IN = 'ROCKINGEST_READER_DELIVERY_RULES8'
+OPT_IN_ASSESSMENTS = 'ROCKINGEST_READER_DELIVERY_RULES9'
+ASSESSMENT_FLAG='pendingSourceAssessments'
 
 
 def enabled():
@@ -29,9 +31,11 @@ def flags_of(payload):
     marks = root.get('unverified',())
     cliff = any(mark.get('field')=='climb' and mark.get('key')=='rockId' for mark in marks)
     public = assembly.get('publication')=='MARKED_PENDING'
-    line = bool((root.get('fields',{}).get('climb') or {}).get('processing'))
+    processing=(root.get('fields',{}).get('climb') or {}).get('processing') or []
+    line=any(item.get('element')=='line' for item in processing)
+    assessment=any(item.get('sourceAssessment') for item in processing)
     return frozenset(flag for value,flag in ((line,'pendingSourceLines'),(cliff,'markedCliffPlacement'),
-                                             (public,'markedPublicReview')) if value)
+                                             (public,'markedPublicReview'),(assessment,ASSESSMENT_FLAG)) if value)
 
 
 def unique_fields(items):
@@ -59,11 +63,12 @@ def read(client,origin,headers):
         doc = json.loads(raw,object_pairs_hook=unique_fields)
     except (httpx.HTTPError,OSError,ValueError,TypeError) as error:
         raise ValueError(NOT_READY) from error
-    if (not isinstance(doc,dict) or set(doc)!={'contract','rulesVersion',*FLAGS} or doc['contract']!=CONTRACT or
-            type(doc['rulesVersion']) is not int or doc['rulesVersion']!=RULES or
-            any(type(doc[key]) is not bool for key in FLAGS)):
+    if (not isinstance(doc,dict) or doc.get('contract')!=CONTRACT or type(doc.get('rulesVersion')) is not int or
+            doc['rulesVersion'] not in (RULES,9) or
+            set(doc)!=({'contract','rulesVersion',*FLAGS} if doc['rulesVersion']==RULES else {'contract','rulesVersion',*FLAGS,ASSESSMENT_FLAG}) or
+            any(type(doc[key]) is not bool for key in FLAGS|({ASSESSMENT_FLAG} if doc['rulesVersion']==9 else set()))):
         raise ValueError(NOT_READY)
-    return frozenset(flag for flag in FLAGS if doc[flag])
+    return frozenset(flag for flag in FLAGS|{ASSESSMENT_FLAG} if doc.get(flag))
 
 
 @lru_cache(maxsize=1)
@@ -77,21 +82,26 @@ def installed_rules():
 
 def available():
     """One read for a scoped planning pass. A successful send rechecks fresh."""
-    if not enabled() or installed_rules()!=RULES:
+    if not (enabled() or os.environ.get(OPT_IN_ASSESSMENTS)=='1') or installed_rules() not in (RULES,9):
         return frozenset()
     try:
         origin = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']
         headers = {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}
         with httpx.Client(timeout=3,follow_redirects=False) as client:
-            return read(client,origin,headers)
+            flags=read(client,origin,headers)
+            return flags & ((FLAGS if enabled() else frozenset())|({ASSESSMENT_FLAG} if installed_rules()==9 and os.environ.get(OPT_IN_ASSESSMENTS)=='1' else set()))
     except (KeyError,OSError,ValueError,RuntimeError):
         return frozenset()
 
 
 def before_send(client,origin,headers,payload):
     declared = flags_of(payload)
-    if not declared and payload['assembly'].get('rulesVersion')!=RULES:
+    rules=payload['assembly'].get('rulesVersion')
+    if not declared and rules not in (RULES,9):
         return
-    if (not declared or payload['assembly'].get('rulesVersion')!=RULES or
-            not enabled() or installed_rules()!=RULES or declared-read(client,origin,headers)):
+    requires_assessment=ASSESSMENT_FLAG in declared
+    if (not declared or rules!=(9 if requires_assessment else RULES) or
+            installed_rules() not in (RULES,9) or
+            requires_assessment and (installed_rules()!=9 or os.environ.get(OPT_IN_ASSESSMENTS)!='1') or
+            bool(declared&FLAGS) and not enabled() or declared-read(client,origin,headers)):
         raise ValueError(NOT_READY)

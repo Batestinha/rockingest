@@ -52,7 +52,7 @@ def access_gate(candidate):
         candidate['errors'].append('sector_access_incomplete:' + ','.join(sorted(missing)) + ':' + access['sectorId'])
 
 
-def prepare(db, version, candidate, rows):
+def prepare(db, version, candidate, rows, *, pending_assessments=False):
     from .climb_assessment import omissions
     from .climb_approach_routing import prepare as route_approaches
     route_approaches(db, version, candidate)
@@ -119,9 +119,20 @@ def prepare(db, version, candidate, rows):
                       **{k:candidate[k] for k in ('_foreground','_workId','_generation','_letteredTextOnly') if k in candidate}}
             result = omissions(db, version, target, assessment_id)
             if result is None:
-                candidate['errors'].append('container_map_assessment_pending:'+record['id'])
-                continue
-            context['guideMaps'] = {'status': 'ABSENT', 'assessment': {k: v for k, v in result[0].items() if k != 'element'}}
+                from . import reader_pending_assessments
+                if (pending_assessments and fields['kind']=='SECTOR' and
+                        (scope:=reader_pending_assessments.sector.current(db,version,target)) and
+                        (witness:=reader_pending_assessments.binding(db,version,candidate,rows,'container_maps',scope=scope))):
+                    statement=witness['statement']
+                    candidate.setdefault('readerDelivery',{}).setdefault('assessments',[]).append(witness)
+                    root=candidate['records'][0]
+                    root['evidenceIds']=sorted(set(root['evidenceIds'])|set(statement['sourceAssessment']['evidenceIds']))
+                    context['guideMaps']={'status':'PENDING','reason':statement['reason'],'source':statement['sourceAssessment']}
+                else:
+                    candidate['errors'].append('container_map_assessment_pending:'+record['id'])
+                    continue
+            else:
+                context['guideMaps'] = {'status': 'ABSENT', 'assessment': {k: v for k, v in result[0].items() if k != 'element'}}
         if fields['kind'] == 'SECTOR':
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context

@@ -918,7 +918,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     preparable=only_work(candidate)
     if preparable:
         from .climb_preparation import prepare
-        prepare(db,version,candidate,raw_rows)
+        pending_assessments = ('pendingSourceAssessments' in reader_capabilities and bool(reader_section)
+                               and not candidate.get('_workId') and reader_delivery.automatic_source(db,version))
+        if pending_assessments:
+            prepare(db,version,candidate,raw_rows,pending_assessments=True)
+        else:
+            prepare(db,version,candidate,raw_rows)
         from .climb_approach_routing import pin_physical_revisions
         pin_physical_revisions(candidate, owner)
         expose_processing(candidate)
@@ -935,11 +940,25 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             for element, reason in (outstanding or dict.fromkeys(candidate['missing'], OMISSION_PENDING)).items():
                 if 'recovery_stalled:' + element not in candidate['errors']:
                     pending_element(candidate, element, reason)
+            if ('pendingSourceAssessments' in reader_capabilities and reader_section and not candidate.get('_workId') and
+                    'location' in outstanding and set(candidate['missing'])<= {'location','line'} and
+                    only_work(candidate) and
+                    reader_delivery.automatic_source(db,version)):
+                from .reader_pending_assessments import binding
+                if witness:=binding(db,version,candidate,raw_rows,'location'):
+                    candidate.setdefault('readerDelivery',{}).setdefault('assessments',[]).append(witness)
+                    candidate['errors']=[error for error in candidate['errors'] if error!='pending_work:location']
+                    outstanding.pop('location',None)
+                    rest={**candidate,'missing':[part for part in candidate['missing'] if part!='location']}
+                    if not rest['missing']:
+                        assessed = []
+                    else:
+                        assessed = omissions(db,version,rest,identifier,plan=False)
             if ('pendingSourceLines' in reader_capabilities and set(outstanding)=={'line'} and
                     not set(candidate['errors'])-reader_delivery.LINE_ERRORS and
                     (binding:=reader_delivery.missing_line(db,version,candidate,raw_rows,reader_section)) and
                     reader_delivery.automatic_source(db,version)):
-                assessed = omissions(db,version,reader_delivery.assessed_scope(candidate),identifier,plan=False)
+                assessed = omissions(db,version,reader_delivery.assessed_scope(candidate,provisional_line=True),identifier,plan=False)
                 if assessed is not None:
                     line_pending = binding
         if assessed is not None:
@@ -987,6 +1006,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         reader_delivery.bind_line(candidate,line_pending)
     apply_pending_delivery(db,version,candidate,raw_rows,cliff_owner=owner if allow_cliff else None)
     reader_delivery.keep_only_authorized_combination(candidate)
+    if assessments:=(candidate.get('readerDelivery') or {}).get('assessments'):
+        root=candidate['records'][0]
+        root['fields']['climb'].setdefault('processing',[]).extend(item['statement'] for item in assessments)
     dependency = [candidate['dependencySha256'],candidate['records']]
     if reader_evidence:=reader_delivery.evidence_fingerprint(candidate):
         dependency.append(reader_evidence)
@@ -1493,7 +1515,7 @@ def proof(db, body, *, recent=True):
         from .climb_assessment import omissions
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
         bound = candidate['candidate']
-        assessed=omissions(db,version,assessed_scope(bound) if bound.get('readerDelivery',{}).get('line') else bound,
+        assessed=omissions(db,version,assessed_scope(bound) if bound.get('readerDelivery') else bound,
                            str(row['assembly_id']),plan=False) if version else None
         if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise EvidenceChanged('omissions')
     if not version_row['capture_closed'] and version_row['media_type']=='application/zip':
@@ -1532,13 +1554,19 @@ def seal(row,candidate):
     unsigned = {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.v1', 'idempotencyKey': str(row['id']),
         'payloadSha256': row['payload_sha256'], 'assemblyId': str(row['assembly_id']),
         'dependencySha256': candidate['dependency_sha256'], 'generatedAt': now.isoformat(), 'expiresAt': (now+timedelta(seconds=120)).isoformat()}
-    from .reader_delivery import pending_photo_bindings
+    from .reader_delivery import pending_photo_bindings, pending_assessment_bindings
     try:
         bindings = pending_photo_bindings(candidate.get('candidate') or {},row.get('payload') or {})
     except ValueError as error:
         raise EvidenceChanged('reader_pending_photo_binding') from error
     if bindings:
         unsigned['pendingPhotoBindings'] = bindings
+    try:
+        assessed=pending_assessment_bindings(candidate.get('candidate') or {},row.get('payload') or {})
+    except ValueError as error:
+        raise EvidenceChanged('reader_pending_assessment_binding') from error
+    if assessed:
+        unsigned['pendingAssessmentBindings']=assessed
     return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
 
 
