@@ -135,3 +135,39 @@ class PendingContext(unittest.TestCase):
         db.units[1]['receipt']['result']['outcome']='DISAGREES'
         self.assertFalse(stability.equivalent_trace_upgrade(db,version,prior['assembly']['assessmentIds'],
             current['assembly']['assessmentIds'],candidate(old),candidate(new)))
+
+    def test_real_two_receipts_and_assembly_evidence_full_context_gate(self):
+        import json,os
+        from pathlib import Path
+        path=os.environ.get('ROCKINGEST_G1_PENDING_CONTEXT_PROOF')
+        if not path:self.skipTest('requires independent actual owner/producer assembly and accepted revision export')
+        path=Path(path);before=json.loads((path/'all16-before.json').read_bytes());after=json.loads((path/'all16-after.json').read_bytes())
+        rows=json.loads((path/'parent-two-source-assemblies.json').read_bytes())
+        units=json.loads((path/'assessment-units-04003d4f-cd177f8c.json').read_bytes())
+        for unit in units:unit['input_key']=unit['receipt']['dependencySha256']
+        first,second=after['producer']['outbox']
+        old,new=rows['assemblies']
+        def candidate(row,envelope):
+            payload=envelope['payload']
+            self.assertEqual((row['outbox_id'],row['receipt_id']), (envelope['id'],envelope['receipt']['id']))
+            self.assertEqual(row['dependency_sha256'],payload['assembly']['dependencySha256'])
+            # The candidate record shape is guaranteed by the normal queue:
+            # the sealed prior records strip revision only, bound by assembly.
+            return {'id':payload['climbId'],'subjectId':row['subject_id'],'records':[content(r) for r in payload['records']],
+                'dependencySha256':row['dependency_sha256'],'readerDelivery':row['reader_delivery'],
+                'traceReceipts':row['trace_receipts'] or [],'approachRouting':row['approach_routing'] or [],
+                'accessOmissions':row['access_omissions'] or [],'retireLegacyContext':payload['retireLegacyContext']}
+        previous,current=candidate(old,first),candidate(new,second)
+        prior=first['payload']; owner=before['owner']['body']; latest=after['owner']['body']
+        version={'id':prior['sourceDocumentId'],'source_id':prior['sourceId'],'sha256':prior['sourceSha256']}
+        args=dict(db=Rows(rows['climbRecordRevisions'],units),version=version,candidate=current,owner=owner,head=owner['heads'][0],
+                delivered={**first,'version_id':version['id'],'candidate':previous},approvals=prior['approvals'],sources=prior['sources'],
+                assessments=second['payload']['assembly']['assessmentIds'],fresh=owner)
+        expected=sorted(r['id'] for r in second['payload']['records'] if 'referenceRevision' in r)
+        self.assertEqual(self.run_proof(args),expected)
+        # Current actual live head is already revision two. Historical no-op
+        # cannot be retroactively used on it or claim the second receipt did not exist.
+        args['fresh']=latest;self.assertIsNone(self.run_proof(args))
+        args.update(owner=latest,head=latest['heads'][0],fresh=latest,
+                    delivered={**second,'version_id':version['id'],'candidate':current})
+        self.assertEqual(self.run_proof(args),[])
