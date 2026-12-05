@@ -1104,3 +1104,13 @@ root's approved source-label evidence may identify a route that does not
 surface its numerical label in the published fields. A missing, mismatched
 or competing approved numeral is not a pending-line or pending-location
 basis.
+
+When a new compatible normal reader is installed, a current website job
+that was held on an exact publisher panel's potential marked-cliff relation
+is eligible for one ordinary complete-sector re-read only if all four
+authenticated reader capabilities are available. The current complete
+scope, source/edition, bilingual catalogue row and image/panel identity
+must agree; an already received or verified-rock row is not a new marked
+admission. The normal claim/inventory and approval checks are unchanged.
+Admission does not assert a position, mark or approval; the ordinary
+source stage and elected-fact checks reconstruct them independently.
