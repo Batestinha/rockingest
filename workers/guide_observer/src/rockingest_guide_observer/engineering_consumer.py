@@ -431,11 +431,11 @@ def expanded_reader_context(repo,format_name,known,request,*,mode='search-v1'):
     Callers supply the already verified held work and evidence request.
     Mutates only the supplied request dictionary, returning it.
     """
-    if mode!='search-v1' or not getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
+    if mode not in ('search-v1','trace-v1') or not getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
         raise WorkBlocked('expanded_reader_access_not_commissioned')
     readers=request.get('readers') or repo.readers(format_name)
     if not readers:raise WorkBlocked('reader_baseline_format_unavailable')
-    catalog=repo.source_index()
+    catalog=repo.source_index(mode=mode)
     # Rank only current offered symptom terms against actual historical
     # path/definition text. No known repair or future path is offered.
     terms={term for h in known for term in re.findall(r'[a-z0-9]{3,}',str(h.get('code','')).lower())
@@ -451,7 +451,7 @@ def expanded_reader_context(repo,format_name,known,request,*,mode='search-v1'):
         if size+length<=wire.EXTENDED_CONTEXT_BYTES:
             initial.append(item);size+=length
     request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
-                   codeIndexMode='search-v1',editableIndex=editable,readers=initial,responseContract=wire.SEARCH_RESPONSE_CONTRACT)
+                   codeIndexMode=mode,editableIndex=editable,readers=initial,responseContract=wire.expanded_contract(mode))
     # The catalogue is independently bound; reduce only eager code bytes,
     # never drop paths from the diagnostic universe. Deferred patch anchors
     # are available through actual signed code pages.
@@ -496,7 +496,7 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
     request = {'contract':wire.CONTRACT,'baseline':repo.baseline,'format':format_name,'primaryWorkId':primary['id'],
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
     if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
-        expanded_reader_context(repo,format_name,known,request)
+        expanded_reader_context(repo,format_name,known,request,mode='trace-v1')
         if external:request['externalFinding']=external
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
@@ -550,17 +550,17 @@ class CandidateRepo:
             raise WorkBlocked('reader_baseline_file_size_limit')
         return mode,raw
 
-    def source_index(self):
+    def source_index(self,*,mode='search-v1'):
         if not self.access_profile:raise WorkBlocked('expanded_reader_access_not_commissioned')
         catalog=[]
         for line in self.git('ls-tree','-r','-l','-z',self.baseline).split(b'\0'):
             if not line:continue
             head,rawpath=line.split(b'\t',1)
-            mode,kind,oid,size=head.decode('ascii').split()
+            filemode,kind,oid,size=head.decode('ascii').split()
             try:path=rawpath.decode('utf-8')
             except UnicodeDecodeError:continue
-            if not self.gate.code_path(path):continue
-            if kind!='blob' or mode not in ('100644','100755') or not self.gate.valid_oid(oid):
+            if not wire.historical_code_path(self.gate,path,mode):continue
+            if kind!='blob' or filemode not in ('100644','100755') or not self.gate.valid_oid(oid):
                 raise WorkBlocked('reader_code_catalog_irregular_entry')
             catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
         if len(catalog)>4000:
@@ -568,9 +568,9 @@ class CandidateRepo:
         return sorted(catalog,key=lambda row:row['path'])
 
     def read_code(self,path):
-        if not self.access_profile or not self.gate.code_path(path):
+        if not self.access_profile or not wire.historical_code_path(self.gate,path,'trace-v1'):
             raise WorkBlocked('reader_code_path_not_available')
-        entry=next((row for row in self.source_index() if row['path']==path),None)
+        entry=next((row for row in self.source_index(mode='trace-v1') if row['path']==path),None)
         if not entry or entry['byteSize']>self.gate.MAX_FILE:raise WorkBlocked('reader_code_path_not_available')
         raw=self.gate.git(self.path,'cat-file','blob',entry['blob'])
         if len(raw)!=entry['byteSize']:raise WorkBlocked('reader_code_catalog_changed')
@@ -747,6 +747,27 @@ def confirmed_reply(reply,request,*,policy_routes=(),repo=None):
                 (item['workId'],item['evidenceId']) not in offered):
             raise WorkBlocked('reader_native_receipt_invalid')
     if reply['status']=='no_code':
+        if request.get('responseContract')==wire.TRACE_RESPONSE_CONTRACT and reply['output'] is not None:
+            if (not isinstance(provider,dict) or not all(wire.valid_uuid(provider.get(k)) for k in ('attemptId','canaryId')) or
+                    provider['attemptId']==provider['canaryId'] or provider.get('kind')!='reader_engineering' or
+                    not state.matches(SHA,provider.get('nativeResponseSha256')) or wire.digest([request['key'],evidence])!=reply['inputSha256']):
+                raise WorkBlocked('reader_native_receipt_invalid')
+            def citation(path,line):
+                try:
+                    if repo is None:return False
+                    baseline=next(row for row in request['sourceIndex'] if row['path']==path)
+                    raw=repo.gate.git(repo.path,'cat-file','blob',baseline['blob'])
+                    if len(raw)!=baseline['byteSize']:return False
+                    pages=[page for turn in reply['diagnostics'] for page in turn['pages']]
+                    return wire.citation_visible(request,pages,path,line,raw)
+                except (OSError,ValueError,TypeError,KeyError,StopIteration,UnicodeError,repo.gate.GateError):
+                    return False
+            try:
+                answer=wire.parse_answer(reply['output'],request,evidence,read_citation=citation)
+            except (ValueError,TypeError,KeyError):
+                raise WorkBlocked('reader_native_receipt_invalid') from None
+            if answer['decision']!='no_code' or answer['reason']!=reply['reason']:
+                raise WorkBlocked('reader_native_receipt_invalid')
         if 'responseContract' in request and reply['reason']==wire.INVALID_REASON and (
                 reply['output'] is not None or not isinstance(provider,dict) or
                 not all(wire.valid_uuid(provider.get(key)) for key in ('attemptId','canaryId')) or
@@ -827,6 +848,9 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None,static_
                            and state.matches(SHA,provider.get('nativeResponseSha256')) else None)
         if request.get('accessProfile')==wire.EXTENDED_PROFILE and isinstance(reply,dict):
             details['diagnostics']=reply.get('diagnostics',[])
+            if (phase=='no_code' and request.get('responseContract')==wire.TRACE_RESPONSE_CONTRACT and
+                    isinstance(reply.get('output'),dict) and reply['output'].get('decision')=='no_code'):
+                details['modelDiagnosis']={'status':'unreviewed','proposed':reply['output']['diagnosis']}
         if phase=='static_rejected' and static_gate is not None:
             details['staticGate']=static_gate
         if phase=='uncertain' and isinstance(reply,dict) and 'uncertainCalls' in reply and wire.valid_uncertain_calls(reply['uncertainCalls']):
@@ -834,7 +858,7 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None,static_
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
-def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
+def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch,*,diagnosis=None):
     kind = state.NATIVE_PREREQUISITES.get(reason)
     if kind=='evidence':
         basis,_ = evidence_basis(ledger,offer['observation'])
@@ -853,7 +877,7 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
                     'holdKey':seen['holdKey'],'sourceId':seen['sourceId'],'editionId':seen['editionId'],
                     'originalSha256':seen['originalSha256'],'section':seen['section'],'itemKey':seen['itemKey'],
                     'code':seen['issue']['code'],'sourceEvidence':[wire.reference_id(ref) for ref in evidence_refs(ledger,seen)],
-                    'writeAuthorized':False})
+                    'writeAuthorized':False,**({'modelDiagnosis':{'status':'unreviewed','proposed':diagnosis}} if diagnosis else {})})
     # A v1 request may finish after initial migration. Revisit the cursor
     # once; v2 refusals already have a responseContract and never reopen.
     if reason==wire.INVALID_REASON:
@@ -929,6 +953,8 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
             phase = ('uncertain' if reason=='native_attempt_unconfirmed' else
                      'prerequisite' if reason in state.NATIVE_PREREQUISITES else 'no_code')
             record_native(db,offer,request,int(time.time()),phase,reply=reply)
+            if phase=='no_code' and request.get('responseContract')==wire.TRACE_RESPONSE_CONTRACT and isinstance(reply.get('output'),dict):
+                return finish_no_code(db,ledger,repo,offer,work,reason,route_epoch,diagnosis=reply['output']['diagnosis'])
             raise WorkBlocked(reply['reason'])
         candidate = repo.stage(request,answer,offer['observation']['firstSeen'])
         changes,affected = declaration(request,answer,candidate)
@@ -1007,7 +1033,7 @@ def main():
             parser.error('pinned baseline, gate and expanded read profile required')
         gate=wire.gate_module(args.gate,args.gate_sha256)
         repo=CandidateRepo(args.git_dir,args.baseline,gate,args.git_dir.parent,access_profile=args.access_profile)
-        print(packed(repo.read_code(args.read_code) if args.read_code is not None else repo.source_index()))
+        print(packed(repo.read_code(args.read_code) if args.read_code is not None else repo.source_index(mode='trace-v1')))
         return
     if not args.enable or args.pause_file is None:
         print(packed({'status':'reader_engineering_consumer_disabled'}))
