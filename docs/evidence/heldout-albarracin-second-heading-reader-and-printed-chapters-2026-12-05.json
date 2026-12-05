@@ -1,0 +1,246 @@
+{
+  "schema": "rockingest.independent.scanned-table-candidate.v1",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "ordinaryUpload": {
+    "source": "c8239b95-79a4-4de9-99e4-1cb666fa909c",
+    "edition": "56c6aa37-c0a9-4221-b1f5-31baafc9b2b3",
+    "verified": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+    "chunks": 29,
+    "size": 234990961,
+    "captureId": "c8239b95-79a4-4de9-99e4-1cb666fa909c"
+  },
+  "pureReader": "db0148570d98b7fd927539ad0d38e704fa6af5a3",
+  "installedTree": "d375242d4bf95598e66edda8162b3aa4eec46a5f",
+  "registeredRowsSha256": "4ccfa3280aeb814d30d85c0e83ef92c8536b109f35f14f4c1fb8b5f183306d6f",
+  "originalSourceComparisons": {
+    "blind": {
+      "ambiguousIdentities": 4,
+      "boundedCitations": 500,
+      "claimedRows": 504,
+      "claimsWithoutRegisteredIdentity": 2,
+      "gradeAbstained": 51,
+      "gradeClaimAgainstNonSingleLiteral": 3,
+      "gradeExact": 446,
+      "matchedIdentity": 500,
+      "nameExact": 436,
+      "nameMismatch": 64,
+      "registeredOriginalRows": 848,
+      "unreadOriginalRows": 344
+    },
+    "training": {
+      "boundedCitations": 9,
+      "claimedRows": 9,
+      "gradeExact": 8,
+      "gradeOutsideSingleLiteral": 1,
+      "matchedIdentity": 9,
+      "nameExact": 9,
+      "registeredOriginalRows": 9
+    }
+  },
+  "stagedSource": {
+    "graphCount": 0,
+    "groundedRows": 0,
+    "issueCount": 673,
+    "issueCounts": {
+      "lettered_table_ambiguous_columns": 5,
+      "lettered_table_grade_unverified": 52,
+      "lettered_table_label_column_unverified": 15,
+      "lettered_table_label_unverified": 6,
+      "lettered_table_no_readable_rows": 5,
+      "lettered_table_physical_heading_unresolved": 17,
+      "lettered_table_raster_columns_unverified": 1,
+      "lettered_table_raster_row_disagrees": 52,
+      "lettered_table_row_alignment_unverified": 7,
+      "lettered_table_sector_context_unverified": 513
+    },
+    "maps": 0,
+    "pages": 102,
+    "photos": 0,
+    "seconds": null,
+    "unassignedRows": 513
+  },
+  "recoveryAndOwner": {
+    "completeViews": 0,
+    "database": {
+      "agent_attempts": 0,
+      "climb_outbox": 0,
+      "decisions": 0,
+      "facts": 0
+    },
+    "guideReceipts": 0,
+    "initialCommitted": 34,
+    "jobState": "blocked",
+    "ordinaryDuplicate": {
+      "archiveBytesVerified": 234990961,
+      "captureUnchanged": true,
+      "sealedCounts": {
+        "pdf_scan_optical_reading": 759,
+        "pdf_scan_page_reading": 102
+      },
+      "unchangedJob": "6d8f1e56-8e5b-526c-82f7-a23dbe371024"
+    },
+    "realProcessKill": "SIGKILL",
+    "reason": "lettered_table_area_or_sector_unverified",
+    "terminalCounts": {
+      "pdf_scan_optical_reading": 759,
+      "pdf_scan_page_reading": 102
+    },
+    "unchangedAfterWorkerDeath": 34
+  },
+  "allOutputComparisons": [
+    {
+      "base": "baseline",
+      "candidate": "heading-ink-controls",
+      "beforeSourceSha": "91972fcf4a77cc29bac484bc2c529317c177fc7f691a49f9e96f351c2c427d38",
+      "afterSourceSha": "d53e157be8c4e6c983f8cf1ef0d7e551d409933591d567a51d110afc2420b344",
+      "commonRepresentedPages": 62,
+      "equalRenderedPages": 62,
+      "blindMatchedBoth": 453,
+      "blindPreviouslyMatchedLost": 70,
+      "blindNewlyMatched": 47,
+      "newSourceHoldsByCode": {
+        "lettered_table_grade_unverified": 11,
+        "lettered_table_label_column_unverified": 15,
+        "lettered_table_label_unverified": 2,
+        "lettered_table_no_readable_rows": 1,
+        "lettered_table_physical_heading_unresolved": 17,
+        "lettered_table_raster_columns_unverified": 1,
+        "lettered_table_raster_row_disagrees": 5,
+        "lettered_table_row_alignment_unverified": 1,
+        "lettered_table_sector_context_unverified": 388
+      },
+      "removedSourceHoldsByCode": {
+        "lettered_table_grade_unverified": 19,
+        "lettered_table_label_unverified": 1,
+        "lettered_table_no_readable_rows": 1,
+        "lettered_table_raster_row_disagrees": 9,
+        "lettered_table_row_alignment_unverified": 44,
+        "lettered_table_sector_context_unverified": 429
+      },
+      "allSourceRowsIncludingUnscored": {
+        "identical": 131,
+        "removed": 423,
+        "added": 382
+      },
+      "allHoldsIncludingUnmeasured": {
+        "identical": 232,
+        "removed": 503,
+        "added": 441
+      }
+    },
+    {
+      "base": "structural",
+      "candidate": "heading-ink-controls",
+      "beforeSourceSha": "81c805730639bea1b7f75a74113e668c571c7d31704369c8f3b1dbc1f8cec2af",
+      "afterSourceSha": "d53e157be8c4e6c983f8cf1ef0d7e551d409933591d567a51d110afc2420b344",
+      "commonRepresentedPages": 60,
+      "equalRenderedPages": 60,
+      "blindMatchedBoth": 442,
+      "blindPreviouslyMatchedLost": 74,
+      "blindNewlyMatched": 58,
+      "newSourceHoldsByCode": {
+        "lettered_table_grade_unverified": 13,
+        "lettered_table_label_column_unverified": 1,
+        "lettered_table_label_unverified": 3,
+        "lettered_table_no_readable_rows": 2,
+        "lettered_table_physical_heading_unresolved": 17,
+        "lettered_table_raster_columns_unverified": 1,
+        "lettered_table_raster_row_disagrees": 7,
+        "lettered_table_row_alignment_unverified": 2,
+        "lettered_table_sector_context_unverified": 406
+      },
+      "removedSourceHoldsByCode": {
+        "lettered_table_grade_unverified": 16,
+        "lettered_table_label_column_unverified": 8,
+        "lettered_table_physical_heading_unresolved": 14,
+        "lettered_table_raster_columns_unverified": 1,
+        "lettered_table_raster_row_disagrees": 11,
+        "lettered_table_row_alignment_unverified": 2,
+        "lettered_table_sector_context_unverified": 422
+      },
+      "allSourceRowsIncludingUnscored": {
+        "identical": 115,
+        "removed": 414,
+        "added": 398
+      },
+      "allHoldsIncludingUnmeasured": {
+        "identical": 221,
+        "removed": 474,
+        "added": 452
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "comparedTo": "baseline",
+      "disposition": "withhold",
+      "reason": "previously matched original rows lost and new source holds",
+      "sourceClimbsPublished": 0
+    },
+    {
+      "comparedTo": "structural",
+      "disposition": "withhold",
+      "reason": "previously matched original rows lost and new source holds",
+      "sourceClimbsPublished": 0
+    }
+  ],
+  "separatePreregisteredChapterReference": {
+    "sha256": "4123e2ab72bd5bfe21b69279e867f88182f6c68e750b27bf989f9ea2ccb22ec3",
+    "coverage": {
+      "route-or-photo running header": 81,
+      "context outside scored route headers": 3,
+      "sector introduction": 6,
+      "editorial photograph": 6,
+      "sector map": 6
+    },
+    "sourceChapterRanges": [
+      [
+        99,
+        101,
+        "CABRERIZO"
+      ],
+      [
+        107,
+        117,
+        "LA SENDA"
+      ],
+      [
+        121,
+        129,
+        "PARKING"
+      ],
+      [
+        133,
+        147,
+        "ENTREAGUAS"
+      ],
+      [
+        151,
+        167,
+        "LA FUENTE"
+      ],
+      [
+        171,
+        176,
+        "LA FUENTE ESTE"
+      ],
+      [
+        181,
+        200,
+        "ARRASTRADERO"
+      ]
+    ],
+    "primarySource": "Page headers on 102 original JPEGs. Every glyph envelope was inspected. The first registration also enclosed a white divider in some headers. The second version excludes it and keeps the original chapter names.",
+    "scope": "The printed chapter and its location. The guide excerpt supplies no independently registered overall climbing area in these headers."
+  },
+  "fullGuideOwnerReceipts": 0,
+  "formalUnattendedQualification": false,
+  "archive": {
+    "file": "rockingest-albarracin-second-heading-candidate-and-printed-sector-reference-2026-12-05.tar.gz",
+    "sha256": "73b9485d87230e3aae2c4daacab68ddfaeaaedc43969f9da9028dc94dfbd954f",
+    "bytes": 1402634,
+    "members": 22,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}

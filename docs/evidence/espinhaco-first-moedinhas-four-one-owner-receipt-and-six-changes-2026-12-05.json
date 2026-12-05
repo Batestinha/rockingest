@@ -1,0 +1,188 @@
+{
+  "schema": "rockingest.independent.espinhaco-owner-delta.v1",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "beforeFileSha256": "4db02dca0411748e3c111cb098399dcc96188dd72bf9e86ab4a6789113fc3bd9",
+  "afterFileSha256": "5ba1bb645d73df2f4bda3fda2b63be8b5813e986b1757d8259f9cc7ae5c6a437",
+  "originalReceiptCount": 862,
+  "officialOwnerReceipts": 868,
+  "previousReceiptsPreserved": 862,
+  "beforeOwnerHeads": 111,
+  "afterOwnerHeads": 112,
+  "originalGuideHeads": 88,
+  "currentGuideHeads": 89,
+  "guidebookRows": 102,
+  "otherUnchangedOwnerHeads": 106,
+  "rootRevisions": [
+    {
+      "place": "Moedinhas",
+      "printedNumber": "1",
+      "name": "Moedinhas",
+      "climbId": "5e7d5a6e-32e4-5545-ae54-3002c194323e",
+      "ownerRevision": 11,
+      "complete": true,
+      "idempotencyKey": "fab569db-bc2b-56ed-985b-131a358ffd51",
+      "payloadSha256": "c6663f797a40930dbc33b6f3e1c08d7e0bbd83bff05b1d451942aef7611ff961",
+      "revisionId": "b767be68-7fdb-595d-9313-dbd2b6fcc620",
+      "producerState": "delivered",
+      "producerHasOwnerReceipt": true,
+      "previousRevision": 10,
+      "rootChanges": {
+        "mediaAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "sha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "changedPreparationKeys": [
+          "cleanupId",
+          "lineMatchingSha256",
+          "verificationId"
+        ]
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "2",
+      "name": "",
+      "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+      "ownerRevision": 3,
+      "complete": false,
+      "idempotencyKey": "97020a7a-de1a-5542-a2d5-f77ae2c4a755",
+      "payloadSha256": "6ba08a7d6a9ec2051b1729c6ad86b6652d7e3cc92ae1a43a30e2f1023d6c3419",
+      "revisionId": "f5526d0f-89c9-5c00-8fe6-629c1b83869a",
+      "producerState": "pending",
+      "producerHasOwnerReceipt": false,
+      "previousRevision": 2,
+      "rootChanges": {
+        "mediaAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "sha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "changedPreparationKeys": [
+          "cleanupId",
+          "lineMatchingSha256",
+          "verificationId"
+        ]
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "3",
+      "name": "Relâmpago",
+      "climbId": "349f69c4-e508-5993-a167-36135047b669",
+      "ownerRevision": 3,
+      "complete": true,
+      "idempotencyKey": "d88d5805-bfd6-5b3f-a844-0e37f4e8d0b6",
+      "payloadSha256": "a5ae5a104fec1e2eb30bcdecac4984fb3a6c1c3391eeea9dd4e026a288c36590",
+      "revisionId": "b2dfa058-27c8-5828-b5e9-0a1fc98313df",
+      "producerState": "delivered",
+      "producerHasOwnerReceipt": true,
+      "previousRevision": 2,
+      "rootChanges": {
+        "mediaAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "sha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "changedPreparationKeys": [
+          "cleanupId",
+          "lineMatchingSha256",
+          "verificationId"
+        ]
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "4",
+      "name": "Shanideom",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "ownerRevision": 6,
+      "complete": true,
+      "idempotencyKey": "04666d86-cc30-59b1-ae82-4d2c52d206fd",
+      "payloadSha256": "fa19e8198e622b96c08e39187cd7f0f041d7ac3fac7bdeb0d8bbe251560ad183",
+      "revisionId": "f774550f-d4ab-56eb-acd9-3e313999a4da",
+      "producerState": "delivered",
+      "producerHasOwnerReceipt": true,
+      "previousRevision": 5,
+      "rootChanges": {
+        "mediaAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "sha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "changedPreparationKeys": [
+          "cleanupId",
+          "lineMatchingSha256",
+          "verificationId"
+        ]
+      }
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "4.1",
+      "name": "",
+      "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+      "ownerRevision": 1,
+      "complete": false,
+      "idempotencyKey": "fec018c3-b91d-5145-a689-c6ac91306277",
+      "payloadSha256": "48dab91a60ab4f15d3274123d1acf3d1e81b50f60d49d2aba950a0197c6c81a1",
+      "revisionId": "c29d5791-d8a2-538f-bff2-e55a5847b355",
+      "producerState": "delivered",
+      "producerHasOwnerReceipt": true,
+      "drawingCount": 1,
+      "omissions": [
+        "name"
+      ],
+      "deliveredAt": "2026-12-05T00:32:47.558Z"
+    },
+    {
+      "place": "Moedinhas",
+      "printedNumber": "5",
+      "name": "",
+      "climbId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "ownerRevision": 2,
+      "complete": false,
+      "idempotencyKey": "e43531b8-4a0c-5bfb-99b3-3c0f6054a3ad",
+      "payloadSha256": "50ea494816952df397a4bc9b22e7b36297f6303e91273398f991e0bf2fe1da44",
+      "revisionId": "ec64c80a-2c6f-5063-aeba-2c303974b6d4",
+      "producerState": "delivered",
+      "producerHasOwnerReceipt": true,
+      "previousRevision": 1,
+      "rootChanges": {
+        "mediaAssetId": "1552b3a4-904d-5df9-a82a-ebef037358e7",
+        "sha256": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "changedPreparationKeys": [
+          "cleanupId",
+          "lineMatchingSha256",
+          "verificationId"
+        ]
+      }
+    }
+  ],
+  "alreadyAcknowledgedButSenderPending": {
+    "climb_id": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+    "id": "97020a7a-de1a-5542-a2d5-f77ae2c4a755",
+    "payload_sha256": "6ba08a7d6a9ec2051b1729c6ad86b6652d7e3cc92ae1a43a30e2f1023d6c3419",
+    "revision": 3,
+    "state": "pending"
+  },
+  "producerSectionObservations": {
+    "distinctSubjects": 102,
+    "rowsWithClimbId": 0,
+    "rowsWithOwnerReceipt": 0,
+    "otherSectionInventories": 20
+  },
+  "retainedJob": {
+    "attempts": 1,
+    "basis": "5297a115dd605e09f9ae935c420253c541a4b5e14d81beadc028c046200179aa",
+    "id": "41320516-90c4-5ad1-9073-e1721988cbe7",
+    "state": "blocked"
+  },
+  "runtimeModelAttempts": 0,
+  "firstReceiptOnlyTest": {
+    "expected": 863,
+    "actual": 868,
+    "passed": false
+  },
+  "recovery": "After the host pressure guard stopped foreground work, the stock resume observer failed at row[climbId]. The intended duplicate check did not run. The owner accepted one envelope that the producer still listed as pending.",
+  "formalUnattendedQualification": false,
+  "publicRollout": false,
+  "archive": {
+    "file": "rockingest-espinhaco-first-moedinhas-four-one-owner-receipt-and-six-actual-changes-2026-12-05.tar.gz",
+    "sha256": "2684ed24afd98e7a45e93bcc5adc927097d5867311a18194495993a4838e474b",
+    "bytes": 1524155,
+    "members": 7,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}

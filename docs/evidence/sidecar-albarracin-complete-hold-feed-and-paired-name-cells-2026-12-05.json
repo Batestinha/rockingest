@@ -1,0 +1,172 @@
+{
+  "schema": "rockingest.independent.large-signed-pdf-ledger.v1",
+  "source": {
+    "editionId": "924146e2-d7c0-4830-bd3c-34b9470b006f",
+    "inventoryId": "723f3e43-bd90-5960-9e77-0cf54df240c8",
+    "originalSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+    "section": "numbered PDF",
+    "sourceId": "568d2b14-84c9-4732-b394-1b3e31bf34b3"
+  },
+  "readerAndObserverTree": "205a55b6d053cb9b6e2af0e529e4cdcac67e4fc1",
+  "observerCommit": "824d6491934580b240ec424355c5eb33271e205c",
+  "previousTrial": "sidecar-albarracin-blind-name-review-and-large-ledger-2026-12-04.json",
+  "signedHoldFeed": {
+    "advertised": 1289,
+    "complete": true,
+    "pages": 41,
+    "reason": null,
+    "snapshot": "b7268baeae2aa0aba06cefc097c9f484345464469b03efab4e24bbd66adf9299",
+    "source": "568d2b14-84c9-4732-b394-1b3e31bf34b3",
+    "edition": "924146e2-d7c0-4830-bd3c-34b9470b006f",
+    "itemKinds": {
+      "entry": 554,
+      "unresolved": 735
+    },
+    "openHolds": 3011,
+    "byKind": [
+      {
+        "itemKind": "entry",
+        "hold": "lettered_table_grade_unverified",
+        "count": 60
+      },
+      {
+        "itemKind": "entry",
+        "hold": "lettered_table_rock_location_unverified",
+        "count": 554
+      },
+      {
+        "itemKind": "entry",
+        "hold": "lettered_table_sector_context_unverified",
+        "count": 554
+      },
+      {
+        "itemKind": "entry",
+        "hold": "lettered_table_source_line_unverified",
+        "count": 554
+      },
+      {
+        "itemKind": "entry",
+        "hold": "lettered_table_source_photo_unverified",
+        "count": 554
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_ambiguous_columns",
+        "count": 5
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_grade_unverified",
+        "count": 60
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_label_unverified",
+        "count": 5
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_no_readable_rows",
+        "count": 5
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_raster_row_disagrees",
+        "count": 56
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_row_alignment_unverified",
+        "count": 50
+      },
+      {
+        "itemKind": "unresolved",
+        "hold": "lettered_table_sector_context_unverified",
+        "count": 554
+      }
+    ]
+  },
+  "signedSourceCoverage": {
+    "advertised": 706,
+    "complete": true,
+    "packetStatuses": {
+      "bound": 494,
+      "pdf_table_name_capture_unverified": 46,
+      "pdf_table_name_geometry_unverified": 64
+    },
+    "pages": 23,
+    "pdfNamePackets": 604,
+    "revalidated": true,
+    "seen": 706,
+    "snapshot": "6d5a4e31184644b48f6cfeafd13feb13f50ab765f179b7a43062cde1ec51c68f"
+  },
+  "blindNameReview": {
+    "attempted": 12,
+    "confirmedMatches": 0,
+    "confirmedMismatches": 0,
+    "durableOpenFindings": 0,
+    "notRun": 0,
+    "ordinaryLedgerCreditedComparisons": 0,
+    "readErrors": 0,
+    "reasons": {
+      "pdf_name_raster_name_unverified": 5,
+      "pdf_name_raster_row_label_unverified": 1,
+      "pdf_name_raster_table_heading_unverified": 3,
+      "pdf_name_same_raster_engine_agreement": 1,
+      "pdf_table_name_capture_unverified": 2
+    },
+    "sampled": 4,
+    "selected": 12,
+    "targeted": 8,
+    "unverified": 12
+  },
+  "originalScoring": {
+    "nameExact": 9,
+    "nameMismatch": 3
+  },
+  "unchangedSourceBeforeAndAfter": true,
+  "ownerAndSourceWitness": {
+    "agent_attempts": 0,
+    "climb_outbox": 0,
+    "decisions": 0,
+    "editionUnits": {
+      "n": 841,
+      "sealed": 815
+    },
+    "facts": 0,
+    "inventory": [
+      {
+        "id": "723f3e43-bd90-5960-9e77-0cf54df240c8",
+        "section": "numbered PDF"
+      }
+    ]
+  },
+  "comparisonAtTwoResolutions": {
+    "study": "The same 12 preselected names. For the ten available signed cells the checker reproduced the exact PNG returned through the ordinary evidence API. It mapped the rectangle through the original single-image PDF transform and applied the same two OCR modes and thresholds to both crops. The other two cells lacked signed bounds.",
+    "counts": {
+      "ordinaryCapture": {
+        "abstained": 8,
+        "exact": 1,
+        "no_bound_cell": 2,
+        "wrong": 1
+      },
+      "originalScan": {
+        "abstained": 6,
+        "exact": 1,
+        "no_bound_cell": 2,
+        "wrong": 3
+      }
+    },
+    "interpretation": "Both views used the same OCR engine. A consistent word on either crop could still be wrong. The higher-resolution original alone confirmed no additional correct name and produced two additional wrong readings under this threshold."
+  },
+  "decision": "The whole signed section is readable. None of the three erroneous names generated a durable finding. No name qualified for automatic resolution in this trial.",
+  "formalUnattendedQualification": false,
+  "archive": {
+    "file": "rockingest-albarracin-signed-hold-ledger-and-paired-source-cells-2026-12-05.tar.gz",
+    "sha256": "e359dbf4ec4ecc445c090e328c56c08a755d24faa9ab494f3c7e0755b8139bfb",
+    "bytes": 34271,
+    "members": 16,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}
