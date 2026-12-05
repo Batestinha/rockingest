@@ -1,6 +1,9 @@
 """A named local legend can cite a route while its drawing remains held."""
+from contextlib import closing
 from copy import deepcopy
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -11,6 +14,7 @@ import numpy as np
 from rockingest_engine import guide_legend_cliff as guide,guide_observer,reader_delivery
 from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import cited
+from rockingest_guide_observer import __main__ as observer_worker,engineering
 from website_authored_cliff import authored_cliffs
 from website_composite_strokes import RECIPE as STROKE_RECIPE
 from website_legend_association import association,printed_grade_discrepancy
@@ -191,6 +195,31 @@ class LocalLegend(unittest.TestCase):
         self.assertEqual((observed['kind'],observed['locator']['sourcePixelBox']),('sourceHolds',panel['printedLegendRow']['box']))
         self.assertEqual(observed['detail']['printedPhotoLegend']['text'],printed)
         self.assertTrue(any(ref['kind']=='source-image' and ref['originalSha256']==PICTURE for ref in evidence))
+        request = SimpleNamespace(state=SimpleNamespace(guide_observer_grant={'signingKey':b'c'*32}))
+        scopes = {'sourceId':SOURCE,'editionId':EDITION}
+        snapshot = 'e'*64
+        item['evidence'] = [{'id':digest([item['key'],spec]),**spec} for spec in evidence]
+        signed = guide_observer.signed_item(request,VERSION,SECTOR,snapshot,item)
+        with TemporaryDirectory(prefix='printed-panel-grade-hold-') as name,(
+                closing(observer_worker.database(Path(name)/'observer.sqlite'))) as ledger,(
+                closing(engineering.writable(Path(name)/'engineering.sqlite'))) as work:
+            observer_worker.discover_editions(ledger,{'items':[{**scopes,'state':'ready','mediaType':'application/zip',
+              'originalSha256':VERSION['sha256']}],'nextOffset':None,'snapshot':snapshot},90)
+            discovery = ledger.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+            observer_worker.discover_sections(ledger,discovery,{**scopes,'nextOffset':None,'snapshot':snapshot,
+              'items':[{'section':SECTION,'inventoryId':SECTOR}]})
+            scope = ledger.execute('SELECT * FROM sections WHERE source=?',(SOURCE,)).fetchone()
+            for now in (100,110):
+                with ledger:
+                    observer_worker.section_updates(ledger,scope,{**scopes,'section':SECTION,'inventoryId':SECTOR,
+                         'originalSha256':VERSION['sha256'],'readerBasis':'b'*64,'snapshot':snapshot,'nextOffset':None,
+                         'total':1,'stage':3,'items':[signed]},now)
+                self.assertEqual(engineering.intake(work,ledger,now,64),len(item['holds'])+1 if now==100 else 0)
+            current = engineering.current(ledger,observed['key'])
+            self.assertEqual(current['issue']['detail']['printedPhotoLegend']['length'],'20m+40m')
+            self.assertEqual(current['firstSeen'],100)
+            self.assertEqual(current['triage']['status'],'independent_triage_required')
+            self.assertFalse(engineering.claimable(current))
         for honest_table in ('6b, 6a','6b+?, [variation grade 6a], 6a+, 6c','8a+, 6b and 6a'):
             with self.subTest(honest_table=honest_table):
                 entry['table'][0]['fields']['Grade'] = honest_table
