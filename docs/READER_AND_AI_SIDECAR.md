@@ -236,3 +236,9 @@ mark, offer, delivery or content mutation is issued by this profile; even a
 plausible provisional reading requires independent resolution or a future
 separately qualified visibly marked contract across both consuming apps before
 delivery. A successful visual/native response is not a successful grade resolution.
+
+An uncommissioned grade-conflict profile is a predispatch condition, not a
+native attempt: the ordinary worker retains the original job age and restores
+its run budget, with a minimum 15-minute cooldown until field commissioning
+becomes available. It can continue to other eligible work. Existing ambiguous
+native attempts and completed judgments never qualify for this deferral.

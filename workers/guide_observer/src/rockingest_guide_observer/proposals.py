@@ -866,6 +866,10 @@ def transport_deferral(error,now,interval):
         return None
     if error.status==429 and error.reason==protocol.BUDGET_REASON:
         return protocol.budget_reset(now)
+    if (error.status,error.reason)==(503,'proposal_grade_conflict_strategy_uncommissioned'):
+        # The broker refused before begin_job/native reservation. Preserve
+        # its first age and run budget until ordinary field commissioning.
+        return now+max(900,interval)
     if (error.status,error.reason) in ((429,'proposal_broker_busy'),(503,'proposal_broker_paused')):
         return now+max(60,interval)
     return None

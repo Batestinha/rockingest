@@ -531,7 +531,8 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
     if accepted:
         return accepted['id']
     if require_commissioned:
-        raise Refusal(503,'proposal_physical_strategy_uncommissioned')
+        raise Refusal(503,'proposal_grade_conflict_strategy_uncommissioned' if website_field==grade_conflict.FIELD
+                      else 'proposal_physical_strategy_uncommissioned')
     expected = str(100000+secrets.randbelow(900000))
     if website_field==grade_conflict.FIELD:
         prompt,fixture,grade_expected=grade_conflict_canary_fixture(expected)
