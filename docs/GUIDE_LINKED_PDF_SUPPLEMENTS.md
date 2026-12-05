@@ -63,3 +63,43 @@ Private qualification should compare actual prior source/owner receipt,
 new typed source history, ordinary acknowledgement replay and application
 History views. A local no-send check of captured bytes/schema is not
 a receipt or public audience test.
+
+### Ownerless canonical URL sources
+
+Historical automatically registered URL website sources can legitimately
+have no human uploader. Do not invent or backfill an actor. The human
+v1 pack and original same-uploader registration remain unchanged. A v2
+system pack is explicitly separate:
+
+    schema: rockingest.linked-pdf-system-supplement.v2
+    parentSourceId: <exact current source UUID>
+    parentEditionId: <exact current edition UUID>
+
+Together with the same original archive SHA, sector, direct bilingual
+publisher links and verified PDF bytes, the exact current parent must be a
+non-retired canonical HTTPS WEBSITE URL source whose owner remains NULL.
+No digest-only ownerless search, attachment to a human-owned source,
+guess from a matching URL, or owner field mutation is permitted.
+
+The engine authenticates the actual Platform-issued automatic-import
+SERVICE principal using the configured service-only credentials. The
+ordinary uploaded companion's actor must equal that authenticated principal;
+an actor string in a request is not sufficient. After verifying the exact
+publisher link set and content bytes the importer creates an immutable,
+domain-separated automatic capture approval binding through the existing
+Platform authorization route. The authorization pins source UUID, edition
+UUID, parent original digest, deterministic request identity, and a distinct
+typed capture payload digest including sector and companion digest. The
+ordinary component stores the binding and authorization ID; it is not a
+climbing fact approval or model proposal. Duplicate registration verifies
+the existing authorization; ordinary reader reopening also verifies it
+and source identity. A missing/unavailable or crossed authorization holds
+the companion; no new user grant, source owner, or fact is inferred.
+
+The Platform automatic authorization contract accepts a general opaque
+payload SHA on a source-bound service grant; the capture purpose is
+separated by a fixed contract and request-ID namespace. No Platform
+owner contract or privilege expansion is needed. This route must be
+commissioned against the actual privately configured Platform service;
+unit tests and a locally assembled supplementary archive alone do not
+qualify owner delivery.

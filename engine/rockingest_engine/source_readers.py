@@ -84,17 +84,33 @@ def sector_component(db, archive, sha, manifest, uploader):
     from . import website_linked_pdf_supplement as linked_pdf
 
     authored = manifest['schema']==overview.SCHEMA
-    linked = manifest['schema']==linked_pdf.SCHEMA
+    system = manifest['schema']==linked_pdf.SYSTEM_SCHEMA
+    linked = manifest['schema'] in (linked_pdf.SCHEMA,linked_pdf.SYSTEM_SCHEMA)
     key, label = ((linked_pdf.ROLE,linked_pdf.LABEL) if linked else
                   ('sectorOverviewSupplement','sector_overview') if authored else ('linkedMapTopoSupplement','linked_map_topo'))
     source_sha = manifest.get('sourceArchiveSha256')
     section = manifest.get('section' if authored or linked else 'sectorPage')
     if not overview.digest(source_sha) or not overview.https_url(section) or not uploader:
         raise ValueError(label+'_supplement_identity_invalid')
-    parents = db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.sha256=%s AND v.original_blob=%s AND v.current AND v.media_type='application/zip'
-          AND s.actor_id=%s AND s.retired_at IS NULL ORDER BY v.id LIMIT 2 FOR SHARE OF v,s""",
-        (source_sha,source_sha,uploader)).fetchall()
+    if system:
+        if not linked_pdf.explicit_system_scope(manifest):
+            raise ValueError('linked_pitch_supplement_system_parent_scope_invalid')
+        # Exact source+edition keys; no generic NULL actor or archive scan.
+        parents=db.execute("""SELECT v.id,v.source_id,v.sha256,v.original_blob,s.actor_id,s.kind,s.scope,s.url
+            FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.id=%s AND v.source_id=%s AND v.sha256=%s AND v.original_blob=%s
+              AND v.current AND v.media_type='application/zip' AND s.retired_at IS NULL FOR SHARE OF v,s""",
+            (manifest['parentEditionId'],manifest['parentSourceId'],source_sha,source_sha)).fetchall()
+        if len(parents)!=1 or not linked_pdf.ownerless_website_parent(parents[0],manifest):
+            return 'blocked',{'reason':'linked_pitch_supplement_system_parent_scope_invalid','retryOn':'source_capture'}
+        from . import system_submitter
+        if str(uploader)!=system_submitter.principal():
+            raise ValueError('linked_pitch_supplement_platform_principal_mismatch')
+    else:
+        parents = db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.sha256=%s AND v.original_blob=%s AND v.current AND v.media_type='application/zip'
+              AND s.actor_id=%s AND s.retired_at IS NULL ORDER BY v.id LIMIT 2 FOR SHARE OF v,s""",
+            (source_sha,source_sha,uploader)).fetchall()
     if not parents:
         return 'blocked', {'reason':'companion_source_missing','sourceSha256':source_sha,'retryOn':'source_capture'}
     if len(parents)!=1:
@@ -104,7 +120,7 @@ def sector_component(db, archive, sha, manifest, uploader):
     # Match the ordinary submit lock. Recheck under it so late evidence and a
     # competing refresh cannot replace each other's scoped input.
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(version)+step,))
-    previous = db.execute("""SELECT input_key FROM units WHERE version_id=%s AND input->>'section'=%s AND
+    previous = db.execute("""SELECT input_key,receipt FROM units WHERE version_id=%s AND input->>'section'=%s AND
         (kind='source_sector_capture_component' AND input->>'role'=%s
          OR kind='source_capture_companion' AND input->>'role'='linkedMapTopo' AND %s)
         ORDER BY input_key LIMIT 2""",(version,section,key,not authored and not linked)).fetchall()
@@ -120,6 +136,8 @@ def sector_component(db, archive, sha, manifest, uploader):
     if job and (job['input'].get('sha256')!=source_sha or job['input'].get('section')!=section):
         raise ValueError(label+'_sector_job_identity_mismatch')
     if job and job['input'].get(key)==sha and previous:
+        if system:
+            linked_pdf.verify_system_authorization(parents[0],manifest,sha,((previous[0] or {}).get('receipt') or {}).get('systemCaptureAuthorization'))
         return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':str(job['id'])}
     if job and (job['state'] in ('ready','running','waiting') or job['state']=='blocked' and job['due_at']
                 or job['input'].get('readerApproval')):
@@ -144,6 +162,8 @@ def sector_component(db, archive, sha, manifest, uploader):
             if not documents:
                 return 'completed', {'attachedTo':[str(version)],'sector':section,'sectorJobId':str(job['id']),'unchanged':True}
             registered={'inputs':{key:sha},'linkedPitchDocuments':documents}
+            if system:
+                registered['systemCaptureAuthorization']=linked_pdf.issue_system_authorization(parents[0],manifest,sha,uploader)
         elif authored:
             urls = set(captured_sectors[section])
             documents = [doc for doc in source['documents'] if doc['url'] in urls]
@@ -300,8 +320,8 @@ def run(job):
         with ZipFile(path) as archive:
             from .website_sector_overview import SCHEMA as SECTOR_OVERVIEW
             manifest=json_member(archive,'manifest.json')
-            from .website_linked_pdf_supplement import SCHEMA as LINKED_PDF
-            if manifest.get('schema') in (SECTOR_OVERVIEW,SUPPLEMENT,LINKED_PDF):
+            from .website_linked_pdf_supplement import SCHEMA as LINKED_PDF,SYSTEM_SCHEMA as SYSTEM_LINKED_PDF
+            if manifest.get('schema') in (SECTOR_OVERVIEW,SUPPLEMENT,LINKED_PDF,SYSTEM_LINKED_PDF):
                 with connect() as db:
                     return sector_component(db,archive,sha,manifest,row['actor_id'])
             if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1'):
@@ -382,7 +402,7 @@ def run(job):
         args.linked_map_hold=data.get('linkedMapHold')
         args.linked_pitch_supplement=None
         if supplement:=data.get('linkedPitchSupplement'):
-            from .website_linked_pdf_supplement import ROLE,select_documents,verify_pack
+            from .website_linked_pdf_supplement import ROLE,SYSTEM_SCHEMA,select_documents,verify_pack,verify_system_authorization
             with connect() as db:
                 record=db.execute("""SELECT receipt FROM units WHERE version_id=%s AND input_key=%s
                     AND kind='source_sector_capture_component' AND input->>'role'=%s AND input->>'section'=%s
@@ -394,6 +414,11 @@ def run(job):
                 sectors,_,_=sections(original,frozen)
                 if not selected or select_documents(extra,pack,original,frozen,sectors[data['section']],sha,data['section'])!=selected:
                     raise ValueError('linked_pitch_supplement_receipt_stale_or_missing')
+                proof=((record or {}).get('receipt') or {}).get('systemCaptureAuthorization')
+                if pack.get('schema')==SYSTEM_SCHEMA:
+                    verify_system_authorization(row,pack,supplement,proof)
+                elif proof:
+                    raise ValueError('linked_pitch_supplement_system_authorization_unexpected')
             args.linked_pitch_supplement=(supplement,blobs.path(supplement),selected)
 
         args.sector_overview_images,args.sector_overview_holds=[],[]
