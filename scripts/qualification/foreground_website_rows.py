@@ -570,7 +570,13 @@ def record_pending_gallery_receipts(db,version,section,inventory):
             key = (view["slot"],view["galleryFrame"]["pageId"])
             if id(view) in eligible and key not in checked:
                 checked[key] = registered_frame(db,version,section,gallery_projection(view)) is not None
-            if id(view) not in eligible or not checked[key]:
+            if id(view) not in eligible:
+                # A successfully cleaned trace is no longer in pending work;
+                # the earlier raw frame registration is harmless history.
+                if view.pop("pendingPhotoProjectionHold",None):
+                    changed=True
+                continue
+            if not checked[key]:
                 view["pendingPhotoProjectionHold"] = {"code":"pending_gallery_catalog_receipt_unverified"}
                 changed = True
     return changed

@@ -135,7 +135,16 @@ def binding(case, records):
         proof = manifest.get('sourceProof') or {}
         roles = {spec['role']:spec['sha256'] for spec in expected}
         try:
-            if (not protocol.checksum(proof['proofSha256']) or proof['routeName']!=case['name'] or
+            if proof.get('strategy')=='local_numbered_cliff_pending_v1':
+                sheets=[spec for spec in expected if spec['role']=='localNumberedCliffSheet']
+                if (proof['proofSha256']!=protocol.digest({k:v for k,v in proof.items() if k!='proofSha256'}) or
+                        proof['routeName']!=case['name'] or proof['printedNumber']!=case['number'] or not proof['rockName'] or
+                        proof['scopeSha256']!=manifest['scopeSha256'] or not protocol.checksum(proof['panelId']) or
+                        len(sheets)!=1 or sheets[0]['kind']!=IMAGE or sheets[0]['sha256']!=proof['sheet'] or
+                        roles.get('linkedMap')!=proof['map'] or any(role in roles for role in ('numberedCliffPhoto','titledCliffSheet')) or
+                        'photo' in proof or {proof['pt'],proof['en']}!={spec['sha256'] for spec in expected if spec['kind']==TEXT}):
+                    return None
+            elif (not protocol.checksum(proof['proofSha256']) or proof['routeName']!=case['name'] or
                     not proof['rockName'] or any(roles.get(role)!=proof[key] for role,key in (
                         ('linkedMap','map'),('numberedCliffPhoto','photo'),('titledCliffSheet','sheet'))) or
                     {proof['pt'],proof['en']}!={spec['sha256'] for spec in expected if spec['kind']==TEXT}):

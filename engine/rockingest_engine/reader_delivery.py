@@ -6,6 +6,9 @@ from .fact_revisions import wire_digest
 
 POLICY = 'rockingest.reader-pending-source-line.v1'
 LINE_REASON = 'Source line requires independent verification'
+LINE_CLEANUP_REASON = 'The verified source line awaits independent photograph cleanup before display'
+PANEL_CLEANUP_HOLDS = frozenset(('historical_panel_clean_background_unverified',
+                                 'historical_panel_unaccounted_neutral_or_access_ink'))
 LINE_ERRORS = frozenset(('pending_work:line','recovery_stalled:line','required_work_failed:omission:line'))
 HEX = re.compile(r'[a-f0-9]{64}\Z')
 
@@ -29,6 +32,14 @@ def current_inventory(db, version, section, subject):
         return None
     found = [entry for entry in row['entries'] if entry.get('subjectId')==subject and not entry.get('namedVariant')]
     return found[0] if len(found)==1 else None
+
+
+def pending_panel_cleanup(view):
+    hold=view.get('photoHold') or {}; panel=view.get('panel') or {}
+    return bool(view.get('trace')=='verified' and view.get('visibility')=='visible' and
+                panel.get('panelId') and panel.get('solidStroke') and not view.get('cleanPhoto') and
+                view.get('issues')==[] and hold.get('reason') in PANEL_CLEANUP_HOLDS and
+                isinstance(hold.get('inputSha256'),str) and HEX.fullmatch(hold['inputSha256']))
 
 
 def pending_gallery_views(row,*,db=None,version=None,section=None):
@@ -55,11 +66,11 @@ def pending_gallery_views(row,*,db=None,version=None,section=None):
                         for issue in view.get('issues',())))
 
     # A true sibling absence does not erase the visible, unfinished placement.
-    held = [v for v in views if v.get('trace')=='blocked' and v.get('visibility')=='visible' and
-            held_extent(v) and v.get('traceRequirementId') and
+    held = [v for v in views if ((v.get('trace')=='blocked' and v.get('visibility')=='visible' and
+            held_extent(v) and v.get('issues')) or pending_panel_cleanup(v)) and v.get('traceRequirementId') and
             v.get('number')==row.get('number') and isinstance(v.get('originalSha256'),str) and
             HEX.fullmatch(v['originalSha256']) and type(v.get('slot')) is int and v['slot']>0 and
-            isinstance(v.get('source'),dict) and v['source'] and v.get('issues')]
+            isinstance(v.get('source'),dict) and v['source']]
     if any(sum(peer.get('slot')==view['slot'] for peer in views)!=1 for view in held):
         return []
     return sorted(held,key=lambda value:value['slot'])
@@ -79,13 +90,20 @@ def blocked_appearances(db,version,row,section):
             AND kind='source_appearance_trace' ''',(version['id'],view['traceRequirementId'])).fetchone()
         expected = {**{k:view[k] for k in ('originalSha256','slot','number','source','issues')},
                     'subjectId':row['subjectId'],'geometrySha256':None}
-        if (req and req['state']=='blocked' and req['receipt'] is None and
-                all(req['input'].get(k)==v for k,v in expected.items()) and
-                view.get('galleryFrame') and (frame:=registered_frame(db,version,section,gallery_projection(view)))):
-            accepted.append({'traceRequirementId':str(view['traceRequirementId']),'frame':frame,
-                             'view':{k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}})
+        cleanup=pending_panel_cleanup(view)
+        if cleanup:
+            from .reader_local_cliff_pending import verified_trace
+            held=verified_trace(req,view,row['subjectId'])
         else:
+            held=(req and req['state']=='blocked' and req['receipt'] is None and
+                  all(req['input'].get(k)==v for k,v in expected.items()))
+        if not held or not view.get('galleryFrame') or not (frame:=registered_frame(db,version,section,gallery_projection(view))):
             return []
+        witness={k:view.get(k) for k in ('slot','originalSha256','number','source','issues','extent')}
+        if cleanup:
+            witness.update(trace='verified',panelId=view['panel']['panelId'],photoHold=view['photoHold'],
+                           geometrySha256=req['receipt']['geometrySha256'])
+        accepted.append({'traceRequirementId':str(view['traceRequirementId']),'frame':frame,'view':witness})
     return accepted
 
 
@@ -159,7 +177,7 @@ def missing_line(db,version,candidate,raw_rows,section):
         if hashes['projectedPhotoSha256'] in projected_drawings:
             continue
         statement = {'key':stable_id(POLICY,version['id'],subject,'line',hashes['originalPhotoSha256']),
-                     'element':'line','status':'PENDING','reason':LINE_REASON,
+                     'element':'line','status':'PENDING','reason':LINE_CLEANUP_REASON if appearance['view'].get('photoHold') else LINE_REASON,
                      'source':{'sourceDocumentId':str(version['id']),'sourceSha256':version['sha256'],
                                'evidenceIds':labels,**hashes}}
         readings.append({**appearance,'statement':statement})

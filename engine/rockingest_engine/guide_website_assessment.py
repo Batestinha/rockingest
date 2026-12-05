@@ -50,6 +50,7 @@ def image_provenance(image, page_urls, map_sha):
 
 def packets(db, edition, inventory):
     from .website_sector_capture import SCHEMA
+    from .reader_local_cliff_pending import packet_proof, PACKET_STRATEGY
 
     if edition['media_type']!='application/zip' or edition['sha256']!=edition.get('original_blob'):
         return []
@@ -70,8 +71,10 @@ def packets(db, edition, inventory):
         return []
     subjects = defaultdict(list)
     for row in bound['entries']:
-        if row.get('subjectId') and row.get('websiteLocationProof'):
-            subjects[row['subjectId']].append(row)
+        if row.get('subjectId'):
+            proof=row.get('websiteLocationProof') or packet_proof(scope,row,edition['id'])
+            if proof:
+                subjects[row['subjectId']].append((row,proof))
     originals = []
     for page in scope['pages']:
         if not page.get('page') or not page.get('textSha256'):
@@ -103,11 +106,10 @@ def packets(db, edition, inventory):
             field, name, number, proof = 'websiteGuideMapImage',None,None,None
             place = job['name']
         elif job['element']=='location':
-            matches = [row for subject in set(job['subjects']) for row in subjects[subject] if row['name']==job['name']]
+            matches = [(row,proof) for subject in set(job['subjects']) for row,proof in subjects[subject] if row['name']==job['name']]
             if len(matches)!=1:
                 continue
-            row, = matches
-            proof = row['websiteLocationProof']
+            (row,proof), = matches
             if (proof['scopeSha256']!=scope['evidenceSha256'] or proof['printedNumber']!=row['number'] or
                     proof['proofSha256']!=digest({k:v for k,v in proof.items() if k!='proofSha256'})):
                 continue
@@ -123,7 +125,10 @@ def packets(db, edition, inventory):
         for original in originals:
             role = original['role']
             if proof and original['kind']==IMAGE:
-                if original['sha256']==proof['photo'] and role=='publisherImage':
+                if proof.get('strategy')==PACKET_STRATEGY:
+                    if original['sha256']==proof['sheet'] and role=='publisherImage':
+                        role = 'localNumberedCliffSheet'
+                elif original['sha256']==proof['photo'] and role=='publisherImage':
                     role = 'numberedCliffPhoto'
                 elif original['sha256']==proof['sheet'] and role=='publisherImage':
                     role = 'titledCliffSheet'
