@@ -1112,3 +1112,48 @@ class ReadbackFixtures(unittest.TestCase):
                     self.assertTrue(all('reviewOutput' not in item for item,_ in issued.values()))
                     delivered = {row['climbId'] for row in data['entries'] if row.get('climbId') and row.get('ownerReceipt')}
                     self.assertEqual([params[1] for _,params in db.commands],[sorted(delivered)] if delivered else [])
+
+
+@unittest.skipUnless(os.environ.get('ROCKINGEST_DIAGNOSTIC_PG_DSN_FILE'),'requires explicitly isolated disposable PostgreSQL')
+class GuideObserverDiagnosticPostgres(unittest.TestCase):
+    """Execute the normal scoped diagnostic SQL under real PostgreSQL read-only semantics."""
+    def test_real_read_only_transaction_filters_current_edition_and_section(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg.types.json import Jsonb
+        from contextlib import closing
+        dsn=Path(os.environ['ROCKINGEST_DIAGNOSTIC_PG_DSN_FILE']).read_text().strip()
+        with closing(psycopg.connect(dsn,autocommit=True,row_factory=dict_row)) as db:
+            # Private test-only temp tables, same actual ordinary source run
+            # column names/types; no live importer/owner state is opened.
+            db.execute('''CREATE TEMP TABLE source_import_runs (
+                id uuid PRIMARY KEY,version_id uuid NOT NULL,basis text NOT NULL,state text NOT NULL,
+                input jsonb NOT NULL,outcome jsonb)''')
+            db.execute("SELECT set_config('rockingest.qualification','foreground',false)")
+            def record(n,edition,section,reason,step='website:fixture',state='blocked'):
+                db.execute('INSERT INTO source_import_runs VALUES(%s,%s,%s,%s,%s,%s)',
+                    (uid(n),edition,'c'*64,state,Jsonb({'step':step,'section':section}),
+                     Jsonb({'reason':reason,'errors':{'phase':'read original'}})))
+            record(100,EDITION,'Arches','reader_unresolved')
+            record(101,EDITION,'Arches','PRIVATE_RAW_EXCEPTION_FIXTURE_SHOULD_NOT_ESCAPE')
+            record(102,EDITION,'Other section','reader_unresolved')
+            record(103,OLD,'Arches','reader_unresolved')
+            record(104,EDITION,'Arches','reader_unresolved',state='superseded')
+            @contextmanager
+            def real_read():
+                with db.transaction():
+                    yield db
+            with patch.object(guide_observer,'connect',real_read):
+                with guide_observer.reading() as scoped:
+                    self.assertEqual(scoped.execute('SHOW transaction_read_only').fetchone()['transaction_read_only'],'on')
+                    self.assertEqual(scoped.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'],'repeatable read')
+                    result=guide_observer.reader_diagnostic_result(scoped,
+                        {'id':EDITION,'source_id':SOURCE,'sha256':SOURCE_SHA},{'section':'Arches'},
+                        {'number':'8','evidence':[{'id':'safe','capability':'not-for-provider'}]},
+                        'a'*64,'b'*64,INVENTORY)
+            self.assertEqual([entry['id'] for entry in result['logs']],[uid(100),uid(101)])
+            self.assertEqual(result['logs'][0]['reason'],'reader_unresolved')
+            self.assertIsNone(result['logs'][1]['reason'])
+            self.assertEqual(result['logs'][1]['reasonSha256'],sha256(b'PRIVATE_RAW_EXCEPTION_FIXTURE_SHOULD_NOT_ESCAPE').hexdigest())
+            self.assertNotIn('PRIVATE_RAW_EXCEPTION_FIXTURE',json.dumps(result))
+            self.assertNotIn('capability',result['projection']['evidence'][0])

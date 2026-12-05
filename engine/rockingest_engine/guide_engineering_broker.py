@@ -11,9 +11,11 @@ import os
 from pathlib import Path
 import re
 import secrets
+import selectors
+import subprocess
 import sqlite3
 import stat
-from time import time
+from time import time,monotonic
 
 from PIL import Image, ImageDraw
 from climbing_ingest_worker import native_reasoning
@@ -147,7 +149,7 @@ def signatures(records):
 
 def acceptance(db,config,runtime,key,route,response_contract=None,code_index_mode=None):
     now = int(time())
-    canary_schema=wire.SEARCH_CANARY_SCHEMA if response_contract==wire.SEARCH_RESPONSE_CONTRACT else (wire.PAGED_CANARY_SCHEMA if code_index_mode=='paged-v1' else wire.EXTENDED_CANARY_SCHEMA) if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
+    canary_schema=wire.TRACE_CANARY_SCHEMA if response_contract==wire.TRACE_RESPONSE_CONTRACT else wire.SEARCH_CANARY_SCHEMA if response_contract==wire.SEARCH_RESPONSE_CONTRACT else (wire.PAGED_CANARY_SCHEMA if code_index_mode=='paged-v1' else wire.EXTENDED_CANARY_SCHEMA) if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
     profile = wire.digest([route['route'],response_contract,canary_schema]) if response_contract else route['route']
     old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(profile,now)).fetchone()
     if old and checked_canary(old,config,route,response_contract,code_index_mode):
@@ -163,17 +165,20 @@ def acceptance(db,config,runtime,key,route,response_contract=None,code_index_mod
     schema = wire.SCHEMA
     if response_contract:
         schema = canary_schema
-        canary_edits=[wire.CANARY_EDIT]+([wire.EXTENDED_CANARY_EDIT] if response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT) else [])
-        extended=response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT)
+        canary_edits=[wire.CANARY_EDIT]+([wire.EXTENDED_CANARY_EDIT] if response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT,wire.TRACE_RESPONSE_CONTRACT) else [])
+        extended=response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT,wire.TRACE_RESPONSE_CONTRACT)
         message = ('Reader engineering route canary. Read the six digits in the attached image. '
                    'Return decision "canary", the digits in reason, targets exactly '+packed([wire.CANARY_TARGET])+
                    ', edits exactly '+packed(canary_edits)+'. Use the supplied JSON schema.')
         expected_result.update(targets=[wire.CANARY_TARGET],edits=canary_edits)
         if extended:
-            reads=([wire.SEARCH_CANARY_READ,wire.SEARCH_CANARY_WINDOW] if code_index_mode=='search-v1' else
+            reads=([wire.TRACE_CANARY_READ,wire.SEARCH_CANARY_WINDOW] if code_index_mode=='trace-v1' else [wire.SEARCH_CANARY_READ,wire.SEARCH_CANARY_WINDOW] if code_index_mode=='search-v1' else
                    [wire.EXTENDED_CANARY_READ]+([wire.PAGED_CANARY_READ] if code_index_mode=='paged-v1' else []))
             message+=' Include reads exactly '+packed(reads)+'.'
             expected_result['reads']=reads
+            if code_index_mode=='trace-v1':
+                message+=' Include diagnosis exactly '+packed(wire.EMPTY_DIAGNOSIS)+'.'
+                expected_result['diagnosis']=wire.EMPTY_DIAGNOSIS
     answer,receipt = runtime.call(db,config,key,route,message,schema,[('image/png',frame)],'engineering_canary')
     receipt = bind_provider(runtime,config,route,receipt,'engineering_canary')
     try:
@@ -588,6 +593,120 @@ def code_page(gate,config,request,selection):
     return byte_page(raw,selection,{'baseline':request['baseline'],'blob':oid,'sha256':wire.hexsum(raw)})
 
 
+def grep_baseline(gate,repo,baseline,rows,query):
+    paths=[r['path'] for r in rows]
+    if not paths or not all(gate.code_path(path) for path in paths):
+        raise ValueError('reader_diagnostic_tree_scope')
+    env={'PATH':'/usr/bin:/bin','LANG':'C','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null',
+         'GIT_TERMINAL_PROMPT':'0','GIT_NO_LAZY_FETCH':'1','GIT_OPTIONAL_LOCKS':'0'}
+    args=[gate.GIT,'--no-replace-objects','--literal-pathspecs','--git-dir',str(repo),
+          'grep','-l','-z','-I','-F','-i','--no-textconv','--threads=1','-e',query,baseline,'--',*paths]
+    with subprocess.Popen(args,cwd='/',env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as child, selectors.DefaultSelector() as waiting:
+        waiting.register(child.stdout,selectors.EVENT_READ)
+        result=bytearray();deadline=monotonic()+12
+        try:
+            while True:
+                left=deadline-monotonic()
+                if left<=0 or not waiting.select(left):raise ValueError('reader_diagnostic_tree_deadline')
+                chunk=os.read(child.stdout.fileno(),min(65536,gate.MAX_GIT+1-len(result)))
+                if not chunk:break
+                result.extend(chunk)
+                if len(result)>gate.MAX_GIT:raise ValueError('reader_diagnostic_tree_output_limit')
+            status=child.wait(timeout=max(.01,deadline-monotonic()))
+            if status not in (0,1) or status==1 and result:
+                raise ValueError('reader_diagnostic_tree_unavailable')
+        finally:
+            if child.poll() is None:child.kill()
+    prefix=baseline.encode()+b':'
+    matches=[]
+    for entry in bytes(result).split(b'\0'):
+        if not entry:continue
+        if not entry.startswith(prefix):raise ValueError('reader_diagnostic_tree_binding')
+        matches.append(entry[len(prefix):].decode('utf-8'))
+    if len(matches)!=len(set(matches)) or not set(matches)<=set(paths):
+        raise ValueError('reader_diagnostic_tree_binding')
+    return matches
+
+
+def normalized_module(path):
+    name=Path(path).stem.lower()
+    return re.sub(r'(?:[._-](?:test|spec))$|^test_', '',name)
+
+
+def match_priority(path,editable,query):
+    # Preserve all matching paths with stable pages; first surface related
+    # modules/tests, not alphabetic files or an experimenter-known patch.
+    parts=path.split('/'); stem=normalized_module(path)
+    scores=[]
+    for item in editable:
+        other=item['path'].split('/')
+        shared=0
+        for a,b in zip(parts[:-1],other[:-1]):
+            if a!=b:break
+            shared+=1
+        scores.append(10*(stem==normalized_module(item['path']))+shared)
+    return (-max(scores,default=0),-(query.casefold() in path.casefold()),path)
+
+
+def tree_search(gate,config,request,selection):
+    scope=wire.tree_scope(request,selection['key'])
+    if (request.get('codeIndexMode')!='trace-v1' or not scope or
+            sum(r['byteSize'] for r in scope)>wire.TREE_MAX_SOURCE_BYTES):
+        raise ValueError('reader_diagnostic_tree_scope')
+    repo=read_repository(gate,config,request);query=selection['query']
+    paths=grep_baseline(gate,repo,request['baseline'],scope,query)
+    paths.sort(key=lambda path:match_priority(path,request['editableIndex'],query))
+    by_path={row['path']:row for row in scope}
+    offset=selection['page']*wire.TREE_FILE_PAGE
+    if offset and offset>=len(paths):raise ValueError('reader_diagnostic_page_outside_source')
+    selected=paths[offset:offset+wire.TREE_FILE_PAGE]
+    locations=[];files=[]
+    for path in selected:
+        item=by_path[path]
+        if item['byteSize']>gate.MAX_GIT:raise ValueError('reader_diagnostic_tree_file_limit')
+        raw=gate.git(repo,'cat-file','blob',item['blob'])
+        if len(raw)!=item['byteSize']:raise ValueError('reader_diagnostic_tree_binding')
+        lines=raw.decode('utf-8').splitlines()
+        tests=wire.ordinary_test_path(path);header=None;matches=[];total=0
+        for number,line in enumerate(lines,1):
+            if tests and re.match(r'^\s*(?:it|test|describe)\s*\(|^\s*(?:async\s+)?def\s+test_',line):
+                header=(number,line.strip()[:130])
+            if query.casefold() not in line.casefold():continue
+            total+=1
+            if len(matches)>=8:continue
+            col=line.casefold().find(query.casefold());left=max(0,col-45)
+            matches.append({'line':number,'column':col,'text':line[left:left+180],
+                            'testHeader':{'line':header[0],'text':header[1]} if header else None})
+        if not matches:raise ValueError('reader_diagnostic_tree_binding')
+        locations.append({'path':path,'blob':item['blob'],'lines':[m['line'] for m in matches]})
+        files.append({'path':path,'blob':item['blob'],'fileSha256':wire.hexsum(raw),'ordinaryTest':tests,
+                      'matchCount':total,'matches':matches,'allFileMatchesShown':total==len(matches)})
+    result={'scope':selection['key'],'scopeFileCount':len(scope),'matchingFileCount':len(paths),
+            'matchingFileOffset':offset,'files':files,'completeFileRoster':offset+len(selected)==len(paths)}
+    # Bounded snippets only; keep all selected exact locations and file-page
+    # accounting even if long source lines require a smaller text witness.
+    raw=packed(result).encode()
+    if len(raw)>wire.READ_PAGE_BYTES:
+        for file in files:
+            for match in file['matches']:
+                match['text']=match['text'][:90]
+                if match['testHeader']:match['testHeader']['text']=match['testHeader']['text'][:65]
+        raw=packed(result).encode()
+    if len(raw)>wire.READ_PAGE_BYTES:
+        for file in files:
+            for match in file['matches']:
+                match['text']=''
+                if match['testHeader']:match['testHeader']['text']=''
+        raw=packed(result).encode()
+    if len(raw)>wire.READ_PAGE_BYTES:raise ValueError('reader_diagnostic_tree_output_limit')
+    return {**selection,'baseline':request['baseline'],'catalogueSha256':request['sourceIndexSha256'],
+            'scopeSha256':wire.digest(scope),'matchingFileCount':len(paths),'locations':locations,
+            'sha256':wire.hexsum(raw),'byteSize':len(raw),'start':0,'end':len(raw),
+            'nextPage':selection['page']+1 if offset+len(selected)<len(paths) else None,
+            'pageSha256':wire.hexsum(raw),'content':raw.decode('utf-8')}
+
+
 def code_symbols(raw,path):
     text=raw.decode('utf-8')
     lines=text.splitlines()
@@ -749,10 +868,11 @@ def scoped_page(config,request,selection,evidence):
 
 def diagnostic_read(gate,config,request,selection,evidence):
     if selection['kind']=='code':return code_page(gate,config,request,selection)
+    if selection['kind']=='tree_search':return tree_search(gate,config,request,selection)
     if selection['kind'] in ('code_search','code_symbols','code_window','code_symbol'):
         return code_query(gate,config,request,selection)
     if selection['kind']=='code_index':
-        if request.get('codeIndexMode') not in ('paged-v1','search-v1'):raise ValueError('reader_code_index_scope')
+        if request.get('codeIndexMode') not in ('paged-v1','search-v1','trace-v1'):raise ValueError('reader_code_index_scope')
         raw=wire.index_bytes(request,selection['key'])
         return byte_page(raw,selection,{'baseline':request['baseline'],
             'catalogueSha256':request['sourceIndexSha256'],'sha256':wire.hexsum(raw)})
@@ -783,7 +903,14 @@ def deferred_reader(db,gate,config,request,path,edit):
 
 def parsed_native_answer(db,gate,config,request,evidence,raw):
     reader=(lambda path,edit:deferred_reader(db,gate,config,request,path,edit)) if request.get('accessProfile')==wire.EXTENDED_PROFILE else None
-    return wire.parse_answer(wire.strict_json(raw),request,evidence,read_file=reader)
+    def citation(path,line):
+        try:
+            code,blob=pinned_code(gate,config,request,path)
+            pages=[page for turn in diagnostic_receipts(db,request['key']) for page in turn['pages']]
+            return wire.citation_visible(request,pages,path,line,code)
+        except (OSError,ValueError,TypeError,KeyError,UnicodeError,gate.GateError):
+            return False
+    return wire.parse_answer(wire.strict_json(raw),request,evidence,read_file=reader,read_citation=citation)
 
 
 def save_diagnostic(db,request,ordinal,provider,reads,results):
@@ -837,7 +964,7 @@ def diagnose(db,config,runtime,gate,request,route,epoch,schema,images,base_promp
         try:
             ensure_current_route(config,runtime,request['key'],epoch,route)
             next_context={'diagnosticTurns':contexts,'continueAfterReads':True}
-            if request.get('codeIndexMode')=='search-v1':
+            if request.get('codeIndexMode') in ('search-v1','trace-v1'):
                 remaining=config['diagnosticTurns']-len(contexts)
                 next_context.update(remainingDiagnosticTurns=remaining,
                     nextAction='submit a supported candidate or abstain now; no further reads remain' if not remaining else
@@ -959,7 +1086,7 @@ def propose(db,config,runtime,request,gate=None):
         # The complete pinned code catalogue is available to the local
         # engineering client. Only the provided exact editable blobs are in
         # this bounded native turn; other modules require a separate read.
-        if request.get('codeIndexMode') in ('paged-v1','search-v1'):
+        if request.get('codeIndexMode') in ('paged-v1','search-v1','trace-v1'):
             context['codeIndexMode']=request['codeIndexMode']
             # Supply every ordinary path compactly; exact digest/size metadata
             # can also be inspected as bounded root index pages.
@@ -975,12 +1102,22 @@ def propose(db,config,runtime,request,gate=None):
             'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes the bounded requested pages with provenance. An editable catalogue path whose content is not supplied initially requires a code read covering the exact before anchor first. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
             'A new declarative pure module may use a novel name scripts/qualification/reader_extension_<identifier>.py or engine/rockingest_engine/reader_extension_<identifier>.py, empty before, SHA-256 of empty bytes and nonempty after; no other empty anchor is allowed. '
             'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
-        if request.get('codeIndexMode') in ('paged-v1','search-v1'):
+        if request.get('codeIndexMode') in ('paged-v1','search-v1','trace-v1'):
             instructions+=' All ordinary source paths are supplied compactly. For exact manifest metadata request kind code_index with a sourceIndexRoots key and page; use kind code to read the actual file bytes. Neither route allows additional writes.'
-        if request.get('codeIndexMode')=='search-v1':
+        if request.get('codeIndexMode') in ('search-v1','trace-v1'):
             context['editableSymbols']=eager_symbols(request,reopened)
             context['remainingDiagnosticTurns']=config['diagnosticTurns']
             instructions+=' Each read has kind/key/page/query/line. For a literal word or phrase in an exact code path, use code_search with query and line 0. For function names and exact signatures use code_symbols with query empty and line 0. For raw adjacent code at a specific line use code_window with page 0, query empty and positive line. To read a unique exact symbol in one window use code_symbol with its name as query; line 0 only if unique, otherwise give the exact declaration line from symbol inventory. The supplied editable symbol inventory can locate a window directly in one read. To search an exact offered source projection/log use source_search with work ID, literal query, line 0. For older reads supply query empty and line 0. Searches are diagnostic; use actual code windows to support deferred edit anchors. Use a supported candidate or explicitly abstain when no reads remain.'
+        if request.get('codeIndexMode')=='trace-v1':
+            context['treeSearchScopes']=list(wire.TREE_SCOPE_KEYS)
+            tests=[r['path'] for r in request['sourceIndex'] if wire.ordinary_test_path(r['path'])]
+            context['ordinaryTestCandidates']=sorted(tests,key=lambda path:match_priority(path,request['editableIndex'],''))[:32]
+            context['publishedContractCandidates']=[r['path'] for r in request['sourceIndex']
+                if r['path'].endswith('.schema.json')][:64]
+            context['diagnosisOptions']={'causes':list(wire.DIAGNOSIS_CAUSES),'actions':list(wire.DIAGNOSIS_ACTIONS),
+                                         'empty':wire.EMPTY_DIAGNOSIS}
+            instructions+=' Before proposing a change, trace the affected value from original source and evidence through mapping, assembly, and the published/owner contract. Do not assume semantically different source and public fields should be made identical. Locate and examine existing ordinary tests/callers/contract definitions for the relevant symbol, especially when a public field shape or verification behavior would change. Use tree_search with key $tests, $production, $all, or an exact offered source subtree, a literal identifier or phrase as query, line 0 and page 0; each page has exact matching files and line locations. Then read the needed windows or code. Preserve prior tests and requirements; never edit the verifier, checker, rule or owner contract. If the evidence cannot justify a safe internal repair, explicitly abstain or propose external engineering review. For no_code include a bounded unreviewed diagnosis: known cause or undetermined, action, concise explanation, actual read code paths/line citations and current primary evidence IDs. Outside-reader-scope actions must be external engineering or independent contract review. Empty diagnostic object exactly as supplied is required for candidate or read_context. No diagnosis, citation or proposal authorizes a write or a gate pass.'
+
 
     if response_contract:
         schema = wire.scoped_schema(request,evidence)

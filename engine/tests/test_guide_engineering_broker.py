@@ -720,6 +720,8 @@ class ExpandedBrokerTests(unittest.TestCase):
         (path/'source_extra.py').write_text('é'*8000+'\n')
         (path/'website_station_spans.py').write_text('# bounded prior code\n'+'#'*(wire.READ_PAGE_BYTES+20)+'\nthreshold = 4\n')
         (path/'gold').mkdir();(path/'gold/answer.py').write_text('secret expected answer')
+        tests=source/'engine/tests';tests.mkdir(parents=True)
+        (tests/'test_website_printed_grades.py').write_text('def test_prior_threshold():\n    assert threshold == 2\n')
         git('-C',str(source),'add','.')
         git('-C',str(source),'-c','user.name=Fixture','-c','user.email=fixture@invalid','commit','-qm','baseline')
         self.baseline=git('-C',str(source),'rev-parse','HEAD')
@@ -825,6 +827,101 @@ class ExpandedBrokerTests(unittest.TestCase):
         self.assertFalse(wire.valid_diagnostics([row],request))
         with self.assertRaises(ValueError):
             broker.diagnostic_read(self.gate,self.config,request,{'kind':'code_index','key':'gold','page':0},[])
+
+    def test_v5_historical_real_source_test_caller_and_contract_discovery(self):
+        import os
+        base=os.getenv('ROCKINGEST_ACTUAL_BENCHMARK_ROOT')
+        if not base:self.skipTest('optional actual reserved pre-fix source trees')
+        root=Path(base)
+        names=('prepared-source-number-v3','prepared-legend-cliff-v3','prepared-grade-systems-v2b')
+        for name in names:
+            with self.subTest(case=name):
+                client=root/name/'client'
+                observation=json.loads((client/'observation.json').read_bytes())
+                repo=worker.CandidateRepo(client/'baseline.git',observation['baseline'],self.gate,self.root,
+                                          access_profile=wire.EXTENDED_PROFILE)
+                hold=observation['hold']
+                request={'contract':wire.CONTRACT,'baseline':repo.baseline,'format':observation['format'],
+                         'primaryWorkId':hold['workId'],'holds':[hold],'refs':observation['refs']}
+                worker.expanded_reader_context(repo,observation['format'],[hold],request,mode='trace-v1')
+                request['key']=wire.request_key(request)
+                request=wire.parse_request(self.gate,request)
+                self.assertLess(len(wire.packed(request).encode()),wire.MAX_BODY)
+                index={row['path'] for row in request['sourceIndex']}
+                self.assertIn('packages/climb-assembly/test/assemble.test.ts',index)
+                self.assertIn('engine/rockingest_engine/contracts/rockexplorer.climb_delivery.schema.json',index)
+                editable={row['path'] for row in request['editableIndex']}
+                self.assertNotIn('packages/climb-assembly/test/assemble.test.ts',editable)
+                self.assertNotIn('engine/rockingest_engine/contracts/rockexplorer.climb_delivery.schema.json',editable)
+                self.assertFalse(any('/gold/' in path or path.startswith('docs/evidence/') for path in index))
+                config={**self.config,'readRepository':str(repo.path),'readBaseline':repo.baseline}
+                query='printedLabel' if name==names[0] else 'physical_rock_unresolved' if name==names[1] else 'stage_printed_table_grade'
+                read={'kind':'tree_search','key':'$tests' if name==names[0] else '$production','page':0,'query':query,'line':0}
+                self.assertTrue(wire.search_selection(read,request,{hold['workId']}))
+                page=broker.tree_search(self.gate,config,request,read)
+                result=json.loads(page['content'])
+                self.assertTrue(result['files'])
+                self.assertGreater(result['scopeFileCount'],10)
+                self.assertLessEqual(page['byteSize'],wire.READ_PAGE_BYTES)
+                for row in result['files']:
+                    self.assertIn(row['path'],index)
+                if name==names[0]:
+                    file=next(row for row in result['files'] if row['path']=='packages/climb-assembly/test/assemble.test.ts')
+                    requirement=next(row for row in file['matches'] if 'toBeUndefined' in row['text'])
+                    self.assertEqual(requirement['line'],184)
+                    check=broker.code_query(self.gate,config,request,{'kind':'code_window','key':file['path'],
+                        'page':0,'query':'','line':requirement['line']})
+                    self.assertIn('printedLabel).toBeUndefined()',check['content'])
+                if name==names[2]:
+                    self.assertTrue(any(row['path']=='scripts/qualification/foreground_website_rows.py' for row in result['files']))
+                refused={'kind':'tree_search','key':'scripts/qualification/gold','page':0,'query':'answer','line':0}
+                self.assertFalse(wire.search_selection(refused,request,{hold['workId']}))
+
+    def test_v5_native_tree_search_and_cited_abstention_journal(self):
+        request=self.expanded();request['codeIndexMode']='trace-v1';request['responseContract']=wire.TRACE_RESPONSE_CONTRACT
+        request['key']=wire.request_key(request);request=wire.parse_request(self.gate,request)
+        calls=[];testpath='engine/tests/test_website_printed_grades.py'
+        eid=request['refs'][0]['evidenceId']
+        def invoke(db,config,key,route,prompt,schema,images,kind):
+            calls.append(kind)
+            if kind=='engineering_canary':
+                self.assertEqual(schema,wire.TRACE_CANARY_SCHEMA)
+                output={'decision':'canary','reason':'100042','targets':[wire.CANARY_TARGET],
+                        'edits':[wire.CANARY_EDIT,wire.EXTENDED_CANARY_EDIT],
+                        'reads':[wire.TRACE_CANARY_READ,wire.SEARCH_CANARY_WINDOW],'diagnosis':wire.EMPTY_DIAGNOSIS}
+            elif len(calls)==2:
+                self.assertIn('ordinaryTestCandidates',prompt)
+                self.assertIn(testpath,prompt)
+                output={'decision':'read_context','reason':'','targets':[],'edits':[],
+                    'reads':[{'kind':'tree_search','key':'$tests','page':0,'query':'threshold','line':0}],
+                    'diagnosis':wire.EMPTY_DIAGNOSIS}
+            else:
+                self.assertIn('assert threshold == 2',prompt)
+                output={'decision':'no_code','reason':'outside_reader_scope','targets':[],'edits':[],'reads':[],
+                    'diagnosis':{'cause':'test_or_invariant_conflict','action':'external_engineering_review',
+                                 'explanation':'The existing test constrains the proposed change.',
+                                 'codeRefs':[{'path':testpath,'line':2}],'evidenceIds':[eid]}}
+            attempt=str(uuid4());raw=json.dumps(output);sha=wire.hexsum(raw.encode())
+            receipt={'provider':route['provider'],'access':route['access'],'route':route['route'],
+                'attemptId':attempt,'kind':kind,'nativeResponseSha256':sha}
+            with db:db.execute('INSERT INTO calls VALUES(?,?,?,?)',(attempt,key,kind,json.dumps(receipt)))
+            return raw,receipt
+        self.runtime.call=invoke
+        result=broker.propose(self.db,self.config,self.runtime,request,self.gate)
+        self.assertEqual(result['reason'],'outside_reader_scope')
+        self.assertEqual(calls,['engineering_canary','reader_engineering','reader_engineering'])
+        self.assertTrue(wire.valid_diagnostics(result['diagnostics'],request))
+        repo=worker.CandidateRepo(Path(self.config['readRepository']),self.baseline,self.gate,self.root,access_profile=wire.EXTENDED_PROFILE)
+        self.assertIsNone(worker.confirmed_reply(result,request,repo=repo))
+        bad=json.loads(json.dumps(result));bad['output']['diagnosis']['codeRefs'][0]['line']=99
+        with self.assertRaisesRegex(worker.WorkBlocked,'reader_native_receipt_invalid'):
+            worker.confirmed_reply(bad,request,repo=repo)
+        self.assertEqual(result,broker.propose(self.db,self.config,self.runtime,request,self.gate))
+        self.assertEqual(len(calls),3)
+        page=result['diagnostics'][0]['pages'][0]
+        self.assertEqual(page['locations'][0]['path'],testpath)
+        bad=json.loads(json.dumps(result));bad['diagnostics'][0]['pages'][0]['locations'][0]['path']='reference.json'
+        self.assertFalse(wire.valid_diagnostics(bad['diagnostics'],request))
 
     def test_v4_search_window_actual_historical_pre_fix_file_and_native_turn(self):
         import os

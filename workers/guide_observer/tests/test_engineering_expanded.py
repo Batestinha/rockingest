@@ -241,6 +241,7 @@ class ExpandedWorker(unittest.TestCase):
                 self_case=next((reader for reader in request['readers'] if reader['path']==path),None)
                 if self_case is not None:raise AssertionError('future new-file name disclosed')
                 reply['output']['reads']=[]
+                reply['output']['diagnosis']=wire.EMPTY_DIAGNOSIS
                 reply['output']['edits']=[{'path':path,'baseSha256':wire.hexsum(b''),
                     'before':'','after':'def source_grade(value):\n    return value\n'}]
                 return reply
@@ -249,7 +250,7 @@ class ExpandedWorker(unittest.TestCase):
         self.assertEqual(result['outcome'],'candidate')
         request=broker.requests[0]
         self.assertEqual(request['accessProfile'],wire.EXTENDED_PROFILE)
-        self.assertEqual(request['responseContract'],wire.SEARCH_RESPONSE_CONTRACT)
+        self.assertEqual(request['responseContract'],wire.TRACE_RESPONSE_CONTRACT)
         self.assertTrue(request['sourceIndex'])
         self.assertFalse(any(r['path']=='reference.json' for r in request['sourceIndex']))
         candidate=result['changes']['candidate']
@@ -263,7 +264,19 @@ class ExpandedWorker(unittest.TestCase):
         from test_engineering_consumer import FakeBroker
         f,repo,worker,wire=self.fixture()
         f.observe([f.hold(1)])
-        external=FakeBroker('outside_reader_scope')
+        from uuid import UUID
+        class DiagnosedExternal(FakeBroker):
+            def propose(self,request):
+                reply=super().propose(request)
+                path=request['readers'][0]['path']
+                reply.update(provider={'attemptId':str(UUID(int=30)),
+                    'canaryId':str(UUID(int=31)),'kind':'reader_engineering',
+                    'nativeResponseSha256':'a'*64},output={'decision':'no_code','reason':'outside_reader_scope',
+                    'targets':[],'edits':[],'reads':[],'diagnosis':{'cause':'outside_authorized_implementation',
+                    'action':'external_engineering_review','explanation':'This requires separate authority review.',
+                    'codeRefs':[{'path':path,'line':1}],'evidenceIds':[request['refs'][0]['evidenceId']]}})
+                return reply
+        external=DiagnosedExternal('outside_reader_scope')
         result=f.pump(external,repo=repo)
         self.assertEqual(result['outcome'],'no_code')
         event=f.db.execute("SELECT details FROM events WHERE kind='external_engineering_proposal'").fetchone()
@@ -271,6 +284,10 @@ class ExpandedWorker(unittest.TestCase):
         self.assertFalse(value['writeAuthorized'])
         self.assertEqual(value['baseline'],repo.baseline)
         self.assertTrue(value['sourceEvidence'])
+        self.assertEqual(value['modelDiagnosis']['status'],'unreviewed')
+        self.assertEqual(value['modelDiagnosis']['proposed']['cause'],'outside_authorized_implementation')
+        native=json.loads(f.db.execute("SELECT details FROM events WHERE kind='native_no_code'").fetchone()['details'])
+        self.assertEqual(native['modelDiagnosis'],value['modelDiagnosis'])
         self.assertIsNone(f.pump(external,repo=repo,shift=1))
         self.assertEqual(len(external.requests),1)
 

@@ -755,3 +755,46 @@ benchmark round requires new independently authorized work and all budget
 and routing history is retained. Each root index remains paged; literal
 search is restricted to exact offered files or exact scoped source work,
 rather than an unbounded checkout/source scan.
+
+V5 (reader-source-mapping-edits-v5, codeIndexMode trace-v1) extends diagnosis
+without changing any checker, verifier, owner contract or editable authority.
+The exact immutable baseline catalogue now supports tree_search for a literal
+ASCII term in ordinary tests, ordinary production code, all readable code,
+or an exact offered subtree. The broker invokes a single bounded read-only
+Git match-list against the exact enumerated approved files; no shell,
+unbounded external search or reference paths. Results contain the complete
+matching-file count, stable six-file pages, exact original blob and line
+locations, nearby ordinary test names where available, and bounded snippets.
+More matches are explicitly paged, not treated as absent. A code search
+result alone never establishes a writable anchor. The initial context adds
+ordinary test path candidates and published schema path candidates computed
+from the actual historical catalogue, not known fixes.
+
+The engineer is asked to trace source observation, evidence binding,
+assembly and published contract before changing a field. Existing ordinary
+tests/callers and contracts are available for diagnosis and must not be
+edited to pass a candidate. A source-side numeral or reading is not
+automatically the corresponding public presentation field. The genuine
+historical source-number, grade and physical-hold fixtures showed that an
+ordinary test can be present even if a prior actor never opened it; cross-tree
+search resolves that navigation limitation without disclosing future patches.
+The V5 actual-pre-fix control locates the source-number test's original
+assertion through the ordinary test index; the protected oracle is never
+read by the actor and no new acceptance shortcut is added.
+
+A V5 no-code answer has an explicitly bounded proposed diagnosis (cause,
+requested action, short explanation, exact observed code line references,
+current primary evidence IDs). Both broker and worker independently bind
+references to actual supplied code/data and baseline; invalid/fabricated
+references are refused. The durable native and external proposal events
+identify the diagnosis as unreviewed; no owner write, hold clearing, branch
+or checker credit follows. Machine refusals (timeouts, failed canaries,
+budget exhaustion, stale evidence) carry no model diagnosis. Candidate/read
+context must supply the exact empty diagnostic object. Distinct V5 request
+and fresh vision/schema canary identities retain old V3/V4 reservations and
+outcomes; old V4 helper mode remains available for independently authorized
+historical comparison only. Ordinary current source/log reads remain the
+signed item/edition HTTP route and real repeatable-read/read-only
+PostgreSQL query; the optional PostgreSQL control separately verifies target
+section/edition filtering, foreign and superseded rejection, and raw
+exception/capability redaction under the database transaction.
