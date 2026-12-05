@@ -51,7 +51,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture','rockingest_engine.website_sector_image_evidence',
     'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
     'website_authored_cliff','website_legend_association','rockingest_engine.guide_legend_cliff',
-    'rockingest_engine.website_catalog_frames','rockingest_engine.reader_pending_assessments','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
+    'rockingest_engine.website_catalog_frames','rockingest_engine.reader_first_release','rockingest_engine.reader_pending_assessments','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
     'rockingest_engine.guide_cliff_admission','rockingest_engine.reader_cliff_offer',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
 
@@ -329,11 +329,17 @@ def once(execute=None):
             # A qualification of one sector still uses normal URL and companion
             # intake. Leave other sections available for an unscoped worker.
             section=os.environ.get('ROCKINGEST_QUALIFICATION_SECTION')
+            edition_scope=os.environ.get('ROCKINGEST_QUALIFICATION_SOURCE_EDITION')
             row=db.execute("""SELECT j.*,v.source_id FROM source_import_runs j JOIN versions v ON v.id=j.version_id
                 JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
                 AND NOT (SELECT paused FROM settings WHERE id=1)
                 AND j.input->>'reader'=CASE WHEN v.media_type='application/pdf' THEN %s ELSE %s END
                 AND """+APPROVAL_CURRENT+"""
+                AND (%s::text IS NULL OR v.id::text=%s)
+                AND (NOT j.input ? 'readerFirstAssessmentRecheck' OR j.attempts>0 OR
+                     EXISTS (SELECT 1 FROM source_import_sections cut WHERE cut.version_id=j.version_id
+                         AND cut.section=j.input->>'section'
+                         AND cut.inventory_id::text=j.input#>>'{readerFirstAssessmentRecheck,inventoryId}'))
                 AND (j.state<>'ready' OR NOT EXISTS (
                     SELECT 1 FROM source_import_runs begun
                     WHERE begun.version_id=j.version_id AND begun.id<>j.id
@@ -347,7 +353,7 @@ def once(execute=None):
                  WHERE previous.version_id=j.version_id AND previous.attempts>0 AND previous.state<>'superseded'
                  AND previous.input->>'step'<>'discover') ASC NULLS FIRST,
                 (j.input ? 'gallery' OR j.input ? 'linkedMap') DESC,j.due_at,j.id
-                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(*installed_readers(),*approval_settings(),section,section)).fetchone()
+                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(*installed_readers(),*approval_settings(),edition_scope,edition_scope,section,section)).fetchone()
             if not row:
                 return False
             if row['state']=='blocked':
@@ -451,10 +457,18 @@ def serve():
                         from .guide_marked_delivery import admit_legacy_receipt_recovery
 
                         admit_legacy_receipt_recovery(db)
+                from . import reader_first_release as external_release
                 approved=scoped.approval()
+                next_release_recheck=0
                 next_admission=0
                 previous_admission=None
                 while True:
+                    if time.monotonic()>=next_release_recheck:
+                        with connect() as db:
+                            released=external_release.admit(db)
+                        if released:
+                            logging.getLogger(__name__).info('Reader-first release reconsidered %s',released)
+                        next_release_recheck=time.monotonic()+60
                     if approved and time.monotonic()>=next_admission:
                         with connect() as db:
                             pending=admit_reader_update(db,authorized=approved)

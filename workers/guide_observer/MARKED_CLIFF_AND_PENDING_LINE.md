@@ -49,3 +49,20 @@ A globally open website ZIP may have a complete **named-sector original inventor
 The owner must advertise Rules 9 with `pendingSourceAssessments:true`, the installed assembly widget must report Rules 9, and the operator must explicitly enable `ROCKINGEST_READER_DELIVERY_RULES9=1`. For mixed pending line/placement policies, independent existing Rules 8 flags remain mandatory. Normal source import initiation remains isolated and retired wherever already retired. Every pending field binds the exact current section, question dependency, source version/digest and distinct original roster; the normal seal reopens all raw originals before certifying that binding. Missing evidence, competing map positions, ambiguous or stale source bindings remain held, not parked as absence. No new source-map image, location hint or coordinate is manufactured. The ordinary scoped read-only sidecar question remains available for independent proposal; a model observation or its agreement with another model does not verify omission.
 
 Compatibility reader and application deployment precede the new owner's partial-delivery flag. This is an engineering candidate; a compiled package and verified cross-application public readback are required before enabling.
+
+A reviewed installed Rules 9 release can re-enqueue affected existing website
+holds through the ordinary qualification source worker when its authenticated
+owner capability is commissioned. The operation selects only current settled
+blocked jobs with a different installed reader, stage-3 complete named-sector
+inventory, and an exact source-bound location proof beside both ordinary
+location/map assessment holds. It neither creates a new edition nor prescribes a
+reader answer; ordinary submit supersedes the prior incompatible job and
+records its immutable lineage as `readerFirstAssessmentRecheck`. The current
+inventory is checked again before the unstarted job is claimed. Repeated
+reconciliation or a new release with no eligible state change does not create
+another job for the same reader. This path is separate from the autonomous
+reader PR gate and remains unavailable outside the deterministic qualification
+lane. The operator's optional `ROCKINGEST_QUALIFICATION_SOURCE_EDITION` and
+`ROCKINGEST_QUALIFICATION_DELIVERY_TARGET` are trial boundaries, not source
+authority; normal reading still processes the full sector and only its selected
+private cut may send.

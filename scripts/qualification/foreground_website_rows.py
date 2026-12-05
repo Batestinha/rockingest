@@ -1228,8 +1228,14 @@ def run(args):
         new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
         if not new_routes and not new_names and not new_locations:
             break
-    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates if item["id"] not in receipt_holds],
-                       current=current)
+    release_cut=getattr(args,"reader_first_release",None)
+    selected={item["id"] for item in candidates if item["id"] not in receipt_holds}
+    if release_cut:
+        target=[item for item in candidates if item["id"]==release_cut["climbId"]]
+        if len(target)!=1 or release_cut["section"]!=args.sector_url:
+            raise ValueError("reader_first_release_target_changed")
+        selected &= {release_cut["climbId"]}
+    delivery = deliver(args.version_id, climb_ids=selected,current=current)
     for field in ("receipts","refusals"):
         delivery[field][:0] = recovery[field]
     by_id = {item["id"]: item for item in candidates}
@@ -1240,7 +1246,7 @@ def run(args):
         return [{"climbId": item["id"], "assemblyId": sealed.get(item["id"]), "errors": item["errors"]}
                 for item in rebuilt]
     delivery = reconcile_deliveries(args.source_id, args.version_id, delivery, rebuild)
-    if pitch_parents and not marked_subject:
+    if pitch_parents and not marked_subject and not release_cut:
         # A pitch can reference a route the receiver already owns. The route's
         # complete sequence can then reference the individually acknowledged pitches.
         route_ids={c["subjectId"]:c["id"] for c in candidates if c["subjectId"] in set(pitch_parents.values())}
