@@ -17,7 +17,7 @@ from zipfile import ZipFile
 from rockingest_engine import blobs, guide_capture_coverage as capture, web_inventory
 from rockingest_engine.db import connect,digest,foreground_unit
 from rockingest_engine.website_sector_capture import frozen_page
-from rockingest_engine.source_imports import reader_revision,WORKER_LOCK
+from rockingest_engine.source_imports import module_revision,SHARED_MODULES,WEB_MODULES,WORKER_LOCK,check_lane
 from rockingest_engine.web_sector_reading import published_rows,read_sector
 from read_website_photos import inspect_original
 from website_related_surfaces import (
@@ -133,6 +133,7 @@ def exact_original(archive,manifest,view,doc):
 
 def refresh(version,section,expected_inventory,expected_job,*,apply=False,expected_observation_traces=None):
     with connect() as db:
+        if apply:check_lane(db)
         head=selected(db,version,section);job=current_job(db,version,section)
         if not head or str(head['inventory_id'])!=expected_inventory or str(job['id'])!=expected_job:
             raise ValueError('related_surface_expected_scope_changed')
@@ -202,7 +203,7 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False,expect
         raise ValueError('related_surface_complete_observation_scan_unavailable')
     bounded_update(old,revised,targets)
     report={'contract':READER,'sourceId':str(head['source_id']),'editionId':version,'originalSha256':head['sha256'],
-            'section':section,'readerRevision':reader_revision('application/zip'),
+            'section':section,'observationModuleRevision':module_revision(SHARED_MODULES+WEB_MODULES),
             'observationReaderSha256':sha256(Path(__file__).read_bytes()).hexdigest(),'oldReaderBasis':old['basis'],
             'sourceEvidenceBasis':old['sourceEvidenceBasis'],'priorInventoryId':expected_inventory,
             'priorInventoryKey':head['input_key'],'sourceJobId':expected_job,'sourceJobBasis':job['basis'],
@@ -219,6 +220,7 @@ def refresh(version,section,expected_inventory,expected_job,*,apply=False,expect
     # Only mutate the additional observation inventory, atomically after rechecking
     # all prerequisites. No approval or owner-visible facts are published here.
     with connect() as db:
+        check_lane(db)
         if not db.execute('SELECT pg_try_advisory_xact_lock(hashtext(%s)) AS locked',(WORKER_LOCK,)).fetchone()['locked']:
             raise ValueError('related_surface_ordinary_reader_active')
         db.execute('SELECT 1 FROM versions WHERE id=%s AND current FOR SHARE',(version,))
