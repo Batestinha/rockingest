@@ -482,7 +482,7 @@ def public_literal_binding(db,version,candidate,rows,owner):
 def assembly_fields(candidate):
     witness = candidate.get('readerDelivery')
     if not witness:
-        return {'rulesVersion':6}
+        return {'rulesVersion':7 if candidate.get('currentApproachBasis') else 6}
     from .reader_delivery_capabilities import RULES
     result = {'rulesVersion':9 if witness.get('assessments') else RULES}
     if witness.get('cliff') or witness.get('literal'):
