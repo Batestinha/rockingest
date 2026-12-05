@@ -798,3 +798,17 @@ signed item/edition HTTP route and real repeatable-read/read-only
 PostgreSQL query; the optional PostgreSQL control separately verifies target
 section/edition filtering, foreign and superseded rejection, and raw
 exception/capability redaction under the database transaction.
+
+The V5 read-only catalogue audit also admits the verified ordinary
+extensionless production launchers, ordinary observer test modules,
+backup/capture fixture implementation, algorithm-only readback/checker
+scripts, and the published RockSuite delivery/assembly documentation
+that were formerly omitted from the source index. This is implemented by
+the read protocol only, not the gate's editable policy. Independent
+reference-generators and source-specific oracle comparisons with embedded
+guide answers (for example compare_sources.py), gold/reference corpora,
+checker acceptance fixtures, private evidence/answer artifacts and runtime
+credentials remain unoffered in benchmark mode. The ordinary production
+verification and JSON contract definitions remain visible. Blind
+qualification uses the precise pre-fix tree; no later commit, reference
+body or expected benchmark output is accepted as diagnostic input.

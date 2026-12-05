@@ -551,7 +551,7 @@ def initial_baseline(gate,config,request):
         mode,kind,oid,size=head.decode('ascii').split()
         try:path=rawpath.decode('utf-8')
         except UnicodeDecodeError:continue
-        if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):continue
+        if not wire.historical_code_path(gate,path,request.get('codeIndexMode')):continue
         if kind!='blob' or mode not in ('100644','100755') or not gate.valid_oid(oid):
             raise ValueError('reader_diagnostic_code_binding')
         catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
@@ -573,7 +573,7 @@ def initial_baseline(gate,config,request):
 
 def pinned_code(gate,config,request,path):
     repo=read_repository(gate,config,request)
-    if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):
+    if not wire.historical_code_path(gate,path,request.get('codeIndexMode')):
         raise ValueError('reader_diagnostic_code_scope')
     offered=next((item for item in request['sourceIndex'] if item['path']==path),None)
     tree=gate.git(repo,'ls-tree','-l','-z',request['baseline'],'--',path)
@@ -595,7 +595,7 @@ def code_page(gate,config,request,selection):
 
 def grep_baseline(gate,repo,baseline,rows,query):
     paths=[r['path'] for r in rows]
-    if not paths or not all(gate.code_path(path) for path in paths):
+    if not paths or not all(wire.historical_code_path(gate,path,'trace-v1') for path in paths):
         raise ValueError('reader_diagnostic_tree_scope')
     env={'PATH':'/usr/bin:/bin','LANG':'C','GIT_CONFIG_NOSYSTEM':'1','GIT_CONFIG_GLOBAL':'/dev/null',
          'GIT_TERMINAL_PROMPT':'0','GIT_NO_LAZY_FETCH':'1','GIT_OPTIONAL_LOCKS':'0'}
@@ -1113,7 +1113,7 @@ def propose(db,config,runtime,request,gate=None):
             tests=[r['path'] for r in request['sourceIndex'] if wire.ordinary_test_path(r['path'])]
             context['ordinaryTestCandidates']=sorted(tests,key=lambda path:match_priority(path,request['editableIndex'],''))[:32]
             context['publishedContractCandidates']=[r['path'] for r in request['sourceIndex']
-                if r['path'].endswith('.schema.json')][:64]
+                if r['path'].endswith('.schema.json') or r['path'].startswith('docs/')][:64]
             context['diagnosisOptions']={'causes':list(wire.DIAGNOSIS_CAUSES),'actions':list(wire.DIAGNOSIS_ACTIONS),
                                          'empty':wire.EMPTY_DIAGNOSIS}
             instructions+=' Before proposing a change, trace the affected value from original source and evidence through mapping, assembly, and the published/owner contract. Do not assume semantically different source and public fields should be made identical. Locate and examine existing ordinary tests/callers/contract definitions for the relevant symbol, especially when a public field shape or verification behavior would change. Use tree_search with key $tests, $production, $all, or an exact offered source subtree, a literal identifier or phrase as query, line 0 and page 0; each page has exact matching files and line locations. Then read the needed windows or code. Preserve prior tests and requirements; never edit the verifier, checker, rule or owner contract. If the evidence cannot justify a safe internal repair, explicitly abstain or propose external engineering review. For no_code include a bounded unreviewed diagnosis: known cause or undetermined, action, concise explanation, actual read code paths/line citations and current primary evidence IDs. Outside-reader-scope actions must be external engineering or independent contract review. Empty diagnostic object exactly as supplied is required for candidate or read_context. No diagnosis, citation or proposal authorizes a write or a gate pass.'

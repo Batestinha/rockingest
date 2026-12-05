@@ -435,7 +435,7 @@ def expanded_reader_context(repo,format_name,known,request,*,mode='search-v1'):
         raise WorkBlocked('expanded_reader_access_not_commissioned')
     readers=request.get('readers') or repo.readers(format_name)
     if not readers:raise WorkBlocked('reader_baseline_format_unavailable')
-    catalog=repo.source_index()
+    catalog=repo.source_index(mode=mode)
     # Rank only current offered symptom terms against actual historical
     # path/definition text. No known repair or future path is offered.
     terms={term for h in known for term in re.findall(r'[a-z0-9]{3,}',str(h.get('code','')).lower())
@@ -550,17 +550,17 @@ class CandidateRepo:
             raise WorkBlocked('reader_baseline_file_size_limit')
         return mode,raw
 
-    def source_index(self):
+    def source_index(self,*,mode='search-v1'):
         if not self.access_profile:raise WorkBlocked('expanded_reader_access_not_commissioned')
         catalog=[]
         for line in self.git('ls-tree','-r','-l','-z',self.baseline).split(b'\0'):
             if not line:continue
             head,rawpath=line.split(b'\t',1)
-            mode,kind,oid,size=head.decode('ascii').split()
+            filemode,kind,oid,size=head.decode('ascii').split()
             try:path=rawpath.decode('utf-8')
             except UnicodeDecodeError:continue
-            if not self.gate.code_path(path):continue
-            if kind!='blob' or mode not in ('100644','100755') or not self.gate.valid_oid(oid):
+            if not wire.historical_code_path(self.gate,path,mode):continue
+            if kind!='blob' or filemode not in ('100644','100755') or not self.gate.valid_oid(oid):
                 raise WorkBlocked('reader_code_catalog_irregular_entry')
             catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
         if len(catalog)>4000:
@@ -568,9 +568,9 @@ class CandidateRepo:
         return sorted(catalog,key=lambda row:row['path'])
 
     def read_code(self,path):
-        if not self.access_profile or not self.gate.code_path(path):
+        if not self.access_profile or not wire.historical_code_path(self.gate,path,'trace-v1'):
             raise WorkBlocked('reader_code_path_not_available')
-        entry=next((row for row in self.source_index() if row['path']==path),None)
+        entry=next((row for row in self.source_index(mode='trace-v1') if row['path']==path),None)
         if not entry or entry['byteSize']>self.gate.MAX_FILE:raise WorkBlocked('reader_code_path_not_available')
         raw=self.gate.git(self.path,'cat-file','blob',entry['blob'])
         if len(raw)!=entry['byteSize']:raise WorkBlocked('reader_code_catalog_changed')
@@ -1033,7 +1033,7 @@ def main():
             parser.error('pinned baseline, gate and expanded read profile required')
         gate=wire.gate_module(args.gate,args.gate_sha256)
         repo=CandidateRepo(args.git_dir,args.baseline,gate,args.git_dir.parent,access_profile=args.access_profile)
-        print(packed(repo.read_code(args.read_code) if args.read_code is not None else repo.source_index()))
+        print(packed(repo.read_code(args.read_code) if args.read_code is not None else repo.source_index(mode='trace-v1')))
         return
     if not args.enable or args.pause_file is None:
         print(packed({'status':'reader_engineering_consumer_disabled'}))

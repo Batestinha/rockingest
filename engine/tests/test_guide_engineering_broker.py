@@ -850,6 +850,10 @@ class ExpandedBrokerTests(unittest.TestCase):
                 index={row['path'] for row in request['sourceIndex']}
                 self.assertIn('packages/climb-assembly/test/assemble.test.ts',index)
                 self.assertIn('engine/rockingest_engine/contracts/rockexplorer.climb_delivery.schema.json',index)
+                self.assertTrue('docs/rocksuite-climb-delivery.md' in index,'missing docs/rocksuite-climb-delivery.md')
+                self.assertTrue('ops/production/rockingest-container-launcher' in index,'missing ops/production/rockingest-container-launcher')
+                self.assertTrue('workers/guide_observer/tests/test_observer.py' in index,'missing workers/guide_observer/tests/test_observer.py')
+                self.assertNotIn('scripts/qualification/compare_sources.py',index)
                 editable={row['path'] for row in request['editableIndex']}
                 self.assertNotIn('packages/climb-assembly/test/assemble.test.ts',editable)
                 self.assertNotIn('engine/rockingest_engine/contracts/rockexplorer.climb_delivery.schema.json',editable)

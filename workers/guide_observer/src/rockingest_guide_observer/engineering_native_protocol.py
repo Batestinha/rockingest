@@ -36,6 +36,44 @@ TRACE_READ_KINDS=ALL_READ_KINDS+('tree_search',)
 TREE_FILE_PAGE=6
 TREE_MAX_SOURCE_BYTES=96*1024*1024
 TREE_SCOPE_KEYS=('$tests','$production','$all')
+# The benchmark mask protects answer-bearing independent corpora/scorer
+# artifacts, not ordinary code. These audited extra paths are read-only;
+# they are deliberately not part of the independent editable gate.
+TRACE_EXTRA_READS=frozenset((
+    'docs/rocksuite-climb-delivery.md','docs/CLIMB_ASSEMBLY_RUNTIME.md',
+    'scripts/qualification/compare_sector_reading.py',
+    'scripts/qualification/score_registered_boulder_guide.py',
+    'scripts/qualification/score_sector_lines.py',
+    'scripts/qualification/score_sidecar_shadow.py',
+    'tests/e2e/compare_topo_partial.mjs',
+    'scripts/tests/fixtures/backup-rehearsal-seed.mjs',
+    'scripts/tests/fixtures/verify-restored-catalog.sql',
+    'scripts/tests/fixtures/verify-restored-migration-ledger.mjs',
+    'scripts/tests/fixtures/verify-restored-storage.mjs',
+    'scripts/tests/fixtures/verify-source-evidence-restore.mjs',
+    'workers/web_capture/tests/fixtures/index.html',
+    'workers/web_capture/tests/fixtures/index_semantically_same.html',
+    'workers/web_capture/tests/fixtures/page2.html',
+    'workers/guide_observer/tests/test_engineering_consumer.py',
+    'workers/guide_observer/tests/test_observer.py',
+    'workers/guide_observer/tests/test_owner_refusal_triage.py',
+    'workers/guide_observer/tests/test_proposals.py',
+    'workers/guide_observer/tests/test_review.py',
+    'workers/guide_observer/tests/test_supervision.py',
+    'ops/production/codex-auth-import',
+    'ops/production/record-subscription-cutover-acceptance',
+    'ops/production/recovery-executor-launcher',
+    'ops/production/recovery-executor-ssh',
+    'ops/production/restricted-egress-firewall',
+    'ops/production/rockingest-container-launcher',
+))
+
+
+def historical_code_path(gate,path,mode):
+    if mode=='trace-v1':
+        return isinstance(path,str) and (gate.code_path(path) or path in TRACE_EXTRA_READS)
+    return (gate.code_path if mode else gate.legacy_code_path)(path)
+
 DIAGNOSIS_CAUSES=('not_applicable','undetermined','source_identity_or_binding','source_observation_unavailable',
     'reader_interpretation_or_mapping','contract_boundary_or_public_representation','test_or_invariant_conflict','outside_authorized_implementation')
 DIAGNOSIS_ACTIONS=('none','retain_hold','request_scoped_evidence','external_engineering_review','independent_contract_review','no_general_change')
@@ -351,7 +389,7 @@ def parse_request(gate,value):
     if isinstance(value,dict) and 'accessProfile' in value:
         if (not expanded or value.get('responseContract')!=expanded_contract(value.get('codeIndexMode')) or
                 not matches(SHA,value.get('sourceIndexSha256')) or not isinstance(value.get('sourceIndex'),list) or
-                not all(fields(row,'path blob byteSize') and (gate.code_path if value.get('codeIndexMode') else gate.legacy_code_path)(row['path']) and matches(OID,row['blob']) and
+                not all(fields(row,'path blob byteSize') and historical_code_path(gate,row['path'],value.get('codeIndexMode')) and matches(OID,row['blob']) and
                         type(row['byteSize']) is int and 0<=row['byteSize']<=gate.MAX_FILE for row in value['sourceIndex']) or
                 len(value['sourceIndex'])>4000 or len({r['path'] for r in value['sourceIndex']})!=len(value['sourceIndex']) or
                 digest(value['sourceIndex'])!=value['sourceIndexSha256']):
