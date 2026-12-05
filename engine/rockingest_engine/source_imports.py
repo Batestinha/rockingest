@@ -50,7 +50,8 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
     'rockingest_engine.website_sector_overview','rockingest_engine.website_sector_capture','rockingest_engine.website_sector_image_evidence',
     'rockingest_engine.website_pitch_capture','website_linked_pitches','website_linked_pitch_traces',
-    'website_authored_cliff',
+    'website_authored_cliff','rockingest_engine.reader_delivery','rockingest_engine.reader_delivery_capabilities',
+    'rockingest_engine.guide_cliff_admission','rockingest_engine.reader_cliff_offer',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
 
 
@@ -314,6 +315,7 @@ def transport_restored(peer,source_id):
 def once(execute=None):
     from .climb_assembly import AssemblerTimeout
     from .guide_literal_offer import STEP as MARKED_STEP
+    from .reader_cliff_offer import STEP as MARKED_CLIFF_STEP
     from .pdf_map_ocr import GuideMapOcrTimeout
     from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
@@ -375,6 +377,9 @@ def once(execute=None):
             step=row['input']['step']
             if execute is None and step.startswith(MARKED_STEP):
                 from .guide_marked_delivery import process
+                execute=process
+            if execute is None and step.startswith(MARKED_CLIFF_STEP):
+                from .guide_cliff_admission import process
                 execute=process
             state,outcome=(execute or read)(row)
             if state not in ('completed','blocked','waiting'):

@@ -118,11 +118,21 @@ async def receive(request:Request):
                     refuse('guide_marked_offer_size_limit',413)
         if len(body)!=length:
             refuse('guide_marked_offer_incomplete',400)
-        offer,key=wire.unwrap(json.loads(body,object_pairs_hook=unique_pairs),cfg[1])
+        envelope = json.loads(body,object_pairs_hook=unique_pairs)
+        from . import reader_cliff_offer
+        cliff = isinstance(envelope,dict) and isinstance(envelope.get('offer'),dict) and envelope['offer'].get('contract')==reader_cliff_offer.CONTRACT
+        if cliff:
+            reader_cliff_offer.checked_envelope(envelope,cfg[1])
+        else:
+            offer,key=wire.unwrap(envelope,cfg[1])
     except (ValueError,TypeError,KeyError,TimeoutError,RecursionError):
         refuse('guide_marked_offer_invalid',400)
-    allow_route(offer,cfg)
-    result=await anyio.to_thread.run_sync(admit,offer,key,cfg)
+    if cliff:
+        from .guide_cliff_admission import admit as admit_cliff
+        result=await anyio.to_thread.run_sync(admit_cliff,envelope,cfg)
+    else:
+        allow_route(offer,cfg)
+        result=await anyio.to_thread.run_sync(admit,offer,key,cfg)
     return JSONResponse(result,202 if result['state']=='queued' else 200,headers={'Cache-Control':'private, no-store'})
 
 

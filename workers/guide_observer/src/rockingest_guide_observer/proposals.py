@@ -755,7 +755,7 @@ def historical_upgrade_one(db,broker,now,interval):
     return reason
 
 
-def physical_upgrade_one(db,broker,now,interval):
+def physical_upgrade_one(db,broker,now,interval,*,retain_marked=False):
     row=db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,a.case_json AS current_case,
         r.key AS previous_key,r.record,x.attempts AS rechecks
         FROM proposal_targets p JOIN sections s USING(source,edition,section)
@@ -817,7 +817,7 @@ def physical_upgrade_one(db,broker,now,interval):
 
     linkage={'previousJobKey':prior['key'],'previousAttemptId':attempt,'previousReceiptSha256':protocol.digest(prior)}
     if (receipt.get('physicalStrategy')!=physical_rock.STRATEGY or receipt.get('physicalUpgrade')!=linkage or
-            receipt.get('key')!=protocol.proposal_key(case,refs) or receipt.get('markedOffer')):
+            receipt.get('key')!=protocol.proposal_key(case,refs)):
         with db:
             save('held','proposal_physical_upgrade_receipt_unverified')
         return 'proposal_physical_upgrade_receipt_unverified'
@@ -838,7 +838,11 @@ def physical_upgrade_one(db,broker,now,interval):
         with db:
             save('held','proposal_physical_upgrade_evidence_changed')
         return 'proposal_physical_upgrade_evidence_changed'
+    signed = receipt.get('markedOffer')
+    receipt = {key:value for key,value in receipt.items() if key!='markedOffer'}
     with db:
+        if retain_marked and signed:
+            marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
                    (receipt['key'],row['key'],now,packed({**receipt,'case':case})))
         db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=? AND result_key=?',
@@ -857,14 +861,55 @@ def transport_deferral(error,now,interval):
     return None
 
 
+def retained_cliff_offer(db,broker,now):
+    policy = marked_delivery.CLIFF_CONTRACT
+    target = db.execute('''SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,r.record,r.key AS attempt_key
+         FROM proposal_targets p JOIN sections s USING(source,edition,section)
+         JOIN capture_scans c USING(source,edition,section) JOIN proposal_results r ON r.key=p.result_key
+         WHERE s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
+         AND json_extract(r.record,'$.case.field')=? AND json_extract(r.record,'$.physicalStrategy')=?
+         AND json_extract(r.record,'$.checks.photographedSurfaceReading')='rock_surface_along_trace'
+         AND json_extract(r.record,'$.provider.startedAt')>? AND r.observed_at<=?
+         AND NOT EXISTS(SELECT 1 FROM marked_offers m WHERE json_extract(m.body,'$.offer.jobKey')=r.key)
+         AND NOT EXISTS(SELECT 1 FROM proposal_source_rechecks x WHERE x.result_key=r.key AND x.policy=?
+                     AND (x.state='complete' OR x.attempts>=3 OR x.next_at>?)) ORDER BY r.observed_at,r.key LIMIT 1''',
+         (physical_rock.FIELD,physical_rock.STRATEGY,now-86_400,now,policy,now)).fetchone()
+    if not target:
+        return None
+    recorded = json.loads(target['record'])
+    case = recorded.pop('case')
+    refs,reason = selection(db,target,case)
+    status = 'retrying'
+    result = None
+    if not reason:
+        try:
+            result = broker.propose(case,refs,recheck_of=recorded['provider']['attemptId'])
+        except FeedError as error:
+            reason = error.reason
+    with db:
+        if result and result.get('markedOffer') and {k:v for k,v in result.items() if k!='markedOffer'}==recorded:
+            marked_delivery.retain(db,result['markedOffer'],case,recorded,now)
+            status = 'complete'
+            reason = 'retained_cliff_offer_attested'
+        else:
+            reason = reason or 'retained_cliff_offer_not_commissioned'
+        db.execute('''INSERT INTO proposal_source_rechecks(result_key,policy,target_key,attempts,next_at,state,reason)
+            VALUES(?,?,?,1,?,?,?) ON CONFLICT(result_key,policy) DO UPDATE SET attempts=attempts+1,
+            next_at=excluded.next_at,state=excluded.state,reason=excluded.reason''',
+                   (target['attempt_key'],policy,target['key'],now+300,status,reason))
+    return reason
+
+
 def run_one(db,broker,now,interval,*,retain_marked=False):
     if recheck_one(db,broker,now,interval,retain_marked):
         return 'retained_attempt_rechecked'
     if result:=historical_upgrade_one(db,broker,now,interval):
         return result
-    physical_upgrade=physical_upgrade_one(db,broker,now,interval)
+    physical_upgrade=physical_upgrade_one(db,broker,now,interval,retain_marked=retain_marked)
     if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
         return physical_upgrade
+    if retain_marked and (attested:=retained_cliff_offer(db,broker,now)):
+        return attested
     row = fair_target(db,now)
     if not row:
         return physical_upgrade

@@ -186,7 +186,7 @@ def _add(record, paths, reason, note):
     record['unverified'] = marks
 
 
-def stamp_unverified(records, rows):
+def stamp_unverified(records, rows, *, cliff_binding=None):
     """Attach marks to the records a doubtful fact actually states.
 
     Returns ``(marked, held)``. ``held`` means at least one doubtful fact is
@@ -209,6 +209,9 @@ def stamp_unverified(records, rows):
             continue
         reason, note = _reason(payload), _note(payload)
         for record in targets:
+            if (cliff_binding and record['id'] in (cliff_binding['rootId'],cliff_binding['cliffId']) and
+                    revision in cliff_binding['statement']['evidenceIds']):
+                continue  # The exact atomic parent mark is handled by the Rules 8 path.
             paths = _paths(payload, record)
             if paths == 'HOLD':
                 # Cited, and the value is identity, geometry, position or the climb's only whereabouts.
@@ -248,7 +251,7 @@ def exact_mark(records,climb,revision,value):
                        for mark in record.get('unverified',[])) for record in records)==1
 
 
-def apply(db, version, candidate, rows):
+def apply(db, version, candidate, rows, *, cliff_owner=None):
     """Stamp marks and the review flag. No-op unless automatic mode is delivering doubts."""
     from .climb_proposals import CORRECTION_PENDING, UNVERIFIED_HELD
     from . import guide_marked_reconciliation
@@ -260,7 +263,11 @@ def apply(db, version, candidate, rows):
             candidate['errors']=sorted({*candidate.get('errors',[]),UNVERIFIED_HELD})
         return
     records=candidate.get('records') or []
-    marked, held = stamp_unverified(records, rows)
+    cliff = None
+    if cliff_owner is not None and not candidate.get('errors'):
+        from .reader_delivery import marked_cliff
+        cliff = marked_cliff(version,candidate,rows,cliff_owner)
+    marked, held = stamp_unverified(records, rows,cliff_binding=cliff)
     errors = set(candidate.get('errors') or [])
     if held or any(p.get('field')!='description' or not p.get('uncertain') or
                    not exact_mark(records,candidate['id'],p['revisionId'],p['value']) for p in literals):
@@ -273,6 +280,10 @@ def apply(db, version, candidate, rows):
     if errors != set(candidate.get('errors') or []):
         candidate['errors'] = sorted(errors)
     if candidate.get('errors'):
+        return
+    if cliff:
+        from .reader_delivery import record_cliff_mark
+        record_cliff_mark(candidate,cliff)
         return
     row = db.execute(f'''SELECT {source_automatic_sql()} automatic FROM versions v
         JOIN sources s ON s.id=v.source_id WHERE v.id=%s''', (version['id'],)).fetchone()

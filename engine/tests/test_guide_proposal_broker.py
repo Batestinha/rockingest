@@ -1163,6 +1163,20 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(self.post(request).json(),result)
             self.assertEqual(calls,['canary','canary','proposal'])
 
+            from rockingest_engine import reader_cliff_offer, reader_delivery_capabilities
+            permit = Path(self.config['state']).with_name('cliff-signing-test')
+            permit.write_text('a'*64)
+            with patch.dict('os.environ',{'GUIDE_MARKED_BROKER_SIGNING_KEY_FILE':str(permit),
+                                          reader_delivery_capabilities.OPT_IN:'1'}):
+                replay = {**request,'recheckOf':result['provider']['attemptId']}
+                ready = self.post(replay).json()
+                signed = ready.pop('markedOffer')
+                self.assertEqual(ready,result)
+                self.assertEqual(reader_cliff_offer.checked_envelope(signed,bytes.fromhex('a'*64))[0]['receipt'],result)
+                missing = {**replay,'case':{**case,'targetKey':'0'*64}}
+                self.assertEqual(self.post(missing).json(),{'error':'proposal_retained_attempt_unavailable'})
+            self.assertEqual(calls,['canary','canary','proposal'])
+
             case['targetKey'] = '2'*64
             specs.pop()
             parts.pop()

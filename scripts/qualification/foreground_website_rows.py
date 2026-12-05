@@ -414,7 +414,8 @@ def gallery_subject(db, version, page, unit, entry, views, parent, counts):
     return entity, subject
 
 
-def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None, *, section_subjects=None):
+def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None, *, section_subjects=None,
+             reader_section=None, reader_capabilities=frozenset()):
     edition, source = str(version["id"]), str(version["source_id"])
     data = {"sourceId": source, "rows": evidence, "snapshot": owner, "settledSubjectIds": settled,
             "pendingMediaSubjects": pending, "photos": photos}
@@ -430,7 +431,8 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
             item["evidenceRevisionIds"] = sorted(str(r["revision_id"]) for r in rows
                                                  if r["payload"]["sourceSubjectId"] in item["dependencies"])
             item["mediaSha256"] = climb_assembly.wire_digest([m for m in photos if m["subjectId"] in item["dependencies"]])
-            climb_assembly.persist_candidate(db, version, item, rows, owner, schedule_delivery=False)
+            climb_assembly.persist_candidate(db,version,item,rows,owner,schedule_delivery=False,
+                                              reader_section=reader_section,reader_capabilities=reader_capabilities)
             if not item["errors"]:
                 current[item["id"]] = stable_id(edition, item["id"], item["dependencySha256"], climb_assembly.RECIPE)
     return candidates, current
@@ -789,6 +791,7 @@ def run(args):
         languages = {doc["language"] for _, doc in docs}
         evidence_by_slot = {}
         composite_pages = {}
+        route_entities = {}
         inventory_by_key = {(row["place"],row["number"],row["name"]):row for row in inventory
                             if not row.get("sourceRowKey")}
         for entry in checked:
@@ -798,6 +801,7 @@ def run(args):
             parent = row_parent(context, entry["place"], views, plates, entry["label"])
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
+            route_entities[subject] = e
             subjects.append(subject)
             key = (entry["place"],entry["label"],entry["name"])
             for view in inventory_by_key[key]['appearances']:
@@ -1002,6 +1006,11 @@ def run(args):
         for entry in inventory:
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
+        marked_subject = None
+        if selection:=getattr(args,'marked_cliff_placement',None):
+            from rockingest_engine.guide_cliff_admission import stage as stage_marked_cliff
+            marked_subject = stage_marked_cliff(db,version,selection,context,sector_id,inventory,
+                                               {**plates,**composite_plates},route_entities,photo_archive,counts)
         save_inventory(db,1)
         linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments', [])
                             if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
@@ -1052,10 +1061,12 @@ def run(args):
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]
     routing, name_checks, location_checks = {}, {}, {}
-    section_subjects = set(subjects) | set(gallery_subjects) | set(pitch_parents)
+    section_subjects = {marked_subject} if marked_subject else set(subjects) | set(gallery_subjects) | set(pitch_parents)
+    from rockingest_engine import reader_delivery_capabilities
+    reader_scope = {'reader_section':args.sector_url,'reader_capabilities':reader_delivery_capabilities.available()}
     while True:
         candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending,
-                                       section_subjects=section_subjects)
+                                       section_subjects=section_subjects,**reader_scope)
         new_routes = check_approaches(args.version_id, routing)
         new_names = check_names(args.version_id, candidates, unnamed_by_subject, name_checks)
         new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
@@ -1065,12 +1076,12 @@ def run(args):
     by_id = {item["id"]: item for item in candidates}
     def rebuild(fresh, ids):
         rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
-                                   {by_id[key]["subjectId"] for key in ids})
+                                   {by_id[key]["subjectId"] for key in ids},**reader_scope)
         by_id.update((item["id"], item) for item in rebuilt)
         return [{"climbId": item["id"], "assemblyId": sealed.get(item["id"]), "errors": item["errors"]}
                 for item in rebuilt]
     delivery = reconcile_deliveries(args.source_id, args.version_id, delivery, rebuild)
-    if pitch_parents:
+    if pitch_parents and not marked_subject:
         # A pitch can reference a route the receiver already owns. The route's
         # complete sequence can then reference the individually acknowledged pitches.
         route_ids={c["subjectId"]:c["id"] for c in candidates if c["subjectId"] in set(pitch_parents.values())}
@@ -1083,7 +1094,7 @@ def run(args):
             if not selected:
                 continue
             while True:
-                batch,seals=assemble(version,fresh,rows,evidence,settled,photos,pending,selected)
+                batch,seals=assemble(version,fresh,rows,evidence,settled,photos,pending,selected,**reader_scope)
                 if not check_names(args.version_id,batch,unnamed_by_subject,name_checks):
                     break
             by_id.update((c["id"],c) for c in batch)

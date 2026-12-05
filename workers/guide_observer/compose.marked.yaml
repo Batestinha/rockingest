@@ -13,6 +13,7 @@ services:
   broker:
     environment:
       GUIDE_MARKED_BROKER_SIGNING_KEY_FILE: /broker/marked-signing-key
+      ROCKINGEST_READER_DELIVERY_RULES8: ${ROCKINGEST_READER_DELIVERY_RULES8:-0}
     volumes:
       - type: bind
         source: ${GUIDE_MARKED_BROKER_SIGNING_KEY_FILE:?Set the private broker signing identity}
