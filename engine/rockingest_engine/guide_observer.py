@@ -729,7 +729,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs, disposition
     from .guide_historical_questions import evidence as question_evidence
-    from . import guide_anonymous_face as faces, guide_grade_conflict as grades, guide_physical_rock as physical, guide_website_assessment as website
+    from . import guide_anonymous_face as faces, guide_grade_conflict as grades, guide_physical_rock as physical, guide_related_surface as surfaces, guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
@@ -747,7 +747,8 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
             physical_packets = physical.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
             grade_packets = grades.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
             face_packets = faces.ordinary_packets(row,inventory,bound['section'],found,index.get('entries',[]))
-            found = [*found,*((item,specs) for item,specs,_ in (*physical_packets,*grade_packets,*face_packets))]
+            surface_packets = surfaces.packets(db,row,inventory,bound['section'],found,index.get('entries',[]))
+            found = [*found,*((item,specs) for item,specs,_ in (*physical_packets,*grade_packets,*face_packets,*surface_packets))]
         if bound.get('website_scope_ready') and not refreshing:
             found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
@@ -836,7 +837,7 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         spec = value['evidence']
-        if packet := spec.get('websiteItem') or spec.get('physicalRockItem') or spec.get('anonymousFaceItem') or spec.get('gradeConflictItem'):
+        if packet := spec.get('websiteItem') or spec.get('physicalRockItem') or spec.get('anonymousFaceItem') or spec.get('gradeConflictItem') or spec.get('relatedSurfaceItem'):
             if row['media_type']=='application/zip':
                 from . import website_inventory_continuity as continuity
                 bound=bound_inventory(db,edition,inventory)
@@ -844,7 +845,15 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
                     raise HTTPException(409,'website_inventory_refresh_pending')
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')
-            if spec.get('gradeConflictItem'):
+            if spec.get('relatedSurfaceItem'):
+                from .guide_capture_coverage import website
+                from .guide_related_surface import read
+                bound = bound_inventory(db,edition,inventory)
+                entries = db.execute("SELECT input->'entries' AS entries FROM units WHERE id=%s AND version_id=%s",
+                                     (inventory,edition)).fetchone()['entries']
+                data,mime,source_digest = read(db,row,inventory,bound['section'],item,spec,entries,
+                                                website(row,bound['section'],db))
+            elif spec.get('gradeConflictItem'):
                 from .guide_capture_coverage import website
                 from .guide_grade_conflict import read
                 bound = bound_inventory(db,edition,inventory)

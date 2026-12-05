@@ -187,6 +187,113 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(changed.status_code,409)
             self.assertEqual(len(self.calls),3)
 
+    def test_aggregate_related_surface_uses_same_atomic_budget_and_replays_settled(self):
+        from rockingest_guide_observer import related_surface as profile
+        from rockingest_engine import guide_qualification_fence as fence
+        case={**SCOPE,'field':profile.FIELD,'slot':1,'sourceLocation':{
+            'captureItemKey':REF['itemKey'],'accountingKey':'4'*64}}
+        # Deliberately invented but fully bound source packet. Broker reads the
+        # ordinary feed contract, not an authority embedded in the model reply.
+        specs=[]; documents={}
+        def spec(role,kind,data=None):
+            ident=protocol.digest([role,len(specs)])
+            digest=protocol.digest(['fixture body',len(specs)])
+            row={'id':ident,'kind':kind,'role':role,'page':None,'sha256':digest}
+            specs.append(row)
+            if data is not None:documents[ident]=data
+            return row
+        tables=[]
+        publisher={'collection':'rows','sourceSectorId':'one','sourceRowId':'four','datasetShas':['7'*64]}
+        for lang in ('pt','en'):
+            row=spec(profile.TABLE,website.TEXT)
+            locator={'language':lang,'sourceSha256':row['sha256']}
+            documents[row['id']]={'kind':'tableRow','name':case['name'],'number':case['number'],
+                                   'place':case['place'],'locator':locator}
+            tables.append({'evidenceId':row['id'],'locator':locator,'publisherRecord':publisher})
+        photos=[]
+        def photo(role,title):
+            row=spec(role,website.IMAGE)
+            photos.append({'evidenceId':row['id'],'role':role,'title':title,'caption':'printed',
+                           'originalSha256':row['sha256']})
+            return row
+        primary=photo(profile.PRIMARY,'Target')
+        peer=photo(profile.PEER,'Peer')
+        caption=spec(profile.PRIMARY_TEXT,website.TEXT,{'kind':'gallery','slot':1,'title':'Target','caption':'printed'})
+        peer_caption=spec(profile.PEER_TEXT,website.TEXT,{'contract':profile.STRATEGY,'originalSha256':peer['sha256'],
+            'registeredObservationSha256':'9'*64,'title':'Peer','caption':'printed'})
+        candidates=[]
+        for i in (0,1):
+            citation={'sourceDocumentId':case['editionId'],'sourceText':'A distinct documented feature '+str(i)}
+            locator={'domPath':'heading-'+str(i)}
+            row=spec(profile.CANDIDATE_TEXT,website.TEXT,{'kind':'sectionText','locator':locator,
+                                                         'verifiedExcerpt':citation['sourceText']})
+            picture=photo(profile.CANDIDATE,'Candidate '+str(i))
+            subject,record=uid(40+i),uid(50+i)
+            candidates.append({'candidateId':protocol.digest([subject,record,citation]),'sourceSubjectId':subject,
+              'recordId':record,'name':'Feature '+str(i),'sourceCitation':citation,'locator':locator,
+              'citationEvidenceId':row['id'],'photoEvidenceIds':[picture['id']]})
+        proof={'strategy':profile.STRATEGY,'targetSubjectId':uid(60),'targetNumber':case['number'],'name':case['name'],
+            'sourceGeometrySha256':'8'*64,'registeredObservationSha256':'9'*64,'sourceOriginalSha256':primary['sha256'],
+            'tablePublisherId':['rows','one','four'],'tables':tables,'photos':photos,'candidates':candidates,
+            'primaryCaptionEvidenceId':caption['id'],'peerCaptionEvidenceId':peer_caption['id'],'registrationSummary':{}}
+        manifest={**{k:case[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')},
+            'contract':website.CONTRACT,'complete':True,'scopeSha256':'4'*64,'questionKey':'4'*64,'originals':specs[:],
+            'sourceProof':proof}
+        final=spec('inspectionScope',website.MANIFEST,manifest);final['sha256']='4'*64
+        refs=[{**REF,'evidenceId':row['id']} for row in specs]
+        by_id={row['id']:row for row in specs}
+        other={**SCOPE,'sourceId':uid(81),'editionId':uid(82),'targetKey':'e'*64}
+        passive={**SCOPE,'sourceId':uid(91),'editionId':uid(92),'targetKey':'a'*64}
+        window=self.aggregate_window([case,other,passive],max_attempts=3,max_canaries=2)
+        window['scopes'][2]['routes']=[]
+        self.headers['X-Guide-Qualification-Window']=protocol.digest(window)
+        ordinary_feed=self.evidence
+        with BytesIO() as out:
+            Image.new('RGB',(80,80),'tan').save(out,format='PNG')
+            png=out.getvalue()
+        def evidence(source,*args):
+            if source!=case['sourceId']:return ordinary_feed(source,*args)
+            row=by_id[args[3]]
+            image=row['kind']==website.IMAGE
+            return (png if image else protocol.canonical(documents[row['id']])),PageHeaders({
+                'Content-Type':'image/png' if image else 'application/json','X-Evidence-Edition-Sha256':SOURCE_SHA,
+                'X-Evidence-Source-Sha256':row['sha256'],'X-Evidence-Representation':row['kind'],
+                'X-Evidence-Role':row['role'],'X-Evidence-Page':'0'})
+        calls=[]
+        ordinary_native=self.native
+        def native(route,prompt,schema,images,config,identifier):
+            if schema==profile.SCHEMA:
+                if len(images)==1:
+                    calls.append('related_canary')
+                    answer=broker.related_surface_canary_fixture('112345')[2]
+                else:
+                    calls.append('related_proposal')
+                    self.assertEqual(len(images),4)
+                    answer={'decision':'abstain','candidateId':'','reason':'competing_features',
+                            'evidenceIds':[primary['id'],peer['id']]}
+                return protocol.canonical(answer).decode(),{}
+            return ordinary_native(route,prompt,schema,images,config,identifier)
+        body={'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+        with patch.object(self,'evidence',side_effect=evidence),patch.object(broker,'native',side_effect=native):
+            blocked=self.post({**body,'case':{**case,'field':'websiteGradeConflict'}})
+            self.assertEqual((blocked.status_code,blocked.json()['error']),(403,fence.FIELD))
+            first=self.post(body)
+            self.assertEqual(first.status_code,200,first.text)
+            self.assertEqual(first.json()['checks']['ownerDisposition'],'refused')
+            self.assertEqual(calls,['related_canary','related_proposal'])
+            ordinary=self.post({'contract':protocol.CONTRACT,'case':other,'evidence':[REF]})
+            # The generic field still needs its distinct canary. It consumes
+            # the remaining reservation; its proposal cannot exceed the cap.
+            self.assertEqual(ordinary.status_code,200,ordinary.text)
+            self.assertEqual((ordinary.json()['status'],ordinary.json()['reason']),
+                             ('proposal_qualification_window_held',fence.EXHAUSTED))
+            self.assertEqual(self.calls,['canary'])
+            self.assertEqual(self.post(body).json(),first.json())
+            status=self.client.get('/guide-proposals/v1/qualification-window',headers=self.headers).json()
+            self.assertEqual((status['attempts'],status['canaries'],status['nativeBlocked']),(3,2,fence.EXHAUSTED))
+            self.assertEqual(calls,['related_canary','related_proposal'])
+            self.assertEqual(self.post({'contract':protocol.CONTRACT,'case':passive,'evidence':[REF]}).status_code,503)
+
     def test_aggregate_atomic_cap_across_two_sqlite_connections(self):
         from threading import Barrier
         from rockingest_engine import guide_qualification_fence as fence

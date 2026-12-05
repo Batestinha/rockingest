@@ -441,3 +441,107 @@ waiting, without interrupting a native call and without claiming source
 completion. Per-source current deterministic matches/mismatches and unscored
 reasons complement, not replace, the separately controlled independent
 references. See the normal [frozen qualification entry points](../workers/guide_observer/README.md#frozen-multi-source-qualification-private-only).
+
+### Captured linked overview photographs (physical-face observation)
+
+A website's sector catalogue and its route-bearing gallery can be accompanied
+by a separate overview on the **same immutable source edition**. The
+deterministic reader now reopens a uniquely linked authored section of such an
+overview for still-unresolved physical-parent records with an already verified
+source trace. It requires two current language placements, the exact native
+section link to the corresponding sector, the ordered Wix source collection,
+and the exact captured image URL/body. On older frozen inventory versions that
+omit the gallery caption metadata, it binds the raw original HTML's physically
+rendered image to the same stored native DOM path and unique image asset, then
+reads the bound source collection; it does not treat matching names or slugs
+as proof by themselves.
+
+The additional reader computes reciprocal, spatially distinct local image
+correspondences around the existing trace, excludes coloured ink, printed
+numbers/words, and checks robust two-dimensional texture on both sides of the
+climbed corridor. The source and comparison frames and correspondence
+coordinates are retained; supported corridor coverage is reported separately
+from the two endpoints. This permits a genuine **partial physical surface
+observation**, not transfer of a route trace, without asserting a false full
+route coverage.
+
+This observation is written only to the held inventory appearance. The reader
+reopens the current verified trace requirement (same subject/number, slot,
+source citation, original body, and geometry hash) and preserves the separate
+publisher names/wording even if they differ. It makes no physical-parent
+assignment, does not merge or split a rock from a heading, does not create a
+coordinate or an omission, does not mark a source review as verified, and does
+not alter existing drawing proof or owner eligibility. An unbound or conflicting
+capture, missing bytes, duplicate image, unrelated section, or insufficient
+registration remains unresolved. The analysis is bounded (eight held
+appearances, sixty-four pairs) and runs outside the inventory-write transaction;
+a complete scan may be reused under the exact current source/trace/read
+generation after all retained comparison and original bytes reopen. An
+incomplete scan is never sealed as a completed observation scan or as source
+absence.
+
+Focused tests include original legacy-shaped DOM and multilingual conflicting
+controls, protected geometry-digest binding, positive partial registration,
+unrelated and one-sided surface negatives, and exact cache replays. The optional
+retained-source regression exercises these checks against a current four-hold
+inventory, 14 separately captured overview photographs in its existing source
+archive, and a previously verified geometry roster. It is a local source
+observation fixture, not a qualification receipt or deployed behavior.
+
+The optional normal read-only sidecar profile
+`websiteRelatedSurfaceIdentity` is a *different* question from the shared
+anonymous-face/multi-number profile. It is available only for a genuinely
+current, still-held single-number observation with deterministic registered
+target-to-peer surface evidence. The source API must re-open the same source
+edition, exact current verified trace requirement, both native publisher table
+rows and primary gallery placement, the separately captured related overview
+image and authored captions in both languages, and the complete bounded
+roster of existing documented feature alternatives. Each alternative is
+itself tied to a currently retained ordinary source subject/record, exact
+authored description or named-gallery caption and its own actual registered
+comparison original(s). An old source prose block larger than ordinary
+coverage's text cap contributes only the exact verified named subheading
+excerpt; no new source claim is inferred by cutting that block. Changed,
+crossed, unknown, truncated or absent evidence withholds the packet.
+
+The source side is opt-in:
+`ENGINE_GUIDE_OBSERVER_RELATED_SURFACE_QUESTIONS=enabled` on the private
+read-only guide-observer API role only. The ordinary signed `/coverage`
+roster and `/evidence` capability path expose the field. Authorization,
+expiry, current inventory and original byte checks remain those of the
+existing source API; no new owner/producer grant is needed. The coverage
+packet and the proposal journal identity bind the comparison scope, the
+registered observation and all selected native original IDs. A mere current
+inventory-pointer change with identical evidence cannot create another
+billable broker key; stale capabilities and changed returned evidence are
+still refused.
+
+The broker uses its existing finite routed provider policy and its separately
+versioned `rockingest.guide-website-related-surface-identity.v1` strategy and
+`guide-website-related-surface-identity-canary-v1` visual/structured canary.
+It proposes one *existing* enumerated feature only after citing the target
+and registered peer and both captions/table rows and the competing feature
+citations/photos. It has explicit abstention, strict known candidate/evidence
+IDs and no arbitrary owner record payload. All successful native readings
+stay review-only and the physical-parent hold remains pending; an existing
+verified route trace does not become pending or acquire an invented geometry.
+The existing anonymous-face and other broker profiles retain their keys.
+Neither this field nor its canary can authorize a parent, coordinates, an
+omission, a new unnamed physical entity or delivery.
+
+The stock ordinary operator entrypoints are unchanged; after a normal
+deterministic source refresh exposes the exact observation, use the existing
+scoped read-only observer state and the normal proposal worker's
+`--plan-only --native-field websiteRelatedSurfaceIdentity --once` until
+the ordinary current capture plan is complete. No broker credentials or
+marked writer are provided for planning. Re-open the planned signed packet and
+inspect it independently; a zero-case plan or stale/slow read is a refusal,
+not a commissioned case. In a separately authorized finite, non-writing
+study, the existing broker CLI
+`python -m rockingest_engine.guide_proposal_broker canary --website-assessment websiteRelatedSurfaceIdentity`
+commissions the real selected route on this exact distinct schema before a
+normal `--native-field websiteRelatedSurfaceIdentity` worker turn. Existing
+journal, spend/route cooldowns, scope fence, pause and source evidence
+reopening remain mandatory. Never start a new broker database or repeat an
+unknown/ambiguous paid call merely because the previous source inventory or
+field name changed. A new canary cannot itself qualify source content.

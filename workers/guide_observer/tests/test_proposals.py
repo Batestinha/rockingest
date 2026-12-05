@@ -317,14 +317,29 @@ class CaptureCases(unittest.TestCase):
                         website_assessment.TEXT,website_assessment.MAP,website_assessment.IMAGE,website_assessment.MANIFEST)]}
         items=[packet('map held','websiteGuideMapImage',True),packet('place held','websiteLocation',True),
                packet('physical held','websitePhysicalRock',True),packet('grade conflict','websiteGradeConflict',True),
-               packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
+               packet('related surface','websiteRelatedSurfaceIdentity',True),packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
         self.store('A',page('A',A,[]))
         self.capture('A',coverage([*items,capture_row('unrelated','6')]))
         with self.db:
             proposals.choose_targets(self.db,120,'stable',1)
         cases=[json.loads(row[0]) for row in self.db.execute('SELECT case_json FROM proposal_targets')]
-        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},{'websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict'})
+        self.assertEqual({case['field'] for case in cases if case['kind']=='held'},{'websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict','websiteRelatedSurfaceIdentity'})
         self.assertEqual(sum(case['kind']=='sample' and case['field'] in website_assessment.FIELDS for case in cases),1)
+        # The three-source selector must filter fields and exact source
+        # edition before LIMIT, including the new singleton website field.
+        route='9'*64
+        from rockingest_guide_observer import qualification_scope
+        window={'contract':qualification_scope.MULTI,'scopes':[
+            {'sourceId':SOURCE,'editionId':EDITION,'editionSha256':ORIGINAL,
+             'fields':['websiteRelatedSurfaceIdentity'],'routes':[route]},
+            {'sourceId':str(UUID(int=501)),'editionId':str(UUID(int=502)),'editionSha256':'8'*64,
+             'fields':['websiteGradeConflict'],'routes':[]},
+            {'sourceId':str(UUID(int=503)),'editionId':str(UUID(int=504)),'editionSha256':'7'*64,
+             'fields':['websitePhysicalRock'],'routes':[route]}]}
+        selected=proposals.fair_target(self.db,120,scope_window=window)
+        self.assertEqual(json.loads(selected['case_json'])['field'],'websiteRelatedSurfaceIdentity')
+        window['scopes'][0]['routes']=[]
+        self.assertIsNone(proposals.fair_target(self.db,120,scope_window=window))
         physical = next(case for case in cases if case['field']=='websitePhysicalRock')
         self.assertEqual((physical['slot'],physical['panelId']),(2,'f'*64))
         row=proposals.fair_target(self.db,120)
