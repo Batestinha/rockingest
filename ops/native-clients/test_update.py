@@ -202,3 +202,25 @@ class ClaudeMetadataTests(unittest.TestCase):
         self.assertEqual(len(public['enabledAccounts']),3)
         self.assertEqual(len(private['registeredAccounts']),4)
         self.assertNotIn(route.aref(disabled),{r['accountRef'] for r in public['assignedRoutes']})
+
+class BoardDeferralTests(unittest.TestCase):
+    def test_pending_build_never_releases_board(self):
+        calls=[]
+        def invoke(script,action,*args,**kwargs):
+            calls.append(action)
+            return {'contract':'rockingest.native-client-board-lease.v1','attemptId':S,
+                    'state':'acquired','boardLineSha256':T}
+        with patch.object(update,'run',invoke):
+            with self.assertRaises(update.PendingBuild):
+                with update.board(S):raise update.PendingBuild()
+        self.assertEqual(calls,['acquire'])
+    def test_only_typed_pre_admission_deferral(self):
+        import subprocess,json
+        payload={'contract':'rockingest.native-client-release-deferred.v1','reason':'pressure_witness_stale',
+                 'nextTrigger':'fresh_nonstarving_pressure_witness','activated':False}
+        with patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],75,json.dumps(payload).encode(),b'')):
+            with self.assertRaises(update.Deferred):update.command(['fixture'])
+        payload['activated']=True
+        with patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],75,json.dumps(payload).encode(),b'')):
+            with self.assertRaises(ValueError) as error:update.command(['fixture'])
+            self.assertNotIsInstance(error.exception,update.Deferred)

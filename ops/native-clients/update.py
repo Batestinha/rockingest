@@ -56,8 +56,23 @@ def dump(path,value,mode=0o600,immutable=False):
 
 def now():return datetime.now(timezone.utc).isoformat()
 
+class Deferred(ValueError):
+    def __init__(self,receipt):
+        super().__init__('native_client_update_pressure_deferred');self.receipt=receipt
+
+class PendingBuild(ValueError):
+    def __init__(self):super().__init__('native_client_guarded_build_unconfirmed')
+
+
 def command(args,timeout=60,*,cwd=None):
     result=subprocess.run([str(a) for a in args],capture_output=True,timeout=timeout,cwd=cwd)
+    if result.returncode==75 and len(result.stdout)<=4096:
+        try:value=json.loads(result.stdout)
+        except (ValueError,UnicodeError):value=None
+        if isinstance(value,dict) and value.get('contract')=='rockingest.native-client-release-deferred.v1' and           value.get('activated') is False and value.get('nextTrigger')=='fresh_nonstarving_pressure_witness':
+            raise Deferred(value)
+    if result.returncode and result.stderr.strip()==b'native release refused: guarded_build_cancel_is_pending_leave_lease':
+        raise PendingBuild()
     need(result.returncode==0 and len(result.stdout)<=4*1024*1024,'native_client_update_step_failed')
     return result.stdout
 
@@ -106,14 +121,20 @@ def board(attempt):
     need(acquired['contract']=='rockingest.native-client-board-lease.v1' and acquired['attemptId']==attempt and
          acquired['state']=='acquired' and freeze.SHA.fullmatch(acquired['boardLineSha256']),
          'native_client_board_lease_unavailable')
-    outcome='blocked'
+    outcome='blocked';leave_lease=False
     try:
         yield
         outcome='completed'
+    except PendingBuild:
+        # Exact stock adapter receipt says a child may still own guarded
+        # build capacity. Never claim the board slot released.
+        leave_lease=True
+        raise
     finally:
-        result=run('board-relay.py','release','--attempt',attempt,'--outcome',outcome,timeout=660)
-        need(result['contract']=='rockingest.native-client-board-lease.v1' and result['attemptId']==attempt and
-             result['state']=='released','native_client_board_release_unconfirmed')
+        if not leave_lease:
+            result=run('board-relay.py','release','--attempt',attempt,'--outcome',outcome,timeout=660)
+            need(result['contract']=='rockingest.native-client-board-lease.v1' and result['attemptId']==attempt and
+                 result['state']=='released','native_client_board_release_unconfirmed')
 
 def board_heartbeat(attempt):
     result=run('board-relay.py','heartbeat','--attempt',attempt,timeout=660)
@@ -321,6 +342,8 @@ def update(config):
     commit,tree=current_checkout(source,prior_commit)
     need(commit==prior_commit and tree==prior_tree,'native_client_update_main_ahead_of_release')
     signed_bytes=SIGNATURE.read_bytes();signed_sha=sha256(signed_bytes).hexdigest()
+    if decision['candidatePinsSha256']==decision['pinSha256']:
+        publish('blocked','runtime_pin_repair_requires_normal_release',decision=decision);return
     candidate_sha=decision['candidatePinsSha256']
     latest_sha=decision['candidatePins']['officialLatestReceiptSha256']
     identity=freeze.digest({'prior':prior_commit,'priorImages':decision['liveRuntime'],'pinsSha':candidate_sha,'signedRelease':signed_sha})
@@ -377,8 +400,19 @@ def update(config):
     request_sha=dump(request,release_decision,immutable=True)
     with board(identity):
         def adapter(action,document,document_sha,*rest,timeout=90):
-            board_heartbeat(identity)
-            return run('release.py',action,'--plan',document,'--sha256',document_sha,*rest,timeout=timeout)
+            # Only an explicit stock typed pressure-deferred preflight
+            # (no activation) may be retried; preserve each witness and
+            # never restart a potentially still-running/canceled build.
+            deadline=time.monotonic()+1800
+            while True:
+                board_heartbeat(identity)
+                try:return run('release.py',action,'--plan',document,'--sha256',document_sha,*rest,timeout=timeout)
+                except Deferred as error:
+                    directory=attempt/'deferrals';directory.mkdir(mode=0o700,exist_ok=True)
+                    dump(directory/f'{action}-{time.time_ns()}.json',error.receipt,immutable=True)
+                    publish('blocked','waiting_fresh_nonstarving_pressure_witness',decision=decision,window=identity,attempt=identity)
+                    if time.monotonic()+120>deadline:raise
+                    time.sleep(120)
         stage(attempt,'plan',lambda:adapter('plan',request,request_sha))
         plan=attempt/'plan.json';_,plan_sha=read(plan)
         for role in ('engine','automation'):
@@ -446,7 +480,7 @@ def update(config):
 
 def settle_safe_failure(code):
     custody=ROOT/'active-attempt.json'
-    if not custody.is_file():return
+    if not custody.is_file() or code=='native_client_guarded_build_unconfirmed':return
     current,_=read(custody);attempt=Path(current['root']);identity=current['attemptId']
     need(attempt.parent==STAGING and attempt.name in ('rockingest-native-release-'+identity,'rockingest-native-model-'+identity),
          'native_client_update_custody_invalid')
