@@ -1,4 +1,6 @@
 """Read-only comparative source grade question; never a verified effective grade."""
+import json
+
 FIELD='websiteGradeConflict'
 STRATEGY='rockingest.guide-website-grade-conflict.v1'
 CANARY='guide-website-grade-conflict-visual-schema-v1'
@@ -38,6 +40,11 @@ def bind(case,manifest,records):
             not p.checksum(owner['payloadSha256']) or type(owner['revision']) is not int or owner['revision']<1 or
             owner['effectiveGrade'] is not None or
             sorted(s['role'] for s in specs.values())!=sorted([TABLE,TABLE,CAPTION,CAPTION,MODERN,HIST_TEXT,HIST_TEXT,HIST_FULL,HIST_CROP])):
+        return False
+    if any(s['id']!=p.digest([case['sourceLocation']['captureItemKey'],{k:v for k,v in s.items() if k!='id'}]) or
+           s.get('gradeConflictItem')!=case['sourceLocation']['captureItemKey'] or
+           s.get('questionKey')!=manifest['scopeSha256'] or s.get('targetSubjectId')!=proof['targetSubjectId']
+           for s in specs.values()):
         return False
     if any((r['number'],r['name'])!=(case['number'],case['name']) or not isinstance(r['literal'],str) or not r['literal']
            for r in readings.values()):
@@ -83,7 +90,7 @@ def context(case,manifest,records):
             item.update(attachment=r['attachment'],readFrame=r['readFrame'])
             if s['role']==HIST_CROP:item['sourcePixelBox']=s['sourcePixelBox']
         else:
-            item['sourceExcerpt']=p.sanitized(__import__('json').dumps(r['websiteData'],ensure_ascii=False))
+            item['sourceExcerpt']=p.sanitized(json.dumps(r['websiteData'],ensure_ascii=False))
         parts.append(item)
     return {'question':'compare_grade_conflict','targetNumber':case['number'],'name':p.sanitized(case['name']),
             'originals':parts,'historicalCropIsSameSheet':True,'ownerChangeAuthorized':False}
@@ -121,6 +128,7 @@ def audit(case,answer,manifest):
         return w.rejected('grade_conflict_abstention_invalid',len(wanted))
     return answer,{'status':'website_assessment_observed','gradeConflictPending':True,'pitchOrderPending':True,
                    'ownerDisposition':'refused','ownerRefusal':'independent_grade_precedence_required',
-                   'effectiveGrade':None,'acceptedOwner':manifest['sourceProof']['acceptedOwner'],
+                   'effectiveGrade':None,'subtitle':'in conflict','sourcePrecedence':'unresolved',
+                   'literalExtraction':'partial' if unknown else 'complete','acceptedOwner':manifest['sourceProof']['acceptedOwner'],
                    'literalReadingsMatched':len(wanted)-sum(r['literal'] is None for r in seen.values()),
                    'allAlternatives':[wanted[k] for k in sorted(wanted)],'scopeSha256':manifest['scopeSha256']}

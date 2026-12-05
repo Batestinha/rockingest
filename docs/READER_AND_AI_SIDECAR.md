@@ -201,3 +201,38 @@ request and the ordinary durable broker journal and budget. A replay of a
 settled attempt reopens its evidence and cannot charge again; a changed
 question must be deliberately reviewed and authorized separately. Do not
 repeat an ambiguous native outcome.
+
+### Website printed grade conflict (read-only proposal profile)
+
+`websiteGradeConflict` is independent of the ordinary grade-literal and grade conversion
+questions. A current `printed_panel_grade_discrepancy` hold can admit a proposal
+only with one exact accepted, receipt-bound source climb with no effective grade,
+both publisher table mirrors, both numbered modern captions, the corresponding
+modern original, the distinct historical sheet and both its archived caption
+placements, and an exact native rectangle crop of the printed legend row. The
+normal signed `/coverage` adds the packet; the same current owner receipt, source
+subject, edition, inventory, row, original and crop are rechecked on reopening
+every capability. Missing, ambiguous or changed originals cannot dispatch.
+
+The native strategy `rockingest.guide-website-grade-conflict.v1` has its own
+randomized visual + structured canary `guide-website-grade-conflict-visual-schema-v1`
+and immutable question key. It is not authorized by an older generic grade or
+map canary. A bounded study enumerates normal coverage, selects the first
+eligible returned packet, opens all ten signed references, and either refuses
+without spend or admits one commissioned native call. The ordinary worker uses
+the same capture/subject question and broker job identity. A replay uses that
+journal; a stale receipt or source presentation is not silently substituted.
+See `python -m rockingest_guide_observer.grade_conflict_study --help` and the
+existing broker `canary --website-assessment websiteGradeConflict` CLI.
+
+The review reports the subtitle **in conflict**, independently scored literal
+extraction and unresolved source precedence. Bilingual mirrors are not
+independent votes, the crop is not a second original, and commas do not assert
+pitch number/order or grade-system conversion. Independent deterministic checks
+bind exact known literals to their own cited source; unreadable rows may abstain.
+The only proposal is a provisional cited *source reading*; it remains
+unverified, effective grade null, hold and pitch uncertainty retained. No owner
+mark, offer, delivery or content mutation is issued by this profile; even a
+plausible provisional reading requires independent resolution or a future
+separately qualified visibly marked contract across both consuming apps before
+delivery. A successful visual/native response is not a successful grade resolution.

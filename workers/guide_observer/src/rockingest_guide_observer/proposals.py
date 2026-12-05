@@ -174,6 +174,8 @@ def field_from(code):
     value = code.casefold()
     if 'physical_rock' in value or 'rock_position' in value or 'physical' in value:
         return 'physicalRock'
+    if value=='printed_panel_grade_discrepancy':
+        return 'websiteGradeConflict'
     if 'grade' in value:
         return 'grade'
     if 'name' in value:
@@ -413,6 +415,8 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
+    if case['field']=='websiteGradeConflict' and not capture_key:
+        return [],'grade_conflict_complete_comparative_packet_required'
     if case['field'] in website.FIELDS:
         items = capture_rows(db,active,(website.KIND,),keys=(capture_key,))
         if len(items)!=1 or items[0]['questionKey']!=location['accountingKey'] or items[0]['field']!=case['field']:
@@ -580,7 +584,7 @@ def fair_target(db,now):
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
-                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock'),
+                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock','websiteGradeConflict'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 

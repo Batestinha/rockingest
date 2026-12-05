@@ -83,7 +83,7 @@ def packet(edition,inventory,section,row,hold,owner,tables,galleries):
                         o.get('name')==name and o.get('confidence',0)>=75 for o in old.get('opticalReadings',[]))):
         return None
     table_pairs=[unique(tables[accounting.native_key(c)]) for c in t['rows']]
-    if not two_languages(table_pairs) or {i['key'] for i,_ in source_rows}!={i['key'] for i,_ in table_pairs}:return None
+    if not two_languages(table_pairs) or not {i['key'] for i,_ in source_rows}<={i['key'] for i,_ in table_pairs}:return None
     publisher={accounting.publisher_id(i['publisherRecord']) for i,_ in table_pairs}
     if len(publisher)!=1 or None in publisher:return None
     source_sector=next(iter(publisher))[1]
@@ -144,21 +144,27 @@ def packet(edition,inventory,section,row,hold,owner,tables,galleries):
     manifest={**common,'complete':True,'scopeSha256':question,'questionKey':question,'sourceProof':proof,
               'originalsSha256':digest(selectors),'originals':[{'id':digest([key,s]),**s} for s in selectors]}
     item={**common,'key':key,'kind':web.KIND,'targeted':True,'questionKey':question,'scopeSha256':question,
-          'sourceSubjectId':row['subjectId'],'slot':history['slot']}
+          'sourceSubjectId':row['subjectId'],'slot':history['slot'],'climbId':row['climbId'],
+          'ownerReceipt':{k:owner[k] for k in ('payloadSha256','revision')}}
     return item,[*selectors,{'kind':web.MANIFEST,'role':'inspectionScope','page':None,'sha256':question,
                            'gradeConflictItem':key,'targetSubjectId':row['subjectId'],'questionKey':question}],manifest
 
 
 def packets(db,edition,inventory,section,found,entries,target=None):
     if edition['media_type']!='application/zip' or edition['sha256']!=edition.get('original_blob'):return []
+    from .source_appearances import project_climb_ids
+    candidates=[dict(r) for r in entries if r.get('subjectId') and
+                (target is None or target==r['subjectId']) and any(i.get('code')==protocol.HOLD for i in r.get('sourceHolds',())
+                if isinstance(i,dict))]
+    if not candidates or len(candidates)>24:return []
+    project_climb_ids(db,edition['id'],candidates)
+    candidates=[r for r in candidates if r.get('climbId')]
+    if not candidates:return []
     tables=defaultdict(list);galleries=defaultdict(list)
     for pair in found:
         i,_=pair
         if i['kind']=='tableRow' and (k:=accounting.native_key(i['locator'])):tables[k].append(pair)
         elif i['kind']=='gallery':galleries[gallery_key(i['locator'])].append(pair)
-    candidates=[r for r in entries if r.get('subjectId') and r.get('climbId') and
-                (target is None or target==r['subjectId']) and any(i.get('code')==protocol.HOLD for i in r.get('sourceHolds',()))]
-    if len(candidates)>24:return []
     from collections import Counter
     subjects=Counter(r.get('subjectId') for r in entries)
     roots=guide_review_output.records(db,edition,{r['climbId'] for r in candidates})

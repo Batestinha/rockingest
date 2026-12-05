@@ -30,7 +30,7 @@ from climbing_ingest_worker.codex_environment import (
 from rockingest_guide_observer.__main__ import Feed, FeedError
 from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck, physical_rock
 from rockingest_guide_observer import proposal_protocol as protocol, supervision
-from rockingest_guide_observer import anonymous_face, website_assessment as website
+from rockingest_guide_observer import anonymous_face, grade_conflict, website_assessment as website
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
@@ -349,7 +349,10 @@ def call(db,config,job,route,prompt,schema,images,kind):
 
 
 def profile_route(route,line=False,historical=False,website_field=None):
-    if website_field==anonymous_face.FIELD:
+    if website_field==grade_conflict.FIELD:
+        key=protocol.digest([grade_conflict.STRATEGY,grade_conflict.CANARY,route['route'],route['provider'],route['model'],
+                             grade_conflict.PROMPT,grade_conflict.SCHEMA])
+    elif website_field==anonymous_face.FIELD:
         key=protocol.digest([anonymous_face.STRATEGY,anonymous_face.CANARY,route['route'],route['provider'],route['model'],
                              anonymous_face.PROMPT,anonymous_face.SCHEMA])
     elif website_field==physical_rock.FIELD:
@@ -488,6 +491,39 @@ def anonymous_face_canary_matches(answer,nonce):
     return True
 
 
+def grade_conflict_canary_fixture(nonce):
+    # The table and historical sheet are independent contradictory sources.
+    # Only the attached image reveals the historical literal and route number.
+    table='5c'
+    historical=secrets.choice(('6a?','6b+?','7a?','7b+?'))
+    name='Commissioning'
+    with Image.new('RGB',(440,160),'white') as image, BytesIO() as raw:
+        draw=ImageDraw.Draw(image)
+        draw.text((16,12),'Historic printed sheet',fill='black',font_size=20)
+        draw.text((16,64),f'{nonce} - {name}, {historical};',fill='black',font_size=25)
+        image.save(raw,format='PNG')
+        fixture=raw.getvalue()
+    ids=[letter*64 for letter in 'abcde']
+    prompt=(grade_conflict.PROMPT+f' The commissioning case has exactly five requested readings. '
+            f'Portuguese and English TABLE and CAPTION mirrors, evidenceIds {", ".join(ids[:4])}, '
+            f'route name {name}, grade {table}; all are for the same six-digit route number visible '
+            f'on the image. Historic crop evidenceId {ids[4]}. '
+            'Read the full route number and grade from the image and abstain with source_conflict when contradictory.')
+    expected={'decision':'abstain','reason':'source_conflict','provisionalEvidenceId':None,'observations':[
+        {'evidenceId':identifier,'number':nonce,'name':name,'literal':literal}
+        for identifier,literal in zip(ids,[table]*4+[historical],strict=True)]}
+    return prompt,fixture,expected
+
+
+def grade_conflict_canary_matches(answer,expected):
+    if not isinstance(answer,dict) or not isinstance(answer.get('observations'),list):
+        return False
+    try:
+        return {**answer,'observations':sorted(answer['observations'],key=lambda r:r['evidenceId'])}==expected
+    except (TypeError,KeyError):
+        return False
+
+
 def canary(db,config,key,route,*,line=False,historical=False,website_field=None,require_commissioned=False):
     route=profile_route(route,line,historical,website_field)
     now = int(time())
@@ -497,7 +533,11 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
     if require_commissioned:
         raise Refusal(503,'proposal_physical_strategy_uncommissioned')
     expected = str(100000+secrets.randbelow(900000))
-    if website_field==anonymous_face.FIELD:
+    if website_field==grade_conflict.FIELD:
+        prompt,fixture,grade_expected=grade_conflict_canary_fixture(expected)
+        schema=grade_conflict.SCHEMA
+        kind='website_assessment_canary'
+    elif website_field==anonymous_face.FIELD:
         fixture=anonymous_face_canary_fixture(expected)
         prompt=(anonymous_face.PROMPT+' The attachment evidenceId is '+'a'*64+
                 '. The requested route is the six-digit numeral on the left. The same physical tan surface '
@@ -536,7 +576,9 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
         recognized = strict_json(answer)
     except (AgentError,ValueError,TypeError):
         recognized = None
-    if website_field==anonymous_face.FIELD:
+    if website_field==grade_conflict.FIELD:
+        valid=grade_conflict_canary_matches(recognized,grade_expected)
+    elif website_field==anonymous_face.FIELD:
         valid=anonymous_face_canary_matches(recognized,expected)
     elif website_field==physical_rock.FIELD:
         valid=recognized==physical_expected
@@ -557,6 +599,8 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None,
                                 **({'lineContract':line_protocol.CONTRACT} if line else {}),
                                 **({'historicalContract':historical_native.CONTRACT} if historical else {}),
                                 **({'websiteContract':website.CONTRACT,'websiteField':website_field} if website_field else {}),
+                                **({'gradeConflictStrategy':grade_conflict.STRATEGY,'gradeConflictCanary':grade_conflict.CANARY}
+                                   if website_field==grade_conflict.FIELD else {}),
                                 **({'anonymousFaceStrategy':anonymous_face.STRATEGY,'anonymousFaceCanary':anonymous_face.CANARY}
                                    if website_field==anonymous_face.FIELD else {}),
                                 **({'physicalStrategy':physical_rock.STRATEGY,'physicalCanary':physical_rock.CANARY}
@@ -925,6 +969,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 metadata['historicalUpgrade'] = upgrade
             if website_field:
                 metadata['websiteAssessment'] = website.CONTRACT
+            if website_field==grade_conflict.FIELD:
+                metadata['gradeConflictStrategy'] = grade_conflict.STRATEGY
             if website_field==anonymous_face.FIELD:
                 metadata['anonymousFaceStrategy'] = anonymous_face.STRATEGY
             if physical:
@@ -946,18 +992,19 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             available = routing(commissioned(config,time()),key)
             rested = {row['route']:row['next_at'] for row in
                       db.execute('SELECT route,next_at FROM route_wait WHERE next_at>?',(now,))}
-            if physical_upgrade or website_field==anonymous_face.FIELD:
+            if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
                 commissioned_profiles = {row['route'] for row in db.execute('SELECT route FROM canaries WHERE expires>?',(now,))}
                 available = [route for route in available if profile_route(route,website_field=website_field)['route']
                              in commissioned_profiles]
                 if not available:
-                    raise Refusal(503,'proposal_anonymous_face_strategy_uncommissioned' if website_field==anonymous_face.FIELD
+                    raise Refusal(503,'proposal_grade_conflict_strategy_uncommissioned' if website_field==grade_conflict.FIELD
+                                  else 'proposal_anonymous_face_strategy_uncommissioned' if website_field==anonymous_face.FIELD
                                   else 'proposal_physical_strategy_uncommissioned')
             deadlines = [rested[active] for route in available
                          if (active:=profile_route(route,line,numbered_visual,website_field)['route']) in rested]
             available = [route for route in available if
                          profile_route(route,line,numbered_visual,website_field)['route'] not in rested][:MAX_ROUTE_TRIES]
-            if physical_upgrade or website_field==anonymous_face.FIELD:
+            if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
                 available = available[:1]
             if not available:
                 if deadlines and (receipt:=defer(protocol.ROUTE_WAIT_REASON,min(deadlines))):
@@ -972,7 +1019,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     db.execute("""INSERT INTO jobs(key,started,input_sha,status) VALUES(?,?,?,'running')
                                   ON CONFLICT(key) DO UPDATE SET status='running'""",(key,now,input_sha))
 
-            if not numbered_visual and not physical_upgrade and website_field!=anonymous_face.FIELD:
+            if not numbered_visual and not physical_upgrade and website_field not in (anonymous_face.FIELD,grade_conflict.FIELD):
                 begin_job()
             failures,receipt = [],None
             reviewed=[]
@@ -981,10 +1028,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 active=profile_route(route,line,numbered_visual,website_field)
                 try:
                     route_options={'website_field':website_field} if website_field else {}
-                    if physical_upgrade or website_field==anonymous_face.FIELD:
+                    if physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD):
                         route_options['require_commissioned'] = True
                     canary_id = canary(db,config,key,route,line=line,historical=numbered_visual,**route_options)
-                    if (numbered_visual or physical_upgrade or website_field==anonymous_face.FIELD) and not started:
+                    if (numbered_visual or physical_upgrade or website_field in (anonymous_face.FIELD,grade_conflict.FIELD)) and not started:
                         # Keep the legacy result authoritative until a compatible canary passes.
                         begin_job()
                         started=True
@@ -998,7 +1045,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                         break
                     continue
                 if website_field:
-                    expected_answers = 1 if physical else len(website_manifest['originals'])
+                    expected_answers = 1 if physical else len(grade_conflict.expected(website_manifest)) if website_field==grade_conflict.FIELD else len(website_manifest['originals'])
                     try:
                         submitted = strict_json(raw)
                         reason = physical_rock.sheet_answer_error(submitted) if physical else None
@@ -1081,6 +1128,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     return receipt
                 if numbered_visual and not started:
                     raise Refusal(503,'proposal_historical_canary_unavailable')
+                if website_field==grade_conflict.FIELD and not started:
+                    raise Refusal(503,'proposal_grade_conflict_strategy_uncommissioned')
                 if website_field==anonymous_face.FIELD and not started:
                     raise Refusal(503,'proposal_anonymous_face_strategy_uncommissioned')
                 if physical_upgrade and not started:
@@ -1257,16 +1306,18 @@ def run_canary_cli(config,options):
                 identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
                                     **({'website_field':field} if field else {}))
                 receipt = {'provider':route['provider'],'model':route['model'],'canaryId':identifier}
+                if field==grade_conflict.FIELD:
+                    receipt.update(gradeConflictStrategy=grade_conflict.STRATEGY,gradeConflictCanary=grade_conflict.CANARY)
                 if field==anonymous_face.FIELD:
                     receipt.update(anonymousFaceStrategy=anonymous_face.STRATEGY,anonymousFaceCanary=anonymous_face.CANARY)
                 if field==physical_rock.FIELD:
                     receipt.update(physicalStrategy=physical_rock.STRATEGY,physicalCanary=physical_rock.CANARY)
                 checked.append(receipt)
-                if not options.sweep:
+                if not options.sweep or field==grade_conflict.FIELD:
                     break
             except Refusal as error:
                 checked.append({'provider':route['provider'],'model':route['model'],'reason':error.reason})
-            if len(checked)>=MAX_ROUTE_TRIES:
+            if len(checked)>=MAX_ROUTE_TRIES or field==grade_conflict.FIELD:
                 break
     return checked
 
