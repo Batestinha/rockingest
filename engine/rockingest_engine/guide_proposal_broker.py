@@ -513,9 +513,13 @@ def pdf_name_canary(db,config,key,route,require_commissioned):
     now=int(time())
     accepted=db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
     if accepted:
-        receipt=json.loads(accepted['receipt'])
-        stored=receipt.get('canaries') or []
-        if (receipt.get('strategy')!=pdf_name_vision.STRATEGY or len(stored)!=2 or stored[0].get('attemptId')!=accepted['id'] or
+        try:
+            receipt=json.loads(accepted['receipt'])
+        except (ValueError,TypeError):
+            receipt=None
+        stored=receipt.get('canaries') if isinstance(receipt,dict) else None
+        if (not isinstance(stored,list) or len(stored)!=2 or not all(isinstance(witness,dict) for witness in stored) or
+                receipt.get('strategy')!=pdf_name_vision.STRATEGY or stored[0].get('attemptId')!=accepted['id'] or
                 not all(witness.get('kind')==kind and witness.get('route')==route['route'] and
                     witness.get('visionAndStructured') is True and witness.get('pdfNameVisionCanary')==pdf_name_vision.CANARY and
                     all(protocol.checksum(witness.get(k)) for k in ('imageSha256','nativeResponseSha256'))
