@@ -149,3 +149,57 @@ Other literal, hard-coded reference, coordinate, path, tree and independent
 semantic checks are unchanged. Aliased, scoped, rebound, unknown/dynamic
 pattern or flag constructions remain conservative refusals. The automated
 reader allowlist does not include this verifier or the recheck tool.
+
+### Source-mapping and multifile candidates
+
+The separately commissioned expanded native profile allows a small explicit
+set of reader/photo/source-mapping production paths and known pure module
+additions. Mixed Python files permit named function bodies only; all imports,
+signatures, non-target code and verifier functions stay independently pinned.
+The shared TypeScript assembler production extent excludes the separately
+checked graph, receipt and delivery validators. New process/network/DB
+authority, embedded answers, arbitrary file paths and verifier modifications
+are refused; the candidate cannot change this policy.
+
+The checker derives `ordinary-three-source-replay-v1` from the actual Git
+diff (any multifile, new-file or broader mapping change), not from the
+actor's target label. A fixed single detector-only website pair is insufficient.
+The independent supervisor's full profile contains exactly
+`profile, runnerId, fullSourceRoster`. Each independent roster member binds
+`originalSha256,sourceId,editionId,format,scopes[]`, covering Baía, Espinhaço
+and Ravina by immutable original digest. The runner independently executes
+ordinary input and authenticated owner readback on both baseline and candidate
+for all three. Per-scope independent check bindings include the execution
+receipt SHA-256. The execution separately identifies source/edition/original,
+commit/tree, full scope census, reference, actual ledger/owner/receipt digests
+and counts, distinct run ID, times, and specifically retained ordinary
+admission/readback HTTP witnesses. All source sections in each edition must
+match the independent roster, not just the target. The checker keeps the
+existing per-climb, view, omission, line, receipt, new-hold and unmeasured
+view comparisons. Missing or crossed execution is not a pass.
+
+The independent service accepts an externally run full profile only via its
+checker-owned manifest and authenticated pin; the pair digest is a canonical
+binding of the exact request baseline/candidate and all scope/side execution
+digests. The ordinary single-scoped optical adapter refuses a broad diff.
+The publisher independently revalidates the actual diff and requires exactly
+six distinct, original/side-bound execution receipt hashes for a broad pass;
+no actor-created receipt or single-scope replay can promote it. This
+implementation does not itself run the three independent stacks or claim
+their qualification.
+
+A full replay compares two independently executed isolated forks of the
+same authentic pre-reader ordinary admission for each original. Each
+execution receipt references a common `admissionCheckpoint` and its own
+`fork` artifact. Checkpoint binds source/edition/original, original intake
+HTTP witness, checkpoint identity, producer/receiver/storage state digests
+and zero derived source facts/inventories/owner receipts/source outbox.
+The fork binds those same state digests, exact source and commit/tree,
+distinct run/process/receiver identity, zero before-reader counts and
+`isolated_pre_reader_checkpoint`. The original intake HTTP witness is
+reopened, not re-labelled a fresh second upload. This comparison qualifies
+reader candidate replay only; the separate frozen release still owes fresh
+ordinary upload/URL qualification. All six independent execution/runtime
+identities must differ and the two checkpoints per original must match.
+The 64-total / 32-per-edition bound supports the authentic 21-section
+Cabo census; omission or cross-identity remains a hold.

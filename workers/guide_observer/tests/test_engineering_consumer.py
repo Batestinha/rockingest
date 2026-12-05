@@ -50,6 +50,8 @@ class FakeBroker:
                 'targets':[{'workId':request['primaryWorkId'],'namedVariant':False,'evidenceIds':[picked['evidenceId']]}],
                 'edits':[{'path':READER,'baseSha256':request['readers'][0]['sha256'],'before':'threshold = 2',
                           'after':'threshold = 3'}]})
+        if request.get('accessProfile')==wire.EXTENDED_PROFILE:
+            result['diagnostics']=[]
         if 'responseContract' in request:
             result.update(responseContract=request['responseContract'],validation=None)
             if 'previousInvalid' in request:

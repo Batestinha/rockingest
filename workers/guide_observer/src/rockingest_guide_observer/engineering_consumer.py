@@ -95,7 +95,15 @@ class Broker:
                 result = wire.strict_json(raw)
         except (URLError,ValueError,OSError) as error:
             if isinstance(error,HTTPError):
-                error.close()
+                try:
+                    payload=wire.strict_json(error.read(4097))
+                    reason=payload.get('error')
+                    if error.code==503 and reason in wire.DIAGNOSTIC_PREREQUISITES:
+                        raise BrokerUnavailable(reason) from None
+                except (ValueError,TypeError,AttributeError,OSError):
+                    pass
+                finally:
+                    error.close()
             raise BrokerUnavailable('reader_engineering_route_status_unavailable') from None
         if not isinstance(result,dict):
             raise BrokerUnavailable('reader_engineering_route_status_invalid')
@@ -146,6 +154,10 @@ class Broker:
                     reason = wire.strict_json(error.read(4097)).get('error')
                 except (ValueError,TypeError,AttributeError,OSError):
                     reason = None
+            if ((code==503 and reason in wire.DIAGNOSTIC_PREREQUISITES) or
+                    (code==409 and reason=='reader_diagnostic_baseline_binding_changed')):
+                self.route_snapshot=None
+                raise PreDispatchRefusal(reason) from None
             if (code,reason) in ((409,'reader_engineering_route_changed_before_dispatch'),
                                  (424,'reader_engineering_source_feed_temporarily_unavailable'),
                                  (409,wire.PIN_REQUIRED),(409,wire.PIN_MISMATCH),
@@ -171,7 +183,7 @@ def scope_registry(path,gate):
     for entry in raw:
         if (not state.fields(entry,'scope sourceId editionId originalSha256 section format') or
                 not gate.token(entry['scope']) or not all(wire.valid_uuid(entry[key]) for key in ('sourceId','editionId')) or
-                not state.matches(SHA,entry['originalSha256']) or not wire.text(entry['section'],2048) or
+                not state.matches(SHA,entry['originalSha256']) or not (wire.text(entry['section'],2048) or entry['section'] is None) or
                 entry['format'] not in gate.READERS):
             raise ValueError('reader_engineering_scope_registry_invalid')
         identity = scope_identity(entry,entry['format'])
@@ -204,7 +216,7 @@ def scope_identity(item, format_name):
 
 def recover_scope(db, scopes, now, limit=64):
     """Reopen prior scope prerequisite outcomes once for each registry revision."""
-    basis = wire.digest(sorted(scopes.items()))
+    basis = wire.digest(sorted(scopes.items(),key=lambda entry:packed(entry)))
     scan = db.execute("SELECT * FROM native_recovery_scans WHERE kind='scope'").fetchone()
     if scan is not None and scan['basis']==basis and scan['complete']:
         return
@@ -321,7 +333,7 @@ def recover_prerequisite(db,ledger,repo,kind,route_epoch,now,limit=32):
 def recover_response_contract(db,ledger,repo,scopes,now,limit=32):
     """One upgrade of a settled invalid response; never a retry of ambiguity."""
     kind = 'response_contract'
-    basis = wire.digest([wire.RESPONSE_CONTRACT,repo.baseline,sorted((list(key),value) for key,value in scopes.items()),
+    basis = wire.digest([wire.RESPONSE_CONTRACT,repo.baseline,sorted(((list(key),value) for key,value in scopes.items()),key=lambda entry:packed(entry)),
                          observer_epoch(ledger)])
     scan = db.execute('SELECT * FROM native_recovery_scans WHERE kind=?',(kind,)).fetchone()
     if scan is not None and scan['basis']==basis and scan['complete']:
@@ -369,11 +381,34 @@ def hold_summary(seen, scope):
     row,view = seen['row'],seen['appearance']
     return {**{key:seen[key] for key in ('sourceId','editionId','originalSha256','section','inventoryId','itemKey')},
             'workId':seen['id'],'scope':scope,'code':seen['issue']['code'],
-            'row':[row['place'],row['number'],row['name']] if seen['itemKind']=='entry' else None,
+            'row':[row['place'],row['number'],row['name']] if (seen['itemKind']=='entry' or
+                seen.get('externalFinding') and all(isinstance(row.get(key),str) and row[key] for key in ('place','number'))) else None,
             'view':[view.get('slot'),view.get('page'),view.get('panelId')] if view else None}
 
 
 def evidence_refs(ledger, seen):
+    if marker:=seen.get('externalFinding'):
+        if not ledger.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='external_findings'").fetchone():
+            return []
+        row=ledger.execute('SELECT observation,refs,available FROM external_findings WHERE finding_id=?',(seen['holdKey'],)).fetchone()
+        if not row or not row['available']:
+            return []
+        try:
+            saved=json.loads(row['observation']);refs=json.loads(row['refs'])
+            if saved!=seen or not isinstance(refs,list) or not refs:
+                return []
+            allowed={spec['id'] for spec in seen['evidence']}
+            result=[]
+            for item in refs:
+                if (not state.fields(item,'workId itemKey evidenceId snapshot capability') or
+                        item['workId']!=seen['id'] or item['itemKey']!=seen['itemKey'] or item['snapshot']!=marker['snapshot'] or
+                        item['evidenceId'] not in allowed or not state.matches(wire.TICKET,item['capability'])):
+                    return []
+                result.append(item)
+            if len({item['evidenceId'] for item in result})!=len(result):return []
+            return result[:wire.MAX_EVIDENCE]
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return []
     supported = [spec for spec in seen['evidence'] if spec.get('kind') in REFERENCES and state.matches(SHA,spec.get('id'))]
     options = sorted(supported,key=lambda spec:(REFERENCES.index(spec['kind']),spec['id']))
     refs = []
@@ -393,8 +428,9 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
                  response_contract=None,previous_invalid=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
+    external=primary.get('externalFinding')
     known, options = [],[]
-    for seen in [primary,*offer.get('relatedHolds',[])]:
+    for seen in [primary,*([] if external else offer.get('relatedHolds',[]))]:
         scope = scopes.get(scope_identity(seen,format_name))
         if scope is None:
             if seen is primary:
@@ -421,6 +457,17 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
         raise WorkBlocked('reader_baseline_format_unavailable')
     request = {'contract':wire.CONTRACT,'baseline':repo.baseline,'format':format_name,'primaryWorkId':primary['id'],
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
+    if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
+        catalog=repo.source_index()
+        editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
+        initial=[];size=0
+        for item in readers:
+            length=len(item['content'].encode())
+            if size+length<=wire.EXTENDED_CONTEXT_BYTES:
+                initial.append(item);size+=length
+        request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
+                       editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+        if external:request['externalFinding']=external
     if route_epoch is not None:
         request['routeEpoch'] = route_epoch
     if engineer is not None:
@@ -439,8 +486,11 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
 
 
 class CandidateRepo:
-    def __init__(self,path,baseline,gate,scratch):
+    def __init__(self,path,baseline,gate,scratch,*,access_profile=None):
         self.path,self.baseline,self.gate,self.scratch = path.absolute(),baseline,gate,scratch
+        self.access_profile=access_profile
+        if access_profile not in (None,wire.EXTENDED_PROFILE) or access_profile and getattr(gate,'EXTENDED_PROFILE',None)!=access_profile:
+            raise ValueError('authoritative_reader_write_profile_unavailable')
         if (self.path!=path.resolve(strict=True) or not path.is_dir() or path.stat().st_uid!=os.geteuid() or
                 path.stat().st_mode & 0o022 or gate.git(self.path,'rev-parse','--is-bare-repository').strip()!=b'true'):
             raise ValueError('reader_candidate_repository_must_be_private_and_bare')
@@ -466,13 +516,41 @@ class CandidateRepo:
         if (found.decode()!=path or kind!='blob' or mode not in ('100644','100755') or not self.gate.valid_oid(oid)):
             raise WorkBlocked('reader_baseline_metadata_invalid')
         raw = self.gate.git(self.path,'cat-file','blob',oid)
-        if len(raw)>wire.MAX_READER_BYTES:
+        if len(raw)>(wire.EXTENDED_READER_BYTES if self.access_profile else wire.MAX_READER_BYTES):
             raise WorkBlocked('reader_baseline_file_size_limit')
         return mode,raw
 
+    def source_index(self):
+        if not self.access_profile:raise WorkBlocked('expanded_reader_access_not_commissioned')
+        catalog=[]
+        for line in self.git('ls-tree','-r','-l','-z',self.baseline).split(b'\0'):
+            if not line:continue
+            head,rawpath=line.split(b'\t',1)
+            mode,kind,oid,size=head.decode('ascii').split()
+            try:path=rawpath.decode('utf-8')
+            except UnicodeDecodeError:continue
+            if not self.gate.code_path(path):continue
+            if kind!='blob' or mode not in ('100644','100755') or not self.gate.valid_oid(oid):
+                raise WorkBlocked('reader_code_catalog_irregular_entry')
+            catalog.append({'path':path,'blob':oid,'byteSize':int(size)})
+        if len(catalog)>4000:
+            raise WorkBlocked('reader_code_catalog_size_limit')
+        return sorted(catalog,key=lambda row:row['path'])
+
+    def read_code(self,path):
+        if not self.access_profile or not self.gate.code_path(path):
+            raise WorkBlocked('reader_code_path_not_available')
+        entry=next((row for row in self.source_index() if row['path']==path),None)
+        if not entry or entry['byteSize']>self.gate.MAX_FILE:raise WorkBlocked('reader_code_path_not_available')
+        raw=self.gate.git(self.path,'cat-file','blob',entry['blob'])
+        if len(raw)!=entry['byteSize']:raise WorkBlocked('reader_code_catalog_changed')
+        return {**entry,'baseline':self.baseline,'sha256':wire.hexsum(raw),'content':raw.decode('utf-8')}
+
     def readers(self, format_name):
         readers = []
-        for path in sorted(wire.allowed_paths(self.gate,format_name)):
+        paths=wire.allowed_paths(self.gate,format_name,self.access_profile)
+        if self.access_profile:paths|={row['path'] for row in self.source_index() if self.gate.new_reader_path(row['path'])}
+        for path in sorted(paths):
             found = self.base_file(path)
             if found is not None:
                 _,raw = found
@@ -484,7 +562,7 @@ class CandidateRepo:
         return readers
 
     def stage(self, request, answer, first_seen):
-        replacements = exact_replacements(request,answer)
+        replacements = exact_replacements(request,answer,repo=self)
         with TemporaryDirectory(prefix='.reader-index-',dir=self.scratch) as root:
             stamp = f'@{first_seen} +0000'
             env = {'GIT_INDEX_FILE':str(Path(root)/'index'),'GIT_AUTHOR_NAME':'Rockingest Reader Engineering',
@@ -493,12 +571,22 @@ class CandidateRepo:
                    'GIT_COMMITTER_DATE':stamp}
             self.git('read-tree',self.baseline,env=env)
             for path,new in sorted(replacements.items()):
-                mode,base = self.base_file(path)
-                supplied = next(row for row in request['readers'] if row['path']==path)
-                if wire.hexsum(base)!=supplied['sha256'] or base!=supplied['content'].encode():
+                found=self.base_file(path)
+                supplied = next((row for row in request['readers'] if row['path']==path),None)
+                if found is None:
+                    if self.access_profile!=wire.EXTENDED_PROFILE or not self.gate.new_reader_path(path) or supplied is not None:
+                        raise WorkBlocked('reader_baseline_bytes_differ')
+                    mode,base='100644',b''
+                    supplied={'sha256':wire.hexsum(b''),'content':''}
+                else:
+                    mode,base=found
+                    if supplied is None and self.access_profile==wire.EXTENDED_PROFILE:
+                        deferred=next((r for r in request['editableIndex'] if r['path']==path),None)
+                        if deferred:supplied={**deferred,'content':base.decode('utf-8')}
+                if supplied is None or wire.hexsum(base)!=supplied['sha256'] or base!=supplied['content'].encode():
                     raise WorkBlocked('reader_baseline_bytes_differ')
                 blob = self.git('hash-object','-w','--stdin',raw=new,env=env).decode('ascii')
-                self.git('update-index','--cacheinfo',f'{mode},{blob},{path}',env=env)
+                self.git('update-index',*(['--add'] if found is None else []),'--cacheinfo',f'{mode},{blob},{path}',env=env)
             tree = self.git('write-tree',env=env).decode('ascii')
             candidate = self.git('commit-tree',tree,'-p',self.baseline,'-m',f"Reader candidate {request['key']}",env=env).decode('ascii')
         try:
@@ -518,13 +606,24 @@ class CandidateRepo:
                 raise WorkBlocked('reader_private_branch_already_points_elsewhere') from None
 
 
-def exact_replacements(request,answer):
+def exact_replacements(request,answer,repo=None):
     readers = {reader['path']:reader['content'].encode() for reader in request['readers']}
     offsets = {}
     for edit in answer['edits']:
         path = edit['path']
         before,after = edit['before'].encode(),edit['after'].encode()
-        original = readers[path]
+        original = readers.get(path)
+        if original is None and request.get('accessProfile')==wire.EXTENDED_PROFILE and wire.new_reader_path(path):
+            original=b'';readers[path]=original
+        if original is None and repo is not None and request.get('accessProfile')==wire.EXTENDED_PROFILE:
+            deferred=next((r for r in request['editableIndex'] if r['path']==path),None)
+            found=repo.base_file(path) if deferred else None
+            if found and wire.hexsum(found[1])==deferred['sha256']:
+                original=found[1];readers[path]=original
+        if original is None:raise WorkBlocked('reader_edit_path_unavailable')
+        if request.get('accessProfile')==wire.EXTENDED_PROFILE and not original and not before:
+            if path in offsets or not after:raise WorkBlocked('reader_edit_anchor_missing_or_ambiguous')
+            offsets[path]=[(0,0,after)];continue
         start = original.find(before)
         if start<0 or original.find(before,start+1)>=0:
             raise WorkBlocked('reader_edit_anchor_missing_or_ambiguous')
@@ -540,7 +639,7 @@ def exact_replacements(request,answer):
             position = end
         chunks.append(original[position:])
         new = b''.join(chunks)
-        if new==original or len(new)>wire.MAX_READER_BYTES:
+        if new==original or len(new)>(wire.EXTENDED_READER_BYTES if request.get('accessProfile')==wire.EXTENDED_PROFILE else wire.MAX_READER_BYTES):
             raise WorkBlocked('reader_edit_has_no_effect_or_exceeds_budget')
         result[path] = new
     return result
@@ -561,7 +660,7 @@ def declaration(request,answer,candidate):
     return changes,affected
 
 
-def confirmed_reply(reply,request,*,policy_routes=()):
+def confirmed_reply(reply,request,*,policy_routes=(),repo=None):
     engineer = request.get('engineer')
     policy = request.get('policySha256')
     expected = 'contract key inputSha256 status reason output evidence provider'+(' engineer routeEpoch' if engineer else '')
@@ -571,6 +670,11 @@ def confirmed_reply(reply,request,*,policy_routes=()):
         expected += ' responseContract validation'
         if 'previousInvalid' in request:
             expected += ' previousInvalid'
+    if request.get('accessProfile')==wire.EXTENDED_PROFILE:
+        expected+=' diagnostics'
+        diagnostics=reply.get('diagnostics') if isinstance(reply,dict) else None
+        if not wire.valid_diagnostics(diagnostics,request):
+            raise WorkBlocked('reader_native_diagnostic_receipt_invalid')
     if isinstance(reply,dict) and 'uncertainCalls' in reply:
         if (reply.get('status'),reply.get('reason'),reply.get('provider'),reply.get('output'))!=(
                 'no_code','native_attempt_unconfirmed',None,None) or not wire.valid_uncertain_calls(reply['uncertainCalls']):
@@ -627,7 +731,25 @@ def confirmed_reply(reply,request,*,policy_routes=()):
             not state.matches(SHA,provider.get('route')) or wire.digest([request['key'],evidence])!=reply['inputSha256']):
         raise WorkBlocked('reader_native_receipt_invalid')
     try:
-        answer = wire.parse_answer(reply['output'],request,evidence)
+        def exact_file(path,edit):
+            if repo is None:raise ValueError('deferred_reader_unavailable')
+            found=repo.base_file(path)
+            if not found:raise ValueError('deferred_reader_unavailable')
+            raw=found[1];before=edit['before'].encode();start=raw.find(before)
+            if start<0 or raw.find(before,start+1)>=0:raise ValueError('deferred_reader_anchor_invalid')
+            spans=[]
+            for turn in reply.get('diagnostics',[]):
+                for page in turn['pages']:
+                    if page['kind']=='code' and page['key']==path:
+                        if page['sha256']!=wire.hexsum(raw) or wire.hexsum(raw[page['start']:page['end']])!=page['pageSha256']:
+                            raise ValueError('deferred_reader_page_changed')
+                        spans.append((page['start'],page['end']))
+            end=start
+            for left,right in sorted(spans):
+                if left<=end<right:end=right
+            if end<start+len(before):raise ValueError('deferred_reader_not_read')
+            return raw
+        answer = wire.parse_answer(reply['output'],request,evidence,read_file=exact_file)
     except (TypeError,ValueError,KeyError):
         raise WorkBlocked('reader_native_receipt_invalid') from None
     if answer['decision']!='candidate':
@@ -673,6 +795,8 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None,static_
                            and reply['validation'] in wire.VALIDATION_CODES else None,
                            nativeResponseSha256=provider.get('nativeResponseSha256') if isinstance(provider,dict)
                            and state.matches(SHA,provider.get('nativeResponseSha256')) else None)
+        if request.get('accessProfile')==wire.EXTENDED_PROFILE and isinstance(reply,dict):
+            details['diagnostics']=reply.get('diagnostics',[])
         if phase=='static_rejected' and static_gate is not None:
             details['staticGate']=static_gate
         if phase=='uncertain' and isinstance(reply,dict) and 'uncertainCalls' in reply and wire.valid_uncertain_calls(reply['uncertainCalls']):
@@ -690,6 +814,16 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
         basis = route_epoch
     extras = {'nativePrerequisite':{'kind':kind,'basis':basis}} if kind and basis else {}
     result = state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
+    if reason=='outside_reader_scope' and getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
+        seen=offer['observation']
+        with state.transaction(db):
+            if not db.execute("SELECT 1 FROM events WHERE work_id=? AND kind='external_engineering_proposal'",(offer['workId'],)).fetchone():
+                state.event(db,offer['workId'],int(time.time()),'external_engineering_proposal',{
+                    'contract':'rockingest.external-engineering-proposal.v1','baseline':repo.baseline,
+                    'holdKey':seen['holdKey'],'sourceId':seen['sourceId'],'editionId':seen['editionId'],
+                    'originalSha256':seen['originalSha256'],'section':seen['section'],'itemKey':seen['itemKey'],
+                    'code':seen['issue']['code'],'sourceEvidence':[wire.reference_id(ref) for ref in evidence_refs(ledger,seen)],
+                    'writeAuthorized':False})
     # A v1 request may finish after initial migration. Revisit the cursor
     # once; v2 refusals already have a responseContract and never reopen.
     if reason==wire.INVALID_REASON:
@@ -701,6 +835,11 @@ def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
 
 def current_request(db,ledger,repo,scopes,offer,route_epoch,engineer=None,*,policy_sha256=None):
     legacy = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch,engineer,policy_sha256=policy_sha256)
+    if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
+        previous=db.execute('SELECT key FROM native_runs WHERE work_id=?',(offer['workId'],)).fetchall()
+        if any(row['key']!=legacy['key'] for row in previous):
+            raise WorkBlocked('native_attempt_unconfirmed')
+        return legacy
     recovery = db.execute('SELECT * FROM native_response_recoveries WHERE work_id=?',(offer['workId'],)).fetchone()
     existing = db.execute('SELECT phase FROM native_runs WHERE key=?',(legacy['key'],)).fetchone()
     if existing is not None and recovery is None:
@@ -734,7 +873,8 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
         recover_prerequisite(db,ledger,repo,kind,route_epoch if route_ready else None,now)
     if not route_ready:
         return None
-    recover_response_contract(db,ledger,repo,scopes,now)
+    if getattr(repo,'access_profile',None)!=wire.EXTENDED_PROFILE:
+        recover_response_contract(db,ledger,repo,scopes,now)
     offer = state.claim(db,ledger,worker,int(time.time()),lease)
     if not offer:
         return None
@@ -747,7 +887,7 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,
             return None
         reply = broker.propose(request)
         try:
-            answer = confirmed_reply(reply,request,policy_routes=policy_routes)
+            answer = confirmed_reply(reply,request,policy_routes=policy_routes,repo=repo)
         except WorkBlocked:
             if engineer or policy_sha256:
                 record_native(db,offer,request,int(time.time()),'invalid_receipt',reply=reply)
@@ -815,6 +955,9 @@ def main():
     parser.add_argument('--scope-file',type=Path)
     parser.add_argument('--git-dir',type=Path)
     parser.add_argument('--baseline')
+    parser.add_argument('--access-profile',choices=[wire.EXTENDED_PROFILE])
+    parser.add_argument('--read-code',help='Read exact pinned source by path; no provider or work claim')
+    parser.add_argument('--list-code',action='store_true')
     parser.add_argument('--gate',type=Path)
     parser.add_argument('--gate-sha256')
     parser.add_argument('--broker-origin')
@@ -829,6 +972,13 @@ def main():
     parser.add_argument('--poll-seconds',type=bounded(30,3600),default=60)
     parser.add_argument('--once',action='store_true')
     args = parser.parse_args()
+    if args.read_code is not None or args.list_code:
+        if not all((args.access_profile,args.git_dir,args.baseline,args.gate,args.gate_sha256)) or args.read_code is not None and args.list_code:
+            parser.error('pinned baseline, gate and expanded read profile required')
+        gate=wire.gate_module(args.gate,args.gate_sha256)
+        repo=CandidateRepo(args.git_dir,args.baseline,gate,args.git_dir.parent,access_profile=args.access_profile)
+        print(packed(repo.read_code(args.read_code) if args.read_code is not None else repo.source_index()))
+        return
     if not args.enable or args.pause_file is None:
         print(packed({'status':'reader_engineering_consumer_disabled'}))
         return
@@ -847,7 +997,7 @@ def main():
         engineer = read_engineer_pin(gate,args.engineer_pin) if args.engineer_pin is not None else None
         policy_sha256 = read_engineer_pin(gate,args.policy_pin,policy=True) if args.policy_pin is not None else None
         scopes = ScopeSource(args.scope_file,gate)
-        repo = CandidateRepo(args.git_dir,args.baseline,gate,args.state.absolute().parent)
+        repo = CandidateRepo(args.git_dir,args.baseline,gate,args.state.absolute().parent,access_profile=args.access_profile)
         broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate,engineer,
                         policy_sha256=policy_sha256)
         with args.state.with_name(args.state.name+'.native.lock').open('ab') as lock:

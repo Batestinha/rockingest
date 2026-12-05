@@ -281,6 +281,8 @@ def target_observation(target,side):
 def pair(gate,repo,request,scope,archive_plan,fonts_plan,site_packages,seconds,scratch,*,source=None,source_sha=None):
     baseline,candidate = request['baseline'],request['candidate']
     changes = gate.git_changes(repo,baseline,candidate,['website'])
+    if changes.get('qualification')==gate.FULL_REPLAY:
+        raise MeasurementError('all_three_ordinary_source_replays_required')
     if not changes['files']:
         raise MeasurementError('website_measurement_reader_diff_empty')
     assets = scratch/'source.zip'
