@@ -213,7 +213,7 @@ class DailyStream(unittest.TestCase):
             raise AssertionError(argv)
         seed={'contract':'rockingest.native-client-daily-cache-seed.v1','fixture':True}
         with patch.object(m,'direct',side_effect=lambda p,**kw:p.read_bytes()),patch.object(m,'git_file',side_effect=git_file),patch.object(daily.R,'git_file',side_effect=git_file),patch.object(m,'stream_tool',side_effect=lambda name,*_:stream if name=='stream-export.py' else daily),patch.object(m,'engine_base',return_value=base),patch.object(m,'module',return_value=SimpleNamespace(pressure=lambda:None)),patch.object(m,'registry_lookup',return_value=None),patch.object(m,'registry_ref',return_value=m.ENGINE_REPO+'@sha256:'+T),patch.object(m,'guarded',side_effect=guard),patch.object(m,'cmd',side_effect=run),patch.object(daily,'seed_receipt',return_value=seed),patch.object(daily,'validate_checkpoint',return_value={}),patch.object(daily,'validate_publication',return_value=None):
-            self.assertEqual(m.engine_build(args,x,src),m.ENGINE_REPO+'@sha256:'+T)
+            self.assertEqual(m.legacy_stream_engine_build(args,x,src),m.ENGINE_REPO+'@sha256:'+T)
             self.assertEqual([c[0] for c in calls],['seed','guarded','guarded'])
             self.assertIn('type=cacheonly',calls[0][1]);self.assertNotIn('--push',calls[0][1])
             self.assertIn('stream',calls[1][1]);self.assertIn('publish',calls[2][1])

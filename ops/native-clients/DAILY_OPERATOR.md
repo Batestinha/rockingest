@@ -631,3 +631,94 @@ one credential. Measured nonregression yields
 the normal settings owner and release validator recognize an independently
 authorized order transition. Current live assigned roster is OpenAI only, so
 the cross-provider pair is unattempted, not a failure or an entitlement.
+The first package role now comes only from the actual V10 streamed OCI
+publication. Its normal immutable role qualification/activation and the exact
+publication, stream and checkpoint receipts are mutually bound to the running
+engine image ID, registry manifest and actual final diff ID. V9 was a failed
+export/cache source only; it never authorizes a role index or predecessor
+activation. Follow-on plans pin all three V10 stream receipt hashes and
+reopen their original bytes before deriving an inherited package proof. This
+does not reread the large checkpoint or create a new native package/canary
+receipt. Missing or replaced V10 evidence keeps the daily engine unqualified.
+
+### Durable official package units (new daily plans)
+
+The normal timer, exact current source/role plan, frozen window and
+publication/assignment gates remain the authorities. New plans no longer
+need a BuildKit installer cache or a full-rootfs tar export: ordinary
+release.py build --role engine invokes daily-package.py through the
+stock storage/pressure guard with the actual shared heavy-work lease.
+Pre-existing legacy cache/export stages retain their exact source-specific
+helpers and receipts, never silently upgraded to a new attempt.
+
+daily-package-spec.json binds the immutable plan, source commit/tree,
+stock installer, pins, official Node manifest/config, and the separately
+derived unit packaging tool. The ordinary installed verifier remains
+byte-identical. The unit tool changes only four exact reviewed anchors
+to select one provider after normal complete role/manifest validation.
+Every official main/glibc/dependency archive is acquired individually
+from its exact registry URL, bounded by its pin, with SHA512, SHA1 and
+SHA256; interrupted input is not accepted as a package. Completed archive
+receipts and private file identities survive WABP yield. Each stock
+install rechecks both official package hashes independently. No auth
+files, provider traffic, production records or source imports involved.
+
+Engine provider units run one at a time in the exact official Node
+linux/amd64 runtime with no network and only read-only verified archive
+and installer inputs plus its private output. Actual completed stock
+stdout and closed container identities bind each selected provider.
+A deterministic gzip frame covers each provider's tar records, then
+a final exact receipt/aliases frame closes the single logical tar.
+Published gzip bytes are still independently re-opened via the
+complete native-layer verifier; original rootfs and unrelated paths
+are never exported. assembled.json retains the complete compressed
+artifact if the first full verification is interrupted. Pressure retains
+earlier unit/frames and postpones the exact stage, not a fake
+never-dispatched claim. Unconfirmed receipt, source, identity, guard or
+partial closure fails closed and is not automatically retried. Guard
+pre-admission refusal must be the actual sole stock pressure admission
+result, not a child error.
+
+Automation can reuse an immutable, actually qualified older registry
+base when the real ancestor source differs only by approved
+native-ops/docs/pin paths and its complete stock runtime recipe is
+identical. The bounded registry build updates its real source bundle
+and Git checkout, installs only the approved three provider families
+from the same verified tarball store, with network disabled, and
+publishes by registry digest (--push, no full-base --load).
+Every inherited rootfs layer and runtime configuration remain pinned;
+actual nonroot smoke also verifies exact source checkout and stock
+native receipt/executables. A genuinely incompatible or unproven
+prior runtime uses the existing ordinary full stock build, never a
+relabel. It cannot claim the thin proof. Retained BuildKit cache can
+preserve intermediate compatible automation steps; a guard-closed
+retry requires no published tag or build metadata. No unconfirmed
+push retry.
+
+The final engine publication has provenance
+verified_official_package_units, not a BuildKit cache result.
+Independent full layer verification and stock registry core, nonroot
+role smoke, source/role qualification, isolation/canary, benchmark
+when applicable, retirement and rollback checks remain. Compatible
+automation publication carries its own exact provenance. No new
+provider entitlement, model or auto-import activation is granted.
+
+Resume uses the ordinary timer stage/resume_lane_deferral with the
+exact package checkpoint (plan/spec hashes), releases the lane after
+normal closed pressure stop. The private package staging root is
+retention/recovery evidence until the normal signed release and
+role index are confirmed or an independently closed refusal retired.
+At that boundary exact task-owned native payload cache, per-provider
+installed files/frames and transient Git bundle may be removed, retaining
+immutable plan, unit/assembly/publication/role receipts and installed
+image/rollback references. Never delete an active lease or another
+stage. Final full compressed verification and registry upload are still
+whole-layer operations; a compatible automation RUN may need to read
+a cold retained base. If actual pressure always closes these later
+phases, report the hold; do not claim host-qualified progress from
+portable fixtures.
+
+Portable controls: python3 -B -m unittest test_daily_package
+test_daily_engine_stream test_release test_native_layer from this
+directory, plus normal updater tests in its existing Python environment.
+They do not install native packages or exercise production host/inference.

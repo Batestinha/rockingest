@@ -86,7 +86,7 @@ def put_layer(registry,repo,file,path,st,layer,admit=lambda:None,*,pace=True,chu
                 raise ValueError('streamed_native_upload_abort_unconfirmed') from None
 
 def publish_verified_stream(registry,*,base,target,file,path,st,layer,diff_id,measured,labels,commit,base_id,
-                            stream_receipt_sha,base_layer_count,admit=lambda:None,pace=True,chunk_size=CHUNK,compressed_cap=3*1024**3):
+                            stream_receipt_sha,base_layer_count,admit=lambda:None,pace=True,chunk_size=CHUNK,compressed_cap=3*1024**3,receipt_kind="cache-stream"):
     """Compose already independently verified file bytes under caller's pinned authority.
 
     The caller must perform the exact stock allowed-path/receipt verification
@@ -107,8 +107,9 @@ def publish_verified_stream(registry,*,base,target,file,path,st,layer,diff_id,me
     updated['config']['Env']=[key+commit if e.startswith(key) else e for e in env]
     updated['config']['Labels']={**(updated['config'].get('Labels') or {}),**labels}
     updated['rootfs']['diff_ids'].append(diff_id)
-    updated['history'].append({'created_by':'Rockingest verified streamed OCI native package',
-                               'comment':'cache-stream-receipt-sha256:'+stream_receipt_sha})
+    require(receipt_kind in ('cache-stream','official-package'),'native_publication_receipt_kind_invalid')
+    updated['history'].append({'created_by':'Rockingest verified '+('streamed OCI native package' if receipt_kind=='cache-stream' else 'official native package units'),
+                               'comment':receipt_kind+'-receipt-sha256:'+stream_receipt_sha})
     kind=old['mediaType'];raw=R.encoded(updated);manifest=copy.deepcopy(old)
     manifest['config']=R.descriptor(R.CONFIG[kind],raw)
     manifest['layers'].append(dict(layer,mediaType=R.GZIP_LAYER[kind]))
