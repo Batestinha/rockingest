@@ -652,10 +652,16 @@ Pre-existing legacy cache/export stages retain their exact source-specific
 helpers and receipts, never silently upgraded to a new attempt.
 
 daily-package-spec.json binds the immutable plan, source commit/tree,
-stock installer, pins, official Node manifest/config, and the separately
-derived unit packaging tool. The ordinary installed verifier remains
-byte-identical. The unit tool changes only four exact reviewed anchors
-to select one provider after normal complete role/manifest validation.
+stock installer, pins, official Node manifest/config and the maintained
+stock JS unit API. The same source includes an optional unitProvider
+argument and separate unit CLI; normal install/verify and their prior
+receipt contracts are unchanged. The first controller-only migration
+may retain an already qualified older role image only under the exact
+reviewed old/new installer SHA pair in installer-lineage.json, unchanged
+native pins, true old image source ancestry and actual readback from the
+unchanged live engine CID of both installed installer and pins hashes.
+Other installer changes require ordinary role qualification, not an
+ops-only assertion. No runtime JS string patching is used.
 Every official main/glibc/dependency archive is acquired individually
 from its exact registry URL, bounded by its pin, with SHA512, SHA1 and
 SHA256; interrupted input is not accepted as a package. Completed archive
@@ -667,12 +673,24 @@ Engine provider units run one at a time in the exact official Node
 linux/amd64 runtime with no network and only read-only verified archive
 and installer inputs plus its private output. Actual completed stock
 stdout and closed container identities bind each selected provider.
-A deterministic gzip frame covers each provider's tar records, then
+A separate container per provider is deliberately bounded to a slow,
+independent installer (not rapid start/stop polling); completed providers
+never start again. The child records its exact PID/starttime before
+dispatch and refuses to start if the parent has gone. A deterministic
+gzip frame covers each provider's tar records, then
 a final exact receipt/aliases frame closes the single logical tar.
 Published gzip bytes are still independently re-opened via the
 complete native-layer verifier; original rootfs and unrelated paths
-are never exported. assembled.json retains the complete compressed
-artifact if the first full verification is interrupted. Pressure retains
+are never exported. All archive/frame/assembled writes record a durable exact writer intent
+and prepared hash/size/inode before rename. Killed incomplete writers
+are only retired after actual writer closure; prepared bytes are
+reopened and verified even if killed between rename and final receipt.
+An interrupted install with no actual successful terminal receipt is
+never counted; exact child/name/CID reads must prove it closed before
+its partial directory is retired. A genuine terminal stock stdout
+receipt can complete its local result marker without another run.
+assembled.json retains the complete compressed artifact if the first
+full verification is interrupted. Pressure retains
 earlier unit/frames and postpones the exact stage, not a fake
 never-dispatched claim. Unconfirmed receipt, source, identity, guard or
 partial closure fails closed and is not automatically retried. Guard
@@ -697,7 +715,19 @@ push retry.
 
 The final engine publication has provenance
 verified_official_package_units, not a BuildKit cache result.
-Independent full layer verification and stock registry core, nonroot
+Independent full layer verification is recorded against the exact
+verified local inode/size/mtime/ctime and package receipt. Resuming that
+unchanged file never rehashes a completed 560MB verification. The
+registry journal records each exact UUID, opaque same-registry Location
+(including query), confirmed offset, next byte range, and preceding
+record hash. Pressure or lost PATCH/PUT acknowledgement reopens that
+actual session, not another guessed upload. A definitive 404 on the
+exact session plus authoritative digest HEAD absent is recorded as an
+expired session and permits a different fresh UUID under the same
+candidate. A lost initial POST ACK or crossed/ambiguous range is held;
+no broad enumeration, silent retry or Location logged publicly. The
+old stock registry core and complete content-addressed final
+readback remain, nonroot
 role smoke, source/role qualification, isolation/canary, benchmark
 when applicable, retirement and rollback checks remain. Compatible
 automation publication carries its own exact provenance. No new
@@ -705,21 +735,30 @@ provider entitlement, model or auto-import activation is granted.
 
 Resume uses the ordinary timer stage/resume_lane_deferral with the
 exact package checkpoint (plan/spec hashes), releases the lane after
-normal closed pressure stop. The private package staging root is
+normal closed pressure stop. A killed outer timer may reopen exactly one
+official packaging stage against its original immutable intent and
+candidate/current baseline, only after reacquiring the actual lane.
+Conflicting native, other or legacy stage intents never authorize it;
+a known unresolved packaging failure is a durable visible hold.
+An already completed role smoke is reopened by exact immutable
+role/publication receipt without rebuilding. The private package staging root is
 retention/recovery evidence until the normal signed release and
 role index are confirmed or an independently closed refusal retired.
 At that boundary exact task-owned native payload cache, per-provider
 installed files/frames and transient Git bundle may be removed, retaining
 immutable plan, unit/assembly/publication/role receipts and installed
 image/rollback references. Never delete an active lease or another
-stage. Final full compressed verification and registry upload are still
-whole-layer operations; a compatible automation RUN may need to read
-a cold retained base. If actual pressure always closes these later
+stage. First full compressed verification is still a whole-layer operation;
+subsequent publication retains the verified bytes and confirmed
+server offsets. A compatible automation RUN may need to read a cold
+retained base, and unknown interrupted stock build/bundle custody
+holds instead of inferring success. If actual pressure always closes these later
 phases, report the hold; do not claim host-qualified progress from
 portable fixtures.
 
 Portable controls: python3 -B -m unittest test_daily_package
-test_daily_engine_stream test_release test_native_layer from this
+test_daily_engine_stream test_release test_native_layer test_checkpoint_files
+test_resume_upload from this
 directory, plus normal updater tests in its existing Python environment.
 They do not install native packages or exercise production host/inference.
 

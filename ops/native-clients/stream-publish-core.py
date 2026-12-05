@@ -86,7 +86,7 @@ def put_layer(registry,repo,file,path,st,layer,admit=lambda:None,*,pace=True,chu
                 raise ValueError('streamed_native_upload_abort_unconfirmed') from None
 
 def publish_verified_stream(registry,*,base,target,file,path,st,layer,diff_id,measured,labels,commit,base_id,
-                            stream_receipt_sha,base_layer_count,admit=lambda:None,pace=True,chunk_size=CHUNK,compressed_cap=3*1024**3,receipt_kind="cache-stream"):
+                            stream_receipt_sha,base_layer_count,admit=lambda:None,pace=True,chunk_size=CHUNK,compressed_cap=3*1024**3,receipt_kind="cache-stream",upload=None):
     """Compose already independently verified file bytes under caller's pinned authority.
 
     The caller must perform the exact stock allowed-path/receipt verification
@@ -121,7 +121,7 @@ def publish_verified_stream(registry,*,base,target,file,path,st,layer,diff_id,me
     expected=R.digest(final);existing=registry.head_manifest(repo,tag)
     require(existing in (None,expected),'streamed_native_target_exists_different')
     unchanged(file,path,st)
-    transfer=put_layer(registry,repo,file,path,st,layer,admit,pace=pace,chunk_size=chunk_size)
+    transfer=(upload or put_layer)(registry,repo,file,path,st,layer,admit,pace=pace,chunk_size=chunk_size)
     admit();unchanged(file,path,st)
     registry.upload_config(repo,manifest['config'],raw)
     registry.publish_manifest(repo,leaf,kind,mraw)

@@ -241,7 +241,7 @@ export async function grokPortableBinary(own,platform,proof,pace){
   unlinkSync(join(own,'bin','grok'));symlinkSync('./grok-native',join(own,'bin','grok'));
   return {bytes,sha256:sha};
 }
-export async function install({role,prefix,pins}){
+export async function install({role,prefix,pins,unitProvider=null}){
   need(Object.hasOwn(roleProviders,role)&&isAbsolute(prefix)&&process.platform==='linux'&&process.arch==='x64'&&
        process.report.getReport().header.glibcVersionRuntime,'native_install_platform_or_role_refused');
   const raw=readFileSync(pins),manifest=validatePins(JSON.parse(raw)),pinSha256=createHash('sha256').update(raw).digest('hex');
@@ -249,8 +249,10 @@ export async function install({role,prefix,pins}){
   const stage=mkdtempSync(join(tmpdir(),'rockingest-native-client-')),home=join(stage,'home'),env=cleanEnv(process.env,home,prefix,join(stage,'unused-cache')),pace=ioPacer();
   mkdirSync(home,{mode:0o700});
   try{
-    const packages=manifest.providers.filter(p=>p.roles.includes(role));
-    need(JSON.stringify(packages.map(p=>p.provider))===JSON.stringify(roleProviders[role]),'native_role_pin_roster_changed');
+    const roster=manifest.providers.filter(p=>p.roles.includes(role));
+    need(JSON.stringify(roster.map(p=>p.provider))===JSON.stringify(roleProviders[role]),'native_role_pin_roster_changed');
+    need(unitProvider===null||roleProviders[role].includes(unitProvider),'native_install_unit_provider_invalid');
+    const packages=unitProvider===null?roster:roster.filter(p=>p.provider===unitProvider);
     const globalRoot=join(prefix,'lib/node_modules');mkdirSync(globalRoot,{recursive:true,mode:0o755});mkdirSync(join(prefix,'bin'),{recursive:true,mode:0o755});
     const results=[];
     for(const p of packages){
@@ -290,6 +292,10 @@ export async function install({role,prefix,pins}){
       const version=binVersion(p,run(bin,['--version'],env,30000));
       results.push({provider:p.provider,package:p.package,version,command:p.command,declaredBin:p.bin,
         actualBin:relative(prefix,real),executableSha256:executable.sha256,platformPackages:installed});
+    }
+    if(unitProvider!==null){
+      need(results.length===1&&results[0].provider===unitProvider,'native_install_unit_identity');
+      return {contract:'rockingest.native-client-build-unit.v1',role,platform:manifest.platform,pinSha256,provider:results[0]};
     }
     const receipt={contract:'rockingest.native-client-build.v1',role,platform:manifest.platform,pinSha256,providers:results};
     const dest=join(prefix,'share','rockingest','native-client-build.json');mkdirSync(dirname(dest),{recursive:true,mode:0o755});
@@ -341,8 +347,8 @@ export async function verifyRuntime({role,prefix,pins}){
   }finally{rmSync(stage,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const args=process.argv.slice(2),verify=args[0]==='verify';if(verify)args.shift();
-  const [role,prefix,pins]=args;
-  try{need(args.length===3,'native_install_cli_invalid');console.log(JSON.stringify(await (verify?verifyRuntime:install)({role,prefix,pins}))); }
+  const args=process.argv.slice(2),verify=args[0]==='verify',unit=args[0]==='unit';if(verify||unit)args.shift();
+  const [role,prefix,pins,provider]=args;
+  try{need(args.length===(unit?4:3),'native_install_cli_invalid');console.log(JSON.stringify(await (verify?verifyRuntime:install)({role,prefix,pins,unitProvider:unit?provider:null}))); }
   catch(error){console.error(String(error.message??'native_install_refused').slice(0,240));process.exitCode=1;}
 }

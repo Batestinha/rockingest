@@ -417,17 +417,45 @@ def checked_engine_deferral(attempt,receipt,stage='build-engine'):
     return True
 
 
+def packaging_restart_key(attempt):
+    pending=[p.name.removesuffix('.intent.json') for p in attempt.glob('*.intent.json') if not p.with_name(p.name.replace('.intent.json','.result.json')).exists()]
+    if len(pending)!=1 or pending[0] not in ('build-engine','build-automation'):return None
+    key=pending[0];marker=attempt/'daily-package-checkpoint.json'
+    if not marker.exists():return None
+    need(not (attempt/'packaging-recovery-held.json').exists(),'native_client_daily_package_recovery_held')
+    _,pin=read(marker)
+    need(checked_engine_deferral(attempt,{'engineCheckpoint':{'path':str(marker),'sha256':pin}},key),'native_client_daily_package_checkpoint_changed')
+    # Old opaque stock full-build intents are never silently upgraded.
+    if key=='build-automation':
+        need(not any((attempt/n).exists() for n in ('automation-build.log','automation-build-exit.json','automation-publish-intent.json')),'native_client_daily_package_legacy_build_held')
+        # Engine's prior checkpoint alone cannot authorize a fallback
+        # full automation build. Exact compatible marker/plan required.
+        admission,_=read(attempt/'automation-compatible-admission.json')
+        _,plan_sha=read(attempt/'plan.json')
+        need(admission['contract']=='rockingest.native-client-compatible-automation-admission.v1' and admission['planSha256']==plan_sha,
+             'native_client_daily_package_automation_unconfirmed')
+    return key
+
 def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
     intent=attempt/(key+'.intent.json');result=attempt/(key+'.result.json')
     if result.exists():
         value,_=read(result)
         need(intent.exists(),'native_client_update_stage_unbound')
         return value
-    need(not intent.exists(),'native_client_update_unconfirmed_stage_'+key)
+    reopening=intent.exists()
+    if reopening:
+        need(lane=='heavy' and packaging_restart_key(attempt)==key,'native_client_update_unconfirmed_stage_'+key)
     entered=False
     try:
         with stage_lane(identity,key,lane,seconds):
-            dump(intent,{'stage':key,'startedAt':now()},immutable=True)
+            if reopening:
+                # Preserve original intent and exact checkpoint. Actual
+                # heavy lane is now ours; individual child/UUID recovery
+                # must still prove its own terminal/confirmed state.
+                _,ipin=read(intent);_,cpin=read(attempt/'daily-package-checkpoint.json')
+                dump(attempt/(key+'-reentry-'+str(time.time_ns())+'.json'),
+                     {'contract':'rockingest.native-client-package-stage-reentry.v1','stage':key,'priorIntentSha256':ipin,'checkpointSha256':cpin,'at':now()},immutable=True)
+            else:dump(intent,{'stage':key,'startedAt':now()},immutable=True)
             entered=True
             value=fn()
             dump(result,value,immutable=True)
@@ -437,6 +465,8 @@ def stage(attempt,key,fn,*,identity=None,lane=None,seconds=5400):
         # inner broker/activation failure AFTER intent is not automatically
         # relabelled as never dispatched.
         checkpointed=False
+        if reopening and not entered:
+            raise work_lane.LaneDeferred(receipt=error.receipt) from None
         if entered:
             # Only stock explicit pressure deferral before any effect marker
             # is known not to have dispatched. Never infer this for a native
@@ -523,6 +553,19 @@ def resume_lane_deferral(config,pending,attempt):
     return True
 
 
+def restart_packaging(config,pending,attempt):
+    key=packaging_restart_key(attempt)
+    if key is None:return False
+    identity=pending['attemptId'];ctx,pin=read(attempt/'resume-context.json')
+    need(pin==pending.get('contextSha256') and ctx['kind']=='release' and ctx['attemptId']==identity and ctx['config']==config and attempt.name=='rockingest-native-release-'+identity,'native_client_daily_package_resume_context_changed')
+    need(active_identity(CURRENT.resolve(strict=True))==(ctx['priorCommit'],ctx['priorTree']) and
+         sha256(SIGNATURE.read_bytes()).hexdigest()==ctx['signedReleaseSha256'],'native_client_daily_package_resume_live_changed')
+    f=freeze.status();need(f['state']=='frozen' and f['fence']['manifest']['purpose']=='daily_native_client_qualification' and f['fence']['manifest']['windowId']==identity,'native_client_daily_package_resume_window_changed')
+    control_clear(Path(config['controlDir']))
+    need(checkout(Path(ctx['candidate']))==(ctx['commit'],ctx['tree']),'native_client_daily_package_resume_candidate_changed')
+    continue_release(config,attempt,ctx)
+    return True
+
 def recover_transition(config):
     """Reconcile an exact previously approved activation, never redo native calls."""
     # A formal interval can have opened since update's first admission.
@@ -534,6 +577,7 @@ def recover_transition(config):
     pending,_=read(custody);identity=pending['attemptId'];attempt=Path(pending['root'])
     need(attempt.parent==STAGING and attempt.name in ('rockingest-native-release-'+identity,'rockingest-native-model-'+identity),
          'native_client_update_unconfirmed_predecessor')
+    if not (attempt/'promotion.intent.json').is_file() and restart_packaging(config,pending,attempt):return True
     if (attempt/'lane-deferral.json').is_file() and not (attempt/'promotion.intent.json').is_file():
         return resume_lane_deferral(config,pending,attempt)
     if not (attempt/'promotion.intent.json').is_file():
@@ -826,6 +870,10 @@ def settle_safe_failure(code):
     current,_=read(custody);attempt=Path(current['root']);identity=current['attemptId']
     need(attempt.parent==STAGING and attempt.name in ('rockingest-native-release-'+identity,'rockingest-native-model-'+identity),
          'native_client_update_custody_invalid')
+    if (attempt/'daily-package-checkpoint.json').exists() and any((attempt/(k+'.intent.json')).exists() and not (attempt/(k+'.result.json')).exists() for k in ('build-engine','build-automation')):
+        hold=attempt/'packaging-recovery-held.json'
+        if not hold.exists():dump(hold,{'contract':'rockingest.native-client-package-recovery-held.v1','reason':code,'at':now()},immutable=True)
+        return
     # Don't create a new budget if native dispatch, source publication,
     # promotion or settings mutation may already have occurred.
     refusal=attempt/'route-refusal.json';settled=None

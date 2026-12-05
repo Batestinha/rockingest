@@ -103,12 +103,24 @@ def set_runtime(plan):
     BASE_ID=old['engineImageId'];OLD_AUTOMATION=old['automationReference'];BASE_RUNTIME_REVISION=old['engineRuntimeCommit']
     VERSIONS=dict(plan['source']['versions'])
     PREFIX='/opt/rockingest-native-clients-'+plan['source']['nativePinsSha256'][:16]
+SUPPORTED_INSTALLER_MIGRATION=('3cd2120c442e46e9675ca5b4f6ce9de6e6f08fe9b5337f2eefed1b39fdf4f9a2','0110c001cab515f0601141f001a83cf37ece106c81b98e20b438f2e7ec37c0be')
+def installer_migration(src,actual,active):
+    old=sha(git_file(src,actual,INSTALLER));new=sha(git_file(src,active,INSTALLER))
+    proof=json.loads(git_file(src,active,'ops/native-clients/installer-lineage.json'))
+    require((old,new)==SUPPORTED_INSTALLER_MIGRATION and proof=={'contract':'rockingest.native-client-installer-unit-lineage.v1','priorInstallerSha256':old,
+                    'controllerInstallerSha256':new,'normalCLI':'unchanged','receiptContract':'rockingest.native-client-build.v1',
+                    'unitContract':'rockingest.native-client-build-unit.v1','pinsChangeAllowed':False} and
+            git_file(src,actual,PINS)==git_file(src,active,PINS),'engine_installer_migration_not_exact')
+    return proof
+
 def immutable_runtime_lineage(src,actual,active):
     require(COMMIT.fullmatch(actual) and git(src,'merge-base','--is-ancestor',actual,active)==b'','engine_image_not_current_ancestor')
     changed=git(src,'diff','--name-only',actual,active).decode().splitlines()
     # An operations-only source transition may keep the exact qualified role
     # image. It cannot relabel or silently admit a changed provider package.
     safe={'ops/direct-release/deploy.py'}
+    if INSTALLER in changed:
+        installer_migration(src,actual,active);safe.add(INSTALLER)
     require(all(f in safe or f.startswith('docs/') or (f.startswith('ops/native-clients/') and f not in (PINS,INSTALLER)) for f in changed),'engine_runtime_revision_differs_from_source')
     return changed
 def current_release(m,prior_src):
@@ -122,6 +134,13 @@ def current_release(m,prior_src):
     require(ref in i['RepoDigests'],'active_engine_image_source_changed')
     diff=immutable_runtime_lineage(prior_src,label,old['commit'])
     prior={'commit':old['commit'],'tree':old['tree'],'engineReference':ref,'engineImageId':i['Id'],'engineRuntimeCommit':label,'runtimeOpsOnlyDiff':diff,'automationReference':env['ROCKINGEST_AUTOMATION_IMAGE'],'schemaVersion':schema_version(prior_src,old['commit']),'stockDeploySha256':sha(git_file(prior_src,old['commit'],'ops/direct-release/deploy.py'))}
+    if INSTALLER in diff:
+        migration=installer_migration(prior_src,label,old['commit'])
+        peer=m.peer('rockingest-engine-1');require(peer['imageId']==i['Id'],'engine_installer_migration_runtime_changed')
+        raw=cmd('docker','exec',peer['id'],'sha256sum','/app/native-client-install.mjs','/app/native-client-pins.json',timeout=15).decode().strip().split()
+        pin=sha(git_file(prior_src,label,PINS))
+        require(raw==[migration['priorInstallerSha256'],'/app/native-client-install.mjs',pin,'/app/native-client-pins.json'] and m.peer('rockingest-engine-1')==peer,'engine_installer_migration_runtime_bytes_changed')
+        prior['runtimeInstallerLineage']={**migration,'actualRuntimeInstallerSha256':raw[0],'actualRuntimePinsSha256':pin,'runtimeImageId':i['Id'],'runtimeCommit':label}
     return prior
 def image(ref):
     x=json.loads(cmd('docker','image','inspect','--format','{{json .}}',ref))
@@ -238,6 +257,11 @@ def plan_open(args):
     ACTIVE_PRIOR_SOURCE=x['priorSourcePath'];src=Path(x['sourcePath'])
     s=source_meta(src,x['source']['commit'],x['source']['tree'],origin=False);require(s==x['source'],'plan_source_changed')
     prior=Path(ACTIVE_PRIOR_SOURCE);source_identity(prior,OLD,OLD_TREE,origin=False)
+    if 'runtimeInstallerLineage' in x['prior']:
+        recorded=x['prior']['runtimeInstallerLineage'];migration=installer_migration(prior,BASE_RUNTIME_REVISION,OLD)
+        require(recorded=={**migration,'actualRuntimeInstallerSha256':migration['priorInstallerSha256'],
+                            'actualRuntimePinsSha256':sha(git_file(prior,BASE_RUNTIME_REVISION,PINS)),'runtimeImageId':BASE_ID,'runtimeCommit':BASE_RUNTIME_REVISION},
+                'plan_installer_migration_changed')
     require(schema_version(prior,OLD)==x['prior']['schemaVersion'],'plan_prior_schema_changed')
     require(sha(git_file(prior,OLD,'ops/direct-release/deploy.py'))==x['prior']['stockDeploySha256'],'plan_prior_release_tool_changed')
     return x,src
@@ -373,20 +397,24 @@ def engine_build(args,x,src):
     if historical:return legacy_stream_engine_build(args,x,src)
     return official_engine_build(args,x,src)
 
+def write_package_marker(path,value):
+    p=Path(__file__).resolve().with_name('resume-upload.py')
+    q=importlib.util.spec_from_file_location('native_package_marker',p);m=importlib.util.module_from_spec(q);q.loader.exec_module(m)
+    return m.save(path,value)
+
 def package_spec(args,x,src):
     s=x['source'];helper_root=Path(__file__).resolve().parent
-    unit=helper_root/'unit-installer.py';require(direct(unit)==git_file(src,s['commit'],'ops/native-clients/unit-installer.py'),'daily_package_unit_helper_changed')
-    us=importlib.util.spec_from_file_location('unit_installer',unit);u=importlib.util.module_from_spec(us);us.loader.exec_module(u)
-    derived=u.derive(git_file(src,s['commit'],INSTALLER))
+    unit_source=git_file(src,s['commit'],INSTALLER)
+    require(b'rockingest.native-client-build-unit.v1' in unit_source,'daily_package_stock_unit_api_missing')
     spec={'contract':'rockingest.native-client-daily-package-spec.v1','root':str(args.root),'planSha256':args.plan_sha,
       'sourcePath':str(src),'sourceCommit':s['commit'],'sourceTree':s['tree'],'pinsSha256':s['nativePinsSha256'],
-      'installerSha256':sha(git_file(src,s['commit'],INSTALLER)),'unitInstallerSha256':sha(derived),'prefix':PREFIX,'nodeManifestDigest':NODE_TOOLCHAIN,
+      'installerSha256':sha(git_file(src,s['commit'],INSTALLER)),'unitInstallerSha256':sha(unit_source),'prefix':PREFIX,'nodeManifestDigest':NODE_TOOLCHAIN,
       'nodeConfigDigest':'sha256:37d261af2f28c985300159907b3575517a8d9f1f2f59a64d9c35d61dab65d030'}
     p=args.root/'daily-package-spec.json'
     if p.exists():require(direct(p)==canonical(spec),'daily_package_plan_changed')
-    else:write(p,spec)
+    else:write_package_marker(p,spec)
     helper=Path(__file__).resolve().parent/'daily-package.py'
-    for n in ('daily-package.py','native-layer.py','registry-base.py','stream-publish-core.py','release_runtime.py'):
+    for n in ('daily-package.py','resume-upload.py','checkpoint-files.py','unit-child.py','native-layer.py','registry-base.py','stream-publish-core.py','release_runtime.py'):
         require(direct(helper.with_name(n))==git_file(src,s['commit'],'ops/native-clients/'+n),'daily_package_helper_changed:'+n)
     return spec,p,helper
 
@@ -456,19 +484,19 @@ def official_engine_build(args,x,src):
     request={'package':str(package),'packageSha256':sha(direct(package)),'spec':spec,'base':BASE_REF,'baseId':BASE_ID,'baseLayers':len(engine_base(module())['RootFS']['Layers']),'target':target,'labels':engine_labels(x)}
     descriptor=root/'engine-official-publish-spec.json'
     if descriptor.exists():require(direct(descriptor)==canonical(request),'daily_package_publish_plan_changed')
-    else:write(descriptor,request)
+    else:write_package_marker(descriptor,request)
     if not publication.exists():
         helper=Path(__file__).resolve().parent/'daily-package.py'
         value=guarded_package_child(args,[GUARD,'run','--profile',HOST_PROFILE,'--expected-growth-gib','2','--label','rockingest verified official native payload','--',
             'python3','-B',helper,'publish',descriptor,'--spec-sha',sha(direct(descriptor))],
             {'rockingest.native-client-official-oci-publication.v1','rockingest.native-client-daily-package-deferred.v1'},3600,checkpoint)
         if value.get('contract')=='rockingest.native-client-daily-package-deferred.v1':
-            require(value.get('checkpointSha256')==sha(direct(checkpoint)),'daily_package_publication_deferral_unbound')
+            require(value.get('checkpointSha256')==sha(direct(checkpoint)) and value['reason'] in ('daily_package_upload_resume_required','pressure_witness_stale','kernel_io_pressure_refused','io_pressure_refused','wabp_refused','daily_package_pressure'),'daily_package_publication_deferral_unbound')
             raise EngineCheckpointDeferred(value['reason'],{'path':str(checkpoint),'sha256':value['checkpointSha256']})
-        write(publication,value)
+        write_package_marker(publication,value)
     value=json.loads(direct(publication))
     require(value['contract']=='rockingest.native-client-official-oci-publication.v1' and value['provenance']=='verified_official_package_units' and
-      value['packageReceiptSha256']==request['packageSha256'] and value['sourceCommit']==s['commit'] and value['baseReference']==BASE_REF and value['baseImageId']==BASE_ID and
+      value['packageReceiptSha256']==request['packageSha256'] and value['verificationReceiptSha256']==sha(direct(package.parent/'publication-verification.json')) and value['sourceCommit']==s['commit'] and value['baseReference']==BASE_REF and value['baseImageId']==BASE_ID and
       value['targetTag']==target and value['payloadLayerDigest']==payload['layer']['digest'] and value['payloadDiffId']==payload['diffId'] and value['verified']==payload['verifiedLayer'] and
       DIGEST.fullmatch(value['containerimage.digest']),'daily_package_publication_unbound')
     ref=ENGINE_REPO+'@'+value['containerimage.digest'];require(registry_ref(target)==ref,'official_native_registry_publication_changed')
@@ -594,6 +622,10 @@ def automation_compatible_build(args,x,src,old,base):
     if publication.exists():
         p=json.loads(direct(publication));require(p['provenance']=='verified_compatible_registry_automation' and p['baseReference']==old['reference'] and p['sourceCommit']==s['commit'] and p['target']==target and registry_ref(target)==p['reference'],'automation_compatible_publication_changed')
         return p['reference']
+    admission=root/'automation-compatible-admission.json'
+    admitted={'contract':'rockingest.native-client-compatible-automation-admission.v1','planSha256':args.plan_sha,'sourceCommit':s['commit'],'baseReference':old['reference'],'baseImageId':base['Id']}
+    if admission.exists():require(direct(admission)==canonical(admitted),'automation_compatible_admission_changed')
+    else:write_package_marker(admission,admitted)
     _,spec=package_phase(args,x,src,'prepare')
     ctx=root/'automation-compatible-context';ctx.mkdir(mode=0o700,exist_ok=True)
     st=ctx.lstat();require(ctx.resolve()==ctx and stat.S_ISDIR(st.st_mode) and st.st_uid==0 and stat.S_IMODE(st.st_mode)==0o700,'automation_compatible_context_scope')
@@ -624,14 +656,23 @@ def automation_compatible_build(args,x,src,old,base):
     proof={'contract':'rockingest.native-client-compatible-automation-spec.v1','planSha256':args.plan_sha,'baseReference':old['reference'],'baseImageId':base['Id'],'sourceCommit':s['commit'],'sourceTree':s['tree'],'bundleSha256':bundle_hash,'dockerfileSha256':sha(expected['Dockerfile']),'archiveReceiptSha256':sha(direct(root/'archive-receipt.json')),'target':target}
     if descriptor.exists():require(direct(descriptor)==canonical(proof),'automation_compatible_context_receipt_changed')
     else:write(descriptor,proof)
-    require(registry_lookup(target,allow_absent=True) is None,'automation_compatible_target_requires_reconcile')
     from types import SimpleNamespace
-    # Failed/cancelled attempts retain their exact logs/metadata. Only a
-    # fully settled guard cancellation with absent target can be retried.
     attempts=root/'automation-compatible-attempts';attempts.mkdir(mode=0o700,exist_ok=True)
+    successes=[]
     for p in sorted(attempts.iterdir()):
         require(p.is_dir() and p.name.isdecimal() and (p/'automation-build-exit.json').exists(),'automation_compatible_prior_attempt_unconfirmed')
-        outcome=json.loads(direct(p/'automation-build-exit.json'));require(outcome['returncode']!=0 and (outcome['cancelledByGuard'] is True or admission_pressure_refusal(direct(p/'automation-build.log'))) and not (p/'metadata.json').exists(),'automation_compatible_prior_attempt_not_pressure_closed')
+        outcome=json.loads(direct(p/'automation-build-exit.json'))
+        if outcome['returncode']==0 and not outcome['cancelledByGuard'] and (p/'metadata.json').exists():
+            successes.append(p)
+        else:require(outcome['returncode']!=0 and (outcome['cancelledByGuard'] is True or admission_pressure_refusal(direct(p/'automation-build.log'))) and not (p/'metadata.json').exists(),'automation_compatible_prior_attempt_not_pressure_closed')
+    def settled(attempt):
+        meta=json.loads(direct(attempt/'metadata.json'));digest=meta['containerimage.digest'];require(DIGEST.fullmatch(digest),'automation_compatible_manifest_digest_invalid')
+        ref=AUTOMATION_REPO+'@'+digest;require(registry_ref(target)==ref,'automation_compatible_registry_result_changed')
+        value={**proof,'provenance':'verified_compatible_registry_automation','reference':ref,'buildMetadataSha256':sha(direct(attempt/'metadata.json')),'guardExitSha256':sha(direct(attempt/'automation-build-exit.json'))}
+        write_package_marker(publication,value);return ref
+    require(len(successes)<=1,'automation_compatible_multiple_completed_attempts')
+    if successes:return settled(successes[0])
+    require(registry_lookup(target,allow_absent=True) is None,'automation_compatible_target_requires_reconcile')
     attempt=attempts/str(time.time_ns());attempt.mkdir(mode=0o700)
     argv=['docker','buildx','build','--builder','topomare-guarded','--platform','linux/amd64','--push','--provenance=false','--sbom=false','--tag',target,
       '--label','org.opencontainers.image.revision='+s['commit'],'--label','de.topomare.source.tree='+s['tree'],
@@ -645,10 +686,7 @@ def automation_compatible_build(args,x,src,old,base):
                 checkpoint=root/'daily-package-checkpoint.json'
                 raise EngineCheckpointDeferred('guarded_engine_build_pressure_refused',{'path':str(checkpoint),'sha256':sha(direct(checkpoint))}) from None
         raise
-    meta=json.loads(direct(attempt/'metadata.json'));digest=meta['containerimage.digest'];require(DIGEST.fullmatch(digest),'automation_compatible_manifest_digest_invalid')
-    ref=AUTOMATION_REPO+'@'+digest;require(registry_ref(target)==ref,'automation_compatible_registry_result_changed')
-    value={**proof,'provenance':'verified_compatible_registry_automation','reference':ref,'buildMetadataSha256':sha(direct(attempt/'metadata.json')),'guardExitSha256':sha(direct(attempt/'automation-build-exit.json'))}
-    write(publication,value);return ref
+    return settled(attempt)
 
 def automation_stock_build(args,x,src):
     s=x['source'];local='rockingest-direct/automation:'+s['commit']
@@ -784,7 +822,7 @@ def build(args):
     if role=='engine' and (args.root/'engine-official-publication.json').exists():
         ref=official_engine_build(args,x,src)
         require(args.reconcile is None or args.reconcile==ref,'official_role_reconcile_mismatch')
-        proof=qualify_streamed_role(args,x,role,ref);pin=write(p,proof)
+        proof=qualify_streamed_role(args,x,role,ref);pin=write_package_marker(p,proof)
         print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True));return
     streamed=role=='engine' and ((args.root/'engine-stream-publication.json').exists() or
         args.reconcile is not None and (args.root/'native-layer-checkpoint.json').exists())
@@ -805,7 +843,7 @@ def build(args):
         ref=receipt_ref
     else:ref=engine_build(args,x,src) if role=='engine' else automation_build(args,x,src)
     proof=qualify_streamed_role(args,x,role,ref) if (role=='engine' and any((args.root/n).exists() for n in ('engine-stream-publication.json','engine-official-publication.json')) or role=='automation' and (args.root/'automation-compatible-spec.json').exists()) else qualify_role(args,x,role,ref)
-    pin=write(p,proof)
+    pin=write_package_marker(p,proof) if 'packagingProvenance' in proof else write(p,proof)
     print(json.dumps({'qualifiedSha256':pin,**proof},sort_keys=True))
 def qualify_streamed_role(args,x,role,ref):
     try:return qualify_role(args,x,role,ref)

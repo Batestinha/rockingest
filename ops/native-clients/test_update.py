@@ -144,6 +144,45 @@ class BenchmarkTests(unittest.TestCase):
     def test_copied_replay_is_not_independent(self):
         with self.assertRaises(ValueError):bench.compare(check(['a'],[],[],S),check(['a'],[],[],S),'source-number',S)
 
+
+class PackageStageRestartTests(unittest.TestCase):
+    def test_killed_package_stage_reopens_original_intent_only(self):
+        from contextlib import nullcontext
+        import json
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            plan=root/'plan.json';plan_pin=update.dump(plan,{'contract':'rockingest.native-client-release-plan.v1'},immutable=True)
+            spec={'planSha256':plan_pin,'pinsSha256':'1'*64,'installerSha256':'2'*64,'unitInstallerSha256':'2'*64,'sourceCommit':'3'*40}
+            update.dump(root/'daily-package-spec.json',spec,immutable=True)
+            update.dump(root/'daily-package-checkpoint.json',{'contract':'rockingest.native-client-daily-package-checkpoint.v1',**spec},immutable=True)
+            intent=root/'build-engine.intent.json';update.dump(intent,{'stage':'build-engine','startedAt':'before crash'},immutable=True)
+            old=intent.read_bytes()
+            read_user=lambda p:(json.loads(p.read_bytes()),sha256(p.read_bytes()).hexdigest())
+            with patch.object(update,'read',side_effect=read_user),patch.object(update,'stage_lane',return_value=nullcontext()):
+                self.assertEqual(update.packaging_restart_key(root),'build-engine')
+                self.assertEqual(update.stage(root,'build-engine',lambda:{'closed':True},identity='test',lane='heavy'),{'closed':True})
+                self.assertEqual(intent.read_bytes(),old);self.assertEqual(len(list(root.glob('build-engine-reentry-*.json'))),1)
+                self.assertEqual(update.stage(root,'build-engine',lambda:self.fail('second build'),identity='test',lane='heavy'),{'closed':True})
+    def test_foreign_native_or_legacy_intent_never_reopens(self):
+        import json
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            plan=root/'plan.json';plan_pin=update.dump(plan,{'contract':'rockingest.native-client-release-plan.v1'},immutable=True)
+            spec={'planSha256':plan_pin,'pinsSha256':'1'*64,'installerSha256':'2'*64,'unitInstallerSha256':'2'*64,'sourceCommit':'3'*40}
+            update.dump(root/'daily-package-spec.json',spec,immutable=True)
+            update.dump(root/'daily-package-checkpoint.json',{'contract':'rockingest.native-client-daily-package-checkpoint.v1',**spec},immutable=True)
+            read_user=lambda p:(json.loads(p.read_bytes()),sha256(p.read_bytes()).hexdigest())
+            (root/'routes.intent.json').write_text('{}')
+            with patch.object(update,'read',side_effect=read_user):
+                self.assertIsNone(update.packaging_restart_key(root))
+                (root/'build-engine.intent.json').write_text('{}')
+                self.assertIsNone(update.packaging_restart_key(root))
+                (root/'routes.intent.json').unlink()
+                update.dump(root/'packaging-recovery-held.json',{'reason':'unconfirmed'},immutable=True)
+                with self.assertRaisesRegex(ValueError,'recovery_held'):update.packaging_restart_key(root)
+
 if __name__=='__main__':unittest.main()
 
 class SettingsTests(unittest.TestCase):

@@ -17,13 +17,21 @@ class Tests(unittest.TestCase):
         self.assertTrue(all(x['tarball'].startswith('https://registry.npmjs.org/') for x in roster))
         wrong=copy.deepcopy(pins);wrong['providers'][0]['tarball']='https://example.org/a'
         with self.assertRaisesRegex(ValueError,'official_pin_invalid'):P.units(wrong)
-    def test_unit_derivative_preserves_ordinary_installer_and_refuses_stale_anchor(self):
-        old=(HERE/'install.mjs').read_bytes();new=P.U.derive(old)
-        self.assertNotEqual(old,new);self.assertIn(b'unitProvider===null',new)
-        self.assertIn(b'native_client_command_failed:',new)
-        self.assertIn(b"verify?verifyRuntime:install",new)
-        self.assertNotIn(b'unitProvider',old)
-        with self.assertRaisesRegex(ValueError,'anchor_changed'):P.U.derive(b'other source')
+    def test_stock_unit_api_and_explicit_older_installer_lineage(self):
+        stock=(HERE/'install.mjs').read_bytes();lineage=json.loads((HERE/'installer-lineage.json').read_bytes())
+        self.assertEqual(P.sha(stock),lineage['controllerInstallerSha256'])
+        self.assertIn(b'unitProvider===null',stock);self.assertIn(b'native_client_command_failed:',stock)
+        self.assertIn(b"verify?verifyRuntime:install",stock)
+        self.assertNotEqual(lineage['priorInstallerSha256'],lineage['controllerInstallerSha256'])
+        # Reopen real old source from pinned historical Git, not a fixture
+        # which happens to look like valid JS.
+        import subprocess
+        old=subprocess.check_output(['git','-C',str(HERE.parent.parent),'show','2b42f7d1:ops/native-clients/install.mjs'])
+        self.assertEqual(P.sha(old),lineage['priorInstallerSha256'])
+        with patch.object(R,'git_file',side_effect=[old,stock,(HERE/'installer-lineage.json').read_bytes(),b'pins',b'pins']):
+            self.assertEqual(R.installer_migration(None,'old','new'),lineage)
+        with patch.object(R,'git_file',side_effect=[old,stock,(HERE/'installer-lineage.json').read_bytes(),b'pins',b'different']):
+            with self.assertRaisesRegex(ValueError,'migration_not_exact'):R.installer_migration(None,'old','new')
     def test_hash_checked_archive_retained_across_pressure(self):
         data=b'official fixture';url='https://registry.npmjs.org/@x/y/-/y-1.0.0.tgz'
         pin={'package':'@x/y','version':'1.0.0','tarball':url,'shasum':hashlib.sha1(data).hexdigest(),'integrity':'sha512-'+base64.b64encode(hashlib.sha512(data).digest()).decode(),'unpackedBytes':len(data)}
@@ -36,12 +44,12 @@ class Tests(unittest.TestCase):
                     count[0]+=1
                     if count[0]==2:raise ValueError('daily_package_pressure')
                 with self.assertRaisesRegex(ValueError,'pressure'):
-                    P.fetch(pin,root,cut,lambda req,timeout:Response(data,url),pace=False)
-                self.assertEqual(list(root.iterdir()),[])
-                proof=P.fetch(pin,root,lambda:None,lambda req,timeout:Response(data,url),pace=False)
+                    P.fetch(pin,root,cut,lambda req,timeout:Response(data,url),pace=False,uid=os.getuid())
+                self.assertFalse((root/(pin['shasum']+'.part')).exists());self.assertTrue(any(x.name.startswith(pin['shasum']+'-aborted-') for x in root.iterdir()))
+                proof=P.fetch(pin,root,lambda:None,lambda req,timeout:Response(data,url),pace=False,uid=os.getuid())
                 self.assertEqual(proof['sha256'],P.sha(data));self.assertTrue((root/(pin['shasum']+'.json')).exists())
                 pin2={**pin,'integrity':'sha512-'+base64.b64encode(b'x'*64).decode()}
-                with self.assertRaises(ValueError):P.fetch(pin2,root,lambda:None,lambda *a,**kw:self.fail('network replay'),pace=False)
+                with self.assertRaises(ValueError):P.fetch(pin2,root,lambda:None,lambda *a,**kw:self.fail('network replay'),pace=False,uid=os.getuid())
     def test_concatenated_gzip_frames_are_one_tar_not_multiple_archives(self):
         def frame(name,raw):
             b=io.BytesIO();w=P.FrameWriter(b,lambda:None,False)
@@ -75,6 +83,40 @@ class Tests(unittest.TestCase):
             self.assertEqual(R.compatible_automation_base(None,x,Path('/unused'))[1],image)
         with patch.object(R,'git',side_effect=[b'',b'workers/ingestion/src/climbing_ingest_worker/auto_patch.py\n']),patch.object(R,'image') as inspect:
             self.assertIsNone(R.compatible_automation_base(None,x,Path('/unused')));inspect.assert_not_called()
+    def test_verified_publication_inode_reopened_without_second_full_verifier(self):
+        core=P.load('stream-publish-core')
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);path=root/'layer.gz';path.write_bytes(b'actual compressed payload fixture')
+            spec={'planSha256':'a'*64,'sourceCommit':'b'*40,'pinsSha256':'c'*64}
+            request={'packageSha256':'d'*64};v={'layer':{'digest':'sha256:'+P.sha(path.read_bytes()),'size':path.stat().st_size},'diffId':'sha256:'+'e'*64,
+              'verifiedLayer':{'compressedBytes':path.stat().st_size,'buildReceiptSha256':'f'*64}}
+            with patch.object(P.R,'direct',side_effect=lambda p,*a,**k:Path(p).read_bytes()),patch.object(P.N,'verify_layer',return_value=v['verifiedLayer']) as verify:
+                def call():
+                    with path.open('rb') as f:return P.verification_receipt(root,request,spec,v,core,f,path,path.stat(),{}, {},lambda:None)
+                first=call();self.assertEqual(call(),first);self.assertEqual(verify.call_count,1)
+                path.write_bytes(b'A'+path.read_bytes()[1:])
+                with self.assertRaisesRegex(ValueError,'verification_changed'):call()
+                self.assertEqual(verify.call_count,1)
+    def test_ended_unit_without_completion_is_retired_not_counted(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);data=root/'files';data.mkdir();(data/'partial').write_bytes(b'incomplete')
+            spec={'planSha256':'a'*64,'pinsSha256':'b'*64,'unitInstallerSha256':'c'*64}
+            v={'contract':'rockingest.native-client-unit-intent.v1','nonce':'12','role':'engine','provider':'openai','name':'exact',**spec,'writer':{'pid':9999,'start':'1'}}
+            (root/'unit.intent.json').write_bytes(P.canonical(v))
+            with patch.object(P.R,'direct',side_effect=lambda p,*a,**k:Path(p).read_bytes()),patch.object(P.A,'writer_closed',return_value=True),patch.object(P,'absent_peer',return_value=True):
+                self.assertIsNone(P.reopen_unit(root,spec,'engine','openai','exact',uid=os.getuid()))
+                self.assertFalse((root/'unit-result.json').exists());self.assertFalse(data.exists())
+                rejected=json.loads((root/'unit-12.exit.json').read_bytes());self.assertFalse(rejected['prepared'])
+                self.assertIsNone(rejected['returncode']);self.assertTrue((root/'unit-12.partial/partial').exists())
+    def test_closed_unit_stdout_recovered_after_result_marker_kill(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);spec={'planSha256':'a'*64,'pinsSha256':'b'*64,'unitInstallerSha256':'c'*64}
+            v={'contract':'rockingest.native-client-build-unit.v1','role':'engine','pinSha256':spec['pinsSha256'],'provider':{'provider':'openai'}}
+            raw=P.canonical(v);stdout=root/'unit-99.stdout';stdout.write_bytes(raw)
+            (root/'unit-closure.json').write_bytes(P.canonical({'returncode':0,'containerClosed':True,'nodeImageId':P.NODE_ID,'unitInstallerSha256':spec['unitInstallerSha256'],'planSha256':spec['planSha256'],'provider':'openai','stdoutSha256':P.sha(raw),'stdoutFile':stdout.name}))
+            with patch.object(P.R,'direct',side_effect=lambda p,*a,**k:Path(p).read_bytes()),patch.object(P,'absent_peer',side_effect=AssertionError('must rely on closure, not absence')):
+                self.assertEqual(P.reopen_unit(root,spec,'engine','openai','exact',uid=os.getuid()),v)
+                self.assertEqual((root/'unit-result.json').read_bytes(),raw)
     def test_fresh_dispatch_uses_official_units_legacy_stays_distinct(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);a=SimpleNamespace(root=root)

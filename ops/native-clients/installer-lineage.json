@@ -1,0 +1,9 @@
+{
+  "contract": "rockingest.native-client-installer-unit-lineage.v1",
+  "priorInstallerSha256": "3cd2120c442e46e9675ca5b4f6ce9de6e6f08fe9b5337f2eefed1b39fdf4f9a2",
+  "controllerInstallerSha256": "0110c001cab515f0601141f001a83cf37ece106c81b98e20b438f2e7ec37c0be",
+  "normalCLI": "unchanged",
+  "receiptContract": "rockingest.native-client-build.v1",
+  "unitContract": "rockingest.native-client-build-unit.v1",
+  "pinsChangeAllowed": false
+}
