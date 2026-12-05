@@ -358,3 +358,51 @@ class EgressPolicyTests(unittest.TestCase):
             self.assertEqual(len(calls),count)
             env.write_text('OTHER_NETWORK=wrong\n')
             with self.assertRaisesRegex(ValueError,'egress_unavailable'):check()
+
+class RawApiModelRosterTests(unittest.TestCase):
+    def test_raw_openai_non_agent_ids_and_invalid_duplicates_separate(self):
+        # Pure exact response projection, no credential or provider operation.
+        items=[{'id':'gpt-6.1-sol'},{'id':'gpt-image-1'},{'id':'text-embedding-3-large'},
+               {'id':'omni-moderation-latest'},{'id':'gpt-6.1-sol'},{'id':'bad unsafe id'},{'missing':True}]
+        eligible=[items[0],items[4]]
+        entries=[{'model':'gpt-6.1-sol'}]
+        proof=route.api_roster_evidence('openai',items,eligible,entries,{'complete':True,'rawItemCount':len(items)})
+        self.assertEqual(proof['rawModelIds'],['gpt-6.1-sol','gpt-image-1','omni-moderation-latest','text-embedding-3-large'])
+        self.assertEqual(proof['eligibleModelIds'],['gpt-6.1-sol'])
+        self.assertEqual(proof['eligibleReturnedModelIds'],['gpt-6.1-sol'])
+        self.assertEqual(proof['rawInvalidItemCount'],2);self.assertEqual(proof['rawDuplicateItemCount'],1)
+        self.assertEqual(proof['rawDuplicateModelIds'],['gpt-6.1-sol'])
+        self.assertFalse(proof['complete']);self.assertTrue(proof['pagesComplete'])
+        self.assertNotIn('bad unsafe id',str(proof))
+    def test_stock_openai_agent_filter_does_not_use_raw_nontext_ids(self):
+        from climbing_ingest_worker.agent_catalog import openai_agent_catalog,catalog_entries
+        items=[{'id':x} for x in ('gpt-6.2-astra','gpt-image-1','text-embedding-3-large',
+                 'gpt-4o-mini-audio-preview','omni-moderation-latest','tts-1','whisper-1')]
+        eligible=openai_agent_catalog(items);entries=catalog_entries(eligible)
+        proof=route.api_roster_evidence('openai',items,eligible,entries,{'complete':True,'rawItemCount':len(items)})
+        self.assertEqual({x['model'] for x in entries},{'gpt-6.2-astra'})
+        self.assertEqual(set(proof['rawModelIds']),{x['id'] for x in items})
+        self.assertTrue(proof['complete']);self.assertEqual(proof['eligibleReturnedModelIds'],['gpt-6.2-astra'])
+    def test_agent_projection_cap_does_not_erase_raw_or_claim_complete(self):
+        items=[{'id':'gpt-6-'+str(i)} for i in range(520)]
+        proof=route.api_roster_evidence('openai',items,items,[{'model':x['id']} for x in items[:500]],{'complete':True,'rawItemCount':len(items)})
+        self.assertEqual(proof['rawUniqueModelCount'],520);self.assertEqual(len(proof['rawModelIds']),520)
+        self.assertEqual(proof['eligibleUniqueModelCount'],520);self.assertEqual(proof['eligibleItemCount'],500)
+        self.assertFalse(proof['complete']);self.assertIn('native_client_api_catalog_eligible_roster_truncated',proof['issues'])
+    def test_actual_partial_pagination_is_explicit_bounded_metadata(self):
+        import json
+        def fetch(cursor):
+            return json.dumps({'data':[{'id':'m-a'}],'has_more':True,'last_id':'a'}).encode()
+        rows,partial=route.fetch_api_pages('anthropic',fetch,retain_partial=True)
+        self.assertEqual(rows,[{'id':'m-a'},{'id':'m-a'}])
+        self.assertFalse(partial['complete']);self.assertEqual(partial['paginationIssue'],'native_client_api_catalog_pagination_repeated')
+        proof=route.api_roster_evidence('anthropic',rows,rows,[{'model':'m-a'}],partial)
+        self.assertEqual(proof['rawModelIds'],['m-a']);self.assertFalse(proof['pagesComplete'])
+        self.assertIn('native_client_api_catalog_duplicate_model_ids',proof['issues'])
+        result,info=route.fetch_api_pages('openai',lambda _:json.dumps({'data':[{'id':'gpt-'+str(i)} for i in range(2001)]}).encode(),retain_partial=True)
+        self.assertEqual(len(result),2000);self.assertEqual(info['observedItemCount'],2001);self.assertFalse(info['complete'])
+    def test_metadata_only_account_without_text_models_remains_observable(self):
+        items=[{'id':'text-embedding-3-large'}]
+        proof=route.api_roster_evidence('openai',items,[],[],{'complete':True,'rawItemCount':1})
+        self.assertTrue(proof['complete']);self.assertEqual(proof['rawModelIds'],['text-embedding-3-large'])
+        self.assertEqual(proof['eligibleItemCount'],0);self.assertEqual(proof['eligibleModelIds'],[])

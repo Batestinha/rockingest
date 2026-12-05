@@ -244,3 +244,34 @@ notices. The route requires the normal configure permission; no account
 credentials or raw diagnostics are returned. The retired Rockingest web is not
 reactivated. This operator-facing path does not require deployment of a new
 Prometheus service.
+
+### Complete API account model roster, distinct from agent eligibility
+
+An official authenticated GET model list may include non-agent models
+(embedding, moderation, speech, transcription, image, audio, and others).
+The metadata-only account receipt retains **all unique approved-pattern
+raw provider model IDs** from the actual bounded response in
+`metadataEvidence.rawModelIds`. OpenAI's ordinary eligible text projection
+remains separate in the normal `models` list; no non-agent ID can enter
+route assignment, recommendation, commissioning or native dispatch through
+the raw visibility list.
+
+Metadata records `rawItemCount` (retained observed items),
+`observedItemCount` (actual parsed items including a bounded excess, if
+known), `rawUniqueModelCount`, `rawInvalidItemCount`,
+`rawDuplicateItemCount` and `rawDuplicateModelIds` (safe duplicate IDs
+only). Invalid strings are never emitted. `eligibleModelIds` is the
+complete known valid eligible ID subset of retained observations;
+`eligibleReturnedModelIds` and `eligibleItemCount` are the actual existing
+bounded agent projection (maximum 500). The eligible roster may legitimately
+be empty while the provider account has raw models.
+
+`pagesComplete` records actual bounded pagination closure; `complete` also
+requires a valid unique ID roster and no truncation of the agent projection.
+Repeated cursor, bound, transport or invalid-page stop after actual earlier
+pages retains those observed IDs with a typed issue, never as a complete
+catalogue. Invalid/duplicate IDs and eligible truncation are explicit
+issues even when pages themselves closed. If there is no usable observed
+page, the catalogue remains unavailable with bounded diagnostic. Neither
+partial metadata nor the raw non-agent list is a model entitlement for an
+engineer or an authorization to replace a commissioned route.

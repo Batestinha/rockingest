@@ -259,32 +259,80 @@ def grok_profile_catalog(account):
         return ids
 
 
-def fetch_api_pages(provider,fetch):
-    """Bounded official metadata pages; no provider inference or hidden truncation."""
-    rows=[];hashes=[];cursor=None;seen=set();total_bytes=0
+def fetch_api_pages(provider,fetch,*,retain_partial=False):
+    """Bounded official metadata pages; distinguish actual partial evidence."""
+    rows=[];hashes=[];cursor=None;seen=set();total_bytes=0;observed_count=0
+    def result(complete,issue=None):
+        return rows,{'complete':complete,'pageSha256s':hashes,'pageCount':len(hashes),
+                     'rawItemCount':len(rows),'observedItemCount':observed_count,
+                     **({'paginationIssue':issue} if issue else {})}
+    def incomplete(reason):
+        if retain_partial and rows:return result(False,reason)
+        raise ValueError(reason)
     for _ in range(12):
-        raw=fetch(cursor);total_bytes+=len(raw)
-        need(0<len(raw)<=1024*1024 and total_bytes<=4*1024*1024,'native_client_api_catalog_too_large')
-        hashes.append(sha256(raw).hexdigest());value=json.loads(raw)
-        items=value.get('data') if provider!='google' else value.get('models')
-        need(isinstance(items,list) and len(rows)+len(items)<=2000,'native_client_api_catalog_incomplete')
+        try:raw=fetch(cursor)
+        except ValueError as error:
+            code=str(error)
+            return incomplete(code if code in ('native_client_api_catalog_unavailable','native_client_api_catalog_too_large','native_client_api_catalog_page_unavailable') else 'native_client_api_catalog_page_unavailable')
+        total_bytes+=len(raw)
+        if not 0<len(raw)<=1024*1024 or total_bytes>4*1024*1024:
+            return incomplete('native_client_api_catalog_too_large')
+        hashes.append(sha256(raw).hexdigest())
+        try:value=json.loads(raw);items=value.get('data') if provider!='google' else value.get('models')
+        except (ValueError,AttributeError):return incomplete('native_client_api_catalog_page_invalid')
+        if not isinstance(items,list):return incomplete('native_client_api_catalog_page_invalid')
+        observed_count+=len(items);remaining=2000-len(rows)
+        if len(items)>remaining:
+            if retain_partial:rows.extend(items[:remaining])
+            return incomplete('native_client_api_catalog_incomplete')
         rows.extend(items)
         if provider=='anthropic':
-            need(type(value.get('has_more')) is bool,'native_client_api_catalog_pagination_unknown')
+            if type(value.get('has_more')) is not bool:return incomplete('native_client_api_catalog_pagination_unknown')
             next_id=value.get('last_id') if value['has_more'] else None
-        elif provider=='google':
-            next_id=value.get('nextPageToken')
+        elif provider=='google':next_id=value.get('nextPageToken')
         else:
-            need(value.get('has_more') not in (True,) and not value.get('nextPageToken') and not value.get('next_page_token'),
-                 'native_client_api_catalog_pagination_unknown')
+            if value.get('has_more') is True or value.get('nextPageToken') or value.get('next_page_token'):
+                return incomplete('native_client_api_catalog_pagination_unknown')
             next_id=None
         if next_id is None:
-            if provider=='anthropic':need(value['has_more'] is False,'native_client_api_catalog_cursor_missing')
-            return rows,{'complete':True,'pageSha256s':hashes,'pageCount':len(hashes),'rawItemCount':len(rows)}
-        need(isinstance(next_id,str) and 0<len(next_id)<=512 and next_id not in seen,
-             'native_client_api_catalog_pagination_repeated')
+            if provider=='anthropic' and value['has_more'] is not False:
+                return incomplete('native_client_api_catalog_cursor_missing')
+            return result(True)
+        if not isinstance(next_id,str) or not 0<len(next_id)<=512 or next_id in seen:
+            return incomplete('native_client_api_catalog_pagination_repeated')
         seen.add(next_id);cursor=next_id
-    raise ValueError('native_client_api_catalog_pagination_limit')
+    return incomplete('native_client_api_catalog_pagination_limit')
+
+
+def approved_model_id(item,provider):
+    model=item.get('name' if provider=='google' else 'id') if isinstance(item,dict) else None
+    return model if isinstance(model,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}',model) else None
+
+
+def api_roster_evidence(provider,items,eligible,entries,proof):
+    """Raw account visibility is metadata only; keep routing list separate."""
+    from collections import Counter
+    counts=Counter(model for item in items if (model:=approved_model_id(item,provider)) is not None)
+    eligible_exact={model for item in eligible if (model:=approved_model_id(item,provider)) is not None}
+    returned={entry['model'] for entry in entries}
+    need(returned<=eligible_exact and len(returned)==len(entries)<=500,'native_client_api_catalog_eligible_roster_invalid')
+    invalid=len(items)-sum(counts.values());duplicates=sum(n-1 for n in counts.values())
+    # Pagination completeness and valid unique-ID coverage are separate
+    # observations. Never imply that the capped 500 eligible agent projection
+    # is the whole provider's account catalogue.
+    issues=[]
+    if not proof['complete']:issues.append(proof.get('paginationIssue','native_client_api_catalog_incomplete'))
+    if invalid:issues.append('native_client_api_catalog_invalid_model_ids')
+    if duplicates:issues.append('native_client_api_catalog_duplicate_model_ids')
+    if returned!=eligible_exact:issues.append('native_client_api_catalog_eligible_roster_truncated')
+    return {**proof,'pagesComplete':proof['complete'],'complete':not issues,'issues':issues,
+            'scope':'rockingest_eligible_text_models' if provider=='openai' else 'provider_model_ids',
+            'rawScope':'provider_model_ids','rawModelIds':sorted(counts),'rawUniqueModelCount':len(counts),
+            'rawInvalidItemCount':invalid,'rawDuplicateItemCount':duplicates,
+            'rawDuplicateModelIds':sorted(model for model,n in counts.items() if n>1),
+            'eligibleModelIds':sorted(eligible_exact),'eligibleReturnedModelIds':sorted(returned),
+            'eligibleItemCount':len(entries),'eligibleUniqueModelCount':len(eligible_exact)}
+
 
 def api_catalog(account):
     from climbing_ingest_worker.agent_runtime import load_credential
@@ -308,24 +356,24 @@ def api_catalog(account):
     with httpx.Client(timeout=20,follow_redirects=False) as client:
         def fetch(cursor):
             params=({'after_id':cursor} if provider=='anthropic' else {'pageToken':cursor}) if cursor else {}
-            with client.stream('GET',endpoint.rstrip('/')+('/v1/models' if provider=='cohere' else '/models'),
-                               headers=headers,params=params) as response:
-                need(response.status_code==200,'native_client_api_catalog_unavailable')
-                raw=bytearray()
-                for chunk in response.iter_bytes():
-                    raw.extend(chunk);need(len(raw)<=1024*1024,'native_client_api_catalog_too_large')
-                return bytes(raw)
-        items,proof=fetch_api_pages(provider,fetch)
+            try:
+                with client.stream('GET',endpoint.rstrip('/')+('/v1/models' if provider=='cohere' else '/models'),
+                                   headers=headers,params=params) as response:
+                    need(response.status_code==200,'native_client_api_catalog_unavailable')
+                    raw=bytearray()
+                    for chunk in response.iter_bytes():
+                        raw.extend(chunk);need(len(raw)<=1024*1024,'native_client_api_catalog_too_large')
+                    return bytes(raw)
+            except httpx.HTTPError:
+                raise ValueError('native_client_api_catalog_page_unavailable') from None
+        items,proof=fetch_api_pages(provider,fetch,retain_partial=True)
     eligible=openai_agent_catalog(items) if provider=='openai' else items
     entries=catalog_entries(eligible,google=provider=='google')
-    # Stock catalogue caps at 500 records; never call that a complete full
-    # provider list if valid eligible entries were truncated or duplicate.
-    field='name' if provider=='google' else 'id'
-    exact={x.get(field) for x in eligible if isinstance(x,dict) and isinstance(x.get(field),str)}
-    need(0<len(entries)<=500 and len(entries)==len(exact),'native_client_api_catalog_eligible_roster_incomplete')
+    # Preserve all safe raw provider IDs regardless of agent eligibility.
+    # Existing runtime enrichment and recommendations use only the returned
+    # eligible rows, never the raw metadata roster.
+    proof=api_roster_evidence(provider,items,eligible,entries,proof)
     enrich_catalog(provider,{'entries':entries},(account.get('capabilities') or {}).get('modelCatalog'))
-    proof.update(scope='rockingest_eligible_text_models' if provider=='openai' else 'provider_model_ids',
-                 eligibleItemCount=len(entries))
     return entries,proof
 
 
@@ -354,13 +402,13 @@ def catalog(account,role,metadata_only=False):
         # non-OpenAI subscriptions. Documentation suggestions are not a
         # fresh account catalogue. Refuse unproven active routes.
         raise ValueError('native_client_account_catalog_unavailable')
-    need(isinstance(entries,list) and 0<len(entries)<=500,'native_client_account_catalog_unavailable')
+    need(isinstance(entries,list) and (0<=len(entries)<=500 if metadata_evidence is not None else 0<len(entries)<=500),'native_client_account_catalog_unavailable')
     fields=('model','displayName','inputModalities','reasoningEfforts','defaultReasoningEffort','family','modelClass',
             'generation','releaseChannel','outputLimit','contextWindow')
     models=[{k:e[k] for k in fields if k in e} for e in entries]
     return entries,{'accountRef':account['accountRef'],'provider':account['provider'],'accessType':account['access_type'],
         'source':source,'checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),'models':models,
-        **({'metadataEvidence':metadata_evidence,'complete':True} if metadata_evidence else {})}
+        **({'metadataEvidence':metadata_evidence,'complete':metadata_evidence['complete']} if metadata_evidence else {})}
 
 def native_canary(account,route,role,entries,path):
     from climbing_ingest_worker.agent_runtime import AgentRequest,subscription,strict_json
@@ -418,10 +466,11 @@ def peer(scope_path,out,role,metadata_only=False):
         guard(peer=True)
         try:
             value,receipt=(catalog(a,role,True) if metadata_only else catalog(a,role));entries[a['accountRef']]=(a,value);catalogs.append(receipt)
-        except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
+        except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired) as error:
             if not metadata_only:raise
+            reason=str(error) if isinstance(error,ValueError) and str(error) in ('native_client_api_catalog_too_large','native_client_api_catalog_incomplete','native_client_api_catalog_page_unavailable','native_client_api_catalog_page_invalid','native_client_api_catalog_pagination_unknown','native_client_api_catalog_cursor_missing','native_client_api_catalog_pagination_repeated','native_client_api_catalog_pagination_limit') else None
             catalog_unavailable.append({'accountRef':a['accountRef'],'provider':a['provider'],'accessType':a['access_type'],
-                                        'reason':'account_catalog_unavailable'})
+                                        'reason':'account_catalog_unavailable',**({'diagnostic':reason} if reason else {})})
     if metadata_only:return {'scopeSha256':scope_sha,'routes':[],'unavailableRoutes':[],'catalogs':catalogs,'catalogsUnavailable':catalog_unavailable,'providerCalls':0}
     for route in expected:
         guard(peer=True);a,values=entries[route['accountRef']]
