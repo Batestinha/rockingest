@@ -1769,3 +1769,25 @@ reuse; the former wrote a full duplicate on every member, the latter
 performed zero scratch writes and still reopened all exact bodies. The
 full-source host resource and delivery outcome remains a separate
 qualification, not a consequence of that local measurement.
+
+### Website continuation checkpoints: typed native measurements
+
+The complete optical/fact stages share an explicitly bounded, data-only
+checkpoint codec. Finite fixed-width NumPy numeric/Boolean scalars retain their
+exact type and value; the native itinerary's normalized NumPy float64 anchors
+and station coordinates no longer cause silent non-persistence. Arrays, image
+buffers, nonfinite values, unknown objects, overflow, invalid scalar tags and
+excessive node/depth/raw/compressed sizes are refused. A checkpoint is not an
+approval or independent source proof. The original archive, edition, section,
+reader generation, immutable inventory and current image projection remain
+the distinct ordinary acceptance boundaries. Existing receipts are immutable;
+an exact unfinished unit can be finished, but conflicted or errored units
+cannot be replaced.
+
+With ROCKINGEST_GALLERY_PROFILE=1 the ordinary foreground entries
+source_checkpoint_lookup, pre_facts_optical_checkpoint and
+source_facts_checkpoint_retained include a closed-vocabulary checkpoint reason,
+serialization counts (including scalar types), and size when available. No
+field contents, source pixels, tokens or arbitrary exception strings are logged.
+A missing or invalid checkpoint leaves ordinary deterministic work eligible;
+approved facts and owner receipts retain their existing authority.

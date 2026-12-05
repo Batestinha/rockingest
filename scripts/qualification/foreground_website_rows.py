@@ -804,12 +804,14 @@ def run(args):
         diagnostics=bool(args.gallery_readings or args.photo_audit_dir),marked=bool(getattr(args,'marked_cliff_placement',None)))
     import website_pre_facts_checkpoint as pre_facts
     pre_scope=pre_facts.basis(checkpoint_scope)
+    load_metrics,pre_load_metrics={},{}
     with connect() as db:
-        retained=checkpoint.load(db,checkpoint_scope)
+        retained=checkpoint.load(db,checkpoint_scope,load_metrics)
         if retained is not None:
             restored_projections=checkpoint.reopen_rendered(db,version,args.sector_url,retained)
-            if restored_projections is None:retained=None
-        refined=pre_facts.load(db,pre_scope) if retained is None else None
+            if restored_projections is None:
+                retained=None;load_metrics['reason']='checkpoint_projection_reopen_failed'
+        refined=pre_facts.load(db,pre_scope,pre_load_metrics) if retained is None else None
         if retained is None:save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
     checked = [e for e in readings["tableClimbs"] if not e.get("identityHold") and len(e["table"]) == len(docs) and
@@ -862,6 +864,7 @@ def run(args):
                              'photoIo':dict(photo_store.stats),'rgbIo':dict(rgb_window.stats) if rgb_window else {},
                              **({'initialIoPressure':initial_pressure} if stage=='gallery_started' and initial_pressure else {}),**details},
                              sort_keys=True),file=sys.stderr,flush=True)
+    optical_phase('source_checkpoint_lookup',facts=load_metrics,preFacts=pre_load_metrics)
     if retained is None:
         optical_phase('gallery_started')
         # Image/OCR work can take minutes. Finish it before opening the native
@@ -1003,6 +1006,7 @@ def run(args):
                 authored_location_by_route = {(rock['subsection'],number):rock for rock in authored
                                               for number,row in rock['rows'].items()
                                               if row['photo']['originalSha256']!=rock['panel']['originalSha256']}
+                pre_metrics={}
                 if pre_scope and core_fingerprint and catalogue_fingerprint:
                     with connect() as db:
                         saved=pre_facts.save(db,pre_scope,{
@@ -1023,8 +1027,10 @@ def run(args):
                             'unlocated':unlocated,
                             'authored_location_by_route':authored_location_by_route,
                             'map_rosters':map_rosters,
-                        },photo_store.put)
-                    optical_phase("pre_facts_optical_checkpoint",retained=saved)
+                        },photo_store.put,pre_metrics)
+                    optical_phase("pre_facts_optical_checkpoint",retained=saved,checkpoint=pre_metrics)
+                else:
+                    optical_phase("pre_facts_optical_checkpoint",retained=False,checkpoint={'reason':'scope_or_fingerprint_unavailable'})
             if rgb_window:rgb_window.clear()
             optical_phase("source_fact_transaction_start")
         rendered_photos, pending_gallery_assets = {}, set()
@@ -1363,6 +1369,7 @@ def run(args):
             # Commit the exact final stage-one inventory alongside the facts checkpoint.
             optical_phase("source_pitches_and_map_facts_staged",factCalls=sum(counts.values()))
             facts_inventory=save_inventory(db,1)
+            facts_metrics={}
             if checkpoint_scope:
                 checkpoint_saved=checkpoint.save(db,checkpoint_scope,facts_inventory,{
                     'inventory':inventory,
@@ -1398,8 +1405,10 @@ def run(args):
                     'photographed':photographed,
                     'restrictions':restrictions,
                     'sector_subject_id':sector_subject_id,
-                })
-                optical_phase('source_facts_checkpoint_retained',retained=checkpoint_saved)
+                },facts_metrics)
+                optical_phase('source_facts_checkpoint_retained',retained=checkpoint_saved,checkpoint=facts_metrics)
+            else:
+                optical_phase('source_facts_checkpoint_retained',retained=False,checkpoint={'reason':'scope_unavailable'})
     else:
         inventory=retained['inventory']
         readings=retained['readings']

@@ -4,7 +4,7 @@ from hashlib import sha256
 from psycopg.types.json import Jsonb
 from rockingest_engine import blobs
 from rockingest_engine.db import canonical,digest,foreground_unit
-from website_facts_checkpoint import encode,decode,MAX_RAW,MAX_COMPRESSED
+from website_facts_checkpoint import encode,pack_fields,unpack_fields,CodecError,record,edition_current,MAX_COMPRESSED
 
 KIND='website_pre_facts_optical_checkpoint'
 FIELDS=('coreFingerprint','catalogueFingerprint','gallery_plates','readings','checked','inventory','documentary_errors','sheets','photographed',
@@ -14,50 +14,61 @@ HEX=re.compile('[0-9a-f]{64}')
 def basis(scope):
     return {**scope,'recipe':'website-pre-facts-optical-context-v1'} if scope else None
 
-def pack(value):
-    if set(value)!=set(FIELDS):raise ValueError('pre_facts_fields')
-    data=canonical(encode(value))
-    if not 0<len(data)<=MAX_RAW:raise ValueError('pre_facts_raw_limit')
-    raw=zlib.compress(data,2)
-    if not 0<len(raw)<=MAX_COMPRESSED:raise ValueError('pre_facts_compressed_limit')
-    return raw
+def pack(value,report=None):
+    return pack_fields(value,FIELDS,report)
 
 def unpack(raw):
-    if not 0<len(raw)<=MAX_COMPRESSED:raise ValueError('pre_facts_compressed_limit')
-    z=zlib.decompressobj();data=z.decompress(raw,MAX_RAW+1)
-    if len(data)>MAX_RAW or not z.eof or z.unused_data:raise ValueError('pre_facts_raw_limit')
-    value=decode(json.loads(data))
-    if not isinstance(value,dict) or set(value)!=set(FIELDS):raise ValueError('pre_facts_fields')
-    return value
+    return unpack_fields(raw,FIELDS)
 
-def save(db,scope,values,put):
-    if not scope:return False
-    try:compressed=pack(values)
-    except (TypeError,ValueError,OverflowError,RecursionError,zlib.error):return False
+def save(db,scope,values,put,report=None):
+    if not scope:
+        record(report,'scope_unavailable');return False
+    if not edition_current(db,scope):
+        record(report,'edition_identity_unavailable');return False
+    try:compressed=pack(values,report)
+    except CodecError as exc:
+        record(report,exc.code);return False
+    except (TypeError,ValueError,OverflowError,RecursionError,zlib.error):
+        record(report,'context_encoding_failed');return False
     expected={'sha256':sha256(compressed).hexdigest(),'compressedBytes':len(compressed)}
-    old=db.execute('SELECT input,receipt,completed_at FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+    old=db.execute('SELECT input,receipt,completed_at,error_code FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
                    (scope['versionId'],KIND,digest(scope))).fetchone()
     if old:
-        return bool(old['input']==scope and old['completed_at'] and old['receipt']==expected)
+        if old['input']!=scope or old['error_code'] or bool(old['completed_at'])!=bool(old['receipt']):
+            record(report,'retained_unit_conflict');return False
+        if old['receipt']:
+            accepted=old['receipt']==expected
+            record(report,'already_retained' if accepted else 'checkpoint_receipt_conflict');return accepted
     try:
-        if put(compressed)!=expected['sha256']:return False
-    except (OSError,RuntimeError):return False
+        if put(compressed)!=expected['sha256']:
+            record(report,'checkpoint_blob_identity_invalid');return False
+    except (OSError,RuntimeError):
+        record(report,'checkpoint_blob_write_failed');return False
     unit=foreground_unit(db,scope['versionId'],KIND,digest(scope),scope)
-    db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND receipt IS NULL',(Jsonb(expected),unit))
-    return db.execute('SELECT receipt FROM units WHERE id=%s',(unit,)).fetchone()['receipt']==expected
+    db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND input=%s AND receipt IS NULL AND completed_at IS NULL AND error_code IS NULL',(Jsonb(expected),unit,Jsonb(scope)))
+    accepted=db.execute('SELECT receipt FROM units WHERE id=%s',(unit,)).fetchone()['receipt']==expected
+    record(report,'retained' if accepted else 'checkpoint_receipt_conflict')
+    return accepted
 
-def load(db,scope):
-    if not scope:return None
+
+def load(db,scope,report=None):
+    if not scope:
+        record(report,'scope_unavailable');return None
     row=db.execute('''SELECT u.input,u.receipt,u.completed_at,u.error_code FROM units u
         JOIN versions v ON v.id=u.version_id AND v.current AND v.original_blob=v.sha256
         WHERE u.version_id=%s AND u.kind=%s AND u.input_key=%s AND v.source_id=%s AND v.sha256=%s''',
         (scope['versionId'],KIND,digest(scope),scope['sourceId'],scope['archiveSha256'])).fetchone()
-    if not row or row['input']!=scope or not row['completed_at'] or row['error_code']:return None
+    if not row or row['input']!=scope or not row['completed_at'] or row['error_code']:
+        record(report,'retained_unit_unavailable');return None
     try:
         r=row['receipt'];sha=r['sha256'];size=r['compressedBytes']
-        if not HEX.fullmatch(sha) or type(size) is not int or not 0<size<=MAX_COMPRESSED or blobs.path(sha).stat().st_size!=size:return None
-        return unpack(blobs.read(sha))
-    except (TypeError,ValueError,KeyError,AttributeError,OSError,RuntimeError,OverflowError,RecursionError,zlib.error):return None
+        if not HEX.fullmatch(sha) or type(size) is not int or not 0<size<=MAX_COMPRESSED or blobs.path(sha).stat().st_size!=size:
+            record(report,'checkpoint_blob_identity_invalid');return None
+        value=unpack(blobs.read(sha));record(report,'resumed',compressedBytes=size);return value
+    except CodecError as exc:
+        record(report,exc.code);return None
+    except (TypeError,ValueError,KeyError,AttributeError,OSError,RuntimeError,OverflowError,RecursionError,zlib.error):
+        record(report,'checkpoint_read_failed');return None
 
 def gallery_identity(plates):
     return {slot:{'original':p['original'],'pageNumber':p['pageNumber'],'gallery':p['gallery'],

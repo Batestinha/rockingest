@@ -12,6 +12,8 @@ from datetime import datetime,timezone
 import json,os,sqlite3
 
 import website_facts_checkpoint as checkpoint
+import website_pre_facts_checkpoint as pre
+import numpy as np
 from rockingest_engine.db import canonical,digest
 
 class Result:
@@ -35,7 +37,7 @@ class Store:
     def execute(self,statement,args):
         self.sql.append(statement)
         if statement.startswith('UPDATE'):self.writes+=1
-        args=tuple(json.dumps(a.obj) if hasattr(a,'obj') else a for a in args)
+        args=tuple(canonical(a.obj).decode() if hasattr(a,'obj') else a for a in args)
         statement=statement.replace("(head_unit.input->>'stage')::int","CAST(head_unit.input->>'stage' AS INTEGER)").replace('%s','?')
         return Result(self.db.execute(statement,args))
     def stage(self,saved,identifier='source-stage-1'):
@@ -45,7 +47,7 @@ class Store:
         self.db.execute('INSERT INTO units VALUES(?,?,?,?,?,?,?,?)',(identifier,self.scope['versionId'],'source_entry_inventory',digest(value),canonical(value).decode(),None,None,None))
         self.db.execute('INSERT INTO source_import_sections VALUES(?,?,?)',(self.scope['versionId'],self.scope['section'],identifier));return identifier
     def retain(self,_,version,kind,key,value):
-        self.writes+=1;identifier=digest([version,kind,key]);self.db.execute('INSERT INTO units VALUES(?,?,?,?,?,?,?,?)',(identifier,version,kind,key,canonical(value).decode(),None,None,None));return identifier
+        self.writes+=1;identifier=digest([version,kind,key]);self.db.execute('INSERT OR IGNORE INTO units VALUES(?,?,?,?,?,?,?,?)',(identifier,version,kind,key,canonical(value).decode(),None,None,None));return identifier
 
 
 def state():
@@ -84,6 +86,73 @@ class CheckpointTests(TestCase):
             (root/puts[0]).write_bytes(b'fault');self.assertIsNone(checkpoint.load(store,source))
             self.assertEqual(store.writes,writes)
         store.db.close()
+    def test_real_ink_station_shape_both_checkpoints_resume_exact_scalars(self):
+        # local_itinerary returns list(np.array(nodes[i][:2])/frame), not
+        # list of exact builtin float. In the retained W reproduction the
+        # ordinary itinerary produces fourteen such native measurements.
+        anchors=[list(np.array([x,y])/np.array([1799,1001])) for x,y in
+                 ((123,761),(137,599),(211,403),(282,91))]
+        stations=[list(np.array([x,y])/np.array([1799,1001])) for x,y in
+                  ((131,755),(215,399),(291,85))]
+        line={'sourceAnchors':anchors,'stationEvidence':{'openOrSlashed':stations}}
+        value=state();value['plates'][1]['reading']['lines']=[line]
+        source=scope();store=Store(source);stage=store.stage(value)
+        source_pre=pre.basis(source);optical={k:None for k in pre.FIELDS}
+        optical.update(gallery_plates=value['plates'],coreFingerprint='a'*64,catalogueFingerprint='b'*64)
+        with TemporaryDirectory() as directory,ExitStack() as stack:
+            root=Path(directory);puts=[]
+            def put(raw):
+                checksum=sha256(raw).hexdigest();(root/checksum).write_bytes(raw);puts.append(checksum);return checksum
+            def read(checksum):
+                raw=(root/checksum).read_bytes()
+                if sha256(raw).hexdigest()!=checksum:raise RuntimeError('evidence_integrity_failure')
+                return raw
+            stack.enter_context(patch.object(checkpoint.blobs,'put',side_effect=put))
+            stack.enter_context(patch.object(checkpoint.blobs,'path',side_effect=lambda s:root/s))
+            stack.enter_context(patch.object(checkpoint.blobs,'read',side_effect=read))
+            stack.enter_context(patch.object(checkpoint,'foreground_unit',side_effect=store.retain))
+            stack.enter_context(patch.object(pre,'foreground_unit',side_effect=store.retain))
+            # An interrupted exact request unit may exist but isn't a receipt.
+            store.retain(None,source['versionId'],checkpoint.KIND,digest(source),source)
+            store.retain(None,source['versionId'],pre.KIND,digest(source_pre),source_pre)
+            report={};self.assertTrue(checkpoint.save(store,source,stage,value,report))
+            self.assertEqual(report['numpyScalars'],{'float64':14});self.assertEqual(report['reason'],'retained')
+            report={};self.assertTrue(pre.save(store,source_pre,optical,put,report))
+            self.assertEqual(report['numpyScalars'],{'float64':14});self.assertEqual(report['reason'],'retained')
+            restored=checkpoint.load(store,source);refined=pre.load(store,source_pre)
+            for readback in (restored['plates'],refined['gallery_plates']):
+                got=readback[1]['reading']['lines'][0]
+                self.assertEqual(got,line)
+                self.assertIs(type(got['sourceAnchors'][0][0]),np.float64)
+                self.assertEqual(canonical(got),canonical(line))
+            writes=store.writes;report={}
+            self.assertFalse(checkpoint.save(store,source,stage,value,report));self.assertEqual(report['reason'],'already_retained')
+            self.assertTrue(pre.save(store,source_pre,optical,put,report));self.assertEqual(report['reason'],'already_retained')
+            self.assertEqual((store.writes,len(puts)),(writes,2))
+            store.db.execute('UPDATE versions SET current=0')
+            self.assertIsNone(checkpoint.load(store,source));self.assertIsNone(pre.load(store,source_pre))
+            self.assertFalse(pre.save(store,source_pre,optical,put,report));self.assertEqual(report['reason'],'edition_identity_unavailable')
+        store.db.close()
+
+    def test_codec_bounded_and_no_nonfinite_arrays_or_unrepresentable_scalars(self):
+        values=[np.int16(-17),np.uint64(2**64-1),np.float32(.125),np.float64(-0.),np.bool_(True)]
+        got=checkpoint.decode(checkpoint.encode(values))
+        self.assertEqual([type(v) for v in got],[type(v) for v in values])
+        self.assertEqual(got,values);self.assertTrue(np.signbit(got[3]))
+        for raw in (['numpy',['int8',128]],['numpy',['float32',.1]],['numpy',['bool',5]],['numpy',['float64',float('inf')]]):
+            with self.assertRaises(ValueError):checkpoint.decode(raw)
+        source=scope();store=Store(source);value=state();stage=store.stage(value)
+        try:
+            for v,reason in [(np.ones((4,4)),'context_unsupported_array'),(np.float64(float('nan')),'context_nonfinite_value'),(b'buffer','context_unsupported_value')]:
+                value['plates'][1]['reading']['lines']=[v];report={}
+                with patch.object(checkpoint.blobs,'put') as put:
+                    self.assertFalse(checkpoint.save(store,source,stage,value,report));put.assert_not_called()
+                    self.assertEqual(report['reason'],reason);self.assertEqual(report['field'],'plates')
+            value['plates'][1]['reading']['lines']=[1,2,3]
+            with patch.object(checkpoint,'MAX_NODES',6):
+                report={};self.assertFalse(checkpoint.save(store,source,stage,value,report));self.assertEqual(report['reason'],'context_structure_limit')
+        finally:store.db.close()
+
     def test_checkpoint_requires_the_stage_after_pending_projection_changes(self):
         source=scope();store=Store(source);value=state()
         try:
