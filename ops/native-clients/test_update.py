@@ -51,10 +51,10 @@ class FreezeTests(unittest.TestCase):
         with self.assertRaises(ValueError):freeze.status(execute=lambda _:r)
     def test_direct_activation_exact_roles(self):
         read=lambda:freeze.status(execute=lambda _:rawf())
-        with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':I},read=read,lock=nullcontext):pass
+        with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':I},read=read,lock=nullcontext,lease=nullcontext,active=lambda:None,event=lambda *a:None):pass
         with self.assertRaises(ValueError):
-            with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':'sha256:'+T},read=read,lock=nullcontext):pass
-        with freeze.direct_activation({'web':'ref'},lambda _:None,read=lambda:1/0,lock=nullcontext):pass
+            with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':'sha256:'+T},read=read,lock=nullcontext,lease=nullcontext,active=lambda:None,event=lambda *a:None):pass
+        with freeze.direct_activation({'web':'ref'},lambda _:None,read=lambda:1/0,lock=nullcontext,lease=nullcontext,active=lambda:None,event=lambda *a:None):pass
     def test_create_verifies_current_before_sql(self):
         calls=[]
         def verify(value):calls.append('verify');raise ValueError('changed')
@@ -192,8 +192,10 @@ class ClaudeMetadataTests(unittest.TestCase):
             'account':{'subscriptionType':'fixture'},'models':[{'value':'default','displayName':'Default'},
             {'value':'opus','displayName':'Opus'}]}}}
         raw=json.dumps(response).encode()
-        self.assertEqual(route.parse_claude_initialize(raw,request),[{'alias':'default','label':'Default'},{'alias':'opus','label':'Opus'}])
-        self.assertNotIn('model',route.parse_claude_initialize(raw,request)[0])
+        observed=route.parse_claude_initialize(raw,request)
+        self.assertEqual([r['alias'] for r in observed['aliases']],['default','opus'])
+        self.assertTrue(all(r['resolvedModel'] is None for r in observed['aliases']))
+        self.assertFalse(observed['accountBound'])
         with self.assertRaises(ValueError):route.parse_claude_initialize(raw+b'\n{"type":"assistant"}',request)
         with self.assertRaises(ValueError):route.parse_claude_initialize(raw,'different-request')
     def test_disabled_subscription_metadata_not_assigned(self):
@@ -224,3 +226,107 @@ class BoardDeferralTests(unittest.TestCase):
         with patch.object(update.subprocess,'run',return_value=subprocess.CompletedProcess([],75,json.dumps(payload).encode(),b'')):
             with self.assertRaises(ValueError) as error:update.command(['fixture'])
             self.assertNotIsInstance(error.exception,update.Deferred)
+
+
+class CurrentRoleReceiptTests(unittest.TestCase):
+    def test_two_thin_prefixes_only_live_executable_identity(self):
+        from role_receipt import active_receipt
+        import json,hashlib
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp);prefixes=[base/'old',base/'new'];paths={}
+            for prefix,pin in zip(prefixes,(S,T)):
+                rows=[]
+                for name in ('codex','claude','gemini','grok'):
+                    f=prefix/'bin'/name;f.parent.mkdir(parents=True,exist_ok=True);f.write_bytes((name+pin).encode())
+                    rows.append({'command':name,'version':'1.2.3','actualBin':'bin/'+name,'executableSha256':hashlib.sha256(f.read_bytes()).hexdigest()})
+                receipt=prefix/'share/rockingest/native-client-build.json';receipt.parent.mkdir(parents=True)
+                receipt.write_text(json.dumps({'contract':'rockingest.native-client-build.v1','role':'engine','pinSha256':pin,'providers':rows}))
+            for prefix,pin in zip(prefixes,(S,T)):
+                which=lambda name,prefix=prefix:str(prefix/'bin'/name)
+                self.assertEqual(active_receipt('engine',pin,which=which,prefixes=prefixes)['pinSha256'],pin)
+            with self.assertRaises(ValueError):
+                active_receipt('engine',S,which=lambda name:str(prefixes[1]/'bin'/name),prefixes=prefixes)
+
+class UnattendedWindowTests(unittest.TestCase):
+    def fixture(self):
+        from rockingest_engine import native_client_qualification as q
+        m=manifest();m['purpose']=q.PURPOSE
+        witness={'contract':'rockingest.unattended-client-witness.v1','freeze':m,
+                 'roles':{r:{'imageId':i,'buildReceiptSha256':T} for r,i in m['roleImages'].items()}}
+        source={'nativeClientFreeze':m,'nativeClientWitness':witness,'nativeClientWitnessSha256':q.digest(witness)}
+        row={'manifest':m,'manifestSha256':q.digest(m),'auditId':3,'startedAt':NOW,'untilAt':NOW+172800,'closure':None}
+        return source,row
+    def test_durable_start_resume_not_reset(self):
+        from rockingest_engine import unattended_report as report
+        source,row=self.fixture()
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp)/'baseline.json'
+            verify=lambda _: {'engineBuildReceiptSha256':T}
+            with self.assertRaisesRegex(ValueError,'baseline_missing'):
+                report.qualified_window(source,base,verify=verify,acquire=lambda _:(row,False))
+            actual,marker=report.qualified_window(source,base,verify=verify,acquire=lambda _:(row,True))
+            self.assertEqual(marker['startedAt'],NOW)
+            base.write_text('{}')
+            _,reopened=report.qualified_window(source,base,verify=verify,acquire=lambda _:(row,False))
+            self.assertEqual(marker,reopened)
+            row['closure']={'outcome':'interrupted'}
+            with self.assertRaisesRegex(ValueError,'aborted'):
+                report.qualified_window(source,base,verify=verify,acquire=lambda _:(row,False))
+    def test_changed_role_and_witness_refused_before_acquire(self):
+        from rockingest_engine import unattended_report as report
+        source,row=self.fixture()
+        with TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                report.qualified_window(source,Path(tmp)/'base',verify=lambda _:{'engineBuildReceiptSha256':S},
+                                        acquire=lambda _:self.fail('must not open'))
+
+
+class FutureAssignedAccessTests(unittest.TestCase):
+    def test_non_subscription_assignment_remains_visible_unqualified(self):
+        value=roster();p=value['routing']['tasks']['runtime_review']
+        p['fallbacks']=[{'provider':'anthropic','model':'claude-haiku-5-5','accessType':'api','reasoningSettings':{}}]
+        public,_=route.assigned(value)
+        self.assertEqual(public['unavailableConfigured'][0]['reason'],'assigned_api_canary_not_authorized')
+        self.assertEqual(public['unavailableConfigured'][0]['accessType'],'api')
+        self.assertEqual(public['unavailableConfigured'][0]['model'],'claude-haiku-5-5')
+
+class IntegratedObservationTests(unittest.TestCase):
+    @unittest.skipUnless(__import__('importlib').util.find_spec('native_client_drift') is not None,
+                         'requires adjacent integrated reviewed native policy module')
+    def test_host_six_two_not_overwritten_by_two_commissioned_accounts(self):
+        import native_client_drift as policy
+        from test_native_client_drift import obs,official,PINS,PS,NOW as observation_time
+        observer=module('observe.py','daily_test_observe')
+        ob=obs()
+        ob['host']['providers']['openai'].update(models=['gpt-6.2-astra','gpt-6.1-sol','gpt-6-luna'],
+            accountRef=None,modelsSource='local_cache',modelsComplete=True,modelsAccessType='subscription')
+        expected=copy.deepcopy(ob['host'])
+        registered=[{'accountRef':a*12,'provider':'openai','accessType':'subscription'} for a in ('a','b')]
+        public={'enabledAccounts':registered,'assignedRoutes':[]}
+        result={role:[{'accountRef':registered[0]['accountRef'],'provider':'openai','accessType':'subscription',
+            'source':'subscription_client','checkedAt':policy.iso(observation_time),'models':[{'model':'gpt-6-luna'}]},
+            {'accountRef':registered[1]['accountRef'],'provider':'openai','accessType':'subscription',
+            'source':'subscription_client','checkedAt':policy.iso(observation_time),'models':[{'model':'gpt-6.1-sol'}]}]
+            for role in ('engine','auto_patch')}
+        result['host']=[]
+        observer.merge_pipeline_observations(ob,public,result)
+        self.assertEqual(ob['host'],expected)
+        a,b=official()
+        with TemporaryDirectory() as tmp:
+            decision=policy.plan(PINS,PS,a,policy.digest(policy.encode(a)),b,policy.digest(policy.encode(b)),ob,
+                                 Path(tmp),observation_time)
+            key='catalogue-discrepancy:openai:gpt-6.2-astra'
+            self.assertIn(key,decision['nextState']['alerts'])
+            self.assertTrue(decision['nextState']['alerts'][key]['detail']['possibleEntitlementDifference'])
+            with patch.object(update,'ROOT',Path(tmp)),patch.object(update,'STATUS',Path(tmp)/'visible.json'):
+                update.publish('no_change','test_only',decision=decision)
+                visible=__import__('json').loads((Path(tmp)/'visible.json').read_text())
+                self.assertIn({'provider':'openai','role':'pipeline','code':'host_model_catalogue_discrepancy'},visible['signals'])
+    def test_api_catalog_real_pagination_shape_no_hidden_truncation(self):
+        import json
+        def fetch(cursor):
+            if cursor is None:return json.dumps({'data':[{'id':'a'}],'has_more':True,'last_id':'a'}).encode()
+            return json.dumps({'data':[{'id':'b'}],'has_more':False,'last_id':'b'}).encode()
+        items,proof=route.fetch_api_pages('anthropic',fetch)
+        self.assertEqual(items,[{'id':'a'},{'id':'b'}]);self.assertEqual(proof['pageCount'],2)
+        with self.assertRaises(ValueError):route.fetch_api_pages('anthropic',lambda _:fetch(None))

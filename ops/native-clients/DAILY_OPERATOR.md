@@ -26,7 +26,7 @@ Configure root-owned mode 0600 /etc/topomare/rockingest/native-clients.json:
     {
       "contract": "rockingest.native-client-updater.v1",
       "sourceCheckout": "/var/lib/topomare/rockingest/native-clients/main",
-      "controlDir": "/var/lib/topomare/rockingest/automation",
+      "controlDir": "/var/lib/topomare/rockingest/automation-work",
       "benchmarkManifest": "/etc/topomare/rockingest/native-client-benchmark.json"
     }
 
@@ -125,3 +125,85 @@ disposable local PostgreSQL smoke test executed the real freeze SQL against
 the indexed production audit schema. Neither test grants native, release,
 benchmark or real-host qualification. No model calls or production changes
 were made by the implementer.
+
+## Independent runtime isolation and metadata
+
+Before any new candidate receives registered accounts, isolate.py runs the
+actual engine and automation images in networkless disposable peers with
+synthetic credentials only. It exercises stock environment regressions,
+root/child read permissions, real child UID reaping, same-account atomic
+refresh and foreign-account refusal for each carried subscription client,
+and exact 4/3 client executable hashes. Its immutable receipt is bound to
+the exact release plan, packaging qualification, source and role IDs;
+the release validator reopens it. A failing or unproven isolation receipt
+never becomes permission to mount actual credentials.
+
+The metadata-only peer uses the stock restricted agent HTTPS network and
+exact registered-account directories. Paid API credentials are mounted
+read-only and used only on official GET model listings, including bounded
+pagination and a complete filtered eligible-text roster for OpenAI. Disabled
+subscriptions can receive metadata inspection only. Inferencing peers mount
+only assigned enabled subscription account directories, never API keys or
+disabled credentials. Stock child UID, namespace and seccomp requirements
+are maintained in a peer without source, owner, database or host controls.
+The actual structured-vision canary uses the exact stock client and selected
+commissioned subscription; it cannot fall back to paid API. Stock Codex exec
+does not provide an independent provider-side selected-model echo; the
+receipt distinguishes exact requested native route from that absent echo.
+Each call records quota before and after. Future API assignments without
+a genuinely authorized metered qualification remain explicit blocked
+profiles, not skipped successes.
+
+Two successive thin engine image prefixes are normal. The active receipt
+is selected from immutable image label plus actual executable realpaths
+and hashes, not number of retained previous build directories. Fedora
+native Claude and Grok metadata is preserved independently from actual
+pipeline account observations; unproven account equivalence is explicit.
+
+The registered benchmark checker may report independent replay pending
+after a real settled native case. Such a result keeps current model routing
+and permits the separately verified client-only refresh. The six-case
+recheck-only command reopens exact settled run artifacts using the registered
+checker, never calls the actor, and requires a fresh separately commissioned
+route before applying any newly eligible assignment.
+
+## Ordinary unattended qualification
+
+A genuine qualified_run report requires a verified native-client release
+witness, not a caller-supplied release label. For actual deployed roles
+the trusted host operator may produce it from exact active image and client
+receipts:
+
+    python3 ops/native-clients/seal-unattended.py --manifest /path/source-qualified.json --manifest-sha256 EXACT --output /path/frozen-qualified.json
+
+The independent private qualification launch must likewise produce its
+actual independently verified private role witness, not substitute live
+production images or reuse old result identifiers. The ordinary engine
+entry remains:
+
+    python3 -m rockingest_engine.unattended_report --manifest /path/frozen-qualified.json --output /path/actual-run
+
+The engine independently validates its immutable installed pin manifest,
+runtime revision and executable build receipt, then acquires the same
+PostgreSQL 48-hour freeze before its first baseline. The exact DB start and
+window identity appear in the report. A missing baseline after durable start
+fails closed; restart after baseline continues the same clock and audit
+cursor. A natural elapsed window records its closure receipt; an explicit
+abort on the exact existing window records durable interruption:
+
+    python3 -m rockingest_engine.unattended_report --manifest /path/frozen-qualified.json --output /path/actual-run --abort baseline_lost
+
+Ordinary direct client image activation and engine freeze acquisition use
+the same DB advisory fence. A durable client activation intent without a
+confirmed closure cannot silently admit another freeze. Stock readback may
+reconcile an actual already-active candidate by its exact active receipt;
+an unknown prior-active activation is not automatically redeployed.
+
+For initial operational commissioning, install the reviewed platform egress
+policy (including native-client-qualification), existing Prometheus target
+and updated platform alert rules through the normal Platform integration
+authority, and deploy the corresponding actual API image. Direct-current
+source changes alone are not evidence that deployed API metrics or alert
+rules were updated. Actual timer, API scrape, alert routing and read-only
+host relay must be independently witnessed before credit; no importer
+admission is enabled by these operations.

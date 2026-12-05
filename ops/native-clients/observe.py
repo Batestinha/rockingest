@@ -27,6 +27,8 @@ def module(path,name):
 def role_versions(current,pins,role,reference,commit):
     image=json.loads(command(['docker','image','inspect',reference,'--format','{{json .}}']))
     identity=image['Id'];need(freeze.IMAGE.fullmatch(identity),'native_client_live_image_invalid')
+    labels=image.get('Config',{}).get('Labels',{}) or {}
+    label=labels.get('de.topomare.rockingest.native-client-pins-sha256') or labels.get('de.topomare.native-client.pins-sha256')
     code=current/'ops/native-clients'
     mounted=['--mount',f'type=bind,src={code},dst=/native-operator,readonly']
     python='python3' if role=='engine' else '/app/.venv/bin/python'
@@ -38,22 +40,19 @@ import native_client_drift as d
 from datetime import datetime,timezone
 pins=json.loads(pathlib.Path('/native-operator/pins.json').read_text())
 result=d.local_observe(sys.argv[1],pins,datetime.now(timezone.utc))
-receipt=None
-for path in (pathlib.Path('/usr/local/share/rockingest/native-client-build.json'),pathlib.Path('/opt/rockingest-native-clients/share/rockingest/native-client-build.json'),*(pathlib.Path('/opt').glob('rockingest-native-clients-*/share/rockingest/native-client-build.json'))):
- if not path.is_file():continue
- r=json.loads(path.read_text())
- if r.get('contract')!='rockingest.native-client-build.v1' or r.get('role')!=sys.argv[1]:continue
- if receipt is not None: raise ValueError('ambiguous build receipt')
- receipt=r
-result['embeddedPinSha256']=receipt.get('pinSha256') if receipt else None
+from role_receipt import active_receipt
+receipt=active_receipt(sys.argv[1],sys.argv[2] if sys.argv[2]!='-' else None)
+result['embeddedPinSha256']=receipt['pinSha256'] if receipt else None
+result['embeddedReceiptSha256']=receipt['receiptSha256'] if receipt else None
 print(json.dumps(result))
 """
     args=['docker','run','--rm','--pull','never','--network','none','--read-only','--cap-drop','ALL',
           '--security-opt','no-new-privileges','--memory','384m','--memory-swap','384m','--pids-limit','32',
           '--tmpfs','/tmp:rw,nosuid,nodev,size=32m',*mounted,'--entrypoint',python,identity,
-          '-B','-c',probe,role]
+          '-B','-c',probe,role,label or '-']
     result=json.loads(command(args,timeout=60))
     embedded=result.pop('embeddedPinSha256')
+    receipt_sha=result.pop('embeddedReceiptSha256')
     labels=image.get('Config',{}).get('Labels',{}) or {}
     if role=='engine':
         running=command(['docker','inspect','--format','{{.Image}}','rockingest-engine-1']).decode().strip()
@@ -65,7 +64,28 @@ print(json.dumps(result))
     pin_sha=labels.get('de.topomare.rockingest.native-client-pins-sha256') or labels.get('de.topomare.native-client.pins-sha256') or embedded
     need(not embedded or embedded==pin_sha,'native_client_image_pin_provenance_changed')
     if pin_sha is not None:need(freeze.SHA.fullmatch(pin_sha),'native_client_image_pin_label_invalid')
-    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,**result}
+    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,'buildReceiptSha256':receipt_sha,**result}
+
+def merge_pipeline_observations(observations,public,all_results):
+    for role in ('engine','auto_patch'):
+        observations_role=observations['images'][role]
+        for provider,obs in observations_role['providers'].items():
+            # Compare only the exact same enabled account (prefer ordinary
+            # commissioned deterministic accountRef order), never two logins.
+            candidates=sorted((a['accountRef'] for a in public['enabledAccounts'] if a['provider']==provider and a['accessType']=='subscription'))
+            if not candidates:continue
+            row=next((x for x in all_results[role] if x['accountRef']==candidates[0]),None)
+            obs.update(modelsStatus='observed' if row else 'unavailable',
+                models=sorted({x['model'] for x in row['models']}) if row else None,
+                modelsObservedAt=row['checkedAt'] if row else None,accountRef=candidates[0] if row else None,
+                modelsSource=row['source'] if row else None,modelsComplete=bool(row))
+    active={a['accountRef'] for a in public['enabledAccounts'] if a['accessType']=='subscription' and a['provider']!='xai'}
+    observations['pipelineCatalogs']={'accounts':[{'accountRef':a['accountRef'],'provider':a['provider'],
+       'accessType':a['accessType'],'roles':['engine','auto_patch'] if a['accountRef'] in active else ['engine']}
+       for a in public['enabledAccounts']],
+       'catalogs':[{'role':role,'accountRef':r['accountRef'],'provider':r['provider'],'accessType':r['accessType'],
+             'source':r['source'],'checkedAt':r['checkedAt'],'models':sorted({m['model'] for m in r['models']}),
+             'complete':True} for role in ('engine','auto_patch') for r in all_results[role]]}
 
 def collect(root,current):
     pins,_=read(current/'ops/native-clients/pins.json')
@@ -84,12 +104,16 @@ def collect(root,current):
     for provider,row in workstation['providers'].items():
         v=row.get('reportedVersion');ok=isinstance(v,str) and drift.VERSION.fullmatch(v)
         cached=row.get('visibility')=='fresh_local_model_cache'
+        claude=row.get('visibility')=='fresh_local_authenticated_control'
+        grok=provider=='xai' and row.get('catalogSource')=='grok_models' and row.get('visibility')=='fresh_local_cli_models' and bool(row.get('models'))
+        concrete=[m['model'] for m in row['models'] if not claude or m.get('concrete') is True] if cached or claude or grok else []
+        observed=bool(concrete);complete=cached or grok or claude and len(concrete)==len(row['models'])
         host[provider]={'versionStatus':'observed' if ok else 'not_installed' if row.get('installed') is False else 'unavailable',
-            'version':v if ok else None,'observedAt':workstation['observedAt'],'modelsStatus':'observed' if cached else 'unavailable',
-            'models':sorted(m['model'] for m in row['models']) if cached else None,
-            'modelsObservedAt':row.get('fetchedAt') if cached else None,'accountRef':None,
-            'modelsSource':'local_cache' if cached else None,'modelsComplete':cached,
-            'modelsAccessType':'subscription' if cached else None}
+            'version':v if ok else None,'observedAt':workstation['observedAt'],'modelsStatus':'observed' if observed else 'unavailable',
+            'models':sorted(set(concrete)) if observed else None,
+            'modelsObservedAt':row.get('fetchedAt') if observed else None,'accountRef':None,
+            'modelsSource':'local_cache' if cached else 'runtime_native' if observed else None,'modelsComplete':bool(complete),
+            'modelsAccessType':'subscription' if observed else None}
     observations={'contract':drift.OBS,'observedAt':now(),'host':{'providers':host},'images':{}}
     for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
         observations['images'][role]=role_versions(current,pins,role,env[key],commit)
@@ -116,25 +140,7 @@ def collect(root,current):
     all_results={k:[r for r in rows if r['accountRef'] in enabled and r.get('complete',True)]
                  for k,rows in all_results.items()}
     dump(root/'catalogs.json',{**public,'catalogs':all_results},immutable=True)
-    for role in ('host','engine','auto_patch'):
-        observations_role=observations['host'] if role=='host' else observations['images'][role]
-        for provider,obs in observations_role['providers'].items():
-            # Compare only the exact same enabled account (prefer ordinary
-            # commissioned deterministic accountRef order), never two logins.
-            candidates=sorted((a['accountRef'] for a in public['enabledAccounts'] if a['provider']==provider and a['accessType']=='subscription'))
-            if not candidates:continue
-            row=next((x for x in all_results[role] if x['accountRef']==candidates[0]),None)
-            obs.update(modelsStatus='observed' if row else 'unavailable',
-                models=sorted({x['model'] for x in row['models']}) if row else None,
-                modelsObservedAt=row['checkedAt'] if row else None,accountRef=candidates[0] if row else None,
-                modelsSource=row['source'] if row else None,modelsComplete=bool(row))
-    active={a['accountRef'] for a in public['enabledAccounts'] if a['accessType']=='subscription' and a['provider']!='xai'}
-    observations['pipelineCatalogs']={'accounts':[{'accountRef':a['accountRef'],'provider':a['provider'],
-       'accessType':a['accessType'],'roles':['engine','auto_patch'] if a['accountRef'] in active else ['engine']}
-       for a in public['enabledAccounts']],
-       'catalogs':[{'role':role,'accountRef':r['accountRef'],'provider':r['provider'],'accessType':r['accessType'],
-             'source':r['source'],'checkedAt':r['checkedAt'],'models':sorted({m['model'] for m in r['models']}),
-             'complete':True} for role in ('engine','auto_patch') for r in all_results[role]]}
+    merge_pipeline_observations(observations,public,all_results)
     dump(root/'observations.json',observations,immutable=True)
     return {'contract':'rockingest.native-client-observation-receipt.v1','observationsSha256':sha256((root/'observations.json').read_bytes()).hexdigest()}
 

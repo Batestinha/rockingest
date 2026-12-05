@@ -15,7 +15,7 @@
     {
       "name": "topomare-rockingest-agent-egress-v1",
       "class": "agent",
-      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker","agent-connection-check"],
+      "exclusiveServices": ["codex-runtime-review","codex-topo-records","codex-candidate-review","auto-patch","agent-broker","agent-connection-check","native-client-qualification"],
       "destinationPolicy": "public-https-for-explicitly-configured-providers",
       "deniedDestinations": ["private-addresses","host-services","plain-http","model-tool-network"],
       "telemetry": "deny",

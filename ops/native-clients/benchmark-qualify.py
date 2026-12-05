@@ -56,13 +56,13 @@ def load_manifest(path):
 
 def compare(base,new,case,expected):
     sets=[]
-    for value in (base,new):
+    for index,value in enumerate((base,new)):
         need(value.get('contract')=='rockingest.native-client-independent-case-check.v1' and
              value['case']==case and value['caseSha256']==expected and value['complete'] is True and
              value['checkPassed'] is True and value['independent'] is True and
              all(freeze.SHA.fullmatch(value.get(k,'')) for k in ('replaySha256','checkerSha256','inputSha256','scopeSha256')) and
              type(value['score']) is int and type(value['maximum']) is int and
-             0<=value['score']<=value['maximum'] and value['maximum']>0 and value['newFailures']==0,
+             0<=value['score']<=value['maximum'] and value['maximum']>0 and type(value['newFailures']) is int and value['newFailures']>=0 and (index==0 or value['newFailures']==0),
              'native_client_benchmark_independent_check_invalid')
         pair=[]
         for key in ('passedChecks','failedChecks','heldChecks'):
@@ -93,6 +93,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     if not manifest_path.is_file():
         return {**common,'benchmarkStatus':'runner_unavailable','reason':'registered_six_case_runner_missing'}
     manifest,manifest_sha=load_manifest(manifest_path)
+    common['runnerManifestSha256']=manifest_sha
     # The release adapter requires fresh (<24h) candidate route canary
     # receipts. A larger registered experiment must run as a separate
     # model-only study and recommission before assignment, not stale them.
@@ -134,7 +135,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     # Each arm must use the very same assigned task/route opportunity and
     # independently pinned resource budget. The registered runner must own
     # actual per-call ledger, canaries, and no uncertain retries.
-    records=[];calls=commissioned['providerCalls'];accepted=True
+    records=[];calls=commissioned['providerCalls'];accepted=True;pending=[]
     for case in CASES:
         pair=[]
         for arm in ('old','new'):
@@ -157,18 +158,61 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
             check=execute(manifest['checker'],'check','--manifest',manifest_path,'--manifest-sha',manifest_sha,
                 '--run',output/'run.json','--run-sha',r_sha,'--out',output,timeout=1200)
             need(check['checkerSha256']==manifest['checker']['sha256'] and check['replaySha256']==receipt['replaySha256'],'native_client_benchmark_replay_changed')
+            if check.get('complete') is not True:
+                need(check.get('status')=='independent_replay_pending' and check.get('case')==case and
+                     check.get('caseSha256')==manifest['cases'][case],'native_client_benchmark_pending_check_unbound')
+                pending.append({'case':case,'arm':arm,'runSha256':r_sha,'replaySha256':receipt['replaySha256']})
             dump(output/'check.json',check,immutable=True);pair.append(check)
-        same=compare(*pair,case,manifest['cases'][case]);accepted=accepted and same
+        same=compare(*pair,case,manifest['cases'][case]) if all(x.get('complete') is True for x in pair) else None
+        accepted=accepted and same is True
         records.append({'case':case,'caseSha256':manifest['cases'][case],'old':pair[0],'new':pair[1],'notRegressed':same})
-    return {**common,'benchmarkStatus':'qualified' if accepted else 'regressed','providerCalls':calls,
-            'selectionSha256':selection_sha,'independentChecks':records,
+    return {**common,'benchmarkStatus':'qualified' if accepted else 'independent_replay_pending' if pending else 'regressed','providerCalls':calls,
+            'selectionSha256':selection_sha,'independentChecks':records,'pendingIndependentChecks':pending,
             # The candidate can later switch only through normal authenticated
             # settings CAS / commissioned route. This receipt is not that write.
             'assignmentDecision':'candidate_eligible' if accepted else 'preserve_current',
             'independentChecksPassed':accepted,
-            'pairedCases':[{'caseId':r['case'],'passed':r['notRegressed'],'receiptSha256':freeze.digest(r)} for r in records],
+            'pairedCases':[{'caseId':r['case'],'passed':r['notRegressed'] is True,'receiptSha256':freeze.digest(r)} for r in records],
             'candidateAssignment':selection['new'] if accepted else None,
             'candidateCommissioning':commissioned,'candidateCommissioningSha256':commission_sha}
+
+def recheck_only(root,manifest_path,*,execute=invoke):
+    """Reopen already settled native runs; never invoke the native actor."""
+    original,original_sha=read(root/'benchmark-qualification.json')
+    need(original['benchmarkStatus']=='independent_replay_pending' and original['assignmentDecision']=='preserve_current',
+         'native_client_recheck_not_pending')
+    manifest,manifest_sha=load_manifest(manifest_path)
+    need(original['runnerManifestSha256']==manifest_sha,'native_client_recheck_manifest_changed')
+    directory=root/'six-case';rechecks=directory/'rechecks';rechecks.mkdir(mode=0o700,exist_ok=True)
+    out=rechecks/str(__import__('time').time_ns());out.mkdir(mode=0o700)
+    records=[];pending=[];accepted=True
+    for case in CASES:
+        pair=[]
+        for arm in ('old','new'):
+            source=directory/(case+'-'+arm)
+            run,raw=read(source/'run.json');check,_=read(source/'check.json')
+            need(run['settled'] is True and run['case']==case and run['arm']==arm and check['replaySha256']==run['replaySha256'],
+                 'native_client_recheck_run_changed')
+            if check.get('complete') is not True:
+                target=out/(case+'-'+arm);target.mkdir(mode=0o700)
+                check=execute(manifest['checker'],'check','--manifest',manifest_path,'--manifest-sha',manifest_sha,
+                              '--run',source/'run.json','--run-sha',raw,'--out',target,timeout=1200)
+                need(check['replaySha256']==run['replaySha256'] and check['checkerSha256']==manifest['checker']['sha256'],
+                     'native_client_recheck_readback_changed')
+                dump(target/'check.json',check,immutable=True)
+            if check.get('complete') is not True:
+                need(check.get('status')=='independent_replay_pending','native_client_recheck_untyped_pending')
+                pending.append({'case':case,'arm':arm,'runSha256':raw})
+            pair.append(check)
+        same=compare(*pair,case,manifest['cases'][case]) if all(x.get('complete') is True for x in pair) else None
+        accepted=accepted and same is True
+        records.append({'case':case,'caseSha256':manifest['cases'][case],'old':pair[0],'new':pair[1],'notRegressed':same})
+    value={'contract':'rockingest.native-client-benchmark-recheck.v1','originalBenchmarkSha256':original_sha,
+           'runnerManifestSha256':manifest_sha,'independentChecks':records,'pendingIndependentChecks':pending,
+           'benchmarkStatus':'qualified' if accepted else 'independent_replay_pending' if pending else 'regressed',
+           'eligibleForFreshCommissioning':accepted,'assignmentDecision':'preserve_current','providerCalls':0}
+    raw=dump(out/'recheck.json',value,immutable=True);return {**value,'receiptSha256':raw,'receiptPath':str(out/'recheck.json')}
+
 
 def discover(catalogs,manifest_path,*,execute=invoke):
     if not manifest_path.is_file():return {'decision':'runner_unavailable'}
@@ -185,11 +229,14 @@ def discover(catalogs,manifest_path,*,execute=invoke):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--discover',type=Path)
+    p.add_argument('--recheck-only',type=Path)
     p.add_argument('--root',type=Path)
     p.add_argument('--plan-sha');p.add_argument('--qualification-sha')
     p.add_argument('--route-evidence',type=Path);p.add_argument('--route-sha');p.add_argument('--expected-selection',type=Path)
     p.add_argument('--manifest',type=Path,required=True);a=p.parse_args()
     need(os.geteuid()==0,'native_client_benchmark_root_required')
+    if a.recheck_only:
+        print(json.dumps(recheck_only(a.recheck_only,a.manifest),sort_keys=True));return
     if a.discover:
         print(json.dumps(discover(a.discover,a.manifest),sort_keys=True));return
     need(a.root and a.plan_sha and a.qualification_sha and a.route_evidence and a.route_sha,'native_client_benchmark_input_missing')

@@ -3,7 +3,7 @@ import {open} from 'node:fs/promises';
 const path='/run/topomare/workload-summary/rockingest-native-clients.json';
 const states=['no_change','current','candidate_required','qualifying','activating','blocked','frozen'] as const;
 const providers=['openai','anthropic','google','xai'] as const;
-const roles=['host','engine','auto_patch','source'] as const;
+const roles=['host','engine','auto_patch','source','pipeline'] as const;
 type Signal={provider:string;role:string;code:string};
 type CatalogStatus={registeredAccounts:number;disabledAccounts:number;engineObserved:number;engineAliasesOnly:number;engineUnavailable:number;observedAt:string};
 type Status={state:string;checkedAt:string|null;reason:string;signals:Signal[];catalogStatus:CatalogStatus|null};

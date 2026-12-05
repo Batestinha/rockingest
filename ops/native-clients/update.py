@@ -100,12 +100,15 @@ def publish(state,reason,*,decision=None,window=None,attempt=None):
         for row in decision.get('nextState',{}).get('alerts',{}).values():
             if not isinstance(row,dict) or row.get('state') not in ('open','held'):continue
             provider=row.get('provider');role=row.get('role')
-            if provider in ('openai','anthropic','google','xai') and role in ('host','engine','auto_patch','source'):
+            if provider in ('openai','anthropic','google','xai') and role in ('host','engine','auto_patch','source','pipeline'):
                 signals.append({'provider':provider,'role':role,'code':str(row.get('kind','unavailable'))[:80]})
     catalog_status=None
     if (ROOT/'catalog-status.json').is_file():
         try:catalog_status,_=read(ROOT/'catalog-status.json')
         except (OSError,ValueError):pass
+    if catalog_status:
+        for provider,code in catalog_status.get('hostDispositions',{}).items():
+            if code!='observed':signals.append({'provider':provider,'role':'pipeline','code':code})
     value={'contract':'rockingest.native-client-update-status.v1','checkedAt':now(),'state':state,'reason':reason,
            'signals':signals,'windowId':window,'attemptId':attempt,'catalogStatus':catalog_status}
     dump(ROOT/'status.json',value)
@@ -197,6 +200,47 @@ def refresh_current_catalogs(commit,path):
          value['automaticAdmissionsChanged'] is False and value['changedTasks']==[],'native_client_update_catalog_refresh_unbound')
     return value
 
+def model_identity(images,roster,old,new,runner_sha):
+    return freeze.digest({'images':images,'assignedRoutes':roster['assignedRoutes'],'enabledAccounts':roster['enabledAccounts'],
+                          'old':old,'new':new,'runnerSha256':runner_sha})
+
+def remember_model_attempt(attempt,routes,benchmark):
+    if not (attempt/'six-case/selection.json').is_file() or benchmark.get('benchmarkStatus') not in ('qualified','regressed','independent_replay_pending'):
+        return
+    selection,_=read(attempt/'six-case/selection.json')
+    images={r:routes['roles'][r]['imageId'] for r in ('engine','automation')}
+    key=model_identity(images,routes,selection['old'],selection['new'],benchmark['runnerManifestSha256'])
+    directory=ROOT/'model-studies';directory.mkdir(mode=0o700,exist_ok=True)
+    value={'attemptId':key,'root':str(attempt),'benchmarkStatus':benchmark['benchmarkStatus'],
+           'benchmarkSha256':sha256((attempt/'benchmark-qualification.json').read_bytes()).hexdigest()}
+    dump(directory/(key+'.json'),value,immutable=True)
+
+def prior_model_attempt(identity,config,path,commit,decision):
+    pointer=ROOT/'model-studies'/(identity+'.json')
+    if not pointer.is_file():return False
+    known,_=read(pointer);root=Path(known['root'])
+    need(root.parent==STAGING and root.name.startswith(('rockingest-native-release-','rockingest-native-model-')) and
+         sha256((root/'benchmark-qualification.json').read_bytes()).hexdigest()==known['benchmarkSha256'],
+         'native_client_prior_model_attempt_changed')
+    if known['benchmarkStatus']=='independent_replay_pending':
+        recheck=run('benchmark-qualify.py','--recheck-only',root,'--manifest',config['benchmarkManifest'],timeout=14400)
+        dump(path/'prior-model-recheck.json',recheck,immutable=True)
+        reason='prior_model_comparison_ready_for_fresh_commissioning' if recheck['eligibleForFreshCommissioning'] else 'prior_model_independent_replay_pending_or_regressed'
+    else:reason='prior_exact_model_comparison_retained'
+    stage(path,'catalog-refresh',lambda:refresh_current_catalogs(commit,path/'catalogs.json'))
+    publish('blocked',reason,decision=decision,attempt=identity);return True
+
+def release_generation(decision,catalogs):
+    # Same immutable package generation despite new metadata receipt time.
+    # Changed account generation/routing is a genuinely new proposal scope.
+    providers=[]
+    for p in decision['candidatePins']['providers']:
+        providers.append({'command':p['command'],'version':p['version'],'integrity':p['integrity'],
+                          'linux':[{'package':x['package'],'version':x['version'],'integrity':x['integrity']} for x in p['linuxX64']]})
+    return freeze.digest({'providers':providers,'liveRuntime':decision['liveRuntime'],
+                          'assignedRoutes':catalogs['assignedRoutes'],'enabledAccounts':catalogs['enabledAccounts']})
+
+
 def model_only(config,active,commit,tree,pins,decision,path):
     """Daily actual metadata discovery even when the client bytes are current."""
     control=Path(config['controlDir']);control_clear(control)
@@ -213,9 +257,9 @@ def model_only(config,active,commit,tree,pins,decision,path):
     # choices. A rejected comparison isn't blindly repeated every morning.
     _,runner_sha=read(Path(config['benchmarkManifest']))
     roster,_=read(path/'catalogs.json')
-    identity=freeze.digest({'releaseCommit':commit,'images':decision['liveRuntime'],
-                            'assignedRoutes':roster['assignedRoutes'],'enabledAccounts':roster['enabledAccounts'],
-                            'old':discovery['old'],'new':discovery['new'],'runnerSha256':runner_sha})
+    images={'engine':decision['liveRuntime']['engine']['imageId'],'automation':decision['liveRuntime']['auto_patch']['imageId']}
+    identity=model_identity(images,roster,discovery['old'],discovery['new'],runner_sha)
+    if prior_model_attempt(identity,config,path,commit,decision):return
     attempt=STAGING/('rockingest-native-model-'+identity)
     if (attempt/'terminal.json').is_file():
         old,_=read(attempt/'terminal.json')
@@ -242,6 +286,9 @@ def model_only(config,active,commit,tree,pins,decision,path):
         pack_sha=dump(pack,{'contract':'rockingest.native-client-current-image-study.v1',
              'planSha256':plan_sha,'roles':role_values,'observationsSha256':sha256((path/'observations.json').read_bytes()).hexdigest()},immutable=True)
         board_heartbeat(identity)
+        stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
+            '--qualification',pack,'--qualification-sha',pack_sha,'--source',active,timeout=600))
+        board_heartbeat(identity)
         stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
             '--qualification',pack,'--qualification-sha',pack_sha,timeout=30000))
         routes=attempt/'route-qualification.json';_,route_sha=read(routes)
@@ -253,7 +300,8 @@ def model_only(config,active,commit,tree,pins,decision,path):
         control_clear(control);freeze.close(identity,bm_sha,'qualified' if bm.get('assignmentDecision')=='candidate_eligible' else 'refused')
         board_heartbeat(identity)
         stage(attempt,'settings',lambda:apply_settings(commit,bm_sha,routes,benchmark))
-        terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha}
+        remember_model_attempt(attempt,read(routes)[0],bm)
+        terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha,'benchmarkStatus':bm['benchmarkStatus']}
         dump(attempt/'terminal.json',terminal,immutable=True)
         custody.unlink()
         publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',
@@ -299,7 +347,67 @@ def stage(attempt,key,fn):
     dump(result,value,immutable=True)
     return value
 
+def recover_transition(config):
+    """Reconcile an exact previously approved activation, never redo native calls."""
+    custody=ROOT/'active-attempt.json'
+    if not custody.is_file():return False
+    pending,_=read(custody);identity=pending['attemptId'];attempt=Path(pending['root'])
+    need(attempt.parent==STAGING and attempt.name=='rockingest-native-release-'+identity,
+         'native_client_update_unconfirmed_predecessor')
+    if not (attempt/'promotion.intent.json').is_file():
+        raise ValueError('native_client_update_unconfirmed_predecessor')
+    plan=attempt/'plan.json';q=attempt/'qualification.json';approval=attempt/'approval.json'
+    plan_doc,plan_sha=read(plan);_,q_sha=read(q);a,a_sha=read(approval)
+    need(a['planSha256']==plan_sha and a['qualificationSha256']==q_sha and a['accepted'] is True,
+         'native_client_update_recovery_approval_changed')
+    tail=['--qualification',q,'--qualification-sha',q_sha,'--approval',approval,'--approval-sha',a_sha]
+    def adapter(action):
+        return run('release.py',action,'--plan',plan,'--sha256',plan_sha,*tail,timeout=300)
+    # The actual ordinary read-only verify classifies the current stock
+    # transition before any mutating command or another model dispatch.
+    observed=adapter('verify')
+    stamp=attempt/f'recovery-readback-{time.time_ns()}.json';dump(stamp,observed,immutable=True)
+    state=observed.get('activationState');stock=observed.get('stockActiveReceiptSha256')
+    if state=='rollback_active' and freeze.SHA.fullmatch(stock or ''):
+        freeze.reconcile_activation(stock)
+        dump(attempt/'terminal.json',{'state':'rolled_back','approvalSha256':a_sha},immutable=True)
+        custody.unlink();publish('blocked','previous_candidate_verified_rolled_back',attempt=identity);return True
+    need(state=='candidate_active' and freeze.SHA.fullmatch(stock or ''),'native_client_update_promotion_unconfirmed')
+    with board(identity):
+        freeze.reconcile_activation(stock)
+        # Exact same stock active intent can only reopen the already-active
+        # candidate; release.py independently refuses a new activation.
+        result=attempt/'promotion.result.json'
+        if not result.exists():
+            reconciled=adapter('promote')
+            need(reconciled['stockActiveReceiptSha256']==stock and reconciled['reconciledAfterInterruptedAcknowledgment'] is True,
+                 'native_client_update_recovered_activation_changed')
+            dump(result,reconciled,immutable=True)
+        else:need(read(result)[0]['stockActiveReceiptSha256']==stock,'native_client_update_recovered_activation_changed')
+        verify=attempt/'verify.result.json'
+        if not verify.exists():
+            intent=attempt/'verify.intent.json'
+            if not intent.exists():dump(intent,{'stage':'verify','startedAt':now()},immutable=True)
+            dump(verify,observed,immutable=True)
+        control_clear(Path(config['controlDir']))
+        routes=Path(a['routeEvidence']['path']);benchmark=Path(a['benchmarkEvidence']['path'])
+        need(routes==attempt/'route-qualification.json' and benchmark==attempt/'benchmark-qualification.json' and
+             read(routes)[1]==a['routeEvidence']['sha256'] and read(benchmark)[1]==a['benchmarkEvidence']['sha256'],
+             'native_client_update_recovery_evidence_changed')
+        # This owner operation is a single transaction keyed by exact
+        # approval SHA and settings revision; ordinary command returns the
+        # retained same approval receipt or refuses a changed revision.
+        receipt=attempt/'settings.result.json';intent=attempt/'settings.intent.json'
+        if not receipt.exists():
+            if not intent.exists():dump(intent,{'stage':'settings','startedAt':now()},immutable=True)
+            value=apply_settings(plan_doc['source']['commit'],a_sha,routes,benchmark)
+            dump(receipt,value,immutable=True)
+        custody.unlink()
+        publish('current','previous_candidate_activation_reconciled',attempt=identity);return True
+
+
 def update(config):
+    if recover_transition(config):return
     active=CURRENT.resolve(strict=True)
     prior_commit,prior_tree=active_identity(active)
     source=Path(config['sourceCheckout'])
@@ -311,12 +419,20 @@ def update(config):
     observe=run('observe.py','--root',path,'--current',active,timeout=1500)
     need(observe.get('contract')=='rockingest.native-client-observation-receipt.v1','native_client_update_observation_invalid')
     registered,_=read(path/'registered-catalogs.json')
+    workstation,_=read(path/'workstation.json')
+    dispositions={}
+    for provider,row in workstation['providers'].items():
+        enabled=any(a['provider']==provider and a['accessType']=='subscription' and a['enabled'] for a in registered['accounts'])
+        if not enabled:dispositions[provider]='no_enabled_subscription'
+        elif not row.get('models'):dispositions[provider]='host_catalog_unavailable'
+        elif provider=='anthropic' and not all(m.get('concrete') for m in row['models']):dispositions[provider]='host_catalog_aliases_or_partial'
+        else:dispositions[provider]='observed'
     dump(ROOT/'catalog-status.json',{'registeredAccounts':len(registered['accounts']),
         'disabledAccounts':sum(not a['enabled'] for a in registered['accounts']),
         'engineObserved':len(registered['catalogs']['engine']),
-        'engineAliasesOnly':sum(r.get('source')=='subscription_client_aliases' for r in registered['catalogs']['engine']),
+        'engineAliasesOnly':sum(r.get('source')=='claude_control_initialize' and not r.get('complete') for r in registered['catalogs']['engine']),
         'engineUnavailable':len(registered['unavailable']['engine']),
-        'observedAt':now()})
+        'hostDispositions':dispositions,'observedAt':now()})
     pins_path=active/'ops/native-clients/pins.json'
     pins,pins_sha=read(pins_path)
     opts=['plan','--pins',pins_path,'--observations',path/'observations.json',
@@ -345,6 +461,9 @@ def update(config):
     if decision['candidatePinsSha256']==decision['pinSha256']:
         publish('blocked','runtime_pin_repair_requires_normal_release',decision=decision);return
     candidate_sha=decision['candidatePinsSha256']
+    generation=release_generation(decision,read(path/'catalogs.json')[0])
+    if (ROOT/'refused-client-generations'/(generation+'.json')).is_file():
+        publish('blocked','prior_exact_client_generation_refused',decision=decision);return
     latest_sha=decision['candidatePins']['officialLatestReceiptSha256']
     identity=freeze.digest({'prior':prior_commit,'priorImages':decision['liveRuntime'],'pinsSha':candidate_sha,'signedRelease':signed_sha})
     attempt=STAGING/('rockingest-native-release-'+identity)
@@ -355,6 +474,7 @@ def update(config):
     attempt.mkdir(mode=0o700,exist_ok=True)
     # Save exact unaltered decision and native drift evidence for this attempt.
     dump(attempt/'drift-decision.json',decision,immutable=True)
+    dump(attempt/'release-generation.json',{'generation':generation},immutable=True)
     candidate=attempt/'source'
     def prepare():
         # A new uniquely named local worktree; no operation on the shared
@@ -420,6 +540,9 @@ def update(config):
         stage(attempt,'packaging',lambda:adapter('qualify',plan,plan_sha,timeout=900))
         packaging=attempt/'qualification.json';_,pack_sha=read(packaging)
         board_heartbeat(identity)
+        stage(attempt,'isolation',lambda:run('isolate.py','host','--root',attempt,'--plan-sha',plan_sha,
+            '--qualification',packaging,'--qualification-sha',pack_sha,'--source',candidate,timeout=600))
+        board_heartbeat(identity)
         stage(attempt,'routes',lambda:run('route-qualify.py','host','--root',attempt,'--plan-sha',plan_sha,
                                          '--qualification',packaging,'--qualification-sha',pack_sha,timeout=30000))
         routes=attempt/'route-qualification.json';_,route_sha=read(routes)
@@ -429,6 +552,7 @@ def update(config):
                   '--manifest',config['benchmarkManifest'],timeout=42*3600))
         benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
         need(bm['passed'] is True,'native_client_benchmark_refused')
+        remember_model_attempt(attempt,read(routes)[0],bm)
         approval=attempt/'approval.json';approval_sha=dump(approval,{
             'contract':'rockingest.native-client-release-approval.v1','planSha256':plan_sha,'qualificationSha256':pack_sha,
             'accepted':True,'routeEvidence':{'path':str(routes),'sha256':route_sha},
@@ -461,8 +585,28 @@ def update(config):
         freeze.close(identity,approval_sha,'qualified')
         publish('activating','independent_candidate_qualification_passed',decision=decision,attempt=identity)
         tail=['--qualification',packaging,'--qualification-sha',pack_sha,'--approval',approval,'--approval-sha',approval_sha]
-        stage(attempt,'promotion',lambda:adapter('promote',plan,plan_sha,*tail,timeout=1800))
-        try:stage(attempt,'verify',lambda:adapter('verify',plan,plan_sha,*tail,timeout=300))
+        def promotion():
+            try:return adapter('promote',plan,plan_sha,*tail,timeout=1800)
+            except (Deferred,PendingBuild):raise
+            except Exception:
+                # Reconcile only an independently proven actual candidate
+                # activation. Prior_active with an unknown intent is not a
+                # license to execute a second deploy.
+                observed=adapter('verify',plan,plan_sha,*tail,timeout=300)
+                dump(attempt/'promotion-readback-after-error.json',observed,immutable=True)
+                if observed.get('activationState')!='candidate_active' or not freeze.SHA.fullmatch(observed.get('stockActiveReceiptSha256','')):
+                    raise ValueError('native_client_update_promotion_unconfirmed') from None
+                freeze.reconcile_activation(observed['stockActiveReceiptSha256'])
+                return adapter('promote',plan,plan_sha,*tail,timeout=300)
+        promoted=stage(attempt,'promotion',promotion)
+        def verify_candidate():
+            value=adapter('verify',plan,plan_sha,*tail,timeout=300)
+            need(value.get('activationState')=='candidate_active' and
+                 freeze.SHA.fullmatch(value.get('stockActiveReceiptSha256','')) and
+                 value['stockActiveReceiptSha256']==promoted['stockActiveReceiptSha256'],
+                 'native_client_update_verified_candidate_identity_changed')
+            return value
+        try:stage(attempt,'verify',verify_candidate)
         except Exception:
             # Promotion has a settled ordinary result; the stock rollback
             # verifies exact prior role descriptors and retirement state.
@@ -486,7 +630,18 @@ def settle_safe_failure(code):
          'native_client_update_custody_invalid')
     # Don't create a new budget if native dispatch, source publication,
     # promotion or settings mutation may already have occurred.
-    uncertain=any((attempt/(key+'.intent.json')).exists() and not (attempt/(key+'.result.json')).exists()
+    refusal=attempt/'route-refusal.json';settled=None
+    if refusal.is_file():
+        settled,refusal_sha=read(refusal)
+        need(settled['contract']=='rockingest.native-client-route-refusal.v1' and settled['allNativeDispatchSettled'] is True and
+             settled['passed'] is False and type(settled['providerCalls']) is int and
+             settled['providerCalls']==len(settled['receipts']),'native_client_update_route_refusal_unbound')
+        planfile=attempt/'plan.json';planfile=planfile if planfile.is_file() else attempt/'model-plan.json'
+        qfile=attempt/'qualification.json';qfile=qfile if qfile.is_file() else attempt/'current-role-witness.json'
+        need(settled['planSha256']==sha256(planfile.read_bytes()).hexdigest() and
+             settled['qualificationSha256']==sha256(qfile.read_bytes()).hexdigest(),'native_client_update_route_refusal_changed')
+    uncertain=any((attempt/(key+'.intent.json')).exists() and not (attempt/(key+'.result.json')).exists() and
+                  not (key=='routes' and settled is not None)
                   for key in ('routes','benchmark','publish-source','promotion','settings'))
     if uncertain:return
     # A known pre-native refusal or fully settled benchmark can close its
@@ -499,6 +654,15 @@ def settle_safe_failure(code):
         refusal_sha=dump(attempt/'safe-refusal.json',refusal,immutable=True)
         if not fence['fence']['closure']:freeze.close(identity,refusal_sha,'refused')
     if not (attempt/'promotion.result.json').exists():
+        if settled is not None:
+            if (attempt/'release-generation.json').is_file():
+                generation=read(attempt/'release-generation.json')[0]['generation']
+                directory=ROOT/'refused-client-generations';directory.mkdir(mode=0o700,exist_ok=True)
+                dump(directory/(generation+'.json'),{'attemptId':identity,'routeRefusalSha256':refusal_sha},
+                     immutable=True)
+            else:
+                dump(attempt/'terminal.json',{'assignmentDecision':'preserve_current','benchmarkStatus':'route_refused',
+                     'routeRefusalSha256':refusal_sha},immutable=True)
         custody.unlink()
 
 

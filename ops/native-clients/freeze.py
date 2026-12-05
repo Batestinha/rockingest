@@ -14,6 +14,9 @@ import os
 from pathlib import Path
 import re
 import stat
+import select
+import time
+from uuid import uuid4
 import subprocess
 
 RESOURCE='864acdb8-cfb4-50c1-82a1-588a2972fe92'
@@ -67,7 +70,7 @@ def validate_manifest(value):
     need(isinstance(value,dict) and set(value)=={'contract','windowId','releaseCommit','releaseTree','pinsSha256','roleImages','clients','durationSeconds','purpose'}
          and value['contract']=='rockingest.native-client-freeze.v1' and SHA.fullmatch(value['windowId']) and
          OID.fullmatch(value['releaseCommit']) and OID.fullmatch(value['releaseTree']) and
-         SHA.fullmatch(value['pinsSha256']) and value['durationSeconds']==172800 and value['purpose'] in ('manual_48h','daily_native_client_qualification') and
+         SHA.fullmatch(value['pinsSha256']) and value['durationSeconds']==172800 and value['purpose'] in ('manual_48h','daily_native_client_qualification','unattended_48h_qualification') and
          isinstance(value['roleImages'],dict) and {'engine','automation'}<=set(value['roleImages'])<=set(ROLES) and
          all(IMAGE.fullmatch(v) for v in value['roleImages'].values()) and
          isinstance(value['clients'],dict) and set(value['clients'])==set(CLIENTS),'native_client_freeze_manifest_invalid')
@@ -99,11 +102,13 @@ def status(*,execute=sql):
         c=closed['details']
         need(set(c)=={'windowId','manifestSha256','qualificationReceiptSha256','outcome','closedAt'} and
              SHA.fullmatch(c['windowId']) and SHA.fullmatch(c['manifestSha256']) and
-             SHA.fullmatch(c['qualificationReceiptSha256']) and c['outcome'] in ('qualified','refused','superseded','interrupted') and
+             SHA.fullmatch(c['qualificationReceiptSha256']) and c['outcome'] in ('qualified','refused','superseded','interrupted','elapsed') and
              type(c['closedAt']) is int and abs(c['closedAt']-closed['created_at'])<=2,
              'native_client_freeze_database_invalid')
         if c['windowId']==manifest['windowId']:
-            need(c['manifestSha256']==details['manifestSha256'] and manifest['purpose']=='daily_native_client_qualification'
+            need(c['manifestSha256']==details['manifestSha256'] and (manifest['purpose']=='daily_native_client_qualification' or
+                     manifest['purpose']=='unattended_48h_qualification' and
+                     (c['outcome']=='interrupted' or c['closedAt']>=details['untilAt']))
                  and details['startedAt']<=c['closedAt']<=now+2,'native_client_freeze_database_invalid')
             closure={'auditId':closed['id'],**c}
     return {'contract':'rockingest.native-client-freeze-status.v1','state':'frozen' if now<details['untilAt'] and closure is None else 'clear',
@@ -137,10 +142,12 @@ def verify_live_release(manifest):
             need(peer.returncode==0 and peer.stdout.strip()==expected,'native_client_freeze_live_identity_changed')
 
 
-def freeze(manifest,*,execute=sql,verify=verify_live_release,lock=host_lock):
+def freeze(manifest,*,execute=sql,verify=verify_live_release,lock=host_lock,activation=None):
     manifest=validate_manifest(manifest)
     with lock():
         verify(manifest)
+        if activation is None and execute is sql:activation=activation_state
+        if activation is not None:need(activation() is None,'native_client_activation_predecessor_unconfirmed')
         current=status(execute=execute);old=current['fence']
         if old and old['manifest']['windowId']==manifest['windowId']:
             need(old['manifest']==manifest,'native_client_freeze_window_identity_changed')
@@ -203,29 +210,128 @@ SELECT jsonb_build_object('written',true); COMMIT;"""
         return result
 
 
+ACTIVATE_OPEN='native-clients.activation-open'
+ACTIVATE_CLOSE='native-clients.activation-closed'
+
+def activation_state(*,execute=sql):
+    data=execute(f"""BEGIN READ ONLY; SET LOCAL statement_timeout='2500ms';
+      SELECT jsonb_build_object('open',(SELECT details FROM audit WHERE resource_id='{RESOURCE}'::uuid
+        AND action='{ACTIVATE_OPEN}' ORDER BY created_at DESC,id DESC LIMIT 1),
+        'closed',(SELECT details FROM audit WHERE resource_id='{RESOURCE}'::uuid
+        AND action='{ACTIVATE_CLOSE}' ORDER BY created_at DESC,id DESC LIMIT 1)); ROLLBACK;""")
+    need(isinstance(data,dict) and set(data)=={'open','closed'},'native_client_activation_fence_invalid')
+    opened=data['open'];closed=data['closed']
+    if not opened:
+        need(not closed,'native_client_activation_fence_invalid');return None
+    need(SHA.fullmatch(opened['operationId']) and isinstance(opened['roleImages'],dict) and
+         all(IMAGE.fullmatch(v) for v in opened['roleImages'].values()),'native_client_activation_fence_invalid')
+    if closed and closed.get('operationId')==opened['operationId']:return None
+    return opened
+
 @contextmanager
-def direct_activation(images,identity,*,read=status,lock=host_lock):
+def database_lease():
+    """The actual DB session serializes engine baseline opening and host
+    activation. Durable admission covers session loss during deployment."""
+    process=subprocess.Popen(['docker','exec','-i',DATABASE_CONTAINER,'psql','-XAtq','-v','ON_ERROR_STOP=1',
+        '-U','climbing','-d',DATABASE],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    def exchange(script):
+        process.stdin.write(script.encode()+b'\n');process.stdin.flush()
+        deadline=time.monotonic()+12;raw=b''
+        while time.monotonic()<deadline:
+            ready,_,_=select.select([process.stdout],[],[],max(0,deadline-time.monotonic()))
+            if not ready:break
+            chunk=os.read(process.stdout.fileno(),4096)
+            if not chunk:break
+            raw+=chunk
+            if b'{"held": true}' in raw or b'{"released": true}' in raw:return
+            if len(raw)>4096:break
+        raise ValueError('native_client_activation_database_lease_unavailable')
+    try:
+        exchange(f"SELECT pg_advisory_lock(hashtextextended('{ACTION}',0)); SELECT jsonb_build_object('held',true);")
+        yield
+        need(process.poll() is None,'native_client_activation_database_lease_lost')
+        exchange(f"SELECT pg_advisory_unlock(hashtextextended('{ACTION}',0)); SELECT jsonb_build_object('released',true);")
+    finally:
+        if process.stdin and not process.stdin.closed:process.stdin.close()
+        try:process.wait(timeout=5)
+        except subprocess.TimeoutExpired:process.terminate();process.wait(timeout=5)
+
+def activation_event(action,detail):
+    encoded=canonical(detail).decode().replace("'","''")
+    result=sql(f"""BEGIN; SET LOCAL statement_timeout='2500ms';
+        INSERT INTO audit(actor_id,action,resource_id,details) VALUES(NULL,'{action}','{RESOURCE}'::uuid,'{encoded}'::jsonb);
+        SELECT jsonb_build_object('written',true); COMMIT;""")
+    need(result=={'written':True},'native_client_activation_fence_write_unavailable')
+
+
+@contextmanager
+def direct_activation(images,identity,*,read=status,lock=host_lock,lease=database_lease,active=activation_state,event=activation_event):
     affected=set(images)&set(ROLES)
     if not affected:
         yield
         return
-    with lock():
+    with lock(),lease():
+        need(active() is None,'native_client_activation_predecessor_unconfirmed')
         current=read()  # Unavailable/malformed DB state is never clear.
         need(current['state'] in ('clear','frozen'),'native_client_freeze_database_invalid')
+        target={role:identity(images[role])['Id'] for role in affected}
         if current['state']=='frozen':
             frozen=current['fence']['manifest']['roleImages']
-            need(affected<=set(frozen) and all(identity(images[role])['Id']==frozen[role] for role in affected),
+            need(affected<=set(frozen) and all(target[role]==frozen[role] for role in affected),
                  'native_client_release_frozen')
-        yield
+        operation=digest({'target':target,'nonce':str(uuid4())})
+        event(ACTIVATE_OPEN,{'operationId':operation,'roleImages':target})
+        try:yield
+        except Exception:
+            # The stock direct release owns rollback and exact current
+            # receipts. Until independent reconciliation, don't declare an
+            # uncertain client activation closed.
+            raise
+        else:event(ACTIVATE_CLOSE,{'operationId':operation,'outcome':'stock_activation_complete'})
+
+
+def reconcile_activation(stock_receipt_sha):
+    need(SHA.fullmatch(stock_receipt_sha),'native_client_activation_reconcile_receipt_invalid')
+    with host_lock(),database_lease():
+        opened=activation_state()
+        if opened is None:return {'state':'already_closed'}
+        env={}
+        for line in Path('/etc/topomare/rockingest/direct-releases/current.env').read_text().splitlines():
+            if not line or line.startswith('#'):continue
+            k,sep,v=line.partition('=');need(sep and k not in env,'native_client_release_env_invalid');env[k]=v
+        commit=env['ROCKINGEST_RELEASE_COMMIT'];tree=env['ROCKINGEST_RELEASE_TREE']
+        need(OID.fullmatch(commit) and OID.fullmatch(tree),'native_client_release_env_invalid')
+        root=Path('/opt/topomare/rockingest/direct-current').resolve(strict=True)
+        receipt=Path('/var/lib/topomare/rockingest/direct-release')/commit/'active.json'
+        actual=read_pin(receipt,stock_receipt_sha,cap=128*1024)
+        need(root.name==commit and actual['commit']==commit and actual['tree']==tree and
+             json.loads((root/'.direct-source.json').read_text())['commit']==commit,
+             'native_client_activation_reconcile_stock_receipt_changed')
+        # Actual requested role IDs must already be live. No reactivation
+        # or claim that an unknown prior-active failure was completed.
+        for role,target in opened['roleImages'].items():
+            reference=env['ROCKINGEST_'+role.upper()+'_IMAGE']
+            need(actual['images'].get(role)==reference,'native_client_activation_reconcile_role_changed')
+            result=subprocess.run(['docker','image','inspect','--format','{{.Id}}',reference],capture_output=True,text=True,timeout=10)
+            need(result.returncode==0 and result.stdout.strip()==target,'native_client_activation_reconcile_role_changed')
+            if role=='engine':
+                peer=subprocess.run(['docker','inspect','--format','{{.Image}}','rockingest-engine-1'],capture_output=True,text=True,timeout=10)
+                need(peer.returncode==0 and peer.stdout.strip()==target,'native_client_activation_reconcile_role_changed')
+        activation_event(ACTIVATE_CLOSE,{'operationId':opened['operationId'],'outcome':'stock_activation_reconciled',
+                                         'stockActiveReceiptSha256':stock_receipt_sha})
+        return {'state':'reconciled','operationId':opened['operationId'],'stockActiveReceiptSha256':stock_receipt_sha}
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);sub=p.add_subparsers(dest='action',required=True)
     sub.add_parser('status')
+    r=sub.add_parser('reconcile-activation');r.add_argument('--stock-receipt-sha256',required=True)
     x=sub.add_parser('freeze');x.add_argument('--manifest',type=Path,required=True);x.add_argument('--sha256',required=True)
     x.add_argument('--live-observation',type=Path,required=True);x.add_argument('--live-sha256',required=True)
     a=p.parse_args()
     need(os.geteuid()==0,'native_client_freeze_root_required')
     if a.action=='status':result=status()
+    elif a.action=='reconcile-activation':result=reconcile_activation(a.stock_receipt_sha256)
     else:
         manifest=validate_manifest(read_pin(a.manifest,a.sha256))
         live=read_pin(a.live_observation,a.live_sha256)

@@ -6,6 +6,7 @@ Reference inventories and field comparisons must be independently prepared;
 missing evidence is reported as unproven, never filled from current work.
 """
 import argparse
+from hashlib import sha256
 from datetime import datetime, timezone
 import json
 import os
@@ -14,6 +15,7 @@ from pathlib import Path
 from .db import canonical, connect, digest
 from .climb_requirements import current_generation_sql
 from . import provider_spend
+from . import native_client_qualification as client_window
 
 
 def policy(configuration):
@@ -104,10 +106,12 @@ def operationally_complete(row):
 
 def completion_evidence(manifest, baseline, observation):
     if not observation:return False
-    elapsed=(datetime.fromisoformat(observation['observedAt'])-datetime.fromisoformat(baseline['observedAt'])).total_seconds()
+    elapsed=(datetime.fromisoformat(observation['observedAt'])-datetime.fromisoformat(
+        baseline.get('qualificationStartedAt',baseline['observedAt']))).total_seconds()
     frozen={s['sourceId']:s for s in manifest['sources']}
     return bool(0<=elapsed<=manifest['deadlineHours']*3600
         and observation['engineRevision']==baseline['engineRevision']
+        and observation.get('nativeClientWindow')==baseline.get('nativeClientWindow')
         and observation['policySha256']==baseline['policySha256']
         and not observation['paused'] and observation['operationMode']=='automatic'
         and {s['sourceId'] for s in observation['sources']}==set(frozen)
@@ -126,13 +130,15 @@ def output_digest(observation):
 
 
 def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, prior_failures=(), completed=None):
-    start=datetime.fromisoformat(baseline['observedAt']);now=datetime.fromisoformat(current['observedAt'])
+    start=datetime.fromisoformat(baseline.get('qualificationStartedAt',baseline['observedAt']));now=datetime.fromisoformat(current['observedAt'])
     seconds=(now-start).total_seconds();hours=seconds/3600
     # A later healthy sample cannot erase an observed pause, policy change or
     # other failure during the elapsed acceptance window.
     failures=list(prior_failures);unproven=[]
     if seconds<0:failures.append('observation_clock_regressed')
     if current['engineRevision']!=baseline['engineRevision']:failures.append('candidate_changed')
+    if current.get('nativeClientWindow')!=baseline.get('nativeClientWindow'):
+        failures.append('native_client_window_changed')
     if current['policySha256']!=baseline['policySha256']:failures.append('processing_policy_changed')
     if current['paused'] or current['operationMode']!='automatic':failures.append('processing_not_automatic')
     if actor_events:failures.append('operator_interventions_observed')
@@ -185,12 +191,13 @@ def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, p
     if not qualified:unproven.append('qualification_clock_not_started')
     elif hours<manifest['deadlineHours']:unproven.append('qualification_window_in_progress')
     return {'schemaVersion':'rockingest.unattended-observation.v1','status':'fail' if failures else 'unproven' if unproven else 'pass',
-        'observedAt':current['observedAt'],'startedAt':baseline['observedAt'],'elapsedHours':round(hours,3),
+        'observedAt':current['observedAt'],'startedAt':baseline.get('qualificationStartedAt',baseline['observedAt']),'elapsedHours':round(hours,3),
         'elapsedSeconds':seconds,'completionObservedAt':completed['observedAt'] if timely else None,
         'completionObservationSha256':digest(completed) if timely else None,
         'deadlineHours':manifest['deadlineHours'],'elapsedTimeExcludesNothing':True,'qualificationClockStarted':qualified,
         'failures':sorted(set(failures)),'unproven':unproven,'sources':sources,'actorEvents':list(actor_events),
-        'budgets':current['budgets'],'observationSha256':digest(current)}
+        'budgets':current['budgets'],'observationSha256':digest(current),
+        **({'nativeClientWindow':current['nativeClientWindow']} if current.get('nativeClientWindow') else {})}
 
 
 def write(path, value):
@@ -200,11 +207,37 @@ def write(path, value):
     temporary.replace(path)
 
 
+def qualified_window(manifest,base,*,verify=client_window.verify_runtime,acquire=client_window.acquire):
+    freeze=client_window.validate(manifest.get('nativeClientFreeze'))
+    witness=manifest.get('nativeClientWitness')
+    client_window.need(isinstance(witness,dict) and witness.get('contract')=='rockingest.unattended-client-witness.v1' and
+        client_window.digest(witness)==manifest.get('nativeClientWitnessSha256') and
+        witness.get('freeze')==freeze,'unattended_native_client_witness_missing')
+    live=verify(freeze)
+    client_window.need(live['engineBuildReceiptSha256']==witness['roles']['engine']['buildReceiptSha256'] and
+        all(witness['roles'][r]['imageId']==image for r,image in freeze['roleImages'].items()),
+        'unattended_native_client_witness_runtime_changed')
+    window,created=acquire(freeze)
+    # A process dying after durable start but before atomic baseline file
+    # retention cannot relabel a later observation as its initial state.
+    if not created and not base.exists():
+        raise ValueError('unattended_baseline_missing_after_native_freeze_start')
+    if window['closure'] and window['closure']['outcome']=='interrupted':
+        raise ValueError('unattended_qualification_aborted')
+    marker={'windowId':freeze['windowId'],'manifestSha256':window['manifestSha256'],'auditId':window['auditId'],
+       'startedAt':window['startedAt'],'untilAt':window['untilAt'],'releaseCommit':freeze['releaseCommit'],
+       'releaseTree':freeze['releaseTree'],'pinsSha256':freeze['pinsSha256'],'roleImages':freeze['roleImages'],
+       'clients':freeze['clients'],'engineBuildReceiptSha256':live['engineBuildReceiptSha256'],
+       'witnessSha256':manifest['nativeClientWitnessSha256']}
+    return window,marker
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--manifest',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--comparison',type=Path)
+    parser.add_argument('--abort',choices=('operator_abort','source_changed','resource_pressure','baseline_lost'))
     args=parser.parse_args();manifest=json.loads(args.manifest.read_text())
     if len(manifest['sources'])!=3 or manifest['deadlineHours']!=48:raise ValueError('three_frozen_sources_and_48_hours_required')
     if manifest.get('status')=='qualified_run' and not manifest.get('completeSourceGoldSha256'):
@@ -213,9 +246,41 @@ def main():
     base=args.output/'baseline.json';state_file=args.output/'cursor.json'
     state=json.loads(state_file.read_text()) if state_file.exists() else {}
     if state and state['manifestSha256']!=digest(manifest):raise ValueError('frozen_manifest_changed_start_a_new_run')
-    with connect(5000) as db:current=snapshot(db,manifest,state.get('auditCursor'))
+    qualified=manifest.get('status')=='qualified_run'
+    window=None;marker=None
+    if args.abort:
+        if not qualified:raise ValueError('unattended_qualified_run_required_for_abort')
+        frozen=client_window.validate(manifest.get('nativeClientFreeze'))
+        # Abort a specific existing durable window even if baseline creation
+        # was interrupted. Do not acquire a new window merely to abort it.
+        with connect(5000) as db:
+            existing=client_window.window(db,frozen['windowId'])
+        if not existing or existing['manifest']!=frozen:raise ValueError('unattended_native_client_freeze_missing')
+        abort=args.output/'abort.json'
+        result={'contract':'rockingest.unattended-qualification-abort.v1','windowId':frozen['windowId'],
+                'manifestSha256':existing['manifestSha256'],'outcome':'interrupted','reason':args.abort}
+        if abort.exists() and json.loads(abort.read_text())!=result:raise ValueError('unattended_abort_receipt_changed')
+        if not abort.exists():write(abort,result)
+        client_window.close(frozen,sha256(abort.read_bytes()).hexdigest(),'interrupted')
+        print(json.dumps({'status':'fail','reason':'qualification_aborted','windowId':frozen['windowId']}));return
+    if qualified:
+        window,marker=qualified_window(manifest,base)
+    # Resume from the actual prior cursor, including the crash gap after
+    # baseline fsync but before cursor fsync. A fresh qualified run starts
+    # actor accounting at its durable freeze event, not the snapshot's upper.
+    cursor=state.get('auditCursor')
+    if cursor is None and base.exists():
+        cursor=json.loads(base.read_text()).get('auditCursor')
+    if cursor is None and marker:cursor=marker['auditId']
+    with connect(5000) as db:current=snapshot(db,manifest,cursor)
+    if marker:
+        current.update(nativeClientWindow=marker,qualificationStartedAt=client_window.timestamp(marker['startedAt']),
+                       qualificationManifestSha256=digest(manifest))
     if not base.exists():write(base,current)
     baseline=json.loads(base.read_text())
+    if marker and (baseline.get('nativeClientWindow')!=marker or baseline.get('qualificationStartedAt')!=current['qualificationStartedAt'] or
+                   baseline.get('qualificationManifestSha256')!=digest(manifest)):
+        raise ValueError('unattended_native_client_baseline_changed')
     completed_file=args.output/'completion-observation.json'
     completed=json.loads(completed_file.read_text()) if completed_file.exists() else None
     if completion_evidence(manifest,baseline,current):
@@ -233,6 +298,18 @@ def main():
         if report['elapsedSeconds']>=hour*3600 and not path.exists():write(path,report)
     write(state_file,{'manifestSha256':digest(manifest),'auditCursor':current['auditCursor'],
         'actorEvents':list(events.values()),'failures':report['failures']})
+    if marker and report['elapsedSeconds']>=manifest['deadlineHours']*3600:
+        close_file=args.output/'qualification-closure.json'
+        # The first exact 48h report is immutable; later independent quality
+        # evidence may be scored but cannot extend or rewrite this window.
+        fixed=args.output/'report-48h.json'
+        closing={'contract':'rockingest.unattended-qualification-closure.v1','windowId':marker['windowId'],
+                 'reportSha256':sha256(fixed.read_bytes()).hexdigest(),
+                 'outcome':{'pass':'qualified','fail':'refused','unproven':'elapsed'}[json.loads(fixed.read_text())['status']]}
+        if close_file.exists() and json.loads(close_file.read_text())!=closing:
+            raise ValueError('unattended_native_client_closure_changed')
+        if not close_file.exists():write(close_file,closing)
+        client_window.close(manifest['nativeClientFreeze'],sha256(close_file.read_bytes()).hexdigest(),closing['outcome'])
     print(json.dumps({'status':report['status'],'elapsedHours':report['elapsedHours'],'sources':report['sources']}))
 
 

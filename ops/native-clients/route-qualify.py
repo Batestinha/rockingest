@@ -85,7 +85,15 @@ def assigned(snapshot):
     routes={};unavailable=[]
     for task,policy in sorted(snapshot['routing'].get('tasks',{}).items()):
         for choice in [policy.get('primary'),*policy.get('fallbacks',[])]:
-            if not choice or choice.get('accessType')!='subscription':continue
+            if not choice:continue
+            if choice.get('accessType')!='subscription':
+                # The current daily scope is zero paid API model calls, not
+                # permission to silently skip a configured non-subscription
+                # model. Represent exact task/profile and block qualification.
+                unavailable.append({'task':task,'provider':choice['provider'],'model':choice['model'],
+                    'accessType':choice.get('accessType'),'reasoningSettings':choice.get('reasoningSettings',{}),
+                    'reason':'assigned_api_canary_not_authorized' if choice.get('accessType')=='api' else 'assigned_access_canary_not_supported'})
+                continue
             matches=[]
             for ref,entry in active.items():
                 a=entry['account']
@@ -104,7 +112,7 @@ def assigned(snapshot):
                     raise ValueError('native_client_assigned_subscription_unavailable')
             if not matches:unavailable.append({'task':task,'provider':choice['provider'],'model':choice['model'],
                                                'reason':'no_commissioned_subscription_account'})
-    need(0<len(routes)<=32 and len(accounts)<=32,'native_client_assigned_roster_invalid')
+    need((bool(routes) or bool(unavailable)) and len(routes)<=32 and len(accounts)<=32,'native_client_assigned_roster_invalid')
     public={'settingsRevision':snapshot['revision'],'assignedRoutes':sorted(routes.values(),key=lambda a:a['routeKey']),
             'enabledAccounts':sorted(accounts,key=lambda a:a['accountRef']),'unavailableConfigured':unavailable}
     public['assignmentSha256']=f.digest(public)
@@ -115,8 +123,11 @@ def assigned(snapshot):
 def credential_scope(account):
     path=Path(account['credential_file']);st=path.lstat()
     need(path.parent.parent==ACCOUNT_ROOT and path.resolve()==path and stat.S_ISREG(st.st_mode) and
-         st.st_uid==st.st_gid==0 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o400,
+         st.st_uid==0 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o400,
          'native_client_assigned_credential_scope_changed')
+    parent=path.parent.lstat()
+    need(stat.S_ISDIR(parent.st_mode) and parent.st_uid==0 and parent.st_mode&0o077==0,
+         'native_client_assigned_credential_directory_changed')
     return path.parent
 
 def guard(peer=False):
@@ -135,6 +146,7 @@ def guard(peer=False):
         else:need(not raw['starving'] and not raw['throttled'],'native_client_guard_deferred')
 
 def quota(account):
+    need(account['provider']=='openai','native_client_quota_adapter_unavailable')
     from climbing_ingest_worker.agent_catalog import openai_subscription_rate_limits
     raw=openai_subscription_rate_limits(account['credential_file'])
     buckets=raw.get('rateLimitsByLimitId') or {'default':raw.get('rateLimits')}
@@ -151,9 +163,9 @@ def quota(account):
     need(bool(out),'native_client_subscription_quota_unavailable')
     return {'observedAt':now,'windows':out,'resetRedeemed':False}
 
-def parse_claude_initialize(raw,request):
+def parse_claude_initialize(raw,request,identity=None):
     lines=[json.loads(line) for line in raw.splitlines() if line.strip()]
-    need(not any(x.get('type') in ('assistant','user','result','tool_use','tool_result') for x in lines),
+    need(all(x.get('type')=='control_response' or x.get('type')=='system' and x.get('subtype')=='ui_invalidate' for x in lines),
          'native_client_claude_unexpected_model_turn')
     responses=[x['response']['response'] for x in lines if x.get('type')=='control_response' and
                x.get('response',{}).get('request_id')==request and x['response'].get('subtype')=='success']
@@ -168,9 +180,16 @@ def parse_claude_initialize(raw,request):
         label=row.get('displayName') or row.get('label') or alias
         need(isinstance(alias,str) and re.fullmatch(r'[A-Za-z0-9._-]{1,80}',alias) and
              isinstance(label,str) and 0<len(label)<=120,'native_client_claude_alias_invalid')
-        aliases.append({'alias':alias,'label':label})
+        resolved=row.get('resolvedModel');levels=row.get('supportedEffortLevels') or []
+        need(isinstance(levels,list) and len(levels)<=12 and all(isinstance(x,str) and re.fullmatch(r'[A-Za-z0-9_-]{1,40}',x) for x in levels),
+             'native_client_claude_model_effort_invalid')
+        concrete=isinstance(resolved,str) and bool(re.fullmatch(r'claude-[A-Za-z0-9._-]{1,120}',resolved))
+        aliases.append({'alias':alias,'label':label,'resolvedModel':resolved if concrete else None,'reasoningEfforts':levels})
     need(len({x['alias'] for x in aliases})==len(aliases),'native_client_claude_alias_duplicate')
-    return aliases
+    account=responses[0]['account']
+    bound=bool(identity and any(isinstance(identity.get(key),str) and identity[key] and identity[key]==account.get(key)
+                                for key in ('email','accountUuid')))
+    return {'aliases':aliases,'accountBound':bound}
 
 def claude_alias_catalog(account):
     """Official zero-user-message initialize; aliases are not exact model IDs."""
@@ -203,7 +222,7 @@ def claude_alias_catalog(account):
                  '--setting-sources',''],input=f.canonical({'type':'control_request','request_id':request,
                  'request':{'subtype':'initialize'}})+b'\n',capture_output=True,timeout=35,cwd=d,**kwargs)
             need(process.returncode==0 and 0<len(process.stdout)<=256*1024,'native_client_claude_metadata_unavailable')
-            aliases=parse_claude_initialize(process.stdout,request)
+            aliases=parse_claude_initialize(process.stdout,request,state)
         finally:
             require_child_uid_reaped(child)
             # Normal stock renewal keeps a rotated token only for the same
@@ -212,22 +231,124 @@ def claude_alias_catalog(account):
         return aliases
 
 
+def grok_profile_catalog(account):
+    from climbing_ingest_worker.agent_runtime import (load_credential,credential_account,subscription_slot,
+        native_client_slot,synchronize_subscription_cache,canonical)
+    from climbing_ingest_worker.codex_environment import (disposable_codex_directory,codex_child_process_config,
+        codex_popen_kwargs,require_child_uid_reaped)
+    child=codex_child_process_config()
+    with subscription_slot(account),native_client_slot(),disposable_codex_directory(prefix='grok-metadata-') as d:
+        d.chmod(0o711);home=d/'home';home.mkdir(mode=0o700)
+        cache=home/'.grok';cache.mkdir(mode=0o700);auth=cache/'auth.json'
+        credential=load_credential(account['credential_file'])
+        need(bool(credential_account('xai',credential)),'native_client_grok_account_identity_unavailable')
+        auth.write_bytes(canonical(credential));auth.chmod(0o600)
+        for path in (auth,cache,home):os.chown(path,child.uid,child.gid)
+        env={**child.environment,'HOME':str(home),'GROK_HOME':str(cache),'GROK_DISABLE_AUTOUPDATER':'1','GROK_EXTERNAL_OTEL':'false'}
+        kwargs=codex_popen_kwargs(child);kwargs['env']=env
+        try:
+            result=subprocess.run(['grok','models'],stdin=subprocess.DEVNULL,capture_output=True,cwd=d,timeout=25,**kwargs)
+            need(result.returncode==0 and 0<len(result.stdout)<=65536,'native_client_grok_metadata_unavailable')
+            # In the actual official CLI, models also lists generic defaults
+            # on an empty profile. Staged credential is not proof of the
+            # account's native entitlement: retain the exact list as unbound.
+            ids=sorted(set(re.findall(r'(?<![A-Za-z0-9_.-])grok-[0-9][A-Za-z0-9_.-]{0,80}',result.stdout.decode('utf-8'))))
+            need(0<len(ids)<=128,'native_client_grok_model_roster_unavailable')
+        finally:
+            require_child_uid_reaped(child);synchronize_subscription_cache(account,credential,auth)
+        return ids
+
+
+def fetch_api_pages(provider,fetch):
+    """Bounded official metadata pages; no provider inference or hidden truncation."""
+    rows=[];hashes=[];cursor=None;seen=set();total_bytes=0
+    for _ in range(12):
+        raw=fetch(cursor);total_bytes+=len(raw)
+        need(0<len(raw)<=1024*1024 and total_bytes<=4*1024*1024,'native_client_api_catalog_too_large')
+        hashes.append(sha256(raw).hexdigest());value=json.loads(raw)
+        items=value.get('data') if provider!='google' else value.get('models')
+        need(isinstance(items,list) and len(rows)+len(items)<=2000,'native_client_api_catalog_incomplete')
+        rows.extend(items)
+        if provider=='anthropic':
+            need(type(value.get('has_more')) is bool,'native_client_api_catalog_pagination_unknown')
+            next_id=value.get('last_id') if value['has_more'] else None
+        elif provider=='google':
+            next_id=value.get('nextPageToken')
+        else:
+            need(value.get('has_more') not in (True,) and not value.get('nextPageToken') and not value.get('next_page_token'),
+                 'native_client_api_catalog_pagination_unknown')
+            next_id=None
+        if next_id is None:
+            if provider=='anthropic':need(value['has_more'] is False,'native_client_api_catalog_cursor_missing')
+            return rows,{'complete':True,'pageSha256s':hashes,'pageCount':len(hashes),'rawItemCount':len(rows)}
+        need(isinstance(next_id,str) and 0<len(next_id)<=512 and next_id not in seen,
+             'native_client_api_catalog_pagination_repeated')
+        seen.add(next_id);cursor=next_id
+    raise ValueError('native_client_api_catalog_pagination_limit')
+
+def api_catalog(account):
+    from climbing_ingest_worker.agent_runtime import load_credential
+    from climbing_ingest_worker.agent_catalog import catalog_entries,openai_agent_catalog
+    from rockingest_engine.model_roster import enrich_catalog
+    import httpx
+    provider=account['provider'];need(provider in ('openai','anthropic','google','xai','deepseek','zai','cohere','qwen'),
+                                    'native_client_official_api_catalog_unavailable')
+    registry=json.loads(Path('/app/providerRegistry.json').read_text())
+    key=load_credential(account['credential_file']).get('apiKey','')
+    need(bool(key),'native_client_api_catalog_credential_unavailable')
+    endpoint=account.get('endpoint') or registry['providers'][provider]['endpoint']
+    # Normal registered HTTPS provider endpoint, no redirects or inference.
+    from urllib.parse import urlsplit
+    parsed=urlsplit(endpoint)
+    need(parsed.scheme=='https' and parsed.hostname and not parsed.username and not parsed.password,
+         'native_client_official_api_endpoint_refused')
+    headers={'Authorization':'Bearer '+key}
+    if provider=='anthropic':headers={'x-api-key':key,'anthropic-version':'2023-06-01'}
+    if provider=='google':headers={'x-goog-api-key':key}
+    with httpx.Client(timeout=20,follow_redirects=False) as client:
+        def fetch(cursor):
+            params=({'after_id':cursor} if provider=='anthropic' else {'pageToken':cursor}) if cursor else {}
+            with client.stream('GET',endpoint.rstrip('/')+('/v1/models' if provider=='cohere' else '/models'),
+                               headers=headers,params=params) as response:
+                need(response.status_code==200,'native_client_api_catalog_unavailable')
+                raw=bytearray()
+                for chunk in response.iter_bytes():
+                    raw.extend(chunk);need(len(raw)<=1024*1024,'native_client_api_catalog_too_large')
+                return bytes(raw)
+        items,proof=fetch_api_pages(provider,fetch)
+    eligible=openai_agent_catalog(items) if provider=='openai' else items
+    entries=catalog_entries(eligible,google=provider=='google')
+    # Stock catalogue caps at 500 records; never call that a complete full
+    # provider list if valid eligible entries were truncated or duplicate.
+    field='name' if provider=='google' else 'id'
+    exact={x.get(field) for x in eligible if isinstance(x,dict) and isinstance(x.get(field),str)}
+    need(0<len(entries)<=500 and len(entries)==len(exact),'native_client_api_catalog_eligible_roster_incomplete')
+    enrich_catalog(provider,{'entries':entries},(account.get('capabilities') or {}).get('modelCatalog'))
+    proof.update(scope='rockingest_eligible_text_models' if provider=='openai' else 'provider_model_ids',
+                 eligibleItemCount=len(entries))
+    return entries,proof
+
+
 def catalog(account,role,metadata_only=False):
     from climbing_ingest_worker.agent_catalog import openai_subscription_catalog
+    metadata_evidence=None
     if account['access_type']=='subscription' and account['provider']=='openai':
         entries=openai_subscription_catalog(account['credential_file']);source='subscription_client'
     elif account['access_type']=='subscription' and account['provider']=='anthropic' and metadata_only:
-        aliases=claude_alias_catalog(account)
-        return [],{'accountRef':account['accountRef'],'provider':'anthropic','accessType':'subscription',
-            'source':'subscription_client_aliases','checkedAt':datetime.now(timezone.utc).isoformat(),
-            'catalogSha256':f.digest(aliases),'models':[],'aliases':aliases,'complete':False,
-            'accountBinding':'registered_credential_login_confirmed'}
+        observed=claude_alias_catalog(account);aliases=observed['aliases']
+        concrete=[{'model':r['resolvedModel'],'reasoningEfforts':r['reasoningEfforts']} for r in aliases if r['resolvedModel']]
+        complete=observed['accountBound'] and len(concrete)==len(aliases) and len({r['model'] for r in concrete})==len(concrete)
+        return concrete,{'accountRef':account['accountRef'],'provider':'anthropic','accessType':'subscription',
+            'source':'claude_control_initialize','checkedAt':datetime.now(timezone.utc).isoformat(),
+            'catalogSha256':f.digest(aliases),'models':concrete,'aliases':aliases,'complete':complete,
+            'accountBinding':'registered_credential_login_confirmed' if observed['accountBound'] else 'registered_login_native_control_unmatched'}
+    elif account['access_type']=='subscription' and account['provider']=='xai' and metadata_only and role=='engine':
+        ids=grok_profile_catalog(account);models=[{'model':x} for x in ids]
+        return models,{'accountRef':account['accountRef'],'provider':'xai','accessType':'subscription','models':models,
+            'source':'grok_models_profile','checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),
+            'complete':False,'accountBinding':'registered_profile_credentials_staged_not_verified'}
     elif account['access_type']=='api' and role=='engine':
-        # Normal read-only official model metadata call, not an inference
-        # or account task that can redeem a subscription reset.
-        from rockingest_engine.accounts import catalog as stock_catalog
-        value=stock_catalog(account)['modelCatalog'];entries=value['entries'];source=value['source']
-        need(source=='provider_api','native_client_nonofficial_api_catalog_refused')
+        entries,metadata_evidence=api_catalog(account);source='provider_api'
     else:
         # Stock runtime lacks actual authenticated account model lists for
         # non-OpenAI subscriptions. Documentation suggestions are not a
@@ -238,7 +359,8 @@ def catalog(account,role,metadata_only=False):
             'generation','releaseChannel','outputLimit','contextWindow')
     models=[{k:e[k] for k in fields if k in e} for e in entries]
     return entries,{'accountRef':account['accountRef'],'provider':account['provider'],'accessType':account['access_type'],
-        'source':source,'checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),'models':models}
+        'source':source,'checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),'models':models,
+        **({'metadataEvidence':metadata_evidence,'complete':True} if metadata_evidence else {})}
 
 def native_canary(account,route,role,entries,path):
     from climbing_ingest_worker.agent_runtime import AgentRequest,subscription,strict_json
@@ -271,10 +393,17 @@ def native_canary(account,route,role,entries,path):
         save(path/'intent.json',{'routeKey':route['routeKey'],'attemptId':attempt,'imageSha256':image_sha,
                                  'schemaSha256':f.digest(SCHEMA),'checkedAt':datetime.now(timezone.utc).isoformat()})
         answer,usage=subscription(local,route['model'],request,executor)
-        passed=strict_json(answer)=={'code':code}
-        result={**route,'attemptId':attempt,'nativeResponseSha256':sha256(answer.encode()).hexdigest(),
+        # The native answer returned to the controller is a settled call
+        # even if structured/schema matching rejects its contents.
+        try:passed=strict_json(answer)=={'code':code};reason=None if passed else 'vision_code_mismatch'
+        except Exception:passed=False;reason='invalid_structured_response'
+        result={**route,'attemptId':attempt,'nativeRequestBinding':{
+                'provider':account['provider'],'accessType':'subscription','accountRef':route['accountRef'],
+                'model':route['model'],'reasoningSettings':route['reasoningSettings'],'fallbacks':[],
+                'stockAdapter':role,'providerModelEcho':'not_reported_by_stock_exec'},
+                'nativeResponseSha256':sha256(answer.encode()).hexdigest(),
                 'imageSha256':image_sha,'schemaSha256':f.digest(SCHEMA),'checkedAt':datetime.now(timezone.utc).isoformat(),
-                'passed':passed}
+                'passed':passed,'reason':reason}
         save(path/'receipt.json',result);need(passed,'native_client_vision_schema_canary_failed')
         return result
 
@@ -308,10 +437,55 @@ def peer(scope_path,out,role,metadata_only=False):
         path.mkdir(mode=0o700)
         save(path/'quota.json',quota(a))
         routes.append(native_canary(a,route,role,values,path))
+        save(path/'quota-after.json',quota(a))
     def group(r):return (r['provider'],r['model'],f.digest(r['reasoningSettings']),tuple(r['tasks']))
     need({group(r) for r in expected}=={group(r) for r in routes},
          'native_client_assigned_model_without_candidate_canary')
     return {'scopeSha256':scope_sha,'routes':routes,'unavailableRoutes':unavailable,'catalogs':catalogs,'providerCalls':len(routes)}
+
+def provider_network():
+    # Stock provider-neutral restricted HTTPS network, never Docker's
+    # default bridge or the private application/database networks.
+    env={}
+    for line in Path('/etc/topomare/rockingest/runtime.env').read_text().splitlines():
+        if not line or line.startswith('#'):continue
+        key,sep,value=line.partition('=')
+        if sep:env[key]=value
+    name=env.get('ROCKINGEST_AGENT_EGRESS_NETWORK')
+    need(name=='topomare-rockingest-agent-egress-v1','native_client_reviewed_egress_unavailable')
+    result=subprocess.run(['docker','network','inspect','--format','{{json .}}',name],
+                          capture_output=True,timeout=12)
+    need(result.returncode==0 and 0<len(result.stdout)<=256*1024,'native_client_reviewed_egress_unavailable')
+    value=json.loads(result.stdout);labels=value.get('Labels',{})
+    need(value['Name']==name and value['Driver']=='bridge' and
+         labels.get('topomare.owner')=='rockingest' and
+         labels.get('topomare.network-policy')=='restricted-egress-v1' and
+         labels.get('topomare.egress-class')=='agent' and
+         labels.get('topomare.default-action')=='deny','native_client_reviewed_egress_policy_changed')
+    return name
+
+def verify_removed(name):
+    deadline=time.monotonic()+15
+    while True:
+        result=subprocess.run(['docker','container','inspect','--format','{{.Id}}',name],
+                              capture_output=True,timeout=5)
+        if result.returncode and (b'No such container' in result.stderr or b'No such object' in result.stderr):return
+        need(result.returncode==0 and time.monotonic()<deadline,'native_client_canary_peer_cleanup_unconfirmed')
+        time.sleep(1)
+
+def isolation_evidence(root,plan_sha,qualification_sha,roles):
+    path=root/'isolation-qualification.json';proof,raw=read(path)
+    need(proof['contract']=='rockingest.native-client-isolation-qualification.v1' and
+         proof['planSha256']==plan_sha and proof['qualificationSha256']==qualification_sha and
+         proof['network']=='none' and proof['productionCredentialsMounted'] is False and proof['providerCalls']==0 and
+         proof['passed'] is True and set(proof['roles'])==set(roles),
+         'native_client_candidate_isolation_unproven')
+    for role,value in proof['roles'].items():
+        need(value['imageId']==roles[role]['imageId'] and value['reference']==roles[role]['reference'] and
+             value['passed'] is True and len(value['checks'])>=10 and all(x['passed'] is True for x in value['checks'].values()),
+             'native_client_candidate_isolation_unproven')
+    return proof,raw
+
 
 def stock_mount(src,dst,*,rw=False):
     return ['--mount',f'type=bind,src={src},dst={dst}'+('' if rw else ',readonly')]
@@ -321,22 +495,27 @@ def run_role(root,role,image,scope_path,scope,metadata_only=False):
     label=role+('-metadata' if metadata_only else '')
     guard()
     selected={r['accountRef'] for r in scope['assignedRoutes'] if role in r['roles']}
-    directories=sorted({credential_scope(a) for a in (scope['registeredAccounts'] if metadata_only else scope['accounts'])
+    accounts=[a for a in (scope['registeredAccounts'] if metadata_only else scope['accounts'])
         if role=='engine' or (metadata_only and a['access_type']=='subscription' and a['provider']!='xai') or
-        (not metadata_only and a['accountRef'] in selected)})
+        (not metadata_only and a['accountRef'] in selected)]
+    if not metadata_only:
+        need(all(a['enabled'] and a['access_type']=='subscription' and a['accountRef'] in selected for a in accounts),
+             'native_client_inference_credential_scope_changed')
+    directories={credential_scope(a):a['access_type']=='subscription' for a in accounts}
     result=root/label;result.mkdir(mode=0o700)
     script=Path(__file__).resolve()
     py='python3' if role=='engine' else '/app/.venv/bin/python'
-    args=['docker','run','--rm','--pull','never','--name',f'rockingest-client-canary-{root.name[-20:]}-{label}',
-          '--label','de.topomare.task=rockingest-native-client-qualification','--network','bridge','--read-only',
-          '--cap-drop','ALL',*[v for cap in ('CHOWN','DAC_OVERRIDE','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],
-          '--security-opt','no-new-privileges','--cgroup-parent','topomare-work-light.slice','--cpu-shares','128',
+    name=f'rockingest-client-canary-{root.name[-20:]}-{label}'
+    args=['docker','run','--rm','--pull','never','--name',name,
+          '--label','de.topomare.task=rockingest-native-client-qualification','--network',provider_network(),'--read-only',
+          '--cap-drop','ALL',*[v for cap in ('CHOWN','DAC_OVERRIDE','DAC_READ_SEARCH','SETGID','SETUID','KILL') for v in ('--cap-add',cap)],
+          '--security-opt','no-new-privileges','--security-opt','apparmor=unconfined','--security-opt','seccomp=unconfined','--security-opt','systempaths=unconfined','--cgroup-parent','topomare-work-light.slice','--cpu-shares','128',
           '--memory','864m','--memory-swap','864m','--pids-limit','120','--user','0:0',
-          '--tmpfs','/tmp:rw,nosuid,nodev,size=160m','--env','PYTHONDONTWRITEBYTECODE=1',
+          '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777','--env','HOME=/tmp/controller','--env','CODEX_CHILD_UID=62010','--env','CODEX_CHILD_GID=62010','--env','PYTHONDONTWRITEBYTECODE=1',
           '--env','PYTHONPATH=/app/engine:/app/adapters:/operator',
-          *stock_mount(script.parent,'/operator'),*stock_mount(scope_path,'/scope.json'),*stock_mount(result,'/out',rw=True),
+          *stock_mount(script,'/operator/route-qualify.py'),*stock_mount(Path(f.__file__).resolve(),'/operator/freeze.py'),*stock_mount(scope_path,'/scope.json'),*stock_mount(result,'/out',rw=True),
           *stock_mount(Path('/run/topomare/workload-summary'),'/run/topomare/workload-summary')]
-    for directory in directories:args+=stock_mount(directory,str(directory),rw=True)
+    for directory,writable in sorted(directories.items()):args+=stock_mount(directory,str(directory),rw=writable)
     args+=['--entrypoint',py,image,'-B','/operator/route-qualify.py','peer','--scope','/scope.json','--out','/out','--role',role]
     if metadata_only:args+=['--metadata-only']
     # No timed-out subprocess can be mistaken for a safely replayable canary.
@@ -352,24 +531,43 @@ def run_role(root,role,image,scope_path,scope,metadata_only=False):
                 try:guard()
                 except (OSError,ValueError,KeyError): (result/'pause').touch(exist_ok=True)
                 if time.monotonic()>deadline:(result/'pause').touch(exist_ok=True)
+    verify_removed(name)
     need(proc.returncode==0 and 0<len(stdout)<=512*1024,'native_client_candidate_route_canary_refused')
     value=json.loads(stdout);need(value['scopeSha256']==sha256(scope_path.read_bytes()).hexdigest(),'native_client_route_scope_changed')
     return value
 
 def qualify(root,plan_sha,qualification_sha,roles):
+    isolation,isolation_sha=isolation_evidence(root,plan_sha,qualification_sha,roles)
     public,private=assigned(registry())
-    scope_path=root/'assigned-private.json';save(scope_path,private)
-    result={}
+    need(not public['unavailableConfigured'],'native_client_assigned_profile_uncommissioned_or_unmetered')
+    metadata_path=root/'metadata-private.json';save(metadata_path,private)
+    result={};metadata={}
     for role in ('engine','automation'):
         value=roles[role];need(f.IMAGE.fullmatch(value['imageId']) and isinstance(value['reference'],str),'native_client_candidate_image_unbound')
-        readback=run_role(root,role,value['imageId'],scope_path,private)
-        result[role]={'imageId':value['imageId'],'reference':value['reference'],**readback}
-    # No inference after a concurrent production policy change; a new daily
-    # qualification must be derived from a fresh exact registry view.
+        metadata_result=run_role(root,role,value['imageId'],metadata_path,private,metadata_only=True)
+        metadata[role]=metadata_result
+        selected={r['accountRef'] for r in public['assignedRoutes'] if role in r['roles']}
+        # A model-bearing peer never receives API or disabled accounts, even
+        # as paths/config records. Their catalog results come from the
+        # separately scoped zero-turn metadata peer.
+        inference={**public,'assignedRoutes':[r for r in public['assignedRoutes'] if role in r['roles']],
+                   'accounts':[a for a in private['accounts'] if a['accountRef'] in selected],
+                   'registeredAccounts':[]}
+        scoped=root/(role+'-inference-private.json');save(scoped,inference)
+        readback=run_role(root,role,value['imageId'],scoped,inference)
+        enabled={a['accountRef'] for a in public['enabledAccounts'] if role=='engine' or a['accountRef'] in selected}
+        merged={r['accountRef']:r for r in metadata_result['catalogs'] if r['accountRef'] in enabled and r.get('complete',True)}
+        merged.update({r['accountRef']:r for r in readback['catalogs']})
+        need(set(merged)==enabled,'native_client_candidate_account_catalog_incomplete')
+        result[role]={'imageId':value['imageId'],'reference':value['reference'],**readback,
+                      'catalogs':sorted(merged.values(),key=lambda r:r['accountRef'])}
+    save(root/'candidate-registered-metadata.json',metadata)
     latest,_=assigned(registry());need(latest==public,'native_client_assignment_changed_before_promotion')
     return {'contract':CONTRACT,'planSha256':plan_sha,'qualificationSha256':qualification_sha,
-        **public,'roles':result,'providerCalls':sum(v['providerCalls'] for v in result.values()),
+        **public,'isolationSha256':isolation_sha,'isolation':isolation,
+        'roles':result,'providerCalls':sum(v['providerCalls'] for v in result.values()),
         'paidApiModelCalls':0,'productionWrites':0,'passed':True}
+
 
 def stronger_candidate(root,base,selected):
     """Canary one NEW exact candidate route before benchmarking it."""
@@ -389,7 +587,9 @@ def stronger_candidate(root,base,selected):
          'native_client_candidate_not_offered')
     route={**new,'roles':['engine'] if new['provider']=='xai' else ['engine','automation']}
     route={**route,'routeKey':f.digest(route),'tasks':old['tasks']}
-    scope={**private,'assignedRoutes':[route]}
+    need(base.get('isolation',{}).get('passed') is True,'native_client_candidate_isolation_unproven')
+    scope={**public,'assignedRoutes':[route],'accounts':[a for a in private['accounts'] if a['accountRef']==new['accountRef']],
+           'registeredAccounts':[]}
     scope_path=root/'new-route-private.json';save(scope_path,scope)
     roles={}
     for role in route['roles']:
@@ -405,6 +605,32 @@ def stronger_candidate(root,base,selected):
     return value
 
 
+def settled_refusal(root,plan_sha,qualification_sha):
+    # Only exact task-owned output directories, not a broad search. A
+    # nonexistent intent means no provider dispatch was admitted by that
+    # role. Every admitted call must have its exact returned native digest.
+    receipts=[];unknown=[]
+    for role in ('engine','automation'):
+        directory=root/role
+        if directory.is_dir():
+            for item in directory.iterdir():
+                if not item.is_dir() or not f.SHA.fullmatch(item.name):continue
+                intent=item/'intent.json';result=item/'receipt.json'
+                if not intent.exists():continue
+                if not result.exists():unknown.append({'role':role,'routeKey':item.name});continue
+                expected,_=read(intent);actual,raw=read(result)
+                if actual.get('attemptId')!=expected.get('attemptId') or actual.get('routeKey')!=item.name or not f.SHA.fullmatch(actual.get('nativeResponseSha256','')):
+                    unknown.append({'role':role,'routeKey':item.name});continue
+                receipts.append({'role':role,'routeKey':item.name,'attemptId':actual['attemptId'],
+                                 'receiptSha256':raw,'passed':actual.get('passed') is True})
+        for suffix in (role,role+'-metadata'):
+            verify_removed(f'rockingest-client-canary-{root.name[-20:]}-{suffix}')
+    if unknown:return None
+    value={'contract':'rockingest.native-client-route-refusal.v1','planSha256':plan_sha,'qualificationSha256':qualification_sha,
+           'allNativeDispatchSettled':True,'providerCalls':len(receipts),'receipts':receipts,'passed':False}
+    save(root/'route-refusal.json',value);return value
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);subs=p.add_subparsers(dest='action',required=True)
     x=subs.add_parser('peer');x.add_argument('--scope',type=Path,required=True);x.add_argument('--out',type=Path,required=True);x.add_argument('--role',choices=('engine','automation'),required=True);x.add_argument('--metadata-only',action='store_true')
@@ -416,7 +642,11 @@ def main():
         need(os.geteuid()==0,'native_client_route_host_root_required')
         qualification,digest=read(a.qualification);need(digest==a.qualification_sha and
             qualification['planSha256']==a.plan_sha,'native_client_packaging_qualification_changed')
-        value=qualify(a.root,a.plan_sha,a.qualification_sha,qualification['roles'])
+        try:value=qualify(a.root,a.plan_sha,a.qualification_sha,qualification['roles'])
+        except Exception:
+            try:settled_refusal(a.root,a.plan_sha,a.qualification_sha)
+            except Exception:pass
+            raise
         save(a.root/'route-qualification.json',value)
     print(json.dumps(value,sort_keys=True))
 if __name__=='__main__':main()
