@@ -1,0 +1,204 @@
+import copy
+from contextlib import nullcontext
+from datetime import datetime,timezone
+import importlib.util
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE))
+import freeze
+import update
+
+def module(file,name):
+    spec=importlib.util.spec_from_file_location(name,HERE/file)
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod);return mod
+
+route=module('route-qualify.py','native_test_routes')
+bench=module('benchmark-qualify.py','native_test_bench')
+S='a'*64
+T='b'*64
+I='sha256:'+S
+O='c'*40
+NOW=1796480000
+STAMP=datetime.now(timezone.utc).isoformat()
+
+def manifest():
+    return {'contract':'rockingest.native-client-freeze.v1','windowId':S,'releaseCommit':O,'releaseTree':O,
+        'pinsSha256':T,'roleImages':{'engine':I,'automation':I},
+        'clients':{n:{'version':'1.2.3','artifactSha256':S} for n in freeze.CLIENTS},
+        'durationSeconds':172800,'purpose':'daily_native_client_qualification'}
+
+def rawf(*,closure=False,now=NOW,manual=False):
+    m=manifest()
+    if manual:m['purpose']='manual_48h'
+    return {'now':now,'event':{'id':1,'created_at':NOW,'details':{'manifest':m,'startedAt':NOW,'untilAt':NOW+172800,
+        'manifestSha256':freeze.digest(m)}},
+        'closed':{'id':2,'created_at':NOW,'details':{'windowId':S,'manifestSha256':freeze.digest(m),
+            'qualificationReceiptSha256':T,'outcome':'qualified','closedAt':NOW}} if closure else None}
+
+class FreezeTests(unittest.TestCase):
+    def test_db_window_and_expiry(self):
+        self.assertEqual(freeze.status(execute=lambda _:rawf())['state'],'frozen')
+        self.assertEqual(freeze.status(execute=lambda _:rawf(closure=True))['state'],'clear')
+        self.assertEqual(freeze.status(execute=lambda _:rawf(now=NOW+172800))['state'],'clear')
+        with self.assertRaises(ValueError):freeze.status(execute=lambda _:rawf(closure=True,manual=True))
+    def test_malformed_history_never_clear(self):
+        r=rawf(closure=True);r['event']=None
+        with self.assertRaises(ValueError):freeze.status(execute=lambda _:r)
+    def test_direct_activation_exact_roles(self):
+        read=lambda:freeze.status(execute=lambda _:rawf())
+        with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':I},read=read,lock=nullcontext):pass
+        with self.assertRaises(ValueError):
+            with freeze.direct_activation({'engine':'ref'},lambda _: {'Id':'sha256:'+T},read=read,lock=nullcontext):pass
+        with freeze.direct_activation({'web':'ref'},lambda _:None,read=lambda:1/0,lock=nullcontext):pass
+    def test_create_verifies_current_before_sql(self):
+        calls=[]
+        def verify(value):calls.append('verify');raise ValueError('changed')
+        with self.assertRaises(ValueError):freeze.freeze(manifest(),execute=lambda _:calls.append('sql'),verify=verify,lock=nullcontext)
+        self.assertEqual(calls,['verify'])
+        values=iter([{'now':NOW,'event':None,'closed':None},{'written':True},rawf()])
+        result=freeze.freeze(manifest(),execute=lambda _:next(values),verify=lambda _:None,lock=nullcontext)
+        self.assertEqual(result['state'],'frozen')
+
+class JournalTests(unittest.TestCase):
+    def test_same_result_no_second_dispatch(self):
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            with patch.object(update,'read',lambda p: (__import__('json').loads(p.read_text()),S)):
+                self.assertEqual(update.stage(p,'routes',lambda: {'passed':True}),{'passed':True})
+                self.assertEqual(update.stage(p,'routes',lambda: self.fail('second dispatch')),{'passed':True})
+    def test_unmatched_intent_fails_closed(self):
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)
+            with self.assertRaises(RuntimeError):update.stage(p,'routes',lambda: (_ for _ in ()).throw(RuntimeError()))
+            with self.assertRaisesRegex(ValueError,'unconfirmed_stage_routes'):
+                update.stage(p,'routes',lambda:self.fail('second dispatch'))
+    def test_atomic_visible_mode(self):
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp)/'status.json'
+            update.dump(p,{'state':'blocked'},0o644)
+            self.assertEqual(p.stat().st_mode&0o777,0o644)
+    def test_control_pause(self):
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp);update.control_clear(p)
+            (p/'pause').touch()
+            with self.assertRaisesRegex(ValueError,'control_frozen'):update.control_clear(p)
+
+def account(i,provider='openai',access='subscription'):
+    return {'id':f'00000000-0000-4000-8000-{i:012d}','provider':provider,'access_type':access,'enabled':True,
+        'credential_file':f'/credentials/{i}/auth.json','capabilities':{'credentialGeneration':str(i),
+        'verifiedConfigurations':[{'model':'gpt-6.1-sol','reasoningSettings':{'reasoning.effort':'high'},'nativeContract':'2026-10-06.1','vision':True}]}}
+
+def roster():
+    a,b=account(1),account(2);api=account(3,'anthropic','api')
+    choice={'provider':'openai','accessType':'subscription','model':'gpt-6.1-sol','reasoningSettings':{'reasoning.effort':'high'}}
+    return {'revision':17,'routing':{'tasks':{'runtime_review':{'primary':choice,'fallbacks':[]}}},
+            'connections':[a,b,api],'health':[]}
+
+class RouteTests(unittest.TestCase):
+    def test_generation_scope_and_no_api_model_turn(self):
+        public,private=route.assigned(roster())
+        self.assertEqual(len(public['assignedRoutes']),2)
+        self.assertEqual(len(public['enabledAccounts']),3)
+        self.assertTrue(all(r['roles']==['engine','automation'] for r in public['assignedRoutes']))
+        changed=roster();changed['connections'][0]['capabilities']['credentialGeneration']='changed'
+        self.assertNotEqual(route.assigned(changed)[0]['assignmentSha256'],public['assignmentSha256'])
+        self.assertNotIn('credential_file',str(public))
+    def test_actual_model_unoffered_account_retained(self):
+        pub,private=route.assigned(roster());first=pub['assignedRoutes'][0]['accountRef']
+        def catalog(a,role):
+            return ([{'model':'gpt-6.1-sol','inputModalities':['image']}] if a['accountRef']==first else [{'model':'gpt-6-luna'}],
+                    {'accountRef':a['accountRef']})
+        calls=[]
+        def canary(a,r,*_):
+            calls.append(a['accountRef']);return {**r,'passed':True}
+        with TemporaryDirectory() as tmp:
+            p=Path(tmp);scope=p/'scope.json';route.save(scope,private)
+            with patch.object(route,'guard'),patch.object(route,'catalog',catalog),patch.object(route,'quota',lambda _:{}),patch.object(route,'native_canary',canary):
+                value=route.peer(scope,p,'automation')
+            self.assertEqual(calls,[first])
+            self.assertEqual(len(value['unavailableRoutes']),1)
+            self.assertEqual(value['unavailableRoutes'][0]['reason'],'model_not_offered')
+            self.assertEqual(value['providerCalls'],1)
+
+def check(passed,failed,held,run):
+    return {'contract':'rockingest.native-client-independent-case-check.v1','case':'source-number','caseSha256':S,
+            'complete':True,'checkPassed':True,'independent':True,'replaySha256':run,
+            'checkerSha256':S,'inputSha256':S,'scopeSha256':S,'score':len(passed),
+            'maximum':len(passed)+len(failed)+len(held),'newFailures':0,
+            'passedChecks':passed,'failedChecks':failed,'heldChecks':held}
+
+class BenchmarkTests(unittest.TestCase):
+    def test_no_equal_total_substitution(self):
+        base=check(['literal'],['number'],['source'],S)
+        bad=check(['number'],['literal'],['source'],T)
+        good=check(['literal','number'],[],['source'],T)
+        self.assertFalse(bench.compare(base,bad,'source-number',S))
+        self.assertTrue(bench.compare(base,good,'source-number',S))
+    def test_missing_check_is_not_pass(self):
+        with self.assertRaises(ValueError):bench.compare(check(['a'],['b'],[],S),check(['a'],[],[],T),'source-number',S)
+    def test_copied_replay_is_not_independent(self):
+        with self.assertRaises(ValueError):bench.compare(check(['a'],[],[],S),check(['a'],[],[],S),'source-number',S)
+
+if __name__=='__main__':unittest.main()
+
+class SettingsTests(unittest.TestCase):
+    def test_real_stock_choice_owner_preserves_other_choices_and_rejects_partial(self):
+        from rockingest_engine import native_client_assignment as settings
+        fixture=roster();a=fixture['connections'][0]
+        # Ordinary existing route shape uses a canonical account preference.
+        choice=fixture['routing']['tasks']['runtime_review']['primary']
+        choice.update(endpoint=None,accountPreferences=[a['id']])
+        fallback={**choice,'model':'gpt-6.1-terra','reasoningSettings':{}}
+        fixture['routing']['tasks']['runtime_review'].update(fallbacks=[fallback],primaryCount=1)
+        conf={'connections':[a],'routing':fixture['routing']}
+        public,_=route.assigned({'revision':17,'connections':[a],'routing':fixture['routing'],'health':[]})
+        old=public['assignedRoutes'][0];new={'accountRef':old['accountRef'],'provider':'openai','model':'gpt-6.2-astra','reasoningSettings':{'reasoning.effort':'ultra'}}
+        new_route={**new,'roles':['engine','automation'],'tasks':old['tasks'],'routeKey':T}
+        catalog=[{'model':choice['model'],'inputModalities':['image']},{'model':new['model'],'inputModalities':['image']}]
+        cats=[{'accountRef':old['accountRef'],'provider':'openai','accessType':'subscription','source':'subscription_client',
+               'checkedAt':STAMP,'models':catalog,'catalogSha256':freeze.digest(catalog)}]
+        roles={role:{'imageId':I,'catalogs':cats} for role in ('engine','automation')}
+        routes={**public,'roles':roles}
+        reports=[]
+        for case in settings.CASES:
+            report=check(['a'],[],[],S);report['case']=case
+            next_report={**report,'replaySha256':T}
+            reports.append({'case':case,'old':report,'new':next_report,'notRegressed':True})
+        commission={'passed':True,'paidApiModelCalls':0,'assignmentSha256':public['assignmentSha256'],
+            'oldRouteKey':old['routeKey'],'newRoute':new_route,'roles':{r:{'imageId':I,'routes':[{**new_route,'passed':True,
+            'checkedAt':STAMP,'nativeResponseSha256':S,'imageSha256':S,'schemaSha256':S}]} for r in new_route['roles']}}
+        benchmark={'assignmentDecision':'candidate_eligible','benchmarkStatus':'qualified','independentChecks':reports,
+            'candidateAssignment':{'oldRouteKey':old['routeKey'],'new':new,'tasks':old['tasks']},'candidateCommissioning':commission}
+        changed=settings.build_change(copy.deepcopy(conf),routes,benchmark)
+        self.assertEqual(changed,['runtime_review'])
+        result=copy.deepcopy(conf);settings.build_change(result,routes,benchmark)
+        self.assertEqual(result['routing']['tasks']['runtime_review']['primary']['model'],new['model'])
+        self.assertEqual(result['routing']['tasks']['runtime_review']['fallbacks'],[fallback])
+        incomplete={**benchmark,'independentChecks':reports[:-1]}
+        with self.assertRaises(ValueError):settings.build_change(copy.deepcopy(conf),routes,incomplete)
+        stale=copy.deepcopy(conf);stale['connections'][0]['capabilities']['credentialGeneration']='rotated'
+        with self.assertRaises(ValueError):settings.build_change(stale,routes,benchmark)
+
+class ClaudeMetadataTests(unittest.TestCase):
+    def test_aliases_never_become_entitlements_and_reject_native_turn(self):
+        import json
+        request='fixture'
+        response={'type':'control_response','response':{'subtype':'success','request_id':request,'response':{
+            'account':{'subscriptionType':'fixture'},'models':[{'value':'default','displayName':'Default'},
+            {'value':'opus','displayName':'Opus'}]}}}
+        raw=json.dumps(response).encode()
+        self.assertEqual(route.parse_claude_initialize(raw,request),[{'alias':'default','label':'Default'},{'alias':'opus','label':'Opus'}])
+        self.assertNotIn('model',route.parse_claude_initialize(raw,request)[0])
+        with self.assertRaises(ValueError):route.parse_claude_initialize(raw+b'\n{"type":"assistant"}',request)
+        with self.assertRaises(ValueError):route.parse_claude_initialize(raw,'different-request')
+    def test_disabled_subscription_metadata_not_assigned(self):
+        value=roster();disabled=account(8,'anthropic');disabled['enabled']=False;value['connections'].append(disabled)
+        public,private=route.assigned(value)
+        self.assertEqual(len(public['enabledAccounts']),3)
+        self.assertEqual(len(private['registeredAccounts']),4)
+        self.assertNotIn(route.aref(disabled),{r['accountRef'] for r in public['assignedRoutes']})

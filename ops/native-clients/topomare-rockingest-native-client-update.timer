@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily signed Rockingest provider-client refresh
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 UTC
+RandomizedDelaySec=30m
+Persistent=true
+AccuracySec=1m
+Unit=topomare-rockingest-native-client-update.service
+
+[Install]
+WantedBy=timers.target

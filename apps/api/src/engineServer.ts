@@ -14,6 +14,7 @@ import {ActivityQuerySchema} from './activity-contract.js';
 import {authorizeWorkspaceRequest} from './workspaceAuthorization.js';
 import {TopomareBrowserError} from './topomareBrowser.js';
 import {readFile} from 'node:fs/promises';
+import {nativeClientStatus,nativeClientMetrics} from './nativeClientStatus.js';
 
 // disableRequestLogging also silences Fastify's own log of a failed request, so every 500 here went unrecorded
 // (f2's /background-work 500, 2026-11-20 22:33Z). Server errors are logged again; request lines stay off.
@@ -81,7 +82,18 @@ if(config.CATALOG_PROVIDER_TLS_CERT_FILE&&config.CATALOG_PROVIDER_TLS_KEY_FILE&&
     }});
   await provider.listen({host:config.API_HOST,port:CATALOG_PROVIDER_TLS_PORT});
 }
+app.get('/api/workspace/v1/native-clients',async(request,reply)=>{
+  try{await authorizeWorkspaceRequest(platform,request.headers,{permission:'read',mutation:false});}
+  catch(error){
+    if(error instanceof TopomareBrowserError)return reply.code(error.statusCode).send({error:error.code});
+    throw error;
+  }
+  reply.header('cache-control','no-store');
+  return nativeClientStatus();
+});
 const monitor=Fastify({logger:false});
+monitor.get('/metrics',async(_,reply)=>reply.type('text/plain; version=0.0.4; charset=utf-8').send(
+  nativeClientMetrics(await nativeClientStatus())));
 monitor.get('/health',async(_,reply)=>{
   try {const response=await engine.request('/health','GET','');return reply.code(response.status).send(await response.json());}
   catch{return reply.code(503).send({ok:false});}

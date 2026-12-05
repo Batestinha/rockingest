@@ -59,3 +59,23 @@ groups:
         for: 5m
         labels: { severity: critical, owner: rockingest }
         annotations: { summary: "Rockingest evidence storage exceeds 85 percent" }
+      - alert: RockingestNativeClientQualificationBlocked
+        expr: rockingest_native_client_update_alert == 1
+        for: 15m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "Daily native-client refresh is blocked or its actual state is unknown" }
+      - alert: RockingestNativeClientCheckStale
+        expr: rockingest_native_client_update_age_seconds < 0 or rockingest_native_client_update_age_seconds > 129600
+        for: 15m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "Native-client version and model visibility checks are stale" }
+      - alert: RockingestNativeClientDrift
+        expr: rockingest_native_client_drift > 0
+        for: 15m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "The native-client role differs from its official version or observed host-model visibility" }
+      - alert: RockingestNativeClientRegisteredCatalogUnavailable
+        expr: rockingest_native_client_catalog_unavailable != 0
+        for: 15m
+        labels: { severity: warning, owner: rockingest }
+        annotations: { summary: "One or more registered native provider catalogs could not be refreshed" }

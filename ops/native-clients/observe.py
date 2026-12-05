@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Fresh official registry metadata and actual immutable deployed client probes."""
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import importlib.util
+from datetime import datetime,timezone
+
+from update import need,read,dump,command,now
+import native_client_drift as drift
+import freeze
+
+def env_current():
+    values={}
+    for line in Path('/etc/topomare/rockingest/direct-releases/current.env').read_text().splitlines():
+        if not line or line.startswith('#'):continue
+        k,s,v=line.partition('=');need(s and k not in values,'native_client_live_release_invalid');values[k]=v
+    return values
+
+def module(path,name):
+    spec=importlib.util.spec_from_file_location(name,path);value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
+
+def role_versions(current,pins,role,reference,commit):
+    image=json.loads(command(['docker','image','inspect',reference,'--format','{{json .}}']))
+    identity=image['Id'];need(freeze.IMAGE.fullmatch(identity),'native_client_live_image_invalid')
+    code=current/'ops/native-clients'
+    mounted=['--mount',f'type=bind,src={code},dst=/native-operator,readonly']
+    python='python3' if role=='engine' else '/app/.venv/bin/python'
+    # Exactly one credential-free bounded read-only container per role. No
+    # application service, daemon, source archive or provider call is started.
+    probe="""import json,os,pathlib,sys
+sys.path.insert(0,'/native-operator')
+import native_client_drift as d
+from datetime import datetime,timezone
+pins=json.loads(pathlib.Path('/native-operator/pins.json').read_text())
+result=d.local_observe(sys.argv[1],pins,datetime.now(timezone.utc))
+receipt=None
+for path in (pathlib.Path('/usr/local/share/rockingest/native-client-build.json'),pathlib.Path('/opt/rockingest-native-clients/share/rockingest/native-client-build.json'),*(pathlib.Path('/opt').glob('rockingest-native-clients-*/share/rockingest/native-client-build.json'))):
+ if not path.is_file():continue
+ r=json.loads(path.read_text())
+ if r.get('contract')!='rockingest.native-client-build.v1' or r.get('role')!=sys.argv[1]:continue
+ if receipt is not None: raise ValueError('ambiguous build receipt')
+ receipt=r
+result['embeddedPinSha256']=receipt.get('pinSha256') if receipt else None
+print(json.dumps(result))
+"""
+    args=['docker','run','--rm','--pull','never','--network','none','--read-only','--cap-drop','ALL',
+          '--security-opt','no-new-privileges','--memory','384m','--memory-swap','384m','--pids-limit','32',
+          '--tmpfs','/tmp:rw,nosuid,nodev,size=32m',*mounted,'--entrypoint',python,identity,
+          '-B','-c',probe,role]
+    result=json.loads(command(args,timeout=60))
+    embedded=result.pop('embeddedPinSha256')
+    labels=image.get('Config',{}).get('Labels',{}) or {}
+    if role=='engine':
+        running=command(['docker','inspect','--format','{{.Image}}','rockingest-engine-1']).decode().strip()
+        need(running==identity,'native_client_observed_engine_not_running_release')
+    release=labels.get('org.opencontainers.image.revision')
+    # The probe is independent byte identity. Do not simply claim this
+    # image's pin provenance based on current checkout or expected version.
+    need(freeze.OID.fullmatch(release or ''),'native_client_image_release_revision_missing')
+    pin_sha=labels.get('de.topomare.rockingest.native-client-pins-sha256') or labels.get('de.topomare.native-client.pins-sha256') or embedded
+    need(not embedded or embedded==pin_sha,'native_client_image_pin_provenance_changed')
+    if pin_sha is not None:need(freeze.SHA.fullmatch(pin_sha),'native_client_image_pin_label_invalid')
+    return {'imageId':identity,'releaseCommit':release,'pinsSha256':pin_sha,'reference':reference,**result}
+
+def collect(root,current):
+    pins,_=read(current/'ops/native-clients/pins.json')
+    env=env_current();commit=env['ROCKINGEST_RELEASE_COMMIT']
+    command([sys.executable,Path(__file__).with_name('native_client_drift.py'),'resolve',
+             '--pins',current/'ops/native-clients/pins.json','--latest-out',root/'official-latest.json',
+             '--linux-out',root/'official-linux.json','--now',now()],timeout=240)
+    # Real Fedora workstation relay is distinct from Strongsidecar. Its
+    # cached model visibility is displayed but NOT used as same-account
+    # authenticated catalogue until account identity is independently bound.
+    relay=json.loads(command([sys.executable,Path(__file__).with_name('board-relay.py'),'observe',
+                              '--attempt',freeze.digest({'at':now(),'commit':commit})],timeout=660))
+    need(relay['state']=='observed' and relay['observation']['host']=='fedora','native_client_workstation_observation_unavailable')
+    workstation=relay['observation'];dump(root/'workstation.json',workstation,immutable=True)
+    host={}
+    for provider,row in workstation['providers'].items():
+        v=row.get('reportedVersion');ok=isinstance(v,str) and drift.VERSION.fullmatch(v)
+        cached=row.get('visibility')=='fresh_local_model_cache'
+        host[provider]={'versionStatus':'observed' if ok else 'not_installed' if row.get('installed') is False else 'unavailable',
+            'version':v if ok else None,'observedAt':workstation['observedAt'],'modelsStatus':'observed' if cached else 'unavailable',
+            'models':sorted(m['model'] for m in row['models']) if cached else None,
+            'modelsObservedAt':row.get('fetchedAt') if cached else None,'accountRef':None,
+            'modelsSource':'local_cache' if cached else None,'modelsComplete':cached,
+            'modelsAccessType':'subscription' if cached else None}
+    observations={'contract':drift.OBS,'observedAt':now(),'host':{'providers':host},'images':{}}
+    for role,key in [('engine','ROCKINGEST_ENGINE_IMAGE'),('auto_patch','ROCKINGEST_AUTOMATION_IMAGE')]:
+        observations['images'][role]=role_versions(current,pins,role,env[key],commit)
+    # Fresh authenticated model visibility reads for each enabled account.
+    # Credential material stays with the existing host controller / isolated
+    # exact role; only opaque account references and model metadata survive.
+    routes=module(Path(__file__).parent/'route-qualify.py','native_metadata')
+    public,private=routes.assigned(routes.registry())
+    scope=root/'metadata-private.json';routes.save(scope,private)
+    all_results={};unavailable={}
+    for role,role_key in [('engine','engine'),('automation','auto_patch')]:
+        result=routes.run_role(root,role+'-metadata',observations['images'][role_key]['imageId'],scope,private,metadata_only=True)
+        all_results[role_key]=result['catalogs'];unavailable[role_key]=result.get('catalogsUnavailable',[])
+    # Workstation metadata is not automatically the selected pipeline
+    # subscription. The genuine role catalogs remain callable and separate.
+    all_results['host']=[]
+    enabled={a['accountRef'] for a in public['enabledAccounts']}
+    dump(root/'registered-catalogs.json',{'contract':'rockingest.native-client-registered-catalogs.v1',
+         'accounts':[{'accountRef':a['accountRef'],'provider':a['provider'],'accessType':a['access_type'],
+                      'enabled':a['enabled']} for a in private['registeredAccounts']],
+         'catalogs':all_results,'unavailable':unavailable},immutable=True)
+    # Disabled accounts are genuine observed metadata, never routes or
+    # commissioned candidate inference; aliases remain nonselectable.
+    all_results={k:[r for r in rows if r['accountRef'] in enabled and r.get('complete',True)]
+                 for k,rows in all_results.items()}
+    dump(root/'catalogs.json',{**public,'catalogs':all_results},immutable=True)
+    for role in ('host','engine','auto_patch'):
+        observations_role=observations['host'] if role=='host' else observations['images'][role]
+        for provider,obs in observations_role['providers'].items():
+            # Compare only the exact same enabled account (prefer ordinary
+            # commissioned deterministic accountRef order), never two logins.
+            candidates=sorted((a['accountRef'] for a in public['enabledAccounts'] if a['provider']==provider and a['accessType']=='subscription'))
+            if not candidates:continue
+            row=next((x for x in all_results[role] if x['accountRef']==candidates[0]),None)
+            obs.update(modelsStatus='observed' if row else 'unavailable',
+                models=sorted({x['model'] for x in row['models']}) if row else None,
+                modelsObservedAt=row['checkedAt'] if row else None,accountRef=candidates[0] if row else None,
+                modelsSource=row['source'] if row else None,modelsComplete=bool(row))
+    active={a['accountRef'] for a in public['enabledAccounts'] if a['accessType']=='subscription' and a['provider']!='xai'}
+    observations['pipelineCatalogs']={'accounts':[{'accountRef':a['accountRef'],'provider':a['provider'],
+       'accessType':a['accessType'],'roles':['engine','auto_patch'] if a['accountRef'] in active else ['engine']}
+       for a in public['enabledAccounts']],
+       'catalogs':[{'role':role,'accountRef':r['accountRef'],'provider':r['provider'],'accessType':r['accessType'],
+             'source':r['source'],'checkedAt':r['checkedAt'],'models':sorted({m['model'] for m in r['models']}),
+             'complete':True} for role in ('engine','auto_patch') for r in all_results[role]]}
+    dump(root/'observations.json',observations,immutable=True)
+    return {'contract':'rockingest.native-client-observation-receipt.v1','observationsSha256':sha256((root/'observations.json').read_bytes()).hexdigest()}
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--current',type=Path,required=True);a=p.parse_args()
+    need(os.geteuid()==0,'native_client_observation_root_required')
+    print(json.dumps(collect(a.root,a.current)))
+if __name__=='__main__':main()

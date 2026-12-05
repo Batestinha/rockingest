@@ -1,0 +1,16 @@
+[Unit]
+Description=Rockingest daily official native-client qualification and guarded release
+After=network-online.target docker.service
+Wants=network-online.target
+ConditionPathExists=/etc/topomare/rockingest/native-clients.json
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/topomare/rockingest/direct-current/ops/native-clients/update.py --config /etc/topomare/rockingest/native-clients.json
+TimeoutStartSec=47h
+Nice=15
+IOSchedulingClass=idle
+# Native calls hold their own account leases. The release and global board
+# locks live in the stock host tools; don't kill another service on failure.

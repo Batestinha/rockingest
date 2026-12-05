@@ -670,6 +670,25 @@ def migrate_only(source_dir, commit):
                       "activeReleaseChanged": False}), flush=True)
 
 
+@contextlib.contextmanager
+def native_client_activation(images):
+    if not set(images)&{'engine','automation','ingestion'}:
+        yield
+        return
+    # The separately reviewed host operator owns the exact durable PG freeze.
+    # A client-role release cannot bypass it via normal direct activation.
+    import importlib.util
+    path=Path(__file__).resolve().parents[1]/'native-clients/freeze.py'
+    spec=importlib.util.spec_from_file_location('rockingest_native_client_freeze',path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError('native client freeze guard unavailable')
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    try:
+        with module.direct_activation(images,image_identity):yield
+    except ValueError as error:
+        raise RuntimeError(str(error)) from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "build", "deploy", "migrate"))
@@ -743,7 +762,15 @@ def main():
                                      runtime_base=runtime_bases.get(role), source_checkout=source,
                                      scratch_root=args.scratch_root)
         if args.action == "deploy":
-            activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate, args.engine_schema_receipt)
+            with native_client_activation(images):
+                activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate, args.engine_schema_receipt)
+            # The opt-in operator configuration is separate from an ordinary
+            # app release. Once explicitly commissioned, keep its unit files
+            # current from the now-active source without enabling imports.
+            config=Path('/etc/topomare/rockingest/native-clients.json')
+            timer=source_dir/'ops/native-clients/install-timer.py'
+            if config.is_file() and timer.is_file():
+                run(sys.executable,str(timer),'--config-sha256',hashlib.sha256(config.read_bytes()).hexdigest(),timeout=60)
 
 
 if __name__ == "__main__":
