@@ -128,3 +128,54 @@ def printed_grade_discrepancy(proof,entry):
             'printedPhotoLegend':{'text':literal,'length':parsed['length'],'grade':parsed['grades']},
             'websiteTable':{'reading':table,'rows':[ref['locator'] for ref in proof['publisherRows']]},
             'websiteCaptions':website[:4]}
+
+
+def local_named_grade_discrepancy(scope,row,entry,version):
+    """Retain one printed historical route-grade reading beside current website text.
+
+    This is a literal conflict, never an effective grade or pitch-count
+    election. Association must already be independently established by the
+    ordinary reader. A usable alternate colour read must independently name
+    the *whole* route on the same numbered row; malformed OCR does not become
+    a second vote.
+    """
+    from rockingest_engine.reader_local_cliff_pending import panel_source
+    source=panel_source(scope,row,version['id'])
+    if (not source or (row['place'],row['number'],row['name'])!=(entry['place'],entry['label'],entry['name'])):
+        return None
+    tables=entry['table']; records=verified_route_records(entry,{p['url'] for p in scope['pages']})
+    if (not records or set(map(digest,source['tableCitations']))!={digest(t['citation']) for t in tables} or
+            any(r['sourceSectorId']!=source['citation']['locator']['publishedSectorRecord'] or
+                not r.get('datasetSha256') for r in records)):
+        return None
+    printed=source['photo']['numberedKey']; readings=[]
+    options=[{'name':printed.get('name'),'text':printed.get('text'),'confidence':printed.get('ocrConfidence')}]
+    options.extend({'name':r.get('name'),'text':r.get('text'),'confidence':r.get('nameConfidence'),'channel':r.get('channel')}
+                   for r in (printed.get('colourKeyName') or {}).get('observations',()))
+    prefix=r'^\s*'+re.escape(row['number'])+r'\s*[-–—]\s*(?P<name>[^,]+),\s*'
+    for option in options:
+        if (not isinstance(option['text'],str) or not isinstance(option['name'],str) or
+                type(option['confidence']) not in (int,float) or option['confidence']<75 or
+                literal_name(option['name'])!=literal_name(row['name'])):
+            continue
+        parsed=re.fullmatch(prefix+r'(?P<length>\d{1,3}\s*m),\s*(?P<grade>'+FRENCH_GRADE+r')\s*[.;]?\s*',option['text'],re.I)
+        if not parsed or literal_name(parsed['name'])!=literal_name(row['name']):
+            continue
+        readings.append({**option,'length':parsed['length'],'grade':parsed['grade']})
+    if not readings or len({(reading['length'].replace(' ',''),reading['grade'].casefold()) for reading in readings})!=1:
+        return None
+    reading=max(readings,key=lambda r:r['confidence'])
+    table=tables[0]['fields'].get('Grade')
+    if (not isinstance(table,str) or not 1<=len(table)<=500 or
+            re.sub(r'\s+','',table).rstrip('.;').casefold()==reading['grade'].casefold()):
+        return None
+    website=[{'reading':ref['printedGrade'],'source':ref['citation'],'slot':ref['slot']}
+             for ref in entry.get('legends',()) if not ref.get('embeddedKey') and ref.get('label')==row['number'] and
+             literal_name(ref.get('name') or '')==literal_name(row['name']) and isinstance(ref.get('printedGrade'),str) and
+             ref['printedGrade'] and ref.get('citation')]
+    photo=source['photo']
+    return {'code':'printed_panel_grade_discrepancy','number':row['number'],'originalSha256':photo['originalSha256'],
+            'slot':photo['slot'],'panelId':photo['panelId'],'sourcePixelBox':printed['box'],'source':source['view']['source'],
+            'printedPhotoLegend':{'text':reading['text'],'length':reading['length'],'grade':reading['grade'],
+                                  'opticalReadings':readings},
+            'websiteTable':{'reading':table,'rows':[t['citation'] for t in tables]},'websiteCaptions':website[:4]}

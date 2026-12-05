@@ -261,3 +261,39 @@ class CurrentG1(unittest.TestCase):
                 self.assertIsNone(assessment.binding(p,version,candidate,[r for r in current if r['revision_id']!=relation],
                                                     'location',scope=scope,reopen=True))
             self.assertEqual(opened,{p['sha256'] for p in scope['pages']}|{i['sha256'] for i in scope['images']}|{scope['mapSha256']})
+
+    def test_historical_grade_is_distinct_from_actual_both_website_literals(self):
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+        from foreground_website_rows import read_pages
+        from read_sector_website import with_trusted_catalogue
+        from rockingest_engine.web_sector_reading import read_sector
+        from website_legend_association import local_named_grade_discrepancy
+        given=json.loads(Path(os.environ['ROCKINGEST_CURRENT_RAVINA_14_15']).read_bytes())
+        scope,=json.loads((Path(os.environ[ENV])/'scopes.json').read_bytes())
+        with TemporaryDirectory(prefix='local-grade-original-control-') as tmp, patch.dict(os.environ,ENGINE_EVIDENCE_DIR=tmp),ZipFile(os.environ['ROCKINGEST_RAVINA_LOCAL_ORIGINAL']) as archive:
+            manifest=json.loads(archive.read('manifest.json'))
+            pages=[p for p in manifest['documents'] if not p.get('alias') and p['url'] in {s['url'] for s in scope['pages']}]
+            docs,holds=read_pages(archive,list(enumerate(pages,1)),frozen_only=True)
+            self.assertEqual(len(docs),2);self.assertFalse(holds)
+            entries=read_sector([with_trusted_catalogue(d) for _,d in docs])['tableClimbs']
+            for wrapped in given['entries']:
+                row=wrapped['row'];entry=next(r for r in entries if r['label']==row['number'])
+                version={'id':given['editionId']}
+                proof=local_named_grade_discrepancy(scope,row,entry,version)
+                literal=proof['printedPhotoLegend']
+                expected={'14':('6c+?','25m','6c'),'15':('6b?','45m','6b, V+.')}[row['number']]
+                self.assertEqual((literal['grade'],literal['length'],proof['websiteTable']['reading']),expected)
+                self.assertEqual([c['reading'] for c in proof['websiteCaptions']],[expected[2],expected[2]])
+                self.assertNotIn('effectiveGrade',proof)
+                self.assertTrue(all(c['source']['sourceSha256'] in {p['sha256'] for p in scope['pages']} for c in proof['websiteCaptions']))
+                for mutation in ('wrong_number','wrong_name','wrong_sheet','wrong_publisher','crossed_grade'):
+                    with self.subTest(number=row['number'],mutation=mutation):
+                        r=deepcopy(row);e=deepcopy(entry)
+                        if mutation=='wrong_number':r['number']='7'
+                        if mutation=='wrong_name':r['name']='Another climb'
+                        if mutation=='wrong_sheet':r['appearances'][1]['originalSha256']='0'*64
+                        if mutation=='wrong_publisher':e['table'][0]['publisherRecord']['sourceRowId']='other'
+                        if mutation=='crossed_grade':
+                            e['table'][0]['fields']['Grade']='different'
+                        self.assertIsNone(local_named_grade_discrepancy(scope,r,e,version))
