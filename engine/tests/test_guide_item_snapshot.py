@@ -17,7 +17,7 @@ class Snapshot(TestCase):
 
     def basis(self,rows,originals=None):
         db=SimpleNamespace(execute=lambda sql,params:SimpleNamespace(fetchall=lambda:rows))
-        with patch.object(pages,'file_basis',return_value=[]):
+        with patch.object(pages,'file_basis',return_value=[]), patch.object(pages,'media_basis',return_value=([],[])):
             return pages.basis(db,self.row,{'originals':originals or []})
 
     def test_unsigned_cache_reloads_on_committed_receipt_approval_or_projection_tuple(self):
@@ -45,6 +45,41 @@ class Snapshot(TestCase):
             pages.put(self.scope,'s',self.index,'snapshot')
             pages.put(('other','e','i'),'s',self.index,'snapshot')
             self.assertIsNone(pages.get(self.scope,'s'))
+
+    def test_registered_gallery_checks_shared_asset_receipt_and_both_file_identities(self):
+        asset='00000000-0000-4000-8000-000000000001'
+        unit={'asset':asset,'frame':'b'*64,'projected':'c'*64}
+        current={'asset':asset,'sha256':'c'*64,'image_blob':'c'*64,'width':16,'height':20,
+                 'mime_type':'image/jpeg','receipt':{'sha256':'c'*64}}
+        class Database:
+            def __init__(self):self.asset=None;self.permission=True
+            def execute(self,sql,params):
+                if sql==pages._MEDIA_UNITS_SQL:return SimpleNamespace(fetchall=lambda:[unit])
+                if sql==pages._MEDIA_PERMISSION_SQL:return SimpleNamespace(fetchone=lambda:{'permitted':self.permission})
+                if sql==pages._MEDIA_SQL:
+                    assert params==([asset],)
+                    return SimpleNamespace(fetchall=lambda:[self.asset] if self.asset else [])
+                return SimpleNamespace(fetchall=lambda:[])
+        db=Database()
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp);projected=path/('c'*64);frame=path/('b'*64)
+            frame.write_bytes(b'actual frame');projected.write_bytes(b'actual projected')
+            bound={'originals':[]}
+            with patch.object(pages.blobs,'path',side_effect=lambda ref:path/ref):
+                missing=pages.basis(db,self.row,bound)
+                db.asset=current
+                registered=pages.basis(db,self.row,bound)
+                self.assertNotEqual(missing,registered)
+                db.asset={**current,'receipt':{'different':True}}
+                self.assertNotEqual(pages.basis(db,self.row,bound),registered)
+                db.asset=current
+                projected.unlink()
+                removed=pages.basis(db,self.row,bound)
+                self.assertNotEqual(removed,registered)
+                frame.unlink()
+                self.assertNotEqual(pages.basis(db,self.row,bound),removed)
+                db.permission=False
+                self.assertIsNone(pages.basis(db,self.row,bound))
 
     def test_absolute_expiry_and_removed_or_replaced_original_invalidate(self):
         with patch.object(pages.time,'monotonic',return_value=10):

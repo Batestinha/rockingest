@@ -263,3 +263,12 @@ identity; an authorized `intakeActors` grant may track future normal uploads
 without repeated grant edits. Do not include an owner grant in this read-only
 launch. For review-only initial collection, run the observer plus
 `proposals --review-only` before actual broker commissioning.
+
+Registered Catalog gallery frames are also dependencies of the website
+index: the exact per-edition projection units, their referenced assets
+(including assets shared from other editions), the current media receipt
+and projected/staged file identities invalidate the cached view. The
+existing API's database role must have the same seven read columns used by
+registration: `climb_media_assets(asset_id,sha256,image_blob,width,height,mime_type,receipt)`.
+A role without them never receives a cached media conclusion. No asset
+bytes are read by the cache itself.

@@ -336,6 +336,38 @@ class CaptureCases(unittest.TestCase):
         self.db.execute('DELETE FROM observed_evidence WHERE id=?',(refs[0]['evidenceId'],))
         self.assertEqual(proposals.selection(self.db,row,case),([], 'website_assessment_scope_unavailable'))
 
+    def test_ordinary_anonymous_face_keeps_exact_manual_identity_and_original_hold_age(self):
+        from rockingest_guide_observer import anonymous_face
+        first,second=map(lambda n:str(UUID(int=n)),(43,44))
+        a={**entry(HOLD1,'physical_rock_unresolved'),'sourceSubjectId':first}
+        b={**entry('2'*64,'physical_rock_unresolved'),'sourceSubjectId':second}
+        self.store('A',page('A',A,[a,b]),now=51)
+        key=protocol.digest('exact face study')
+        item={'kind':website_assessment.KIND,'key':key,'field':anonymous_face.FIELD,
+              'targeted':True,'questionKey':protocol.digest('exact question'),'place':'Spur',
+              'name':'Moon','number':'4','slot':2,'sourceSubjectId':first,
+              'sharedReviewScope':{'key':protocol.digest('source roster'),'subjectIds':[first,second]},
+              'evidence':[signed(['face packet',r],r) for r in
+                          (website_assessment.TEXT,website_assessment.IMAGE,website_assessment.MANIFEST)]}
+        self.capture('A',coverage([item]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+        members=list(self.db.execute('SELECT subject_id,representative,hold_key,first_seen FROM anonymous_face_members ORDER BY subject_id'))
+        self.assertEqual([tuple(r) for r in members],[(first,1,HOLD1,51),(second,0,'2'*64,51)])
+        row=self.db.execute('SELECT key,first_seen,case_json FROM proposal_targets WHERE key=?',(key,)).fetchone()
+        self.assertEqual((row['key'],row['first_seen']),(key,51))
+        case=json.loads(row['case_json'])
+        refs,reason=proposals.selection(self.db,self.db.execute('SELECT * FROM proposal_targets WHERE key=?',(key,)).fetchone(),case)
+        self.assertIsNone(reason)
+        manual={**case,'holdCode':'physical_rock_unresolved'}
+        self.assertEqual(protocol.proposal_key(case,refs),protocol.proposal_key(manual,refs))
+        self.assertEqual(proposals.transport_deferral(observer.FeedError(503,'proposal_anonymous_face_strategy_uncommissioned'),120,30),1020)
+        with self.db:
+            proposals.choose_targets(self.db,150,'stable',0)
+        self.assertEqual(self.db.execute('SELECT count(*) FROM anonymous_face_members').fetchone()[0],2)
+        self.assertEqual([tuple(r) for r in self.db.execute('SELECT state,first_seen FROM holds ORDER BY key')],
+                         [('open',51),('open',51)])
+
     def test_grade_conflict_uncommissioned_wait_does_not_consume_ordinary_work_or_lose_hold(self):
         code='printed_panel_grade_discrepancy'
         # The raw hold by itself is not a table-only proposal.

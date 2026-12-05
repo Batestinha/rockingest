@@ -91,8 +91,53 @@ def file_basis(originals):
     return result
 
 
+# The qualification product may project a registered full gallery frame into
+# Catalog. That asset can be shared from another edition: bind exact asset IDs
+# from the current edition's immutable projection work, not asset.version_id.
+_MEDIA_UNITS_SQL="""SELECT receipt->>'assetId' AS asset,receipt->>'sha256' AS projected,
+    input->>'stagedFrameSha256' AS frame FROM units
+    WHERE version_id=%s AND kind='foreground_gallery_catalog_photo' AND receipt IS NOT NULL
+    LIMIT 257"""
+_MEDIA_COLUMNS=('asset_id','sha256','image_blob','width','height','mime_type','receipt')
+_MEDIA_PERMISSION_SQL="""SELECT bool_and(has_column_privilege('climb_media_assets',name,'SELECT')) AS permitted
+    FROM unnest(%s::text[]) AS names(name)"""
+_MEDIA_SQL="""SELECT asset_id::text AS asset,sha256,image_blob,width,height,mime_type,receipt
+    FROM climb_media_assets WHERE asset_id=ANY(%s::uuid[]) ORDER BY asset_id LIMIT 257"""
+
+
+def media_basis(db,edition):
+    """Ineligibility never means 'no asset'; the original read proves or refuses."""
+    units=db.execute(_MEDIA_UNITS_SQL,(edition,)).fetchall()
+    if len(units)>MAX_ORIGINALS:return None
+    if not units:return [],[]
+    from uuid import UUID
+    identifiers=set(); files=set()
+    for u in units:
+        try:identifiers.add(str(UUID(u['asset'])))
+        except (TypeError,ValueError,AttributeError):return None
+        if not all(map(sha,(u['projected'],u['frame']))):return None
+        files.update((u['projected'],u['frame']))
+    # Preserve legitimately narrow read-role grants; if an authorized
+    # deployment cannot read these same media projection columns, never cache.
+    if not db.execute(_MEDIA_PERMISSION_SQL,(list(_MEDIA_COLUMNS),)).fetchone()['permitted']:
+        return None
+    assets=db.execute(_MEDIA_SQL,(sorted(identifiers),)).fetchall()
+    if len(assets)>MAX_ORIGINALS:return None
+    # Missing asset rows are also a dependency: a subsequent insertion changes
+    # this roster. Receipt and every exact reader-consumed field are bound.
+    if any(not sha(a['sha256']) or not sha(a['image_blob']) for a in assets):return None
+    files.update(a[field] for a in assets for field in ('sha256','image_blob'))
+    return sorted(files),assets
+
+
 def basis(db,row,bound):
-    files=file_basis(bound.get('originals'))
+    originals=bound.get('originals')
+    if not isinstance(originals,list):return None
+    media=media_basis(db,row['id'])
+    if media is None:return None
+    added,assets=media
+    if any(not sha(v) for v in originals):return None
+    files=file_basis(sorted(set(originals)|set(added)))
     if files is None:return None
     rows=db.execute(_SQL,(row['source_id'],row['id'])).fetchall()
     if len(rows)>MAX_ROWS:return None
@@ -100,7 +145,7 @@ def basis(db,row,bound):
     # the unsigned index too, and its current gate must be re-evaluated.
     from .guide_marked_reconciliation import enabled
     h=sha256()
-    h.update(canonical([files,enabled(),str(row['sha256']),row['capture_closed']]))
+    h.update(canonical([files,assets,enabled(),str(row['sha256']),row['capture_closed']]))
     for r in sorted(rows,key=lambda r:(r['kind'],r['key'],r['stamp'])):
         h.update(canonical([r['kind'],r['key'],r['stamp']]))
     return h.hexdigest()
