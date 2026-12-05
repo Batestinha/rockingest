@@ -189,6 +189,7 @@ class LocalLegend(unittest.TestCase):
         item,evidence = guide_observer.entry_item(row,[EDITION,SECTION])
         observed, = [value for value in item['holds'] if value['code']=='printed_panel_grade_discrepancy']
         self.assertEqual((observed['kind'],observed['locator']['sourcePixelBox']),('sourceHolds',panel['printedLegendRow']['box']))
+        self.assertEqual(observed['detail']['printedPhotoLegend']['text'],printed)
         self.assertTrue(any(ref['kind']=='source-image' and ref['originalSha256']==PICTURE for ref in evidence))
         for honest_table in ('6b, 6a','6b+?, [variation grade 6a], 6a+, 6c','8a+, 6b and 6a'):
             with self.subTest(honest_table=honest_table):
