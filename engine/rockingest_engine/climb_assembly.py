@@ -1702,7 +1702,7 @@ def retained_path_revision(prior, state, key, record, aliases):
         return None
     claim,=current
     revision=claim.get('revision')
-    if (type(revision) is not int or revision<=0 or prior.get('accepted_revision')!=revision or
+    if (type(revision) is not int or revision<=0 or
             claim.get('withdrawn') is not False or claim.get('fields')!=record['fields'] or
             claim.get('claimIds')!=record.get('evidenceIds') or
             any(claim.get(k)!=record.get(k) for k in ('publicationDate','assertedFields','unverified'))):
@@ -1712,7 +1712,17 @@ def retained_path_revision(prior, state, key, record, aliases):
         return None
     if not any(c.get('mode')=='TRACE' and isinstance(c.get('gaps'),list) for c in record['fields'].get('traceComparisons',())):
         return None
-    return revision
+    acknowledged=prior.get('accepted_revision')
+    if acknowledged==revision:
+        return revision
+    # Owner can acknowledge an exact same-content context while deliberately
+    # leaving its authoritative contribution revision unchanged (a no-op).
+    # If our latest content is independently receipted, retain that exact
+    # outbound revision without incrementing the invisible context again.
+    if (type(acknowledged) is int and acknowledged>revision and prior.get('revision')==acknowledged and
+            prior.get('content_sha256')==wire_digest(record)):
+        return acknowledged
+    return None
 
 
 def record_revision(prior, accepted, key, hashed):

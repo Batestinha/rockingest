@@ -42,6 +42,11 @@ class SharedApproachEvidenceTests(TestCase):
         self.assertTrue(active_gap_context({'records':[record]},owner,source))
         self.assertEqual(assembly_fields({'currentApproachBasis':'proof'})['rulesVersion'],7)
         self.assertEqual(retained_path_revision(prior,state,key,record,owner['aliases']),2)
+        from rockingest_engine.fact_revisions import wire_digest
+        accepted={'revision':4,'accepted_revision':4,'content_sha256':wire_digest(record)}
+        self.assertEqual(retained_path_revision(accepted,state,key,record,owner['aliases']),4)
+        self.assertIsNone(retained_path_revision({**accepted,'content_sha256':'wrong'},state,key,record,owner['aliases']))
+        self.assertIsNone(retained_path_revision({**accepted,'revision':5},state,key,record,owner['aliases']))
         self.assertIsNone(retained_path_revision({'revision':3,'accepted_revision':1},state,key,record,owner['aliases']))
         self.assertIsNone(retained_path_revision(prior,state,key,record,[(alias,'foreign')]))
         wrong=deepcopy(record);wrong['fields']['traceComparisons'][0]['gaps'].append('different')
