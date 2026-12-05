@@ -1,0 +1,170 @@
+{
+  "schema": "rockingest.independent.reader-first-application-check.v1",
+  "observedAt": "2026-12-05T02:26:45.928994+00:00",
+  "package": {
+    "version": "2.14.0",
+    "sha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38"
+  },
+  "workflow": {
+    "id": "47466439269",
+    "attempt": "1",
+    "workflowCommit": "f40a74ce70d3f50e53e4226cadbc3d5835e41223"
+  },
+  "sources": {
+    "rockexplorer": {
+      "commit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+      "tree": "a994be0bc4deb916404d1ef4d17fcc87d41688af"
+    },
+    "rockdb": {
+      "commit": "d48b2fe2f7f84668f081f6169f931a11d138cdbb",
+      "tree": "2f9edbc0d2aea6685d952114007a3f4cf180f4c9"
+    },
+    "rockdev": {
+      "commit": "53077f0d10013d553709b6aac772f273e4fe8e8a",
+      "tree": "ada57c66976ff5126b3120a0c358fc87b8d76115"
+    }
+  },
+  "githubArtifact": {
+    "id": 15910355293,
+    "sha256": "95dba8449c8c5bc4df8e711b1574354560f9b18d0c82c41f013d0ed931cf02a3",
+    "bytes": 58080764,
+    "signedReleaseSetApplied": false
+  },
+  "releaseReceiptSha256": "5848f04754b8763ba05d47919d9e9c510c9e93fa3da5c9efe79fac5715228771",
+  "browserFixture": {
+    "reportSha256": "b7cf30068aa196b5e0106abf65d887ca207b9470a6c0d90d6b2f94836bd92bdd",
+    "cases": [
+      {
+        "name": "chromium-rockdev-desktop",
+        "passed": true,
+        "markedRecord": {
+          "route": "40000000-0000-4000-8000-000000000061",
+          "cliff": "40000000-0000-4000-8000-000000000060",
+          "cliffPin": true,
+          "routePin": false,
+          "markedPlacement": true,
+          "hiddenLegacy": true,
+          "verifiedPhoto": true
+        }
+      },
+      {
+        "name": "chromium-rockdb-desktop",
+        "passed": true,
+        "markedRecord": {
+          "route": "40000000-0000-4000-8000-000000000061",
+          "cliff": "40000000-0000-4000-8000-000000000060",
+          "cliffPin": true,
+          "routePin": false,
+          "markedPlacement": true,
+          "hiddenLegacy": true,
+          "verifiedPhoto": true
+        }
+      },
+      {
+        "name": "chromium-rockdev-mobile",
+        "passed": true,
+        "markedRecord": {
+          "route": "40000000-0000-4000-8000-000000000061",
+          "cliff": "40000000-0000-4000-8000-000000000060",
+          "cliffPin": true,
+          "routePin": false,
+          "markedPlacement": true,
+          "hiddenLegacy": true,
+          "verifiedPhoto": true
+        }
+      },
+      {
+        "name": "chromium-rockdb-mobile",
+        "passed": true,
+        "markedRecord": {
+          "route": "40000000-0000-4000-8000-000000000061",
+          "cliff": "40000000-0000-4000-8000-000000000060",
+          "cliffPin": true,
+          "routePin": false,
+          "markedPlacement": true,
+          "hiddenLegacy": true,
+          "verifiedPhoto": true
+        }
+      }
+    ],
+    "fixtureErrors": []
+  },
+  "checkedCompiledFiles": [
+    {
+      "app": "rockdb",
+      "role": "web",
+      "filename": "rockdb-web.tar",
+      "bytes": 31016960,
+      "sha256": "4fa5fce33d3f383231d5c6bd486fad021bbff49bd582186c7753191e450c04d0"
+    },
+    {
+      "app": "rockdev",
+      "role": "web",
+      "filename": "rockdev-web.tar",
+      "bytes": 48834560,
+      "sha256": "caf75474e78984f7ca24e201ea9ad49987232901d777df76033b24df9c1323f2"
+    },
+    {
+      "app": "rockdb",
+      "role": "api",
+      "filename": "rockdb-api.tar",
+      "bytes": 49756160,
+      "sha256": "4d32c138bd97604f8de846b52b2af980badf41861ebabad55d055f395b12ee82"
+    },
+    {
+      "app": "rockdev",
+      "role": "api",
+      "filename": "rockdev-api.tar",
+      "bytes": 41543680,
+      "sha256": "8334bce30b6a2c1f404e3f112162ff8b265cff4ad66fdf19922ec94258e18361"
+    },
+    {
+      "app": "rockdev",
+      "role": "drawpile-revision",
+      "filename": "rockdev-drawpile-revision.tar",
+      "bytes": 30607360,
+      "sha256": "91a68b3d3749081648393b7b7239b6fb555724cc8753cea94bc07a2d94a67cbd"
+    }
+  ],
+  "engine": {
+    "commit": "7eeb1707b0af598a79f7c18cc7ed05dca16830fd",
+    "imageId": "sha256:43f9f43ac208f3f2301dbc0723cc9b77036857d5ef3384043b221c434e2c088c",
+    "registryManifestSha256": "4c5f4ad91f2a389a08594d8344d3cf3c192d38a374ec502041043156d99e7fe2",
+    "baseLayers": 13,
+    "verification": {
+      "absentRetiredModule": true,
+      "files": 836,
+      "metadataClean": true,
+      "runtimeImported": true,
+      "scope": "candidate",
+      "verifiedOverlayBytes": true
+    },
+    "stageReceiptSha256": "92e662c23daf7321802671be4e48715bbce12946cdd8e942f39de36158dd7e6d",
+    "stockPlan": {
+      "build": [],
+      "migrate": false
+    },
+    "activated": false,
+    "defaultOperatingMode": "production automatic admissions retired"
+  },
+  "owner": {
+    "commit": "c9a61d70f9bf124829e517f48a233c70f36da157",
+    "imageId": "sha256:068915ff5f85a7658c354360553eda847f5c995264bc4700a5126a97c50ad3d4",
+    "registryManifestSha256": "2627e434259a3e72bce5aa18b188d3c7ec475684e94db3c41e914ecd0e8aed07",
+    "stageReceiptSha256": "2b122c1e89727d2e4237b41e2a91b66a264fa941f351fbc1de67e57eb8000902",
+    "writerSettingsForStagedActivation": {
+      "CLIMBING_DOCUMENTARY_PHOTOS": "off",
+      "CLIMBING_MARKED_CLIFF_PLACEMENT": "off",
+      "CLIMBING_MARKED_PUBLIC_REVIEW": "off",
+      "CLIMBING_PENDING_SOURCE_LINES": "off"
+    },
+    "activated": false
+  },
+  "ownerReceiptsCreatedByThisCheck": 0,
+  "unattendedQualificationStarted": false,
+  "limits": [
+    "Hosted marked records were browser fixtures. The existing public services had not switched to these candidates.",
+    "This run covered five compiled artifacts. The independently source-bound RockDB operator is included in a subsequent six-artifact run.",
+    "Runtime and source compatibility tests do not count as complete guidebook deliveries."
+  ]
+}
