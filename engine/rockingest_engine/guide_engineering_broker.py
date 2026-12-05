@@ -1,5 +1,6 @@
 """Private engineering adapter for the commissioned native guide broker."""
 import argparse
+import ast
 from contextlib import closing
 from datetime import datetime
 import fcntl
@@ -146,7 +147,7 @@ def signatures(records):
 
 def acceptance(db,config,runtime,key,route,response_contract=None,code_index_mode=None):
     now = int(time())
-    canary_schema=(wire.PAGED_CANARY_SCHEMA if code_index_mode=='paged-v1' else wire.EXTENDED_CANARY_SCHEMA) if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
+    canary_schema=wire.SEARCH_CANARY_SCHEMA if response_contract==wire.SEARCH_RESPONSE_CONTRACT else (wire.PAGED_CANARY_SCHEMA if code_index_mode=='paged-v1' else wire.EXTENDED_CANARY_SCHEMA) if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else wire.CANARY_SCHEMA
     profile = wire.digest([route['route'],response_contract,canary_schema]) if response_contract else route['route']
     old = db.execute('SELECT id,receipt FROM canaries WHERE route=? AND expires>?',(profile,now)).fetchone()
     if old and checked_canary(old,config,route,response_contract,code_index_mode):
@@ -162,14 +163,15 @@ def acceptance(db,config,runtime,key,route,response_contract=None,code_index_mod
     schema = wire.SCHEMA
     if response_contract:
         schema = canary_schema
-        canary_edits=[wire.CANARY_EDIT]+([wire.EXTENDED_CANARY_EDIT] if response_contract==wire.EXTENDED_RESPONSE_CONTRACT else [])
-        extended=response_contract==wire.EXTENDED_RESPONSE_CONTRACT
+        canary_edits=[wire.CANARY_EDIT]+([wire.EXTENDED_CANARY_EDIT] if response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT) else [])
+        extended=response_contract in (wire.EXTENDED_RESPONSE_CONTRACT,wire.SEARCH_RESPONSE_CONTRACT)
         message = ('Reader engineering route canary. Read the six digits in the attached image. '
                    'Return decision "canary", the digits in reason, targets exactly '+packed([wire.CANARY_TARGET])+
                    ', edits exactly '+packed(canary_edits)+'. Use the supplied JSON schema.')
         expected_result.update(targets=[wire.CANARY_TARGET],edits=canary_edits)
         if extended:
-            reads=[wire.EXTENDED_CANARY_READ]+([wire.PAGED_CANARY_READ] if code_index_mode=='paged-v1' else [])
+            reads=([wire.SEARCH_CANARY_READ,wire.SEARCH_CANARY_WINDOW] if code_index_mode=='search-v1' else
+                   [wire.EXTENDED_CANARY_READ]+([wire.PAGED_CANARY_READ] if code_index_mode=='paged-v1' else []))
             message+=' Include reads exactly '+packed(reads)+'.'
             expected_result['reads']=reads
     answer,receipt = runtime.call(db,config,key,route,message,schema,[('image/png',frame)],'engineering_canary')
@@ -552,19 +554,22 @@ def initial_baseline(gate,config,request):
     if catalog!=request['sourceIndex']:raise ValueError('reader_diagnostic_code_catalog_changed')
     by_path={row['path']:row for row in catalog}
     initial={item['path']:item['content'].encode() for item in request['readers']}
+    reopened={}
     for reader in request['editableIndex']:
         if previous:=by_path.get(reader['path']):
             raw=gate.git(repo,'cat-file','blob',previous['blob'])
             if wire.hexsum(raw)!=reader['sha256'] or (reader['path'] in initial and raw!=initial[reader['path']]):
                 raise ValueError('reader_diagnostic_baseline_bytes_changed')
+            reopened[reader['path']]=raw
         else:
             raise ValueError('reader_diagnostic_baseline_bytes_changed')
+    return reopened
 
 
-def code_page(gate,config,request,selection):
+def pinned_code(gate,config,request,path):
     repo=read_repository(gate,config,request)
-    path=selection['key']
-    if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):raise ValueError('reader_diagnostic_code_scope')
+    if not (gate.code_path if request.get('codeIndexMode') else gate.legacy_code_path)(path):
+        raise ValueError('reader_diagnostic_code_scope')
     offered=next((item for item in request['sourceIndex'] if item['path']==path),None)
     tree=gate.git(repo,'ls-tree','-l','-z',request['baseline'],'--',path)
     if not offered or not tree:raise ValueError('reader_diagnostic_code_scope')
@@ -575,7 +580,125 @@ def code_page(gate,config,request,selection):
         raise ValueError('reader_diagnostic_code_binding')
     raw=gate.git(repo,'cat-file','blob',oid)
     if len(raw)!=int(size):raise ValueError('reader_diagnostic_code_binding')
+    return raw,oid
+
+
+def code_page(gate,config,request,selection):
+    raw,oid=pinned_code(gate,config,request,selection['key'])
     return byte_page(raw,selection,{'baseline':request['baseline'],'blob':oid,'sha256':wire.hexsum(raw)})
+
+
+def code_symbols(raw,path):
+    text=raw.decode('utf-8')
+    lines=text.splitlines()
+    result=[]
+    if path.endswith('.py'):
+        try:tree=ast.parse(text)
+        except (SyntaxError,ValueError,RecursionError):return []
+        for node in ast.walk(tree):
+            if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)):
+                start=node.lineno;end=getattr(node,'end_lineno',start)
+                body=getattr(node,'body',[])
+                header_end=max(start,body[0].lineno-1 if body else start)
+                signature='\n'.join(lines[start-1:min(header_end,len(lines))])[:400]
+                result.append({'name':node.name,'line':start,'endLine':end,'signature':signature})
+    else:
+        pattern=r'^\s*(?:export\s+)?(?:async\s+)?(?:function|class|interface|type|const)\s+([A-Za-z_$][A-Za-z0-9_$]*)'
+        for number,line in enumerate(lines,1):
+            if match:=re.match(pattern,line):
+                result.append({'name':match.group(1),'line':number,'endLine':number,'signature':line.strip()[:240]})
+    return sorted(result,key=lambda row:(row['line'],row['name']))[:800]
+
+
+def source_context(raw,query,path):
+    # Literal, deterministic case-folded search. Neither regex nor model code.
+    lines=raw.decode('utf-8').splitlines()
+    symbols=code_symbols(raw,path)
+    result=[];term=query.casefold()
+    for index,line in enumerate(lines):
+        if term not in line.casefold():continue
+        containing=[row for row in symbols if row['line']<=index+1<=row['endLine']]
+        column=line.casefold().find(term)
+        left=max(0,column-80)
+        context=[{'line':number+1,'text':lines[number][left:left+300] if number==index else lines[number][:300]}
+                 for number in range(max(0,index-2),min(len(lines),index+3))]
+        result.append({'line':index+1,'column':column,'columnContextStart':left,
+                       'symbol':containing[-1] if containing else None,'context':context})
+        if len(result)>=128:return {'matches':result,'complete':False}
+    return {'matches':result,'complete':True}
+
+
+def code_window(raw,selection,binding,*,target_line=None):
+    lines=raw.splitlines(keepends=True)
+    number=target_line if target_line is not None else selection['line']
+    if not 1<=number<=len(lines):raise ValueError('reader_diagnostic_line_outside_source')
+    # Show a bounded context around the exact line, not sequential page zero.
+    offset=sum(len(line) for line in lines[:number-1])
+    start=max(0,offset-wire.READ_PAGE_BYTES//4)
+    end=min(len(raw),start+wire.READ_PAGE_BYTES)
+    while start<len(raw) and raw[start]&0xC0==0x80:start+=1
+    while end<len(raw) and raw[end]&0xC0==0x80:end+=1
+    return {**selection,**binding,'byteSize':len(raw),'start':start,'end':end,'nextPage':None,
+            'pageSha256':wire.hexsum(raw[start:end]),'content':raw[start:end].decode('utf-8')}
+
+
+def code_query(gate,config,request,selection):
+    raw,oid=pinned_code(gate,config,request,selection['key'])
+    binding={'baseline':request['baseline'],'blob':oid,'sha256':wire.hexsum(raw)}
+    kind=selection['kind']
+    if kind=='code_window':return code_window(raw,selection,binding)
+    if kind=='code_symbol':
+        found=[row for row in code_symbols(raw,selection['key']) if row['name']==selection['query'] and
+               (not selection['line'] or row['line']==selection['line'])]
+        if len(found)!=1:raise ValueError('reader_diagnostic_symbol_absent_or_ambiguous')
+        line=found[0]['line']
+        return code_window(raw,selection,{**binding,'selectedLine':line},target_line=line)
+    result=({'symbols':code_symbols(raw,selection['key'])} if kind=='code_symbols' else
+            source_context(raw,selection['query'],selection['key']))
+    content=packed(result).encode()
+    binding.update(fileByteSize=len(raw),fileSha256=binding['sha256'],sha256=wire.hexsum(content))
+    return byte_page(content,selection,binding)
+
+
+def structured_search(value,query):
+    result=[];visited=0;term=query.casefold()
+    def visit(value,path):
+        nonlocal visited
+        visited+=1
+        if visited>4096 or len(result)>=128:return
+        if isinstance(value,dict):
+            for key,item in sorted(value.items()):
+                if visited>4096 or len(result)>=128:return
+                visit(item,[*path,key])
+        elif isinstance(value,list):
+            for index,item in enumerate(value):
+                if visited>4096 or len(result)>=128:return
+                visit(item,[*path,index])
+        else:
+            text=packed(value)
+            label='.'.join(map(str,path))
+            if term in label.casefold() or term in text.casefold():
+                result.append({'field':label[:240],'value':text[:480]})
+    visit(value,[])
+    return {'matches':result,'complete':visited<=4096 and len(result)<128}
+
+
+def eager_symbols(request,reopened):
+    # Exact historical function inventory for editable modules. It is
+    # diagnostic context only; no future file hints and no authority change.
+    result=[];size=0
+    for reader in request['editableIndex']:
+        raw=reopened[reader['path']]
+        if wire.hexsum(raw)!=reader['sha256']:raise ValueError('reader_diagnostic_baseline_bytes_changed')
+        symbols=code_symbols(raw,reader['path'])
+        # Keep first inventory compact; full signatures are available by typed
+        # code_symbols. Existing code only; preserve actual line addresses.
+        compact=[{'name':r['name'],'line':r['line'],'endLine':r['endLine']} for r in symbols]
+        value={'path':reader['path'],'symbols':compact}
+        encoded=len(packed(value).encode())
+        if size+encoded>52*1024:continue
+        size+=encoded;result.append(value)
+    return result
 
 
 def byte_page(raw,selection,binding):
@@ -616,7 +739,8 @@ def scoped_page(config,request,selection,evidence):
             value.get('snapshot')!=ref['snapshot'] or not isinstance(value.get('projection'),dict) or
             not isinstance(value.get('logs'),list) or len(value['logs'])>12):
         raise ValueError('reader_diagnostic_source_binding')
-    selected=value['projection'] if selection['kind']=='source_projection' else value['logs']
+    selected=(structured_search({'projection':value['projection'],'logs':value['logs']},selection['query'])
+              if selection['kind']=='source_search' else value['projection'] if selection['kind']=='source_projection' else value['logs'])
     content=packed(selected).encode()
     return byte_page(content,selection,{'sourceId':hold['sourceId'],'editionId':hold['editionId'],
         'originalSha256':hold['originalSha256'],'inventoryId':hold['inventoryId'],'itemKey':hold['itemKey'],
@@ -625,8 +749,10 @@ def scoped_page(config,request,selection,evidence):
 
 def diagnostic_read(gate,config,request,selection,evidence):
     if selection['kind']=='code':return code_page(gate,config,request,selection)
+    if selection['kind'] in ('code_search','code_symbols','code_window','code_symbol'):
+        return code_query(gate,config,request,selection)
     if selection['kind']=='code_index':
-        if request.get('codeIndexMode')!='paged-v1':raise ValueError('reader_code_index_scope')
+        if request.get('codeIndexMode') not in ('paged-v1','search-v1'):raise ValueError('reader_code_index_scope')
         raw=wire.index_bytes(request,selection['key'])
         return byte_page(raw,selection,{'baseline':request['baseline'],
             'catalogueSha256':request['sourceIndexSha256'],'sha256':wire.hexsum(raw)})
@@ -647,7 +773,7 @@ def deferred_reader(db,gate,config,request,path,edit):
     pages=[]
     for turn in db.execute('SELECT results FROM engineering_diagnostic_turns WHERE job=? ORDER BY ordinal',(request['key'],)):
         pages.extend((p['start'],p['end']) for p in json.loads(turn['results'])
-            if p['kind']=='code' and p['key']==path and p['sha256']==wire.hexsum(raw))
+            if p['kind'] in ('code','code_window','code_symbol') and p['key']==path and p['sha256']==wire.hexsum(raw))
     available=start
     for left,right in sorted(pages):
         if left<=available<right:available=right
@@ -687,14 +813,14 @@ def diagnose(db,config,runtime,gate,request,route,epoch,schema,images,base_promp
             return stop('reader_diagnostic_evidence_unavailable')
         if wire.digest(current)!=old['summary']['resultsSha256']:
             return stop('source_evidence_changed_before_diagnosis')
-        seen.update((r['kind'],r['key'],r['page']) for r in old['reads'])
+        seen.update(wire.diagnostic_identity(r) for r in old['reads'])
         contexts.append({'turn':old['turn'],'reads':old['pages']})
     while output is None or output['decision']=='read_context':
         if output is not None:
             reads=output['reads'];turn=len(contexts)+1
             if turn>config['diagnosticTurns']:
                 return stop('diagnostic_budget_exhausted',reads=reads,bound=provider)
-            current={(r['kind'],r['key'],r['page']) for r in reads}
+            current={wire.diagnostic_identity(r) for r in reads}
             if current&seen:return stop('reader_diagnostic_page_repeated',reads=reads,bound=provider)
             seen.update(current)
             fresh,_,_=evidence_rows(config,request)
@@ -710,8 +836,14 @@ def diagnose(db,config,runtime,gate,request,route,epoch,schema,images,base_promp
         if signatures(fresh)!=evidence:return stop('source_evidence_changed_before_diagnosis',bound=provider)
         try:
             ensure_current_route(config,runtime,request['key'],epoch,route)
+            next_context={'diagnosticTurns':contexts,'continueAfterReads':True}
+            if request.get('codeIndexMode')=='search-v1':
+                remaining=config['diagnosticTurns']-len(contexts)
+                next_context.update(remainingDiagnosticTurns=remaining,
+                    nextAction='submit a supported candidate or abstain now; no further reads remain' if not remaining else
+                    'prefer targeted literal search or an exact line window; submit or abstain when ready')
             raw,next_provider=runtime.call(db,config,request['key'],route,
-                base_prompt+'\n'+packed({'diagnosticTurns':contexts,'continueAfterReads':True}),schema,images,JOB_KIND)
+                base_prompt+'\n'+packed(next_context),schema,images,JOB_KIND)
             provider={**bind_provider(runtime,config,route,next_provider,JOB_KIND),'canaryId':canary}
         except runtime.Refusal as error:
             if error.status==429:return stop('diagnostic_budget_exhausted',bound=provider)
@@ -731,12 +863,13 @@ def propose(db,config,runtime,request,gate=None):
         raise runtime.Refusal(409,reason)
     if campaign!=request.get('policySha256') or config.get('accessProfile')!=request.get('accessProfile'):
         raise runtime.Refusal(409,wire.PIN_MISMATCH)
+    reopened={}
     if request.get('accessProfile')==wire.EXTENDED_PROFILE:
         if gate is None or config.get('readBaseline')!=request['baseline']:
             raise runtime.Refusal(409,wire.PIN_MISMATCH)
         if issue:=diagnostic_preflight(gate,config):
             raise runtime.Refusal(503,issue)
-        try:initial_baseline(gate,config,request)
+        try:reopened=initial_baseline(gate,config,request)
         except (OSError,ValueError,TypeError,KeyError,gate.GateError):
             raise runtime.Refusal(409,'reader_diagnostic_baseline_binding_changed') from None
     expanded=request.get('accessProfile')==wire.EXTENDED_PROFILE
@@ -826,8 +959,8 @@ def propose(db,config,runtime,request,gate=None):
         # The complete pinned code catalogue is available to the local
         # engineering client. Only the provided exact editable blobs are in
         # this bounded native turn; other modules require a separate read.
-        if request.get('codeIndexMode')=='paged-v1':
-            context['codeIndexMode']='paged-v1'
+        if request.get('codeIndexMode') in ('paged-v1','search-v1'):
+            context['codeIndexMode']=request['codeIndexMode']
             # Supply every ordinary path compactly; exact digest/size metadata
             # can also be inspected as bounded root index pages.
             context['sourcePaths']=[r['path'] for r in request['sourceIndex']]
@@ -842,8 +975,13 @@ def propose(db,config,runtime,request,gate=None):
             'To inspect more historical code or the exact scoped current projection/log, return decision read_context, empty reason, targets and edits, and up to four reads: kind code with exact catalogue path, or source_projection/source_log with exact offered workId, each page (zero-based). The next turn includes the bounded requested pages with provenance. An editable catalogue path whose content is not supplied initially requires a code read covering the exact before anchor first. Return reads empty with a final decision. If authority is outside scope, return outside_reader_scope. '
             'A new declarative pure module may use a novel name scripts/qualification/reader_extension_<identifier>.py or engine/rockingest_engine/reader_extension_<identifier>.py, empty before, SHA-256 of empty bytes and nonempty after; no other empty anchor is allowed. '
             'Multifile, assembly, evidence and delivery-mapping changes require independent full replays of all three sources.')
-        if request.get('codeIndexMode')=='paged-v1':
+        if request.get('codeIndexMode') in ('paged-v1','search-v1'):
             instructions+=' All ordinary source paths are supplied compactly. For exact manifest metadata request kind code_index with a sourceIndexRoots key and page; use kind code to read the actual file bytes. Neither route allows additional writes.'
+        if request.get('codeIndexMode')=='search-v1':
+            context['editableSymbols']=eager_symbols(request,reopened)
+            context['remainingDiagnosticTurns']=config['diagnosticTurns']
+            instructions+=' Each read has kind/key/page/query/line. For a literal word or phrase in an exact code path, use code_search with query and line 0. For function names and exact signatures use code_symbols with query empty and line 0. For raw adjacent code at a specific line use code_window with page 0, query empty and positive line. To read a unique exact symbol in one window use code_symbol with its name as query; line 0 only if unique, otherwise give the exact declaration line from symbol inventory. The supplied editable symbol inventory can locate a window directly in one read. To search an exact offered source projection/log use source_search with work ID, literal query, line 0. For older reads supply query empty and line 0. Searches are diagnostic; use actual code windows to support deferred edit anchors. Use a supported candidate or explicitly abstain when no reads remain.'
+
     if response_contract:
         schema = wire.scoped_schema(request,evidence)
         context['responseOptions'] = {

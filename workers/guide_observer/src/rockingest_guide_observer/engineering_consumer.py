@@ -1,5 +1,6 @@
 """Autonomous, supervised worker for private reader candidates."""
 import argparse
+import re
 from contextlib import closing
 import fcntl
 import json
@@ -459,6 +460,14 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
                'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
     if getattr(repo,'access_profile',None)==wire.EXTENDED_PROFILE:
         catalog=repo.source_index()
+        # Rank only current offered symptom terms against actual historical
+        # path/definition text. No known repair or future path is offered.
+        terms={term for h in known for term in re.findall(r'[a-z0-9]{3,}',str(h.get('code','')).lower())
+               if term not in ('source','unresolved','missing','pending','work','reader','required','website','numbered')}
+        def priority(reader):
+            path=reader['path'].lower();text=reader['content'].lower()
+            return (-sum(12*(token in path)+min(5,text.count(token)) for token in terms),len(reader['content']),path)
+        readers=sorted(readers,key=priority)
         editable=[{'path':r['path'],'sha256':r['sha256']} for r in readers]
         initial=[];size=0
         for item in readers:
@@ -466,7 +475,7 @@ def make_request(gate,ledger,repo,scopes,offer,route_epoch=None,engineer=None,*,
             if size+length<=wire.EXTENDED_CONTEXT_BYTES:
                 initial.append(item);size+=length
         request.update(accessProfile=wire.EXTENDED_PROFILE,sourceIndex=catalog,sourceIndexSha256=wire.digest(catalog),
-                       codeIndexMode='paged-v1',editableIndex=editable,readers=initial,responseContract=wire.EXTENDED_RESPONSE_CONTRACT)
+                       codeIndexMode='search-v1',editableIndex=editable,readers=initial,responseContract=wire.SEARCH_RESPONSE_CONTRACT)
         # The catalogue is independently bound; reduce only eager code bytes,
         # never drop paths from the diagnostic universe. Deferred patch anchors
         # are available through actual signed code pages.

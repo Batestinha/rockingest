@@ -716,7 +716,7 @@ class ExpandedBrokerTests(unittest.TestCase):
             return check_output(['/usr/bin/git',*args]).decode().strip()
         git('init','-q','-b','main',str(source))
         path=source/'scripts/qualification';path.mkdir(parents=True)
-        (path/'website_printed_grades.py').write_text('threshold = 2\n')
+        (path/'website_printed_grades.py').write_text('threshold = 2\n\ndef fixture_symbol():\n    return threshold\n')
         (path/'source_extra.py').write_text('é'*8000+'\n')
         (path/'website_station_spans.py').write_text('# bounded prior code\n'+'#'*(wire.READ_PAGE_BYTES+20)+'\nthreshold = 4\n')
         (path/'gold').mkdir();(path/'gold/answer.py').write_text('secret expected answer')
@@ -825,6 +825,61 @@ class ExpandedBrokerTests(unittest.TestCase):
         self.assertFalse(wire.valid_diagnostics([row],request))
         with self.assertRaises(ValueError):
             broker.diagnostic_read(self.gate,self.config,request,{'kind':'code_index','key':'gold','page':0},[])
+
+    def test_v4_search_window_actual_historical_pre_fix_file_and_native_turn(self):
+        import os
+        actual_repo=os.getenv('ROCKINGEST_ACTUAL_CODE_REPOSITORY')
+        actual_commit=os.getenv('ROCKINGEST_ACTUAL_GRADE_BASELINE')
+        if actual_repo and actual_commit:
+            path='scripts/qualification/foreground_website_rows.py'
+            raw=self.gate.git(Path(actual_repo),'show',actual_commit+':'+path)
+            symbols=broker.code_symbols(raw,path)
+            self.assertGreater(len(raw),wire.READ_PAGE_BYTES*5)
+            symbol=next(item for item in symbols if item['name']=='stage_printed_table_grade')
+            found=broker.source_context(raw,'printed_grade_fields',path)
+            self.assertTrue(any(row['symbol'] and row['symbol']['name']=='stage_printed_table_grade' for row in found['matches']))
+            window=broker.code_window(raw,{'kind':'code_window','key':path,'page':0,'query':'','line':symbol['line']},
+                                      {'sha256':wire.hexsum(raw)})
+            self.assertIn('def stage_printed_table_grade(',window['content'])
+            self.assertIn('printed_grade_fields(',window['content'])
+            self.assertLessEqual(window['end']-window['start'],wire.READ_PAGE_BYTES+3)
+        request=self.expanded();request['codeIndexMode']='search-v1';request['responseContract']=wire.SEARCH_RESPONSE_CONTRACT
+        request['key']=wire.request_key(request);request=wire.parse_request(self.gate,request)
+        calls=[]
+        def invoke(db,config,key,route,prompt,schema,images,kind):
+            calls.append(kind)
+            if kind=='engineering_canary':
+                self.assertEqual(schema,wire.SEARCH_CANARY_SCHEMA)
+                output={'decision':'canary','reason':'100042','targets':[wire.CANARY_TARGET],
+                    'edits':[wire.CANARY_EDIT,wire.EXTENDED_CANARY_EDIT],
+                    'reads':[wire.SEARCH_CANARY_READ,wire.SEARCH_CANARY_WINDOW]}
+            elif len(calls)==2:
+                self.assertIn('"editableSymbols"',prompt)
+                self.assertIn('"remainingDiagnosticTurns":1',prompt)
+                output={'decision':'read_context','reason':'','targets':[],'edits':[],
+                        'reads':[{'kind':'code_search','key':'scripts/qualification/website_printed_grades.py',
+                                  'page':0,'query':'threshold','line':0},
+                                 {'kind':'code_symbol','key':'scripts/qualification/website_printed_grades.py',
+                                  'page':0,'query':'fixture_symbol','line':0}]}
+            else:
+                self.assertIn('submit a supported candidate or abstain now',prompt)
+                self.assertIn('"remainingDiagnosticTurns":0',prompt)
+                self.assertIn('threshold = 2',prompt)
+                output={'decision':'no_code','reason':'outside_reader_scope','targets':[],'edits':[],'reads':[]}
+            attempt=str(uuid4());raw=json.dumps(output);sha=wire.hexsum(raw.encode())
+            receipt={'provider':route['provider'],'access':route['access'],'route':route['route'],
+                'attemptId':attempt,'kind':kind,'nativeResponseSha256':sha}
+            with db:db.execute('INSERT INTO calls VALUES(?,?,?,?)',(attempt,key,kind,json.dumps(receipt)))
+            return raw,receipt
+        self.runtime.call=invoke
+        result=broker.propose(self.db,self.config,self.runtime,request,self.gate)
+        self.assertEqual(result['reason'],'outside_reader_scope')
+        self.assertEqual(calls,['engineering_canary','reader_engineering','reader_engineering'])
+        self.assertTrue(wire.valid_diagnostics(result['diagnostics'],request))
+        self.assertEqual(result['diagnostics'][0]['pages'][1]['selectedLine'],3)
+        self.assertEqual(result,broker.propose(self.db,self.config,self.runtime,request,self.gate))
+        self.assertEqual(len(calls),3)
+        self.assertEqual(broker.structured_search({'field':{'grade':'6c'}},'grade')['matches'][0]['field'],'field.grade')
 
     def test_real_broker_structured_code_read_then_final_or_budget_stop(self):
         result,calls,request=self.exercise()

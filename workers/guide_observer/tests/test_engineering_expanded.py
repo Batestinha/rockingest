@@ -249,7 +249,7 @@ class ExpandedWorker(unittest.TestCase):
         self.assertEqual(result['outcome'],'candidate')
         request=broker.requests[0]
         self.assertEqual(request['accessProfile'],wire.EXTENDED_PROFILE)
-        self.assertEqual(request['responseContract'],wire.EXTENDED_RESPONSE_CONTRACT)
+        self.assertEqual(request['responseContract'],wire.SEARCH_RESPONSE_CONTRACT)
         self.assertTrue(request['sourceIndex'])
         self.assertFalse(any(r['path']=='reference.json' for r in request['sourceIndex']))
         candidate=result['changes']['candidate']
