@@ -975,9 +975,11 @@ new approval or mark pending work complete.
   accepted revision. A changed owner graph supersedes pending work and triggers
   producer assembly before another delivery attempt.
 - Website intake also reopens already sealed pending bodies in the current
-  edition and sector before repeating photo preparation. A matching owner receipt
-  records the original acknowledgement. A conflicting response leaves the
-  delivery held. After a definitive 404, the ordinary send path checks the
+  edition and sector before repeating photo preparation. Each invocation looks
+  up at most eight climb IDs. The job resumes after the last checked ID as long
+  as its section inventory is current. A matching owner receipt records the
+  original acknowledgement. A conflicting response leaves that sealed
+  delivery held until an exact acknowledgement is available. After a definitive 404, the ordinary send path checks the
   original body against current evidence. The progress ledger can project an
   unambiguous assembly identity while the sector inventory still shows an
   interrupted preparation stage.

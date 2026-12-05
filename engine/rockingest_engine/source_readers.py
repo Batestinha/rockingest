@@ -347,6 +347,8 @@ def run(job):
         args.copy_receipt.write_text(json.dumps(receipt))
         args.output=out/'result.json'
         args.sector_url=data['section']
+        args.scheduled_receipt_recovery=True
+        args.receipt_recovery_cursor=(job.get('outcome') or {}).get('receiptRecovery')
         args.marked_cliff_placement=data.get('markedCliffPlacement')
         args.sector_page_urls=data.get('sectorPages')
         args.overview_path=data['overviews']
@@ -362,6 +364,11 @@ def run(job):
             result=website_reader(args)
         except FrozenPageError as error:
             return 'blocked', {'reason':str(error),'captureHolds':[error.details],'retryOn':'source_or_reader_change'}
+        if continuation:=result.get('receiptRecoveryContinuation'):
+            return 'waiting', {'reason':'website_receipt_lookup_advancing','advanced':True,
+                               'receiptRecovery':continuation,
+                               'recoveredReceipts':len(result['outbox']['receipts']),
+                               'receiptHolds':result['outbox']['refusals']}
         overview = ({'sectorOverview':{'images':args.sector_overview_images,'holds':args.sector_overview_holds}}
                     if args.sector_overview_images or args.sector_overview_holds else {})
         holds=[item for item in result['nativeAssemblies'] if item['errors']]

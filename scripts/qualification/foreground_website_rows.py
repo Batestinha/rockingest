@@ -579,7 +579,10 @@ def run(args):
     settings = json.loads(args.source_settings.read_bytes()) if args.source_settings else None
     version = version_record(args.source_id, args.version_id, args.sha256, base, receipt, settings)
     recovery = ({'receipts':[],'refusals':[]} if getattr(args,'marked_cliff_placement',None) else
-                recover_website_receipts(version,args.sector_url))
+                recover_website_receipts(version,args.sector_url,getattr(args,'receipt_recovery_cursor',None)))
+    continuation = recovery.pop('continuation',None)
+    if continuation and getattr(args,'scheduled_receipt_recovery',False):
+        return {'receiptRecoveryContinuation':continuation,'outbox':recovery}
     receipt_holds = {row['climbId'] for row in recovery['refusals']}
     map_hold = getattr(args,"linked_map_hold",None)
     map_capture = getattr(args,"linked_map_capture",None)

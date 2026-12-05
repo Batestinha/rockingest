@@ -45,23 +45,24 @@ def inventory(db, version, section, entries, unresolved, *, basis, stage, docume
 
 def project_climb_ids(db, version, rows):
     """Read IDs already assigned by assembly, even before a reading saves stage 3."""
-    missing = set()
+    missing = []
     for row in rows:
-        if not row.get('climbId') and row.get('subjectId'):
-            try:
-                missing.add(str(UUID(row['subjectId'])))
-            except (TypeError, ValueError, AttributeError):
-                continue
+        if row.get('climbId'):
+            continue
+        row['climbId'] = None
+        try:
+            missing.append((row,str(UUID(row.get('subjectId')))))
+        except (TypeError, ValueError, AttributeError):
+            continue
     identities = {}
     if missing:
         identities = {str(r['subject_id']):r['climb_id'] for r in db.execute(
             """SELECT subject_id,min(climb_id) climb_id FROM climb_assemblies
                WHERE version_id=%s AND subject_id=ANY(%s::uuid[])
                GROUP BY subject_id HAVING count(DISTINCT climb_id)=1""",
-            (version, sorted(missing)))}
-    for row in rows:
-        if not row.get('climbId'):
-            row['climbId'] = identities.get(row.get('subjectId'))
+            (version, sorted({key for _,key in missing})))}
+    for row,key in missing:
+        row['climbId'] = identities.get(key)
 
 
 
