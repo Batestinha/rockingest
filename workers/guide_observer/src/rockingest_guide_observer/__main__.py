@@ -587,10 +587,10 @@ def section_step(db,feed,row,now,interval):
 
 
 def report(db,now,overdue):
-    from . import marked_delivery, proposal_liveness, review
+    from . import marked_delivery, proposal_liveness, review, source_liveness
 
     totals = [dict(row) for row in db.execute('SELECT state,count(*) AS count FROM holds GROUP BY state ORDER BY state')]
-    opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND first_seen<=?",(now-overdue,)).fetchone()[0]
+    opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND last_attempt IS NULL AND first_seen<=?",(now-overdue,)).fetchone()[0]
     stalled = db.execute("SELECT count(*) FROM holds WHERE state='open' AND last_progress<=?",(now-overdue,)).fetchone()[0]
     overdue_holds = [dict(row) for row in db.execute("""SELECT h.key,h.source,h.edition,NULLIF(h.section,'') AS section,
           h.first_seen,h.last_progress,h.last_attempt,h.next_eligible,coalesce(s.status,d.status) AS section_status,
@@ -615,7 +615,8 @@ def report(db,now,overdue):
             'feedIssues':scopes,'catalogIssues':catalogs,'feedDiagnostics':feed_diagnostics(db),'editionReaderHolds':reader_jobs,
             'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
             'independentReviewAlarm':review.alarm(db,now,overdue),
-            'providerLivenessAlarm':proposal_liveness.alarm(db,now,overdue)}
+            'providerLivenessAlarm':proposal_liveness.alarm(db,now,overdue),
+            'sourceScopes':source_liveness.report(db,now,overdue)}
 
 
 def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):

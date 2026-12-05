@@ -307,7 +307,8 @@ def website_placements(db,row,now):
 
 def choose_targets(db,now,seed,samples,fields=None):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
-         WHERE s.status='active' AND h.state='open' AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
+         WHERE s.status='active' AND h.state='open' AND json_extract(h.observation,'$.inventoryId')=s.inventory
+         AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
              AND json_extract(t.case_json,'$.inventoryId')=s.inventory)
          AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=h.key)
          ORDER BY h.first_seen,h.key LIMIT 96""").fetchall()
@@ -629,6 +630,7 @@ def fair_target(db,now,fields=None):
         LEFT JOIN capture_scans c USING(source,edition,section)
         LEFT JOIN holds h ON h.key=p.key
         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
+          AND json_extract(p.case_json,'$.inventoryId')=s.inventory
           AND (? IS NULL OR json_extract(p.case_json,'$.field') IN (SELECT value FROM json_each(?)))
           AND NOT (json_extract(p.case_json,'$.field') IN ('panelHeadingForNumber','legendRowForNumber')
                    AND p.evidence_state IS 'provider_structured_output_invalid')
