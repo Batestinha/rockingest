@@ -86,6 +86,124 @@
       },
       "minItems": 1,
       "maxItems": 512
+    },
+    "pendingAssessmentBindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+          },
+          "element": {
+            "type": "string",
+            "enum": [
+              "location",
+              "container_maps"
+            ]
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "sourceDocumentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "sourceSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "scopeSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "questionKey": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "originalsSha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "evidenceIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "sectorId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "sourceDocumentId",
+              "sourceSha256",
+              "scopeSha256",
+              "questionKey",
+              "originalsSha256",
+              "evidenceIds",
+              "sectorId"
+            ],
+            "additionalProperties": false
+          },
+          "originals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "website-assessment-page",
+                    "website-assessment-map",
+                    "website-assessment-image"
+                  ]
+                },
+                "role": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              },
+              "required": [
+                "id",
+                "sha256",
+                "kind",
+                "role"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 14
+          }
+        },
+        "required": [
+          "key",
+          "element",
+          "source",
+          "originals"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 2
     }
   },
   "required": [
