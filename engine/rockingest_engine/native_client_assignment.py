@@ -109,7 +109,7 @@ def qualified_candidate(routes,benchmark,accounts):
         keys=('settingsRevision','taskOrder','assignedRoutes','enabledAccounts','unavailableConfigured')
         need(all(k in routes for k in keys) and stable({k:routes[k] for k in keys})==routes['assignmentSha256'],'native_client_settings_cross_provider_order_basis_changed')
         need(benchmark.get('crossProviderComparisonEligible') is True and benchmark.get('crossProviderSelection')==candidate and
-             any(x['new']['score']>x['old']['score'] for x in benchmark['independentChecks']) and
+             ('newerReleaseBasis' in candidate or any(x['new']['score']>x['old']['score'] for x in benchmark['independentChecks'])) and
              independent==r and old['accountRef']!=r['accountRef'] and {old['provider'],r['provider']}=={'openai','anthropic'} and
              old['roles']==r['roles'] and old['tasks']==r['tasks'],'native_client_settings_cross_provider_route_unbound')
         for role in r['roles']:
@@ -119,9 +119,48 @@ def qualified_candidate(routes,benchmark,accounts):
                     and fresh(hits[0]['checkedAt']) and HEX.fullmatch(hits[0].get('quotaBeforeSha256','')) and
                     stable(hits[0]['quotaBefore'])==hits[0]['quotaBeforeSha256'] and hits[0]['quotaBefore'].get('reserveSatisfied') is True,
                     'native_client_settings_cross_provider_arm_unbound')
+        if 'newerReleaseBasis' in candidate:
+            def stamp(value):
+                if type(value) is int and 946684800<=value<=4102444800:return value
+                if isinstance(value,str):
+                    try:
+                        p=datetime.fromisoformat(value.replace('Z','+00:00'))
+                        if p.tzinfo and 946684800<=p.timestamp()<=4102444800:return int(p.timestamp())
+                    except (ValueError,OverflowError):pass
+                return None
+            for role in r['roles']:
+                values=routes['roles'][role]['catalogs']
+                old_model=next((x for v in values if v['accountRef']==old['accountRef'] for x in v['models'] if x['model']==old['model']),{})
+                new_model=next((x for v in values if v['accountRef']==r['accountRef'] for x in v['models'] if x['model']==r['model']),{})
+                aa,bb=stamp(old_model.get('releasedAt')),stamp(new_model.get('releasedAt'))
+                need(aa is not None and bb is not None and aa<bb<=datetime.now(timezone.utc).timestamp() and candidate['newerReleaseBasis']=={'oldReleasedAt':aa,'newReleasedAt':bb},
+                     'native_client_settings_cross_release_age_unbound')
     else:
         need(all(r[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and r['model']!=old['model'],
              'native_client_settings_account_or_effort_rebind_refused')
+        if not old['reasoningSettings']:
+            basis=candidate.get('defaultEffortBasis')
+            need(old['provider']=='openai' and isinstance(basis,dict) and set(basis)=={'old','new'},'native_client_settings_default_effort_unbound')
+            for role in r['roles']:
+                prior=routes['roles'][role];fresh_role=commission['roles'][role]
+                rows=[x for x in prior['routes'] if x['routeKey']==old['routeKey']]
+                need(len(rows)==1,'native_client_settings_default_incumbent_unbound')
+                for label,arm,row,role_data in (('old',old,rows[0],prior),('new',r,fresh_role['routes'][0],fresh_role)):
+                    cats=[c for c in role_data['catalogs'] if c['accountRef']==arm['accountRef']]
+                    need(len(cats)==1,'native_client_settings_default_catalogue_unbound')
+                    cat=cats[0];models=[v for v in cat['models'] if v['model']==arm['model']]
+                    proof=row.get('defaultEffortObservation');need(isinstance(proof,dict),'native_client_settings_default_effort_unbound')
+                    response=proof.get('response',{})
+                    need(len(models)==1 and models[0].get('defaultReasoningEffort')==basis[label] and basis[label] in models[0].get('reasoningEfforts',[]) and
+                         stable(cat['models'])==cat['catalogSha256']==proof.get('catalogSha256') and
+                         stable(proof)==row.get('defaultEffortObservationSha256') and proof.get('accountRef')==arm['accountRef'] and
+                         proof.get('provider')=='openai' and proof.get('role')==role and proof.get('model')==arm['model'] and
+                         proof.get('credentialGenerationSha256')==stable(generation(a)) and proof.get('profileAccountSha256')==cat.get('profileAccountSha256') and
+                         proof.get('reasoningSettingsSha256')==stable({}) and proof.get('effectiveEffort')==basis[label] and
+                         proof.get('configuredSessionOnly') is True and proof.get('modelPromptSubmitted') is False and proof.get('providerCalls')==0 and
+                         stable(response)==proof.get('responseSha256') and response.get('model')==arm['model'] and response.get('reasoningEffort')==basis[label] and
+                         response.get('ephemeral') is True and response.get('turnCount')==0,'native_client_settings_default_effort_unbound')
+        else:need('defaultEffortBasis' not in candidate,'native_client_settings_unexpected_default_basis')
 
     return a,old,r
 

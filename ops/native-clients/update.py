@@ -187,8 +187,15 @@ def current_checkout(source,expected):
         git(source,'merge','--ff-only',expected)
     return checkout(source,main=True)
 
+def validate_model_assignment(routes,benchmark):
+    route,route_sha=read(routes);score,_=read(benchmark)
+    if score.get('assignmentDecision')=='candidate_eligible':
+        import release as verifier
+        verifier.validate_benchmark_evidence(score,route_sha,route['planSha256'],route['qualificationSha256'],route)
+    return route,score
+
 def apply_settings(commit,approval_sha,routes,benchmark):
-    route,_=read(routes);score,_=read(benchmark)
+    route,score=validate_model_assignment(routes,benchmark)
     if score.get('assignmentDecision')=='candidate_eligible':
         commission=benchmark.parent/'six-case/commission/new-route-commissioning.json'
         value,raw=read(commission)
@@ -220,9 +227,20 @@ def refresh_current_catalogs(commit,path):
          value['automaticAdmissionsChanged'] is False and value['changedTasks']==[],'native_client_update_catalog_refresh_unbound')
     return value
 
-def model_identity(images,roster,old,new,runner_sha):
+def legacy_model_identity(images,roster,old,new,runner_sha):
     return freeze.digest({'images':images,'assignedRoutes':roster['assignedRoutes'],'enabledAccounts':roster['enabledAccounts'],
                           'old':old,'new':new,'runnerSha256':runner_sha})
+
+def model_identity(images,roster,old,new,runner_sha):
+    # A change to an unrelated account/task cannot reset an already measured
+    # exact pair. The selected route, its account generations, both exact
+    # native images and frozen runner remain identity material.
+    refs={old['accountRef'],new['new']['accountRef']}
+    accounts=sorted((a for a in roster['enabledAccounts'] if a['accountRef'] in refs),key=lambda a:a['accountRef'])
+    scope=[r for r in roster['assignedRoutes'] if r['routeKey']==old['routeKey']]
+    need(len(accounts)==len(refs) and len(scope)==1,'native_client_model_pair_scope_changed')
+    return freeze.digest({'contract':'rockingest.native-client-model-pair-identity.v2','images':images,
+                          'accounts':accounts,'incumbentRoute':scope[0],'old':old,'new':new,'runnerSha256':runner_sha})
 
 def remember_model_attempt(attempt,routes,benchmark):
     if not (attempt/'six-case/selection.json').is_file() or benchmark.get('benchmarkStatus') not in ('qualified','regressed','independent_replay_pending'):
@@ -235,20 +253,51 @@ def remember_model_attempt(attempt,routes,benchmark):
            'benchmarkSha256':sha256((attempt/'benchmark-qualification.json').read_bytes()).hexdigest()}
     dump(directory/(key+'.json'),value,immutable=True)
 
-def prior_model_attempt(identity,config,path,commit,decision):
+def prior_model_attempt(identity):
     pointer=ROOT/'model-studies'/(identity+'.json')
-    if not pointer.is_file():return False
-    known,_=read(pointer);root=Path(known['root'])
-    need(root.parent==STAGING and root.name.startswith(('rockingest-native-release-','rockingest-native-model-')) and
-         sha256((root/'benchmark-qualification.json').read_bytes()).hexdigest()==known['benchmarkSha256'],
-         'native_client_prior_model_attempt_changed')
-    if known['benchmarkStatus']=='independent_replay_pending':
-        recheck=run('benchmark-qualify.py','--recheck-only',root,'--manifest',config['benchmarkManifest'],timeout=14400)
-        dump(path/'prior-model-recheck.json',recheck,immutable=True)
-        reason='prior_model_comparison_ready_for_fresh_commissioning' if recheck['eligibleForFreshCommissioning'] else 'prior_model_independent_replay_pending_or_regressed'
-    else:reason='prior_exact_model_comparison_retained'
-    stage(path,'catalog-refresh',lambda:refresh_current_catalogs(commit,path/'catalogs.json'))
-    publish('blocked',reason,decision=decision,attempt=identity);return True
+    if pointer.is_file():
+        known,_=read(pointer);root=Path(known['root'])
+        need(root.parent==STAGING and root.name.startswith(('rockingest-native-release-','rockingest-native-model-')) and
+             known.get('attemptId')==identity and sha256((root/'benchmark-qualification.json').read_bytes()).hexdigest()==known['benchmarkSha256'],
+             'native_client_prior_model_attempt_changed')
+        status=known['benchmarkStatus']
+        need(status in ('qualified','regressed','independent_replay_pending'),'native_client_prior_model_attempt_changed')
+        return {'attemptId':identity,'root':str(root),'state':'waiting' if status=='independent_replay_pending' else 'settled','benchmarkStatus':status}
+    attempt=STAGING/('rockingest-native-model-'+identity)
+    if (attempt/'terminal.json').is_file():
+        old,_=read(attempt/'terminal.json')
+        return {'attemptId':identity,'root':str(attempt),'state':'waiting' if old.get('benchmarkStatus') in ('candidate_pending','route_refused') else 'settled',
+                'benchmarkStatus':old.get('benchmarkStatus','terminal')}
+    if attempt.exists():
+        # No new attempt is allowed on an orphaned/incomplete native study.
+        # Global active custody / stage receipts must settle independently.
+        return {'attemptId':identity,'root':str(attempt),'state':'unconfirmed','benchmarkStatus':'native_dispatch_unconfirmed'}
+    return None
+
+def walk_model_candidates(discovery,roster,images,runner_sha,*,lookup=prior_model_attempt):
+    pairs=discovery.get('candidates',[{'old':discovery['old'],'new':discovery['new']}])
+    need(isinstance(pairs,list) and 0<len(pairs)<=4096 and
+         all(isinstance(x,dict) and set(x)=={'old','new'} and isinstance(x['old'],dict) and isinstance(x['new'],dict) for x in pairs) and
+         len({freeze.digest(x) for x in pairs})==len(pairs) and {'old':discovery['old'],'new':discovery['new']} in pairs,
+         'native_client_model_candidate_roster_invalid')
+    skipped=[];fresh=[];seen=set()
+    for pair in pairs:
+        key=model_identity(images,roster,pair['old'],pair['new'],runner_sha)
+        need(key not in seen,'native_client_model_candidate_roster_ambiguous');seen.add(key)
+        prior=lookup(key)
+        # Read exact previous identity as well; an already observed legacy
+        # attempt on this still-current roster is not a new reservation.
+        if prior is None:
+            legacy=legacy_model_identity(images,roster,pair['old'],pair['new'],runner_sha)
+            if legacy!=key:prior=lookup(legacy)
+        if prior is None:fresh.append((key,pair))
+        else:skipped.append(prior)
+    # If a native attempt could still be unresolved, do not open another
+    # global campaign. Waiting independent checks are settled native work
+    # and can be skipped without blocking unrelated eligible pairs.
+    unknown=any(x['state']=='unconfirmed' for x in skipped)
+    return (fresh[0] if fresh and not unknown else None),{'candidateCount':len(pairs),'freshCount':len(fresh),
+        'candidateRosterComplete':'candidates' in discovery,'prior':skipped,'unconfirmed':unknown}
 
 def release_generation(decision,catalogs):
     # Same immutable package generation despite new metadata receipt time.
@@ -280,16 +329,31 @@ def model_only(config,active,commit,tree,pins,decision,path):
     _,runner_sha=read(Path(config['benchmarkManifest']))
     roster,_=read(path/'catalogs.json')
     images={'engine':decision['liveRuntime']['engine']['imageId'],'automation':decision['liveRuntime']['auto_patch']['imageId']}
-    identity=model_identity(images,roster,discovery['old'],discovery['new'],runner_sha)
-    if prior_model_attempt(identity,config,path,commit,decision):return
-    attempt=STAGING/('rockingest-native-model-'+identity)
-    if (attempt/'terminal.json').is_file():
-        old,_=read(attempt/'terminal.json')
-        stage(path,'catalog-refresh',lambda:refresh_current_catalogs(commit,path/'catalogs.json'))
-        publish('blocked' if old['assignmentDecision']=='preserve_current' else 'no_change',
-                'prior_exact_model_comparison_retained',decision=decision,attempt=identity);return
     custody=ROOT/'active-attempt.json'
     need(not custody.exists(),'native_client_update_unconfirmed_predecessor')
+    chosen,walk=walk_model_candidates(discovery,roster,images,runner_sha)
+    dump(path/'model-candidate-walk.json',walk,immutable=True)
+    if chosen is None:
+        if walk['unconfirmed']:
+            publish('blocked','native_client_update_unconfirmed_predecessor',decision=decision);return
+        # At most one independent no-native recheck per daily scan; earlier
+        # waiting pairs cannot starve another fresh pair.
+        waiting=next((x for x in walk['prior'] if x['benchmarkStatus']=='independent_replay_pending'),None)
+        reason='other_candidate_comparisons_pending' if any(x['state']=='waiting' for x in walk['prior']) else 'prior_exact_model_comparisons_retained'
+        if not walk['candidateRosterComplete']:reason='registered_model_candidate_roster_incomplete'
+        if waiting:
+            root=Path(waiting['root'])
+            recheck=run('benchmark-qualify.py','--recheck-only',root,'--manifest',config['benchmarkManifest'],timeout=14400)
+            dump(path/'prior-model-recheck.json',recheck,immutable=True)
+            if recheck['eligibleForFreshCommissioning']:reason='prior_model_comparison_ready_for_fresh_commissioning'
+        stage(path,'catalog-refresh',lambda:refresh_current_catalogs(commit,path/'catalogs.json'))
+        publish('blocked',reason,decision=decision);return
+    identity,pair=chosen
+    discovery={**discovery,**pair,'walkSha256':sha256((path/'model-candidate-walk.json').read_bytes()).hexdigest(),
+               'walkStatus':{'freshCount':walk['freshCount'],'waitingCount':sum(x['state']=='waiting' for x in walk['prior']),
+                             'candidateRosterComplete':walk['candidateRosterComplete']}}
+    attempt=STAGING/('rockingest-native-model-'+identity)
+    need(not attempt.exists(),'native_client_update_unconfirmed_predecessor')
     attempt.mkdir(mode=0o700)
     selected=attempt/'discovery.json';dump(selected,discovery,immutable=True)
     plan_sha=dump(attempt/'model-plan.json',{'contract':'rockingest.native-client-model-study.v1',
@@ -329,13 +393,19 @@ def continue_model(config,attempt,context):
         '--qualification-sha',pack_sha,'--route-evidence',routes,'--route-sha',route_sha,
         '--manifest',config['benchmarkManifest'],'--expected-selection',selected,timeout=22*3600),identity=identity,lane='light')
     benchmark=attempt/'benchmark-qualification.json';bm,bm_sha=read(benchmark)
+    validate_model_assignment(routes,benchmark)
     control_clear(control);freeze.close(identity,bm_sha,'qualified' if bm.get('assignmentDecision')=='candidate_eligible' else 'refused')
     stage(attempt,'settings',lambda:apply_settings(commit,bm_sha,routes,benchmark))
     remember_model_attempt(attempt,read(routes)[0],bm)
     terminal={'assignmentDecision':bm['assignmentDecision'],'benchmarkSha256':bm_sha,'benchmarkStatus':bm['benchmarkStatus']}
     dump(attempt/'terminal.json',terminal,immutable=True)
     custody.unlink()
-    if bm['assignmentDecision']=='candidate_eligible' and bm.get('pendingOpportunityCount',0)>0:
+    selected_value,_=read(selected);walk_status=selected_value.get('walkStatus',{})
+    others=bool(walk_status.get('freshCount',1)>1 or walk_status.get('waitingCount',0)>0 or
+                walk_status.get('candidateRosterComplete') is False or bm.get('pendingOpportunityCount',0)>0)
+    if bm['assignmentDecision']!='candidate_eligible' and others:
+        publish('blocked','model_comparison_settled_other_candidates_pending',decision=decision,attempt=identity)
+    elif bm['assignmentDecision']=='candidate_eligible' and others:
         publish('blocked','stronger_model_assignment_verified_other_comparisons_pending',decision=decision,attempt=identity)
     else:
         publish('current' if bm['assignmentDecision']=='candidate_eligible' else 'blocked',

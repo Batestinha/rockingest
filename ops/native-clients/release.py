@@ -1041,11 +1041,16 @@ def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
         # Equal scores are not proof of cross-family superiority.
         import native_comparison as comparison
         require(bench.get('crossProviderComparisonEligible') is True and bench.get('crossProviderSelection')==selected and
-                any(c['new']['score']>c['old']['score'] for c in checks),'stronger_cross_provider_improvement_unproven')
+                ('newerReleaseBasis' in selected or any(c['new']['score']>c['old']['score'] for c in checks)),'stronger_cross_provider_improvement_unproven')
         try:comparison.validate_cross_commission(route,selected,commission,int(time.time()))
         except (ValueError,KeyError,TypeError,StopIteration):raise ValueError('stronger_cross_provider_scope_or_quota_unproven') from None
     else:
         require(selected.get('comparisonKind') is None and same_model_route_scope(old,new),'stronger_candidate_route_binding_changed')
+        if not old['reasoningSettings']:
+            import native_comparison as comparison
+            try:comparison.validate_default_commission(route,selected,commission,int(time.time()))
+            except (ValueError,KeyError,TypeError,StopIteration):raise ValueError('stronger_native_default_effort_unproven') from None
+        else:require('defaultEffortBasis' not in selected,'stronger_unexpected_default_basis')
     require(set(commission['roles'])==set(new['roles']) and 'engine' in new['roles'] and (new['provider']!='xai' or new['roles']==['engine']),'stronger_candidate_roles_invalid')
     total=0;attempts=set()
     for role,x in commission['roles'].items():

@@ -119,17 +119,94 @@ def verify_quota(receipt,binding,now,*,reserve=True,max_age=90):
              'native_client_subscription_quota_reserve')
     return expected
 
+def concrete_model_basis(provider,model):
+    name=model.get('model') if isinstance(model,dict) else None
+    if not isinstance(name,str) or not MODEL.fullmatch(name) or name.endswith(('-latest','-default','-preview')):return None,None
+    patterns={
+        'openai':(r'gpt-([1-9][0-9]*)(?:\.([0-9]+))?-([a-z]+)',{'luna':0,'sol':1,'astra':2}),
+        'anthropic':(r'claude-(opus|sonnet|haiku)-([1-9][0-9]*)(?:[-.]([0-9]+))?',{'haiku':0,'sonnet':1,'opus':2}),
+        'google':(r'gemini-([1-9][0-9]*)(?:\.([0-9]+))?-(flash-lite|flash|pro)',{'flash-lite':0,'flash':1,'pro':2}),
+        'xai':(r'grok-([1-9][0-9]*)(?:\.([0-9]+))?',{'':0})}
+    pattern,ranks=patterns.get(provider,(r'(?!)',{}));match=re.fullmatch(pattern,name)
+    age=tier=None
+    if match:
+        parts=match.groups()
+        if provider=='anthropic':label,major,minor=parts
+        elif provider=='xai':major,minor=parts;label=''
+        else:major,minor,label=parts
+        age=(int(major),int(minor or '0'));tier=ranks.get(label)
+    explicit=model.get('generation')
+    if explicit is not None:
+        if not isinstance(explicit,list) or not 1<=len(explicit)<=2 or not all(type(x) is int and 0<=x<=10000 for x in explicit):return None,None
+        actual=tuple(explicit+[0]*(2-len(explicit)))
+        if age is not None and age!=actual:return None,None
+        age=actual
+    return age,tier
+
+def same_account_comparison_basis(provider,old_model,new_model):
+    old_age,old_tier=concrete_model_basis(provider,old_model)
+    new_age,new_tier=concrete_model_basis(provider,new_model)
+    if old_age is None or new_age is None:return None
+    if new_age>old_age:return 'newer_generation'
+    if new_age==old_age and old_tier is not None and new_tier is not None and new_tier>old_tier:return 'higher_known_tier'
+    return None
+
+def release_date_basis(old_model,new_model):
+    # Cross-provider generations/tier names are incomparable. Only actual
+    # provider catalogue release dates can justify a nonregressed tie.
+    def stamp(value):
+        if type(value) is int and 946684800<=value<=4102444800:return value
+        if isinstance(value,str):
+            try:
+                parsed=datetime.fromisoformat(value.replace('Z','+00:00'))
+                if parsed.tzinfo is not None and 946684800<=parsed.timestamp()<=4102444800:return int(parsed.timestamp())
+            except (ValueError,OverflowError):pass
+        return None
+    a=stamp(old_model.get('releasedAt'));b=stamp(new_model.get('releasedAt'))
+    return {'oldReleasedAt':a,'newReleasedAt':b} if a is not None and b is not None and a<b<=datetime.now(timezone.utc).timestamp() else None
+
 def model_effort(model,provider,settings,*,explicit=False):
     need(isinstance(model,dict) and isinstance(settings,dict),'native_model_settings_unbound')
     key=EFFORT.get(provider)
     if explicit:
-        need(key and set(settings)=={key} and isinstance(settings[key],str) and settings[key]!='model_default',
+        if not settings and provider=='openai':
+            default=model.get('defaultReasoningEffort');efforts=model.get('reasoningEfforts')
+            need(isinstance(default,str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,80}',default) and default!='model_default' and isinstance(efforts,list) and default in efforts,
+                 'native_comparison_native_default_catalogue_unbound')
+        else:need(key and set(settings)=={key} and isinstance(settings[key],str) and settings[key]!='model_default',
              'native_comparison_exact_effort_required')
     if key in settings:
         efforts=model.get('reasoningEfforts')
         need(isinstance(efforts,list) and settings[key] in efforts,'native_comparison_effort_not_offered')
     modalities=model.get('inputModalities')
     need(modalities is None or isinstance(modalities,list) and 'image' in modalities,'native_comparison_vision_not_offered')
+    return model.get('defaultReasoningEffort') if not settings else settings.get(key)
+
+def default_request(route):
+    return {'method':'thread/start','model':route['model'],'modelProvider':'openai','ephemeral':True,
+            'approvalPolicy':'never','sandbox':'read-only','reasoningSettings':{},'forcedLoginMethod':'chatgpt'}
+
+def verify_default_effort(proof,account,route,role,catalogue,now,*,max_age=86400):
+    need(route['provider']=='openai' and route['reasoningSettings']=={} and isinstance(proof,dict),
+         'native_comparison_native_default_response_unbound')
+    model=shortlist_catalogue(catalogue,account,now,model=route['model'])
+    default=model_effort(model,route['provider'],{},explicit=True)
+    binding={**account,'role':role,'model':route['model'],'reasoningSettingsSha256':digest({}),
+             'profileAccountSha256':catalogue['profileAccountSha256']}
+    need(all(proof.get(k)==v for k,v in binding.items()) and
+         proof.get('contract')=='rockingest.native-default-effort-observation.v1' and
+         proof.get('source')=='official-ephemeral-thread-start' and proof.get('catalogSha256')==catalogue['catalogSha256'] and
+         proof.get('request')==default_request(route) and
+         proof.get('effectiveEffort')==default and proof.get('modelPromptSubmitted') is False and
+         proof.get('providerCalls')==0 and proof.get('configuredSessionOnly') is True and
+         type(proof.get('observedAt')) is int and 0<=now-proof['observedAt']<=max_age,
+         'native_comparison_native_default_response_unbound')
+    projection=proof.get('response')
+    need(isinstance(projection,dict) and projection.get('model')==route['model'] and projection.get('modelProvider')=='openai' and
+         projection.get('reasoningEffort')==default and projection.get('ephemeral') is True and projection.get('turnCount')==0 and
+         projection.get('approvalPolicy')=='never' and isinstance(projection.get('cliVersion'),str) and
+         proof.get('responseSha256')==digest(projection),'native_comparison_native_default_response_unbound')
+    return default
 
 def shortlist_catalogue(value,account,now,*,model=None):
     need(isinstance(value,dict) and value.get('accountRef')==account['accountRef'] and value.get('provider')==account['provider'] and
@@ -170,6 +247,10 @@ def validate_current_route(base,route,now):
         except (ValueError,TypeError,KeyError):raise ValueError('native_comparison_incumbent_quota_unbound') from None
         need(-180<=now-started<=24*3600 and digest(quota)==matches[0].get('quotaBeforeSha256'),'native_comparison_incumbent_quota_unbound')
         verify_quota(quota,b,started)
+        if not route['reasoningSettings']:
+            proof=matches[0].get('defaultEffortObservation')
+            need(isinstance(proof,dict) and matches[0].get('defaultEffortObservationSha256')==digest(proof),'native_comparison_native_default_response_unbound')
+            verify_default_effort(proof,a,route,role,cats[0],started,max_age=90)
     need(len(profiles)==1,'native_comparison_incumbent_profile_changed_between_roles')
     return a,catalogs
 
@@ -205,6 +286,10 @@ def validate_selection(base,selected,now):
     """Independently constrain both arms; a selector is never authority."""
     kind=selected.get('comparisonKind') if isinstance(selected,dict) else None
     scope={'oldRouteKey','new','tasks'}
+    default_kind=isinstance(selected,dict) and 'defaultEffortBasis' in selected
+    if default_kind:scope|={'defaultEffortBasis'}
+    release_kind=isinstance(selected,dict) and 'newerReleaseBasis' in selected
+    if release_kind:scope|={'newerReleaseBasis'}
     need(isinstance(selected,dict) and (set(selected)==scope if kind is None else
          kind=='cross_provider_existing_routes' and set(selected)==scope|{'comparisonKind','candidateRouteKey','targetOrder'}),
          'native_client_candidate_selection_unbound')
@@ -221,11 +306,16 @@ def validate_selection(base,selected,now):
         candidates=[r for r in base['assignedRoutes'] if r['routeKey']==selected['candidateRouteKey']]
         need(len(candidates)==1,'native_comparison_cross_route_not_commissioned')
         candidate=candidates[0]
-        need({old['provider'],candidate['provider']}=={'openai','anthropic'} and
+        need(not default_kind and bool(old['reasoningSettings']) and bool(candidate['reasoningSettings']) and {old['provider'],candidate['provider']}=={'openai','anthropic'} and
              old['accountRef']!=candidate['accountRef'] and candidate['roles']==old['roles'] and candidate['tasks']==old['tasks'] and
              all(candidate[k]==new[k] for k in new),'native_comparison_cross_route_scope_changed')
         need(selected['targetOrder']==cross_order_plan(base,old,candidate),'native_comparison_target_order_changed')
-        account,_=validate_current_route(base,candidate,now)
+        account,candidate_cats=validate_current_route(base,candidate,now)
+        if release_kind:
+            for prior_cat,new_cat in zip(catalogs,candidate_cats):
+                d=release_date_basis(shortlist_catalogue(prior_cat,incumbent,now,model=old['model']),
+                     shortlist_catalogue(new_cat,account,now,model=candidate['model']))
+                need(d is not None and d==selected['newerReleaseBasis'],'native_comparison_cross_newer_release_unbound')
         attempts=set()
         for r in (old,candidate):
             for role in r['roles']:
@@ -239,8 +329,17 @@ def validate_selection(base,selected,now):
     need(all(new[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and
          new['model']!=old['model'] and new['provider'] in ENGINEERING_WIRE,
          'native_comparison_same_account_provider_settings_required')
+    need(not release_kind,'native_comparison_unexpected_cross_release_basis')
     for cat in catalogs:
-        model_effort(shortlist_catalogue(cat,incumbent,now,model=new['model']),new['provider'],new['reasoningSettings'],explicit=True)
+        new_entry=shortlist_catalogue(cat,incumbent,now,model=new['model'])
+        old_entry=shortlist_catalogue(cat,incumbent,now,model=old['model'])
+        need(same_account_comparison_basis(old['provider'],old_entry,new_entry) is not None,'native_comparison_candidate_age_or_tier_unbound')
+        replacement=model_effort(new_entry,new['provider'],new['reasoningSettings'],explicit=True)
+        if not old['reasoningSettings']:
+            original=model_effort(shortlist_catalogue(cat,incumbent,now,model=old['model']),old['provider'],{},explicit=True)
+            need(default_kind and selected['defaultEffortBasis']=={'old':original,'new':replacement},
+                 'native_comparison_native_default_basis_changed')
+        else:need(not default_kind,'native_comparison_unexpected_default_basis')
     return old,incumbent
 
 
@@ -267,7 +366,13 @@ def validate_cross_commission(base,selected,commission,now):
         oldcats=[v for v in prior['catalogs'] if v['accountRef']==account['accountRef']]
         need(len(cats)==len(oldcats)==1 and cats[0]['profileAccountSha256']==oldcats[0]['profileAccountSha256'],
              'native_comparison_cross_candidate_profile_changed')
-        model_effort(shortlist_catalogue(cats[0],account,now,model=new['model']),new['provider'],new['reasoningSettings'],explicit=True)
+        candidate_entry=shortlist_catalogue(cats[0],account,now,model=new['model'])
+        model_effort(candidate_entry,new['provider'],new['reasoningSettings'],explicit=True)
+        if 'newerReleaseBasis' in selected:
+            old_account=next(a for a in base['enabledAccounts'] if a['accountRef']==old['accountRef'])
+            old_cat=next(c for c in prior['catalogs'] if c['accountRef']==old['accountRef'])
+            d=release_date_basis(shortlist_catalogue(old_cat,old_account,now,model=old['model']),candidate_entry)
+            need(d==selected['newerReleaseBasis'],'native_comparison_cross_newer_release_unbound')
         quota=r['quotaBefore']
         binding={**account,'role':role,'model':new['model'],'reasoningSettingsSha256':digest(new['reasoningSettings']),
                  'profileAccountSha256':cats[0]['profileAccountSha256']}
@@ -286,3 +391,34 @@ def native_binding(route,role):
     return {'provider':route['provider'],'accessType':'subscription','accountRef':route['accountRef'],'model':route['model'],
             'reasoningSettings':route['reasoningSettings'],'fallbacks':[],'stockAdapter':role,
             'providerModelEcho':'exact_model_reported' if route['provider']=='anthropic' else 'not_reported_by_stock_exec'}
+
+
+def validate_default_commission(base,selected,commission,now):
+    old,account=validate_selection(base,selected,now)
+    new=commission['newRoute']
+    need(old['reasoningSettings']==new['reasoningSettings']=={} and commission['assignmentSha256']==base['assignmentSha256'] and
+         commission['oldRouteKey']==old['routeKey'] and all(new[k]==selected['new'][k] for k in selected['new']) and
+         new['roles']==old['roles'] and new['tasks']==old['tasks']==selected['tasks'] and set(commission['roles'])==set(new['roles']),
+         'native_comparison_default_commission_scope_changed')
+    earlier={r['attemptId'] for v in base['roles'].values() for r in v['routes']};attempts=set()
+    for role in new['roles']:
+        value=commission['roles'][role];prior=base['roles'][role]
+        need((value['imageId'],value['reference'])==(prior['imageId'],prior['reference']) and
+             len(value['routes'])==1 and not value.get('unavailableRoutes'),'native_comparison_default_commission_role_changed')
+        r=value['routes'][0];need(HEXLIKE(r.get('attemptId')) and r['attemptId'] not in earlier|attempts and
+            all(r.get(k)==v for k,v in new.items()) and r['passed'] is True and r.get('nativeRequestBinding')==native_binding(new,role),
+            'native_comparison_default_commission_attempt_changed')
+        attempts.add(r['attemptId'])
+        cats=[v for v in value['catalogs'] if v['accountRef']==account['accountRef']]
+        oldcats=[v for v in prior['catalogs'] if v['accountRef']==account['accountRef']]
+        need(len(cats)==len(oldcats)==1 and cats[0]['profileAccountSha256']==oldcats[0]['profileAccountSha256'],
+             'native_comparison_default_commission_profile_changed')
+        started=int(datetime.fromisoformat(r['attemptStartedAt'].replace('Z','+00:00')).timestamp())
+        need(-180<=now-started<=24*3600 and digest(r['quotaBefore'])==r['quotaBeforeSha256'],'native_comparison_default_commission_quota_changed')
+        b={**account,'role':role,'model':new['model'],'reasoningSettingsSha256':digest({}),'profileAccountSha256':cats[0]['profileAccountSha256']}
+        verify_quota(r['quotaBefore'],b,started)
+        proof=r.get('defaultEffortObservation')
+        need(isinstance(proof,dict) and digest(proof)==r.get('defaultEffortObservationSha256'),'native_comparison_native_default_response_unbound')
+        need(verify_default_effort(proof,account,new,role,cats[0],started,max_age=90)==selected['defaultEffortBasis']['new'],
+             'native_comparison_native_default_basis_changed')
+    return True

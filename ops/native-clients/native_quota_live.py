@@ -16,7 +16,7 @@ from gemini_models import native_model_list_argv,oauth_profile_settings,parse_mo
 
 ACCOUNT_ROOT=Path('/etc/topomare/rockingest/secrets/agent-connections')
 PINS=Path('/app/native-client-pins.json')
-CMD={'anthropic':'claude','google':'gemini','xai':'grok'}
+CMD={'openai':'codex','anthropic':'claude','google':'gemini','xai':'grok'}
 
 def credential_scope(account):
     p=Path(account['credential_file']);s=p.lstat()
@@ -226,15 +226,9 @@ def read_bound_quota(account,route,role,*,require_reserve=True,expected_profile=
     c.verify_quota(receipt,bind,int(now()),reserve=require_reserve)
     return receipt
 
-def old_runtime_openai_catalogue(account):
-    """Old role compatibility using the same stock native auth isolation.
-
-    The historical stock function lacks strict pagination; don't assert its
-    old truncated projection is complete. Reopen the exact official native
-    model/list pages in its existing validated staged profile.
-    """
+def isolated_openai_rpc(account,visitor):
+    """Bounded stock metadata-only app-server in the exact staged account."""
     import selectors,signal
-    from climbing_ingest_worker.agent_catalog import catalog_entries
     from climbing_ingest_worker.agent_runtime import openai_renewal_lease,native_client_slot
     from climbing_ingest_worker.codex_environment import (codex_child_process_config,codex_popen_kwargs,
         disposable_codex_directory,stage_codex_home,synchronize_refreshed_codex_auth,require_child_uid_reaped)
@@ -250,11 +244,14 @@ def old_runtime_openai_catalogue(account):
             p.stdin.write(c.canonical(message)+b'\n');p.stdin.flush()
         def rpc(id,method,params=None):
             nonlocal pending,total
+            c.need(method in ('initialize','model/list','thread/start'),'native_client_metadata_rpc_not_allowed')
             send({'id':id,'method':method,**({'params':params} if params is not None else {})})
             while time.monotonic()<deadline:
                 while b'\n' in pending:
                     line,pending=pending.split(b'\n',1)
                     value=json.loads(line)
+                    c.need(value.get('method') not in ('turn/started','turn/completed','item/started','item/completed'),
+                           'native_client_metadata_unexpected_model_turn')
                     if value.get('id')!=id:continue
                     c.need('error' not in value and isinstance(value.get('result'),dict),'native_client_openai_catalogue_rpc_refused')
                     return value['result']
@@ -270,15 +267,7 @@ def old_runtime_openai_catalogue(account):
         try:
             rpc(1,'initialize',{'clientInfo':{'name':'rockingest','title':'Rockingest','version':'1.0'}})
             send({'method':'initialized','params':{}})
-            items=[];cursor=None;seen=set()
-            for page in range(5):
-                value=rpc(page+2,'model/list',{'limit':100,'includeHidden':False,'cursor':cursor})
-                data=value.get('data');c.need(isinstance(data,list) and len(items)+len(data)<=500,'native_client_openai_catalogue_page_bound')
-                items.extend(data);cursor=value.get('nextCursor')
-                if cursor is None:break
-                c.need(isinstance(cursor,str) and 0<len(cursor)<=2048 and cursor not in seen,'native_client_openai_catalogue_cursor_invalid');seen.add(cursor)
-            entries=catalog_entries(items,codex=True)
-            c.need(cursor is None and 0<len(entries)==len(items)<=500,'native_client_openai_catalogue_incomplete')
+            result=visitor(rpc,root)
         finally:
             try:
                 if p.poll() is None:
@@ -290,7 +279,66 @@ def old_runtime_openai_catalogue(account):
                 s.close()
                 for stream in (p.stdin,p.stdout,p.stderr):stream.close()
     _,after=actual_account(account);c.need(after==identity,'native_quota_credential_account_changed')
-    return entries,profile_hash('openai',identity)
+    return result,profile_hash('openai',identity)
+
+
+def old_runtime_openai_catalogue(account):
+    """Complete actual native model/list on older stock runtime."""
+    from climbing_ingest_worker.agent_catalog import catalog_entries
+    def visit(rpc,root):
+        items=[];cursor=None;seen=set()
+        for page in range(5):
+            value=rpc(page+2,'model/list',{'limit':100,'includeHidden':False,'cursor':cursor})
+            data=value.get('data');c.need(isinstance(data,list) and len(items)+len(data)<=500,'native_client_openai_catalogue_page_bound')
+            items.extend(data);cursor=value.get('nextCursor')
+            if cursor is None:break
+            c.need(isinstance(cursor,str) and 0<len(cursor)<=2048 and cursor not in seen,'native_client_openai_catalogue_cursor_invalid');seen.add(cursor)
+        entries=catalog_entries(items,codex=True)
+        c.need(cursor is None and 0<len(entries)==len(items)<=500,'native_client_openai_catalogue_incomplete')
+        return entries
+    return isolated_openai_rpc(account,visit)
+
+
+def default_response_projection(result,model,version):
+    # Pinned official v0.174 ThreadStartResponse carries *configured
+    # session*, not per-turn telemetry. A null result is not a fallback.
+    thread=result.get('thread',{})
+    effective=result.get('reasoningEffort')
+    c.need(result.get('model')==model and result.get('modelProvider')=='openai' and
+           isinstance(effective,str) and bool(effective) and result.get('approvalPolicy')=='never' and
+           thread.get('ephemeral') is True and thread.get('turns')==[] and thread.get('cliVersion')==version and
+           thread.get('path') is None and thread.get('forkedFromId') is None and thread.get('parentThreadId') is None and
+           thread.get('model') in (None,model) and thread.get('modelProvider')=='openai' and
+           thread.get('reasoningEffort') in (None,effective),'native_client_default_effort_response_unavailable')
+    return {'model':model,'modelProvider':'openai','reasoningEffort':effective,'ephemeral':True,
+            'turnCount':0,'approvalPolicy':'never','cliVersion':version}
+
+
+def openai_default_effort(account,route,role,catalogue):
+    c.need(route['provider']=='openai' and route['reasoningSettings']=={},'native_client_default_effort_route_unbound')
+    public=c.account_binding(account)
+    entry=c.shortlist_catalogue(catalogue,public,int(time.time()),model=route['model'])
+    effective=c.model_effort(entry,'openai',{},explicit=True)
+    version=pinned_version('openai')
+    def visit(rpc,root):
+        # Same staged auth, no user config or requested effort override;
+        # open an ephemeral read-only thread and NEVER send turn/start.
+        result=rpc(2,'thread/start',{'model':route['model'],'modelProvider':'openai','cwd':str(root),
+            'ephemeral':True,'approvalPolicy':'never','sandbox':'read-only','config':{
+                'forced_login_method':'chatgpt','allow_login_shell':False,'features.shell_snapshot':False}})
+        return default_response_projection(result,route['model'],version)
+    response,profile=isolated_openai_rpc(account,visit)
+    c.need(profile==catalogue['profileAccountSha256'] and response['reasoningEffort']==effective,
+           'native_client_default_effort_catalogue_response_mismatch')
+    now=int(time.time())
+    proof={'contract':'rockingest.native-default-effort-observation.v1',**c.route_binding(account,route,role,profile),
+        'source':'official-ephemeral-thread-start','catalogSha256':catalogue['catalogSha256'],'effectiveEffort':effective,
+        'request':c.default_request(route),
+        'response':response,'responseSha256':c.digest(response),'observedAt':now,'configuredSessionOnly':True,
+        'modelPromptSubmitted':False,'providerCalls':0}
+    c.verify_default_effort(proof,public,route,role,catalogue,now)
+    return proof
+
 
 def openai_catalogue(account):
     """Capability detection avoids claiming newer runtime code on old roles."""

@@ -46,6 +46,10 @@ def build(original,output,source_commit):
     start=int(datetime.fromisoformat(canary['attemptStartedAt'].replace('Z','+00:00')).timestamp())
     need(-180<=now-start<=24*3600 and comparison.digest(canary['quotaBefore'])==canary['quotaBeforeSha256'],'registered_model_commission_stale')
     comparison.verify_quota(canary['quotaBefore'],comparison.route_binding(account,route,'engine',cat['profileAccountSha256']),start)
+    if not route['reasoningSettings']:
+        proof=canary['defaultEffortObservation']
+        need(comparison.digest(proof)==canary['defaultEffortObservationSha256'],'registered_default_effort_receipt_changed')
+        comparison.verify_default_effort(proof,public,route,'engine',cat,start,max_age=90)
     c={k:account[k] for k in ('id','provider','access_type','credential_file','endpoint','capabilities','enabled') if k in account}
     caps=dict(c['capabilities']);caps['nativeComparisonProfileSha256']=cat['profileAccountSha256']
     caps['modelCatalog']={'source':'subscription_client','stale':False,'fetchedAt':cat['checkedAt'],'models':[v['model'] for v in cat['models']],'entries':cat['models'],
@@ -55,6 +59,7 @@ def build(original,output,source_commit):
     patch(r,"old['provider']==new['provider']=='openai'","old['provider']==new['provider'] and old['provider'] in COMPARATOR_PROVIDERS")
     patch(r,"    need(old['accountRef']==new['accountRef'] and old['provider']==new['provider'] and old['provider'] in COMPARATOR_PROVIDERS and old['reasoningSettings']==new['reasoningSettings'],'registered_pair_account_or_effort_changed')\n    account=next(x for x in private['accounts'] if x['accountRef']==old['accountRef'])",
         """    comparison.validate_selection(evidence,sel['new'],int(time.time()))
+    if 'defaultEffortBasis' in sel['new']:comparison.validate_default_commission(evidence,sel['new'],commission,int(time.time()))
     cross=sel['new'].get('comparisonKind')=='cross_provider_existing_routes'
     if cross:
         comparison.validate_cross_commission(evidence,sel['new'],commission,int(time.time()))

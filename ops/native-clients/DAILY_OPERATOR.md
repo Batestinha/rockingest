@@ -837,3 +837,44 @@ CLI descendant (exact executable, immutable pull arguments, process start
 and pinned PID handle). It never signals the daemon. A closed pressure stop
 defers; an unresolved child retains its guard/lease and blocks another pull.
 A complete exact local immutable ref is reopened without a second transfer.
+
+### Complete model opportunity walk and native defaults
+
+The registered discovery response now lists all bounded distinct eligible
+old/new pairs, not just its first suggestion. The daily model-only scheduler
+persists the walk, skips exact durable terminal or independently waiting
+pairs, and launches the next fresh pair. An uncertain native attempt blocks
+new admissions; no refresh or retry fabricates settlement. At most one
+zero-native checker recheck is performed when no fresh eligible pair remains.
+The exact current pair identity binds the old route, selected account
+generations, both immutable role images, configured settings/default basis
+and pinned runner; unrelated account/route changes no longer reset new
+measurements. Legacy exact prior identities are checked in addition. Older
+runner responses lacking the complete roster retain an explicit incomplete
+coverage status. The freshly commissioned selection must still contain the
+chosen pair, even if it is no longer the first proposal.
+
+A concrete authenticated provider ID with a strictly newer recognized
+numeric generation is a comparison candidate even if its tier is not ranked.
+Equal-generation unknown tiers remain pending. Actual earlier d50 metadata
+has GPT-6.1 Terra (reported default low) and GPT-6 Astra (medium); these
+historical catalogue rows are metadata only. Empty saved reasoning settings
+remain empty in canary, benchmark and settings owner writes. OpenAI's pinned
+native ephemeral thread/start response must report the same exact configured
+model and default effort as the authenticated catalog, with no turns, no
+user prompt and same account/profile/generation. This is configured-session
+evidence, not per-turn inference telemetry. It is paired with the ordinary
+actual vision/schema canary and quota receipt; null, failed, crossed or stale
+configuration responses cannot authorize a default-mode comparison. An
+incumbent's ordinary client-only canary can still qualify when optional
+default-mode evidence is absent. A new default-mode comparison requires its
+own valid response before native dispatch. The independent release gate and
+normal settings owner separately bind both proofs; no effort is invented or
+written into an empty configuration. See the pinned native protocol
+https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/app-server-protocol/schema/typescript/v2/ThreadStartResponse.ts.
+Cross-provider mere equal results do not reorder existing choices; a
+nonregressed tie can qualify only when both actual authenticated catalogs
+also provide exact observed chronological release dates establishing the
+newer model, independently repeated in candidate evidence. Otherwise a
+strict independent score improvement is required. No new accounts or
+provider fallbacks are authorized.

@@ -83,6 +83,20 @@ def compare(base,new,case,expected):
     return (new['score']>=base['score'] and sets[0][0]<=sets[1][0] and
             sets[1][1]<=sets[0][1] and sets[1][2]<=sets[0][2])
 
+def candidate_pairs(value):
+    # Older registered runner may supply only the first exact pair. Do not
+    # imply a complete opportunity roster when the field is absent.
+    if value.get('decision')!='benchmark':
+        need(not value.get('candidates'),'native_client_model_candidate_roster_invalid')
+        return []
+    pairs=value.get('candidates',[{'old':value.get('old'),'new':value.get('new')}])
+    need(isinstance(pairs,list) and 0<len(pairs)<=4096 and
+         all(isinstance(x,dict) and set(x)=={'old','new'} and isinstance(x['old'],dict) and
+             isinstance(x['new'],dict) and x['old']!=x['new'] for x in pairs) and
+         len({freeze.digest(x) for x in pairs})==len(pairs) and
+         {'old':value.get('old'),'new':value.get('new')} in pairs,'native_client_model_candidate_roster_invalid')
+    return pairs
+
 def selection_visibility(value):
     """Retain exact observed but not executable opportunities; no false pass."""
     decision=value.get('decision')
@@ -97,7 +111,9 @@ def selection_visibility(value):
         need(count>0 and value.get('old') is None and value.get('new') is None,'native_client_pending_model_candidate_unbound')
     elif decision=='no_stronger_candidate':
         need(count==0 and value.get('old') is None and value.get('new') is None,'native_client_model_visibility_inconsistent')
-    return {'pendingOpportunityCount':count,'opportunities':details,'accountCoverage':coverage}
+    pairs=candidate_pairs(value)
+    return {'pendingOpportunityCount':count,'opportunities':details,'accountCoverage':coverage,
+            'eligiblePairCount':len(pairs),'candidateRosterComplete':'candidates' in value}
 
 
 def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=invoke,expected_selection=None):
@@ -129,8 +145,11 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
          selection['providerCalls']==0 and selection['paidApiModelCalls']==0,'native_client_benchmark_selection_invalid')
     if expected_selection is not None:
         expected,_=read(expected_selection)
-        need(selection['decision']==expected['decision'] and selection.get('old')==expected.get('old') and
-             selection.get('new')==expected.get('new'),'native_client_model_discovery_changed')
+        chosen={'old':expected.get('old'),'new':expected.get('new')}
+        need(selection['decision']==expected['decision']=='benchmark' and
+             selection['assignmentSha256']==expected.get('assignmentSha256') and
+             chosen in candidate_pairs(selection),'native_client_model_discovery_changed')
+        selection={**selection,**chosen}
     visibility=selection_visibility(selection)
     selection_sha=dump(directory/'selection.json',selection,immutable=True)
     common={**common,**visibility}
@@ -150,7 +169,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     old_row=next((r for r in routes['assignedRoutes'] if r['routeKey']==chosen['oldRouteKey']),None)
     need(old_row and old=={k:old_row[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')},
          'native_client_benchmark_incumbent_unbound')
-    need(set(chosen)=={'oldRouteKey','new','tasks'} or chosen.get('comparisonKind')=='cross_provider_existing_routes' and set(chosen)=={'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey','targetOrder'},'native_client_benchmark_selection_invalid')
+    need(set(chosen) in ({'oldRouteKey','new','tasks'},{'oldRouteKey','new','tasks','defaultEffortBasis'}) or chosen.get('comparisonKind')=='cross_provider_existing_routes' and set(chosen) in ({'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey','targetOrder'},{'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey','targetOrder','newerReleaseBasis'}),'native_client_benchmark_selection_invalid')
     # The independently registered runner proposes, but cannot authorize
     # a different account/provider/settings or an unqualified incumbent.
     try:comparison.validate_selection(routes,chosen,int(time.time()))
@@ -171,6 +190,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
         commissioned=canary.stronger_candidate(commission_dir,routes,chosen)
         if chosen.get('comparisonKind')=='cross_provider_existing_routes':
             comparison.validate_cross_commission(routes,chosen,commissioned,int(time.time()))
+        if 'defaultEffortBasis' in chosen:comparison.validate_default_commission(routes,chosen,commissioned,int(time.time()))
     except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
         # Optional stronger-model failure need not invalidate the already
         # qualified current assignments, but *only* when the exact native
@@ -220,7 +240,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     cross=chosen.get('comparisonKind')=='cross_provider_existing_routes'
     # Different families have no objective generation ordering. Equal
     # outcomes can qualify both routes, but do not warrant reordering.
-    eligible=accepted and (not cross or any(r['new']['score']>r['old']['score'] for r in records))
+    eligible=accepted and (not cross or 'newerReleaseBasis' in chosen or any(r['new']['score']>r['old']['score'] for r in records))
     return {**common,'benchmarkStatus':'qualified' if accepted else 'independent_replay_pending' if pending else 'regressed','providerCalls':calls,
             'selectionSha256':selection_sha,'independentChecks':records,'pendingIndependentChecks':pending,
             # The candidate can later switch only through normal authenticated

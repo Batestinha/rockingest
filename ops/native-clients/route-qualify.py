@@ -419,7 +419,7 @@ def catalog(account,role,metadata_only=False):
         raise ValueError('native_client_account_catalog_unavailable')
     need(isinstance(entries,list) and (0<=len(entries)<=500 if metadata_evidence is not None else 0<len(entries)<=500),'native_client_account_catalog_unavailable')
     fields=('model','displayName','inputModalities','reasoningEfforts','defaultReasoningEffort','family','modelClass',
-            'generation','releaseChannel','outputLimit','contextWindow')
+            'generation','releaseChannel','releasedAt','outputLimit','contextWindow')
     models=[{k:e[k] for k in fields if k in e} for e in entries]
     return entries,{'accountRef':account['accountRef'],'provider':account['provider'],'accessType':account['access_type'],
         'source':source,'checkedAt':datetime.now(timezone.utc).isoformat(),'catalogSha256':f.digest(models),'models':models,
@@ -427,7 +427,7 @@ def catalog(account,role,metadata_only=False):
             'complete':True,'catalogReadMode':read_mode,'profileAccountSha256':profile_sha} if source=='subscription_client' else {}),
         **({'metadataEvidence':metadata_evidence,'complete':metadata_evidence['complete']} if metadata_evidence else {})}
 
-def native_canary(account,route,role,entries,path,quota_before):
+def native_canary(account,route,role,entries,path,quota_before,default_proof=None):
     from climbing_ingest_worker.agent_runtime import AgentRequest,subscription,strict_json
     from climbing_ingest_worker.codex_environment import disposable_codex_directory,prepare_codex_workspace,codex_child_process_config
     from climbing_ingest_worker.native_reasoning import settings_error
@@ -466,7 +466,8 @@ def native_canary(account,route,role,entries,path,quota_before):
         comparison.verify_quota(quota_before,binding,int(time.time()))
         started=datetime.now(timezone.utc).isoformat();quota_sha=f.digest(quota_before)
         save(path/'intent.json',{'routeKey':route['routeKey'],'attemptId':attempt,'imageSha256':image_sha,
-                                 'schemaSha256':f.digest(SCHEMA),'checkedAt':started,'quotaBeforeSha256':quota_sha})
+                                 'schemaSha256':f.digest(SCHEMA),'checkedAt':started,'quotaBeforeSha256':quota_sha,
+                                 **({'defaultEffortObservationSha256':f.digest(default_proof)} if default_proof else {})})
         answer,usage=subscription(local,route['model'],request,executor)
         # The native answer returned to the controller is a settled call
         # even if structured/schema matching rejects its contents.
@@ -491,10 +492,12 @@ def native_canary(account,route,role,entries,path,quota_before):
                 'nativeResponseSha256':sha256(answer.encode()).hexdigest(),
                 'imageSha256':image_sha,'schemaSha256':f.digest(SCHEMA),'checkedAt':datetime.now(timezone.utc).isoformat(),
                 'passed':passed,'reason':reason}
+        if default_proof:
+            result.update(defaultEffortObservation=default_proof,defaultEffortObservationSha256=f.digest(default_proof))
         save(path/'receipt.json',result);need(passed,'native_client_vision_schema_canary_failed')
         return result
 
-def canary_observation(account,route,role,entries,path,catalogue):
+def canary_observation(account,route,role,entries,path,catalogue,*,require_default=False,expected_default=None):
     from climbing_ingest_worker.agent_runtime import credential_lock
     # The separate qualification lock covers quota+native reservation in
     # this role; the ordinary stock renewal/native locks still apply.
@@ -502,9 +505,20 @@ def canary_observation(account,route,role,entries,path,catalogue):
     comparison.shortlist_catalogue(catalogue,account_ref,int(time.time()),model=route['model'])
     expected=catalogue['profileAccountSha256']
     with credential_lock(account['credential_file'],'native-qualification-quota',timeout=5):
+        proof=None
+        if route['provider']=='openai' and route['reasoningSettings']=={}:
+            try:
+                proof=native_quota_live.openai_default_effort(account,route,role,catalogue)
+                need(expected_default is None or proof['effectiveEffort']==expected_default,'native_client_candidate_default_effort_changed')
+                save(path/'default-effort.json',proof)
+            except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
+                proof=None
+                save(path/'default-effort-unavailable.json',{'reason':'native_default_response_unavailable','modelPromptSubmitted':False})
+                need(not require_default,'native_client_candidate_default_effort_unavailable')
         before=quota(account,route,role,require_reserve=False,expected_profile=expected);save(path/'quota.json',before)
         comparison.verify_quota(before,comparison.route_binding(account,route,role,expected),int(time.time()))
-        result=native_canary(account,route,role,entries,path,before)
+        if proof:comparison.verify_default_effort(proof,account_ref,route,role,catalogue,int(time.time()),max_age=90)
+        result=native_canary(account,route,role,entries,path,before,default_proof=proof)
         # Retain post-call measured evidence independently; depletion is a
         # future deferral, never a second call or erased result.
         try:
@@ -545,9 +559,14 @@ def peer(scope_path,out,role,metadata_only=False):
                 q,_=read(path/'quota.json');intent,_=read(path/'intent.json')
                 need(q==prior['quotaBefore'] and f.digest(q)==prior['quotaBeforeSha256']==intent['quotaBeforeSha256'],
                      'native_client_previous_quota_receipt_changed')
+            if 'defaultEffortObservation' in prior:
+                d,_=read(path/'default-effort.json');intent,_=read(path/'intent.json')
+                need(d==prior['defaultEffortObservation'] and f.digest(d)==prior['defaultEffortObservationSha256']==intent.get('defaultEffortObservationSha256'),
+                     'native_client_previous_default_effort_receipt_changed')
+            if scope.get('comparisonDefaultRequired') is True:need('defaultEffortObservation' in prior,'native_client_candidate_default_effort_unavailable')
             routes.append(prior);continue
         path.mkdir(mode=0o700)
-        routes.append(canary_observation(a,route,role,values,path,cat))
+        routes.append(canary_observation(a,route,role,values,path,cat,require_default=True,expected_default=scope.get('comparisonDefaultExpected')) if scope.get('comparisonDefaultRequired') is True else canary_observation(a,route,role,values,path,cat))
     def group(r):return (r['provider'],r['model'],f.digest(r['reasoningSettings']),tuple(r['tasks']))
     need({group(r) for r in expected}=={group(r) for r in routes},
          'native_client_assigned_model_without_candidate_canary')
@@ -710,6 +729,7 @@ def stronger_candidate(root,base,selected):
         witness={**scope,'accounts':[a for a in private['accounts'] if a['accountRef'] in (old['accountRef'],new['accountRef'])]}
         need(len(witness['accounts'])==2,'native_comparison_cross_private_roster_changed')
         save(root/'cross-route-private.json',witness)
+    if 'defaultEffortBasis' in selected:scope.update(comparisonDefaultRequired=True,comparisonDefaultExpected=selected['defaultEffortBasis']['new'])
     scope_path=root/'new-route-private.json';save(scope_path,scope)
     roles={}
     for role in route['roles']:

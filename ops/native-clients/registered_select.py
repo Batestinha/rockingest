@@ -1,7 +1,7 @@
 """Same-account opportunities; observed model IDs are not capability proofs."""
 from datetime import datetime,timezone,timedelta
 import re
-from native_comparison import need,digest,shortlist_catalogue,cross_order_plan
+from native_comparison import need,digest,shortlist_catalogue,cross_order_plan,concrete_model_basis,same_account_comparison_basis,release_date_basis
 
 # Recognizable product families are only comparison candidates, never model
 # quality attestations. A newer cheaper/lower tier cannot replace a previous
@@ -55,6 +55,9 @@ def rough_generation(provider,model):
               'xai':r'grok-(\d+)(?:\.(\d+))?(?:-|$)'}
     m=re.match(patterns.get(provider,r'(?!)'),model)
     return (int(m[1]),int(m[2] or '0')) if m else None
+
+def concrete_age(provider,model,entry):
+    return concrete_model_basis(provider,entry)[0] if isinstance(entry,dict) and entry.get('model')==model else None
 
 def catalogue(account,rows,now):
     selected=[c for c in rows if c.get('accountRef')==account['accountRef'] and c.get('provider')==account['provider'] and c.get('accessType')==account['accessType']]
@@ -127,24 +130,27 @@ def selection(assignment,catalogues,*,now=None):
             pending=True;opportunities.append({**info,'status':'pending','reason':reason})
         if not row:continue
         provider=old['provider'];generation=model_generation(provider,old['model'])
-        old_rough=rough_generation(provider,old['model'])
+        old_entry=next((x for x in row['models'] if x['model']==old['model']),{})
+        old_age=concrete_age(provider,old['model'],old_entry)
         for model in row['models']:
             name=model['model']
             if name==old['model']:continue
-            newgen=model_generation(provider,name);new_rough=rough_generation(provider,name)
-            # Known aliases/non-family entries are not concrete newer model IDs.
-            if not newgen:
-                if not new_rough:
-                    prefix={'openai':'gpt-','anthropic':'claude-','google':'gemini-','xai':'grok-'}.get(provider)
-                    if not prefix or not name.startswith(prefix) or name.endswith(('-latest','-default')):continue
-                elif old_rough and new_rough<=old_rough:continue
+            newgen=model_generation(provider,name);new_age=concrete_age(provider,name,model)
+            if new_age is None:
+                if not rough_generation(provider,name) or name.endswith(('-latest','-default','-preview')):continue
                 pending=True;opportunities.append({**info,'model':name,'status':'pending','reason':'new_model_identity_not_comparable'});continue
-            if not generation:
-                if old_rough and newgen[1:]<old_rough:continue
+            if old_age is None:
                 pending=True;opportunities.append({**info,'model':name,'status':'pending','reason':'incumbent_model_identity_not_comparable'});continue
-            if newgen[1:]<generation[1:] or newgen[1:]==generation[1:] and newgen[0]<=generation[0]:continue
-            if newgen[0]<generation[0]:
-                opportunities.append({**info,'model':name,'status':'ineligible','reason':'known_lower_capability_tier'});continue
+            if new_age<old_age:continue
+            if new_age==old_age:
+                if newgen is None or generation is None:
+                    pending=True;opportunities.append({**info,'model':name,'status':'pending','reason':'equal_generation_tier_unknown'});continue
+                if newgen[0]<=generation[0]:continue
+            if not same_account_comparison_basis(provider,old_entry,model):continue
+            # Newer concrete generations are comparison opportunities even
+            # if a tier is unknown or nominally lower. Only case evidence
+            # decides whether the new route is at least as good.
+            rank=(new_age[0],new_age[1],newgen[0] if newgen else -1)
             # A missing field is not an affirmative capability refusal.
             modalities=model.get('inputModalities')
             effort=old['reasoningSettings'].get(EFFORT_KEY.get(provider))
@@ -155,8 +161,14 @@ def selection(assignment,catalogues,*,now=None):
             if reason:why='catalogue_not_fully_account_bound'
             elif acct['accessType']!='subscription':why='paid_api_comparison_not_authorized'
             elif provider not in COMPARATOR_PROVIDERS:why='subscription_comparison_adapter_unqualified'
-            elif (not isinstance(modalities,list) and provider!='anthropic') or not isinstance(supported,list) or effort is None:why='vision_or_effort_evidence_missing'
-            else:why=None
+            elif (not isinstance(modalities,list) and provider!='anthropic') or not isinstance(supported,list):why='vision_or_effort_evidence_missing'
+            else:
+                try:
+                    from native_comparison import model_effort
+                    old_effective=model_effort(old_entry,provider,old['reasoningSettings'],explicit=True)
+                    new_effective=model_effort(model,provider,old['reasoningSettings'],explicit=True)
+                    why=None
+                except (ValueError,TypeError):why='vision_or_effort_evidence_missing'
             if why:
                 pending=True
                 blocked=comparison_boundary(provider,acct['accessType'])['blockers']
@@ -164,12 +176,15 @@ def selection(assignment,catalogues,*,now=None):
                                       **({'blockedBy':blocked} if blocked else {})});continue
             old_pub={k:old[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')}
             new={'oldRouteKey':old['routeKey'],'new':{'accountRef':ref,'provider':provider,'model':name,'reasoningSettings':old['reasoningSettings']},'tasks':old['tasks']}
-            opportunities.append({**info,'model':name,'status':'eligible','reason':'same_account_comparison_canary_required'})
+            if not old['reasoningSettings']:
+                new['defaultEffortBasis']={'old':old_effective,'new':new_effective}
+            opportunities.append({**info,'model':name,'status':'eligible','reason':'same_account_comparison_canary_required',
+                                  'newerGeneration':new_age>old_age})
             # Policy order applies only among actually executable comparable
             # subscriptions. Claude and OpenAI are peers; xAI last; no API
             # or cross-account choice can silently enter this arm.
             priority=2 if provider=='xai' else 0 if provider in ('openai','anthropic') else 1
-            proposed.append((priority,ref,old['routeKey'],newgen,new,old_pub))
+            proposed.append((priority,ref,old['routeKey'],rank,new,old_pub))
     for old in assignment['assignedRoutes']:
         for other in assignment['assignedRoutes']:
             if (other['routeKey']==old['routeKey'] or {other['provider'],old['provider']}!={'openai','anthropic'}
@@ -186,12 +201,16 @@ def selection(assignment,catalogues,*,now=None):
             try:
                 from native_comparison import model_effort
                 for r,cat in ((old,oldcat),(other,newcat)):
+                    need(bool(r['reasoningSettings']),'cross_provider_explicit_effort_required')
                     model_effort(next(m for m in cat['models'] if m['model']==r['model']),r['provider'],r['reasoningSettings'],explicit=True)
             except (ValueError,TypeError,StopIteration):
                 pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_exact_effort_unbound'});continue
             old_pub={k:old[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')}
             selected={'oldRouteKey':old['routeKey'],'new':{k:other[k] for k in ('accountRef','provider','model','reasoningSettings')},
                 'tasks':old['tasks'],'comparisonKind':'cross_provider_existing_routes','candidateRouteKey':other['routeKey'],'targetOrder':target}
+            newer=release_date_basis(next(m for m in oldcat['models'] if m['model']==old['model']),
+                                     next(m for m in newcat['models'] if m['model']==other['model']))
+            if newer:selected['newerReleaseBasis']=newer
             opportunities.append({**info,'status':'eligible','reason':'two_independent_commissioned_route_comparison_required'})
             proposed.append((0,old['accountRef'],old['routeKey'],(0,0,0),selected,old_pub))
     # Include all opportunities under the normal response envelope; fail
@@ -203,6 +222,14 @@ def selection(assignment,catalogues,*,now=None):
     if proposed:
         # Within one exact route, compare tiers before generation. Across
         # providers use stable route identity, not false numeric equivalence.
-        _,_,_,_,new,old=sorted(proposed,key=lambda r:(r[0],r[1],r[2],-r[3][0],-r[3][1],-r[3][2],r[4]['new']['model']))[0]
-        result.update(decision='benchmark',old=old,new=new)
+        # Expose the full deterministic distinct opportunity roster so the
+        # scheduler can progress past already measured/waiting pairs.
+        candidates=[];seen=set()
+        for _,_,_,_,new,old in sorted(proposed,key=lambda r:(r[0],r[1],r[2],-r[3][0],-r[3][1],-r[3][2],r[4]['new']['model'])):
+            pair={'old':old,'new':new};key=digest(pair)
+            if key in seen:continue
+            seen.add(key);candidates.append(pair)
+        need(len(candidates)<=4096,'registered_model_candidate_roster_exceeds_bound')
+        result.update(decision='benchmark',**candidates[0],candidates=candidates)
+    else:result['candidates']=[]
     return result

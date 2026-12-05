@@ -1,0 +1,109 @@
+{
+  "catalogSha256": "20366901b3726a532ca67d28c1c613e9d5f2747dad5e1598a533a9f5d942f91a",
+  "metadataOnly": true,
+  "models": [
+    {
+      "defaultReasoningEffort": "low",
+      "displayName": "GPT-6.1 Terra",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-6.1-terra",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    {
+      "defaultReasoningEffort": "low",
+      "displayName": "GPT-6.1-Sol",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-6.1-sol",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    {
+      "defaultReasoningEffort": "medium",
+      "displayName": "GPT-6-Astra",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-6-astra",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    {
+      "defaultReasoningEffort": "medium",
+      "displayName": "GPT-6-Sol",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-6-sol",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    {
+      "defaultReasoningEffort": "medium",
+      "displayName": "GPT-6-Luna",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-6-luna",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "defaultReasoningEffort": "medium",
+      "displayName": "GPT-5.6-Luna",
+      "inputModalities": [
+        "text",
+        "image"
+      ],
+      "model": "gpt-5.6-luna",
+      "reasoningEfforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    }
+  ],
+  "nativeCliVersion": "codex-cli 0.159.3",
+  "observedAt": "2026-12-05T15:46:47.338068+00:00",
+  "sourceSha256": "a00a05a53cb890cdc7f1095e28d6754e5e8ed6c27f749285e078b7bac220fc7a"
+}
