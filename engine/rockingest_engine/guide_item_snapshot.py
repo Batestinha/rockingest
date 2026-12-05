@@ -29,8 +29,8 @@ _SQL="""WITH scope AS (SELECT %s::uuid AS source,%s::uuid AS edition),
 source_observations AS MATERIALIZED (
  SELECT o.id,o.xmin::text AS stamp FROM source_observation_identities o,scope WHERE o.source_id=scope.source
 ), source_facts AS MATERIALIZED (
- SELECT f.id,f.xmin::text AS stamp FROM facts f,scope WHERE f.version_id=scope.edition
- UNION SELECT f.id,f.xmin::text FROM source_observations o JOIN source_fact_revisions r ON r.observation_id=o.id
+ SELECT f.id,f.field,f.xmin::text AS stamp FROM facts f,scope WHERE f.version_id=scope.edition
+ UNION SELECT f.id,f.field,f.xmin::text FROM source_observations o JOIN source_fact_revisions r ON r.observation_id=o.id
  JOIN facts f ON f.id=r.fact_id
 ), source_decisions AS MATERIALIZED (
  SELECT d.id,d.xmin::text AS stamp,d.request_id,d.actor_id FROM decisions d JOIN source_facts f ON f.id=d.fact_id
@@ -65,9 +65,13 @@ SELECT kind,key,stamp FROM (
    FROM source_publications p
  UNION ALL SELECT 'projection',p.interpretation_id::text,p.xmin::text FROM interpretation_projection_heads p
    WHERE EXISTS(SELECT 1 FROM source_publications a WHERE a.interpretation_id=p.interpretation_id)
- UNION ALL SELECT 'audit',a.id::text,jsonb_build_array(a.resource_id,a.action,a.details)::text FROM audit a
-   WHERE (a.action='rocksuite.climb_delivery.owner_refused' AND EXISTS(SELECT 1 FROM source_outbox o WHERE o.id=a.resource_id))
-   OR (a.action='facts.bolt_cell_held' AND EXISTS(SELECT 1 FROM source_facts f WHERE f.id=a.resource_id))
+ UNION ALL SELECT 'audit',a.id::text,jsonb_build_array(a.resource_id,a.action,a.details)::text
+   FROM source_outbox o JOIN LATERAL (
+     SELECT id,resource_id,action,details FROM audit WHERE resource_id=o.id AND action='rocksuite.climb_delivery.owner_refused' OFFSET 0) a ON true
+ UNION ALL SELECT 'audit',a.id::text,jsonb_build_array(a.resource_id,a.action,a.details)::text
+   FROM source_facts f JOIN LATERAL (
+     SELECT id,resource_id,action,details FROM audit WHERE resource_id=f.id AND action='facts.bolt_cell_held' OFFSET 0) a ON true
+   WHERE f.field IN ('protection','gear','hazard')
 ) dependencies LIMIT 60001"""
 
 

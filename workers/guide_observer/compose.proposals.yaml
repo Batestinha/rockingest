@@ -26,6 +26,8 @@ services:
       - http://broker:4115
       - --broker-token-file
       - /observer/proposal-token
+      - --feed-timeout-seconds
+      - ${GUIDE_OBSERVER_FEED_TIMEOUT_SECONDS:-20}
       - --poll-seconds
       - ${GUIDE_PROPOSAL_POLL_SECONDS:-30}
       - --samples-per-section

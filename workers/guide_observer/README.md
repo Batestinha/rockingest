@@ -252,3 +252,14 @@ range 1–60). The broker's scoped source transport config accepts
 phase, HTTP status, elapsed time and page bounds are retained in
 `feedDiagnostics`; source capabilities, raw URLs, provider text, credentials,
 and error bodies are not recorded.
+
+The standard two-file Compose launch remains the ordinary entrypoint; its
+`GUIDE_OBSERVER_FEED_TIMEOUT_SECONDS` defaults to 20 and configures the
+observer and proposal worker together. An independently commissioned
+broker still uses its own source transport limit. There is no per-subject
+selector in these services. For one new immutable upload or URL edition,
+prefer a grant containing only its registered `originals`/source-edition
+identity; an authorized `intakeActors` grant may track future normal uploads
+without repeated grant edits. Do not include an owner grant in this read-only
+launch. For review-only initial collection, run the observer plus
+`proposals --review-only` before actual broker commissioning.

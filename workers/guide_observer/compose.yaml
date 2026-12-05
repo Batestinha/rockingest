@@ -24,6 +24,8 @@ services:
       - /observer/state/holds.sqlite
       - --control
       - /observer/control
+      - --timeout-seconds
+      - ${GUIDE_OBSERVER_FEED_TIMEOUT_SECONDS:-20}
       - --poll-seconds
       - ${GUIDE_OBSERVER_POLL_SECONDS:-30}
     volumes:
