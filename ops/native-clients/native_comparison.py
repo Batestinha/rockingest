@@ -173,12 +173,40 @@ def validate_current_route(base,route,now):
     need(len(profiles)==1,'native_comparison_incumbent_profile_changed_between_roles')
     return a,catalogs
 
+def cross_order_plan(base,old,new):
+    """Bind exact primary -> existing backup across every matched task."""
+    keys=('settingsRevision','taskOrder','assignedRoutes','enabledAccounts','unavailableConfigured')
+    need(all(k in base for k in keys) and base.get('assignmentSha256')==digest({k:base[k] for k in keys}),
+         'native_comparison_task_order_evidence_missing_or_changed')
+    orders=base['taskOrder']
+    need(isinstance(orders,dict) and len(orders)<=32 and old['tasks']==new['tasks'] and bool(old['tasks']),
+         'native_comparison_task_order_unbound')
+    plan=[]
+    for task in old['tasks']:
+        p=orders.get(task)
+        need(isinstance(p,dict) and set(p)=={'policySha256','primaryCount','choices'} and
+             isinstance(p['policySha256'],str) and SHA.fullmatch(p['policySha256']) and
+             isinstance(p['choices'],list) and type(p['primaryCount']) is int and 1<=p['primaryCount']<=len(p['choices'])<=12,
+             'native_comparison_task_order_unbound')
+        rows=p['choices']
+        need(all(isinstance(x,dict) and set(x)=={'choiceSha256','routeKey'} and
+                 isinstance(x['choiceSha256'],str) and SHA.fullmatch(x['choiceSha256']) and
+                 (x['routeKey'] is None or isinstance(x['routeKey'],str) and SHA.fullmatch(x['routeKey'])) for x in rows)
+             and len({x['choiceSha256'] for x in rows})==len(rows),'native_comparison_task_order_ambiguous')
+        x=[i for i,r in enumerate(rows) if r['routeKey']==old['routeKey']]
+        y=[i for i,r in enumerate(rows) if r['routeKey']==new['routeKey']]
+        need(len(x)==len(y)==1 and x[0]<p['primaryCount']<=y[0],'native_comparison_cross_provider_not_primary_to_backup')
+        before=[r['choiceSha256'] for r in rows];after=list(before);after[x[0]],after[y[0]]=after[y[0]],after[x[0]]
+        plan.append({'task':task,'policySha256':p['policySha256'],'primaryCount':p['primaryCount'],
+                     'oldIndex':x[0],'newIndex':y[0],'before':before,'after':after})
+    return plan
+
 def validate_selection(base,selected,now):
     """Independently constrain both arms; a selector is never authority."""
     kind=selected.get('comparisonKind') if isinstance(selected,dict) else None
     scope={'oldRouteKey','new','tasks'}
     need(isinstance(selected,dict) and (set(selected)==scope if kind is None else
-         kind=='cross_provider_existing_routes' and set(selected)==scope|{'comparisonKind','candidateRouteKey'}),
+         kind=='cross_provider_existing_routes' and set(selected)==scope|{'comparisonKind','candidateRouteKey','targetOrder'}),
          'native_client_candidate_selection_unbound')
     olds=[r for r in base['assignedRoutes'] if r['routeKey']==selected['oldRouteKey']]
     need(len(olds)==1,'native_client_candidate_incumbent_unbound')
@@ -196,7 +224,17 @@ def validate_selection(base,selected,now):
         need({old['provider'],candidate['provider']}=={'openai','anthropic'} and
              old['accountRef']!=candidate['accountRef'] and candidate['roles']==old['roles'] and candidate['tasks']==old['tasks'] and
              all(candidate[k]==new[k] for k in new),'native_comparison_cross_route_scope_changed')
+        need(selected['targetOrder']==cross_order_plan(base,old,candidate),'native_comparison_target_order_changed')
         account,_=validate_current_route(base,candidate,now)
+        attempts=set()
+        for r in (old,candidate):
+            for role in r['roles']:
+                row=next(x for x in base['roles'][role]['routes'] if x['routeKey']==r['routeKey'])
+                need(HEXLIKE(row.get('attemptId')) and row['attemptId'] not in attempts and
+                     all(isinstance(row.get(k),str) and SHA.fullmatch(row[k]) for k in ('nativeResponseSha256','schemaSha256','imageSha256')) and
+                     row.get('nativeRequestBinding')==native_binding(r,role),'native_comparison_cross_prior_native_binding_unbound')
+                attempts.add(row['attemptId'])
+
         return old,account
     need(all(new[k]==old[k] for k in ('accountRef','provider','reasoningSettings')) and
          new['model']!=old['model'] and new['provider'] in ENGINEERING_WIRE,
@@ -204,3 +242,47 @@ def validate_selection(base,selected,now):
     for cat in catalogs:
         model_effort(shortlist_catalogue(cat,incumbent,now,model=new['model']),new['provider'],new['reasoningSettings'],explicit=True)
     return old,incumbent
+
+
+def validate_cross_commission(base,selected,commission,now):
+    old,account=validate_selection(base,selected,now)
+    new=commission['newRoute']
+    need(new==next(r for r in base['assignedRoutes'] if r['routeKey']==selected['candidateRouteKey']) and
+         commission['oldRouteKey']==old['routeKey'] and commission.get('assignmentSha256')==base['assignmentSha256'] and
+         set(commission['roles'])==set(new['roles']),'native_comparison_cross_commission_scope_changed')
+    # The pre-benchmark fresh canary must independently prove the same
+    # current account/profile/model; no reused incumbent attempt.
+    earlier={r['attemptId'] for v in base['roles'].values() for r in v['routes']}
+    attempts=set()
+    for role in new['roles']:
+        value=commission['roles'][role];prior=base['roles'][role]
+        need((value['imageId'],value['reference'])==(prior['imageId'],prior['reference']) and
+             len(value['routes'])==1 and not value.get('unavailableRoutes'),'native_comparison_cross_candidate_role_changed')
+        r=value['routes'][0]
+        need(r['attemptId'] not in earlier|attempts and HEXLIKE(r.get('attemptId')) and
+             all(x==r.get(k) for k,x in new.items()) and r['passed'] is True,
+             'native_comparison_cross_candidate_attempt_changed')
+        attempts.add(r['attemptId'])
+        cats=[v for v in value['catalogs'] if v['accountRef']==account['accountRef']]
+        oldcats=[v for v in prior['catalogs'] if v['accountRef']==account['accountRef']]
+        need(len(cats)==len(oldcats)==1 and cats[0]['profileAccountSha256']==oldcats[0]['profileAccountSha256'],
+             'native_comparison_cross_candidate_profile_changed')
+        model_effort(shortlist_catalogue(cats[0],account,now,model=new['model']),new['provider'],new['reasoningSettings'],explicit=True)
+        quota=r['quotaBefore']
+        binding={**account,'role':role,'model':new['model'],'reasoningSettingsSha256':digest(new['reasoningSettings']),
+                 'profileAccountSha256':cats[0]['profileAccountSha256']}
+        started=int(datetime.fromisoformat(r['attemptStartedAt'].replace('Z','+00:00')).timestamp())
+        need(-180<=now-started<=24*3600 and digest(quota)==r['quotaBeforeSha256'],'native_comparison_cross_candidate_quota_changed')
+        verify_quota(quota,binding,started)
+        expected=native_binding(new,role)
+        need(r.get('nativeRequestBinding')==expected,'native_comparison_cross_candidate_native_binding_changed')
+    return True
+
+def HEXLIKE(value):
+    return isinstance(value,str) and 0<len(value)<=128
+
+
+def native_binding(route,role):
+    return {'provider':route['provider'],'accessType':'subscription','accountRef':route['accountRef'],'model':route['model'],
+            'reasoningSettings':route['reasoningSettings'],'fallbacks':[],'stockAdapter':role,
+            'providerModelEcho':'exact_model_reported' if route['provider']=='anthropic' else 'not_reported_by_stock_exec'}

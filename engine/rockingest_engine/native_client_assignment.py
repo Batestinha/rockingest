@@ -106,7 +106,10 @@ def qualified_candidate(routes,benchmark,accounts):
     need(old and old['tasks']==r['tasks'],'native_client_settings_prior_route_unbound')
     if candidate.get('comparisonKind')=='cross_provider_existing_routes':
         independent=next((x for x in routes['assignedRoutes'] if x['routeKey']==candidate.get('candidateRouteKey')),None)
+        keys=('settingsRevision','taskOrder','assignedRoutes','enabledAccounts','unavailableConfigured')
+        need(all(k in routes for k in keys) and stable({k:routes[k] for k in keys})==routes['assignmentSha256'],'native_client_settings_cross_provider_order_basis_changed')
         need(benchmark.get('crossProviderComparisonEligible') is True and benchmark.get('crossProviderSelection')==candidate and
+             any(x['new']['score']>x['old']['score'] for x in benchmark['independentChecks']) and
              independent==r and old['accountRef']!=r['accountRef'] and {old['provider'],r['provider']}=={'openai','anthropic'} and
              old['roles']==r['roles'] and old['tasks']==r['tasks'],'native_client_settings_cross_provider_route_unbound')
         for role in r['roles']:
@@ -140,7 +143,7 @@ def refresh_catalogs(routes,active):
                'stale':False,'errorCode':None,'source':value['source']}
         account['capabilities']['modelCatalog']=enrich_catalog(account['provider'],patch,account['capabilities'].get('modelCatalog'))
         account['capabilities']['models']=patch['models']
-def cross_provider_order(config, old, candidate, active):
+def cross_provider_order(config, old, candidate, active, target=None):
     """Only reorder exact two already-present singleton routes, never rebind.
 
     The caller holds the normal settings CAS; this helper returns normal
@@ -149,7 +152,7 @@ def cross_provider_order(config, old, candidate, active):
     need({old['provider'],candidate['provider']}=={'openai','anthropic'} and old['accountRef']!=candidate['accountRef']
          and old['roles']==candidate['roles'] and old['tasks']==candidate['tasks'] and bool(old['tasks']),
          'native_client_settings_cross_provider_route_unbound')
-    bodies=[]
+    bodies=[];proof=[]
     for task in old['tasks']:
         policy=config['routing']['tasks'][task]
         ordered=[policy['primary'],*policy.get('fallbacks',[])]
@@ -168,10 +171,12 @@ def cross_provider_order(config, old, candidate, active):
         # Reverse or ambiguous incumbent direction is not evidence to demote a choice.
         need(x<n and x!=y,'native_client_settings_cross_provider_incumbent_changed')
         if y<n:continue
-        ids=[choice_key(item) for item in ordered];ids[x],ids[y]=ids[y],ids[x]
+        before=[choice_key(item) for item in ordered];ids=list(before);ids[x],ids[y]=ids[y],ids[x]
+        proof.append({'task':task,'policySha256':stable(policy),'primaryCount':n,'oldIndex':x,'newIndex':y,'before':before,'after':ids})
         need(len(set(ids))==len(ids),'native_client_settings_cross_provider_duplicate_choice')
         bodies.append({'task':task,'primary':ids[:n],'backups':ids[n:],'preferredAccountId':config['routing'].get('preferredAccountId'),
              'adaptive':adaptive_policy(policy)})
+    if target is not None:need(target==proof,'native_client_settings_cross_provider_target_order_changed')
     return bodies
 
 def build_change(config,routes,benchmark):
@@ -181,7 +186,7 @@ def build_change(config,routes,benchmark):
     if candidate is None:return []
     a,old,new=candidate
     if benchmark['candidateAssignment'].get('comparisonKind')=='cross_provider_existing_routes':
-        edits=cross_provider_order(config,old,new,active);changed=[]
+        edits=cross_provider_order(config,old,new,active,benchmark['candidateAssignment']['targetOrder']);changed=[]
         for body in edits:
             if change_routing(config,body):changed.append(body['task'])
         return changed

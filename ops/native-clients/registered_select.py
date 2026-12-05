@@ -1,7 +1,7 @@
 """Same-account opportunities; observed model IDs are not capability proofs."""
 from datetime import datetime,timezone,timedelta
 import re
-from native_comparison import need,digest,shortlist_catalogue
+from native_comparison import need,digest,shortlist_catalogue,cross_order_plan
 
 # Recognizable product families are only comparison candidates, never model
 # quality attestations. A newer cheaper/lower tier cannot replace a previous
@@ -174,12 +174,12 @@ def selection(assignment,catalogues,*,now=None):
         for other in assignment['assignedRoutes']:
             if (other['routeKey']==old['routeKey'] or {other['provider'],old['provider']}!={'openai','anthropic'}
                     or other['tasks']!=old['tasks'] or other['roles']!=old['roles']):continue
-            # One stable direction per pair. Never compare provider version
-            # numbers or presume a stronger result. Registry policy still
-            # determines which real route is the incumbent at assignment.
-            if old['routeKey']>=other['routeKey']:continue
+            # The actual current commissioned primary/backup order determines direction.
             info={'accountRef':other['accountRef'],'provider':other['provider'],'routeKey':old['routeKey'],
                 'candidateRouteKey':other['routeKey'],'incumbent':old['model'],'model':other['model']}
+            try:target=cross_order_plan(assignment,old,other)
+            except (ValueError,KeyError,TypeError):
+                pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_task_order_unbound_or_not_promotable'});continue
             oldcat,oldwhy=current[old['accountRef']];newcat,newwhy=current[other['accountRef']]
             if oldwhy or newwhy:
                 pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_catalogue_unbound'});continue
@@ -191,7 +191,7 @@ def selection(assignment,catalogues,*,now=None):
                 pending=True;opportunities.append({**info,'status':'pending','reason':'cross_provider_exact_effort_unbound'});continue
             old_pub={k:old[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')}
             selected={'oldRouteKey':old['routeKey'],'new':{k:other[k] for k in ('accountRef','provider','model','reasoningSettings')},
-                'tasks':old['tasks'],'comparisonKind':'cross_provider_existing_routes','candidateRouteKey':other['routeKey']}
+                'tasks':old['tasks'],'comparisonKind':'cross_provider_existing_routes','candidateRouteKey':other['routeKey'],'targetOrder':target}
             opportunities.append({**info,'status':'eligible','reason':'two_independent_commissioned_route_comparison_required'})
             proposed.append((0,old['accountRef'],old['routeKey'],(0,0,0),selected,old_pub))
     # Include all opportunities under the normal response envelope; fail

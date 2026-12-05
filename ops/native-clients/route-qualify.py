@@ -115,7 +115,27 @@ def assigned(snapshot):
             if not matches:unavailable.append({'task':task,'provider':choice['provider'],'model':choice['model'],
                                                'reason':'no_commissioned_subscription_account'})
     need((bool(routes) or bool(unavailable)) and len(routes)<=32 and len(accounts)<=32,'native_client_assigned_roster_invalid')
-    public={'settingsRevision':snapshot['revision'],'assignedRoutes':sorted(routes.values(),key=lambda a:a['routeKey']),
+    # Keep the exact authoritative task order separate from account/model
+    # availability. A generic/preferred-any-account choice is not authority
+    # to promote a particular existing route.
+    order={}
+    for task,policy in sorted(snapshot['routing'].get('tasks',{}).items()):
+        choices=[choice for choice in [policy.get('primary'),*policy.get('fallbacks',[])] if choice]
+        if not choices:continue
+        n=policy.get('primaryCount',1)
+        need(type(n) is int and 1<=n<=len(choices)<=12,'native_client_task_order_invalid')
+        items=[]
+        for choice in choices:
+            matches=[]
+            for k,r in routes.items():
+                a=active[r['accountRef']]['account']
+                if (task in r['tasks'] and choice.get('accessType')=='subscription' and choice.get('accountPreferences')==[a['id']]
+                    and choice.get('provider')==r['provider'] and choice.get('model')==r['model']
+                    and choice.get('reasoningSettings',{})==r['reasoningSettings'] and choice.get('endpoint')==a.get('endpoint')):
+                    matches.append(k)
+            items.append({'choiceSha256':f.digest(choice),'routeKey':matches[0] if len(matches)==1 else None})
+        order[task]={'policySha256':f.digest(policy),'primaryCount':n,'choices':items}
+    public={'settingsRevision':snapshot['revision'],'taskOrder':order,'assignedRoutes':sorted(routes.values(),key=lambda a:a['routeKey']),
             'enabledAccounts':sorted(accounts,key=lambda a:a['accountRef']),'unavailableConfigured':unavailable}
     public['assignmentSha256']=f.digest(public)
     private={**public,'accounts':[{'accountRef':ref,**entry['account']} for ref,entry in sorted(active.items())],

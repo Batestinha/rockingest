@@ -26,6 +26,50 @@ def bound_quota(a,r,role,now=NOW,profile=S,percent=30):
     return c.normalized_receipt(c.route_binding(a,r,role,profile),'official-account-rateLimits-read' if a['provider']=='openai' else 'native-claude-usage',
         [{'bucket':'codex' if a['provider']=='openai' else 'claude-plan','window':window,'usedPercent':percent,'resetsAt':now+3600,'windowDurationMins':None} for window in (['primary'] if a['provider']=='openai' else ['five_hour','weekly:all_models'])],now)
 
+def cross_authority(now):
+    # Normal registry/route projection from independently scoped invented
+    # settings; no authenticated source/account is simulated as actual.
+    a=account('openai');b=account('anthropic');b['id']='99999999-2222-4333-8444-555555555555'
+    b.pop('accountRef');b['accountRef']=c.account_binding(b)['accountRef']
+    old=native_route(a,'gpt-6.2-astra',{'reasoning.effort':'ultra'})
+    new=native_route(b,'claude-opus-5-5',{'effort':'high'})
+    def choice(ac,r):
+        return {'provider':r['provider'],'model':r['model'],'reasoningSettings':r['reasoningSettings'],'accessType':'subscription',
+                'accountPreferences':[ac['id']],'endpoint':None}
+    for ac,r in ((a,old),(b,new)):
+        ac['capabilities']['verifiedConfigurations']=[{'nativeContract':'2026-10-06.1','model':r['model'],
+            'reasoningSettings':r['reasoningSettings'],'vision':True}]
+    policy={'primary':choice(a,old),'fallbacks':[choice(b,new)],'primaryCount':1}
+    config={'connections':[a,b],'routing':{'tasks':{'parser_repair':policy}},'revision':17,'health':[]}
+    base,_=route.assigned(config)
+    base['roles']={}
+    stamp=datetime.fromtimestamp(now,timezone.utc).isoformat()
+    for role in old['roles']:
+        cats=[];rows=[]
+        for ac,r,profile in ((a,old,S),(b,new,T)):
+            models=[{'model':r['model'],'inputModalities':['image'],'reasoningEfforts':[next(iter(r['reasoningSettings'].values()))]}]
+            cat={**c.account_binding(ac),'source':'subscription_client' if ac['provider']=='openai' else 'claude_control_initialize',
+                'checkedAt':stamp,'accountBinding':'registered_credential_login_confirmed','concreteIdsAccountBound':True,
+                'profileAccountSha256':profile,'catalogSha256':c.digest(models),'models':models,'complete':True}
+            if ac['provider']=='anthropic':
+                cat['aliases']=[{'alias':'opus','resolvedModel':r['model']}];cat['aliasesSha256']=c.digest(cat['aliases'])
+            cats.append(cat)
+            q=bound_quota(ac,r,role,now=now,profile=profile)
+            rows.append({**r,'passed':True,'attemptId':role+'-'+r['provider'],'attemptStartedAt':stamp,'checkedAt':stamp,
+                         'quotaBefore':q,'quotaBeforeSha256':c.digest(q),'nativeRequestBinding':c.native_binding(r,role),
+                         'nativeResponseSha256':S,'schemaSha256':S,'imageSha256':T})
+        base['roles'][role]={'imageId':'sha256:'+S,'reference':role+'@sha256:'+T,'catalogs':cats,'routes':rows}
+    selected={'oldRouteKey':old['routeKey'],'candidateRouteKey':new['routeKey'],'comparisonKind':'cross_provider_existing_routes',
+              'tasks':old['tasks'],'new':{k:new[k] for k in ('accountRef','provider','model','reasoningSettings')},
+              'targetOrder':c.cross_order_plan(base,old,new)}
+    commission={'contract':'rockingest.native-client-stronger-route-commissioning.v1','assignmentSha256':base['assignmentSha256'],
+                'oldRouteKey':old['routeKey'],'newRoute':new,'roles':{},'passed':True,'paidApiModelCalls':0,'providerCalls':2}
+    for role in new['roles']:
+        v=base['roles'][role]
+        r=copy.deepcopy(next(x for x in v['routes'] if x['routeKey']==new['routeKey']));r['attemptId']='fresh-'+role
+        commission['roles'][role]={**v,'routes':[r],'catalogs':[copy.deepcopy(v['catalogs'][1])]}
+    return base,selected,commission,config
+
 class QuotaComparison(unittest.TestCase):
     def test_actual_openai_sanitized_two_keyed_primary_rosters(self):
         numbers=[]
@@ -121,29 +165,44 @@ class Selection(unittest.TestCase):
                 if mode=='stale':b['roles']['engine']['catalogs'][0]['checkedAt']='2020-01-01T00:00:00Z'
                 with self.subTest(provider=provider,mode=mode),self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
     def test_independently_commissioned_cross_provider_pair(self):
-        old,_=self.fixture('openai');other,_=self.fixture('anthropic')
-        # A wholly separate credential generation/profile, not a renamed account.
-        claude=account('anthropic');claude['id']='99999999-2222-4333-8444-555555555555'
-        claude.pop('accountRef');claude['accountRef']=c.account_binding(claude)['accountRef']
-        route=native_route(claude,'claude-opus-5-4',{'effort':'high'})
-        old['assignedRoutes'].append(route);old['enabledAccounts'].append(c.account_binding(claude))
-        for role in route['roles']:
-            cat=other['roles'][role]['catalogs'][0];cat.update(c.account_binding(claude),profileAccountSha256=T)
-            q=bound_quota(claude,route,role,profile=T)
-            row={**route,'passed':True,'attemptStartedAt':datetime.fromtimestamp(NOW,timezone.utc).isoformat(),'quotaBefore':q,'quotaBeforeSha256':c.digest(q)}
-            old['roles'][role]['routes'].append(row);old['roles'][role]['catalogs'].append(cat)
-        choice={'oldRouteKey':old['assignedRoutes'][0]['routeKey'],'candidateRouteKey':route['routeKey'],
-                'comparisonKind':'cross_provider_existing_routes','tasks':route['tasks'],
-                'new':{k:route[k] for k in ('accountRef','provider','model','reasoningSettings')}}
-        self.assertEqual(c.validate_selection(old,choice,NOW)[1],c.account_binding(claude))
-        for mode in ('uncommissioned','wrong-tasks','wrong-role','wrong-effort','crossed-profile'):
+        old,choice,commission,conf=cross_authority(NOW)
+        self.assertEqual(c.validate_selection(old,choice,NOW)[1]['provider'],'anthropic')
+        self.assertTrue(c.validate_cross_commission(old,choice,commission,NOW))
+        from registered_select import selection
+        found=selection(old,old['roles']['engine']['catalogs'],now=datetime.fromtimestamp(NOW,timezone.utc))
+        self.assertEqual(found['decision'],'benchmark');self.assertEqual(found['new'],choice)
+        # Rebuild from a genuinely reversed normal settings projection: the
+        # direction follows actual policy order, not lexical route identity.
+        flipped=copy.deepcopy(conf);p=flipped['routing']['tasks']['parser_repair']
+        p['primary'],p['fallbacks'][0]=p['fallbacks'][0],p['primary']
+        reversed_public,_=route.assigned(flipped)
+        result=selection(reversed_public,old['roles']['engine']['catalogs'],now=datetime.fromtimestamp(NOW,timezone.utc))
+        self.assertEqual(result['decision'],'benchmark')
+        self.assertEqual(result['old']['provider'],'anthropic')
+        self.assertEqual(result['new']['new']['provider'],'openai')
+        p['primaryCount']=2;peers,_=route.assigned(flipped)
+        self.assertEqual(selection(peers,old['roles']['engine']['catalogs'],now=datetime.fromtimestamp(NOW,timezone.utc))['decision'],'candidate_pending')
+
+        for mode in ('uncommissioned','wrong-tasks','wrong-role','wrong-effort','crossed-profile','changed-order','wrong-target','ambiguous-choice','missing-order'):
             b,v=copy.deepcopy(old),copy.deepcopy(choice)
-            if mode=='uncommissioned':b['assignedRoutes'].pop()
-            if mode=='wrong-tasks':b['assignedRoutes'][1]['tasks']=['other']
+            if mode=='uncommissioned':b['assignedRoutes']=[r for r in b['assignedRoutes'] if r['provider']!='anthropic']
+            if mode=='wrong-tasks':v['tasks']=['other']
             if mode=='wrong-role':b['roles']['automation']['routes'].pop()
             if mode=='wrong-effort':v['new']['reasoningSettings']={'effort':'max'}
             if mode=='crossed-profile':b['roles']['engine']['routes'][1]['quotaBefore']['profileAccountSha256']=S
+            if mode=='changed-order':b['taskOrder']['parser_repair']['choices'].reverse()
+            if mode=='wrong-target':v['targetOrder'][0]['after'].reverse()
+            if mode=='ambiguous-choice':b['taskOrder']['parser_repair']['choices'][1]['routeKey']=None
+            if mode=='missing-order':b.pop('taskOrder')
             with self.subTest(mode=mode),self.assertRaises(ValueError):c.validate_selection(b,v,NOW)
+        for mode in ('prior-attempt','fresh-quota','profile','native-echo','role'):
+            v=copy.deepcopy(commission);row=v['roles']['engine']['routes'][0]
+            if mode=='prior-attempt':row['attemptId']='engine-anthropic'
+            if mode=='fresh-quota':row['quotaBefore']['windows'][0]['usedPercent']=99
+            if mode=='profile':v['roles']['automation']['catalogs'][0]['profileAccountSha256']=S
+            if mode=='native-echo':row['nativeRequestBinding']['providerModelEcho']='unknown'
+            if mode=='role':v['roles']['engine']['imageId']='wrong'
+            with self.subTest(mode=mode),self.assertRaises(ValueError):c.validate_cross_commission(old,choice,v,NOW)
 
     def test_legacy_incomplete_evidence_never_switches_model(self):
         b,v=self.fixture();b['roles']['engine']['routes'][0].pop('quotaBefore')

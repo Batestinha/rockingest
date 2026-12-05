@@ -57,6 +57,7 @@ def build(original,output,source_commit):
         """    comparison.validate_selection(evidence,sel['new'],int(time.time()))
     cross=sel['new'].get('comparisonKind')=='cross_provider_existing_routes'
     if cross:
+        comparison.validate_cross_commission(evidence,sel['new'],commission,int(time.time()))
         private,psha=read(directory/'commission/cross-route-private.json')
         need(private['assignmentSha256']==sel['assignmentSha256'] and private['assignedRoutes']==[new] and new['routeKey']==sel['new']['candidateRouteKey'] and len(private['accounts'])==2,'registered_cross_pair_scope_changed')
     else:need(old['accountRef']==new['accountRef'] and old['provider']==new['provider'] and old['reasoningSettings']==new['reasoningSettings'],'registered_pair_account_or_effort_changed')

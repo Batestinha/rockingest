@@ -780,3 +780,30 @@ choices, changed task scopes, reverse direction, missing proof, and duplicate
 choices hold. The current release comparator reports score-only evidence;
 automatic cross-provider ordering remains off until the release validator
 independently admits this new tagged transition against the active policy.
+
+### Explicit cross-provider ordering authority (successor)
+
+The registered selector now obtains direction from each actual commissioned
+task's current primary/backups, not route-key sorting. The ordinary authenticated
+registry observation includes the full task policy hash, primary count, and
+ordered choice hashes, with a route key only for a unique exact singleton
+commissioned subscription. These values participate in the assignment digest.
+Both arms must cover the identical tasks and roles, and the existing incumbent
+must be primary while the other exact choice is a backup in every such task.
+Absent/ambiguous preference, changed policy, both already-primary peers, and
+mixed directions remain pending; no extra account or new route is commissioned.
+
+The explicit selected targetOrder records each prior and resulting ordered
+choice-hash roster, indices and policy digest. The registered runner rechecks
+the independently bound current order, both original canaries and candidate's
+new exact-role, same-account native canaries and quotas before spending. The
+release validator independently repeats those checks and requires all six
+frozen case pairs nonregressed, with at least one strictly improved independent
+score (equal cross-family scores do not establish a stronger peer). The
+ordinary settings owner recomputes the selected order from its current locked
+configuration and compares it to the target, then swaps just those existing
+choices under normal CAS. It does not drop a prior choice, change an account,
+change model/effort, or rewrite other task settings. No automatic transition is
+possible on legacy assignment evidence without the scoped order proof. This
+new contract is inactive until the corresponding owner runtime and registered
+runner/release validator are actually qualified and installed.

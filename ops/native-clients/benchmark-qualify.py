@@ -150,7 +150,7 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     old_row=next((r for r in routes['assignedRoutes'] if r['routeKey']==chosen['oldRouteKey']),None)
     need(old_row and old=={k:old_row[k] for k in ('routeKey','accountRef','provider','model','reasoningSettings','tasks')},
          'native_client_benchmark_incumbent_unbound')
-    need(set(chosen)=={'oldRouteKey','new','tasks'} or chosen.get('comparisonKind')=='cross_provider_existing_routes' and set(chosen)=={'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey'},'native_client_benchmark_selection_invalid')
+    need(set(chosen)=={'oldRouteKey','new','tasks'} or chosen.get('comparisonKind')=='cross_provider_existing_routes' and set(chosen)=={'oldRouteKey','new','tasks','comparisonKind','candidateRouteKey','targetOrder'},'native_client_benchmark_selection_invalid')
     # The independently registered runner proposes, but cannot authorize
     # a different account/provider/settings or an unqualified incumbent.
     try:comparison.validate_selection(routes,chosen,int(time.time()))
@@ -167,7 +167,10 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
     spec=importlib.util.spec_from_file_location('native_benchmark_canary',module_path)
     canary=importlib.util.module_from_spec(spec);spec.loader.exec_module(canary)
     commission_dir=directory/'commission';commission_dir.mkdir(mode=0o700)
-    try:commissioned=canary.stronger_candidate(commission_dir,routes,chosen)
+    try:
+        commissioned=canary.stronger_candidate(commission_dir,routes,chosen)
+        if chosen.get('comparisonKind')=='cross_provider_existing_routes':
+            comparison.validate_cross_commission(routes,chosen,commissioned,int(time.time()))
     except (ValueError,RuntimeError,OSError,subprocess.TimeoutExpired):
         # Optional stronger-model failure need not invalidate the already
         # qualified current assignments, but *only* when the exact native
@@ -214,15 +217,19 @@ def qualify(root,plan_sha,pack_sha,route_path,route_sha,manifest_path,*,execute=
         same=compare(*pair,case,manifest['cases'][case]) if all(x.get('complete') is True for x in pair) else None
         accepted=accepted and same is True
         records.append({'case':case,'caseSha256':manifest['cases'][case],'old':pair[0],'new':pair[1],'notRegressed':same})
+    cross=chosen.get('comparisonKind')=='cross_provider_existing_routes'
+    # Different families have no objective generation ordering. Equal
+    # outcomes can qualify both routes, but do not warrant reordering.
+    eligible=accepted and (not cross or any(r['new']['score']>r['old']['score'] for r in records))
     return {**common,'benchmarkStatus':'qualified' if accepted else 'independent_replay_pending' if pending else 'regressed','providerCalls':calls,
             'selectionSha256':selection_sha,'independentChecks':records,'pendingIndependentChecks':pending,
             # The candidate can later switch only through normal authenticated
             # settings CAS / commissioned route. This receipt is not that write.
-            'assignmentDecision':'candidate_eligible' if accepted and not chosen.get('comparisonKind') else 'preserve_current',
+            'assignmentDecision':'candidate_eligible' if eligible else 'preserve_current',
             'independentChecksPassed':accepted,
             'pairedCases':[{'caseId':r['case'],'passed':r['notRegressed'] is True,'receiptSha256':freeze.digest(r)} for r in records],
-            'candidateAssignment':selection['new'] if accepted and not chosen.get('comparisonKind') else None,
-            **({'crossProviderComparisonEligible':accepted,'crossProviderSelection':chosen} if chosen.get('comparisonKind') else {}),
+            'candidateAssignment':selection['new'] if eligible else None,
+            **({'crossProviderComparisonEligible':eligible,'crossProviderSelection':chosen} if chosen.get('comparisonKind') else {}),
             'candidateCommissioning':commissioned,'candidateCommissioningSha256':commission_sha}
 
 def recheck_only(root,manifest_path,*,execute=invoke,deadline_seconds=None,clock=time.monotonic):
