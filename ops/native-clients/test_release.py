@@ -123,5 +123,21 @@ class NativeReleaseTest(unittest.TestCase):
     m.write_transition(args,'active',old,after,'stock',True)
     self.assertEqual((root/'active.json').read_bytes(),saved)
     with self.assertRaises(ValueError):m.write_transition(args,'active',old,after,'other',True)
+ def test_actual_isolation_binds_package_bytes_and_all_checks(self):
+  q={'roles':{}};r={'contract':'rockingest.native-client-isolation-qualification.v1','planSha256':'p','qualificationSha256':'q','network':'none','productionCredentialsMounted':False,'providerCalls':0,'passed':True,'roles':{}}
+  for role,c in (('engine','a'),('automation','b')):
+   pk={n:{'version':v,'sha256':c*64} for n,v in m.declared_versions(role).items()}
+   q['roles'][role]={'imageId':'sha256:'+c*64,'reference':role+'@sha256:'+c*64,'buildReceipt':{'providerPackages':pk}}
+   checks={name:{'passed':True} for name in m.ISOLATION_CHECKS}
+   checks['provider_refresh_identity_bound']['providers']={n:True for n in (('anthropic','google','xai') if role=='engine' else ('anthropic','google'))}
+   r['roles'][role]={'contract':'rockingest.native-client-isolation-role.v1','imageId':q['roles'][role]['imageId'],'reference':q['roles'][role]['reference'],'sourceSha256':'c'*64,'runtimeSha256':'d'*64,'passed':True,'checks':checks,'clients':{n:{'version':v['version'],'executableSha256':v['sha256']} for n,v in pk.items()}}
+  m.validate_isolation(r,'p','q',q,'c'*64)
+  for mutation in ('package','provider','check','network'):
+   x=json.loads(json.dumps(r))
+   if mutation=='package':x['roles']['engine']['clients']['codex']['executableSha256']='e'*64
+   if mutation=='provider':x['roles']['engine']['checks']['provider_refresh_identity_bound']['providers'].pop('xai')
+   if mutation=='check':x['roles']['automation']['checks'].pop('real_child_uid_reaped')
+   if mutation=='network':x['productionCredentialsMounted']=True
+   with self.assertRaises(ValueError):m.validate_isolation(x,'p','q',q,'c'*64)
  def test_probe_compile(self):compile(m.PROBE,'<offline-probe>','exec')
 if __name__=='__main__':unittest.main()

@@ -520,7 +520,23 @@ def validate_benchmark_evidence(bench,route_sha,plan_sha,qualify_sha,route):
         r=x['routes'][0];require(route_key(r)==route_key(new) and r['passed'] is True and all(HEX.fullmatch(r[k]) for k in ('nativeResponseSha256','imageSha256','schemaSha256')) and r['attemptId'] not in attempts,'stronger_candidate_canary_invalid')
         attempts.add(r['attemptId']);total+=1;evidence_time(r['checkedAt'],datetime.datetime.now(datetime.timezone.utc))
     require(commission['providerCalls']==total,'stronger_candidate_call_count_changed')
-def _approval_ref(p,a,x,q,qualification):
+ISOLATION_CHECKS={'stock_environment_regressions','stock_credential_loading','child_uid_canonical_denied','exact_disposable_workspace','auth_home_permissions','same_account_atomic_refresh','foreign_account_refresh_refused','ordinary_permission_profile_network_denied','provider_refresh_identity_bound','real_child_uid_reaped','installed_client_roster'}
+def validate_isolation(proof,plan_sha,qualify_sha,qualification,expected_source_sha=None):
+    require(proof['contract']=='rockingest.native-client-isolation-qualification.v1' and proof['planSha256']==plan_sha and proof['qualificationSha256']==qualify_sha and proof['network']=='none' and proof['productionCredentialsMounted'] is False and proof['providerCalls']==0 and proof['passed'] is True and set(proof['roles'])=={'engine','automation'},'candidate_isolation_not_bound')
+    source_shas=set()
+    for role,item in proof['roles'].items():
+        q=qualification['roles'][role]
+        require(item['contract']=='rockingest.native-client-isolation-role.v1' and item['imageId']==q['imageId'] and item['reference']==q['reference'] and item['passed'] is True and HEX.fullmatch(item['sourceSha256']) and HEX.fullmatch(item['runtimeSha256']),'candidate_isolation_role_changed')
+        source_shas.add(item['sourceSha256'])
+        checks=item['checks'];require(set(checks)==ISOLATION_CHECKS and all(x['passed'] is True for x in checks.values()),'candidate_isolation_checks_missing')
+        providers=checks['provider_refresh_identity_bound']['providers'];require(set(providers)==({'anthropic','google','xai'} if role=='engine' else {'anthropic','google'}) and all(v is True for v in providers.values()),'candidate_isolation_provider_identity_check_missing')
+        packaged=q['buildReceipt']['providerPackages'];clients=item['clients'];require(set(clients)==set(packaged)==set(declared_versions(role)) and all(clients[k]=={'version':v['version'],'executableSha256':v['sha256']} for k,v in packaged.items()),'candidate_isolation_native_bytes_changed')
+    require(len(source_shas)==1 and (expected_source_sha is None or source_shas=={expected_source_sha}),'candidate_isolation_stock_source_changed')
+def isolation_source_sha(source,source_meta):
+    rev=source_meta['commit']
+    payload={'pinsSha256':source_meta['nativePinsSha256'],'stockTestSha256':sha(git_file(source,rev,'workers/ingestion/tests/test_codex_environment.py')),'operatorSha256':sha(git_file(source,rev,'ops/native-clients/isolate.py'))}
+    return sha(json.dumps(payload,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode())
+def _approval_ref(p,a,x,q,qualification,source,source_meta):
     # Require exact independently evidenced route/model/effort and paired
     # benchmark disposition, never generic self-attestation.
     require(a['contract']=='rockingest.native-client-release-approval.v1' and a['planSha256']==x and a['qualificationSha256']==q,'independent_release_approval_wrong_subject')
@@ -530,13 +546,18 @@ def _approval_ref(p,a,x,q,qualification):
         entry=a[key];require(set(entry)=={'path','sha256'},'independent_evidence_descriptor_invalid')
         path=Path(entry['path']);require(path.is_absolute() and path.is_relative_to(p.parent),'evidence_outside_review_scope')
         values[key]=pinned(path,entry['sha256'])
-    validate_route_evidence(values['routeEvidence'],x,q,qualification)
+    route=values['routeEvidence']
+    isolation_path=p.parent/'isolation-qualification.json'
+    proof=pinned(isolation_path,route['isolationSha256'])
+    require(proof==route['isolation'],'candidate_route_isolation_artifact_changed')
+    validate_isolation(proof,x,q,qualification,isolation_source_sha(source,source_meta))
+    validate_route_evidence(route,x,q,qualification)
     benchmark=values['benchmarkEvidence'];validate_benchmark_evidence(benchmark,a['routeEvidence']['sha256'],x,q,values['routeEvidence'])
     if benchmark['assignmentDecision']=='candidate_eligible':
         actual=p.parent/'six-case'/'commission'/'new-route-commissioning.json'
         require(pinned(actual,benchmark['candidateCommissioningSha256'])==benchmark['candidateCommissioning'],'stronger_candidate_commission_artifact_changed')
 def approve(args,x,q):
-    doc=pinned(args.approval,args.approval_sha);_approval_ref(args.approval,doc,args.plan_sha,args.qualify_sha,q)
+    doc=pinned(args.approval,args.approval_sha);_approval_ref(args.approval,doc,args.plan_sha,args.qualify_sha,q,Path(x['sourcePath']),x['source'])
     return doc
 def same_after(before,after):
     a,b=before['live'],after['live']
