@@ -881,7 +881,6 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     from .climb_preparation import assessment_ids
     from . import reader_delivery
     from .climb_approach_routing import has_source_traces
-    head = payload_basis(owner, candidate['id'])
     source_trace = has_source_traces(candidate)
     raw_basis = wire_digest([candidate['dependencySha256'], sorted(reader_capabilities)]) if source_trace else None
     raw_candidate = deepcopy(candidate) if source_trace and (reader_capabilities or candidate.get('readerDelivery')) else None
@@ -1077,6 +1076,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     if len(source_rows) != len(sources) or any(not r['sha256'] for r in source_rows):
         raise ValueError('climb_source_version_unavailable')
     records, checked = [], []
+    head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     if head:
         # The places a delivered climb sits in keep their records: checked before any revision is written.
         columns = ',payload,payload_sha256,receipt,version_id' if website_photo_stability else ''

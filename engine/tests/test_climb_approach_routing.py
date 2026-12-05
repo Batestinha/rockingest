@@ -262,12 +262,24 @@ class ApproachRoutingTests(unittest.TestCase):
             result={**old_result,'comparison':{**old_result['comparison'],'gaps':[{'first':0,'last':2,'reason':'OFF_NETWORK'}]}}
             receipt={**old_receipt,'recipe':routing.TRACE_RECIPE,'dependencySha256':fresh['input_key'],
                      'result':result,'resultSha256':wire_digest(result)}
-            self.db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(receipt),fresh['id']))
+            with patch('rockingest_engine.progress.mark') as mark:
+                routing.commit(self.db,fresh,receipt,dispatch=False)
+                routing.commit(self.db,fresh,receipt,dispatch=False)
+                mark.assert_called_once()
+                changed_result={**result,'diagnostic':'different'}
+                with self.assertRaisesRegex(ValueError,'approach_routing_receipt_immutable'):
+                    routing.commit(self.db,fresh,{**receipt,'result':changed_result,
+                        'resultSha256':wire_digest(changed_result)},dispatch=False)
             binding,actual=routing._proof_unit(self.db,self.version,current,'trace:'+data['chunkId'],'trace',data)
             self.assertEqual(actual,receipt)
         with self.assertRaisesRegex(EvidenceChanged,'climb_evidence_changed'):
             routing.assert_current_delivery(self.db,self.version['id'],{'traceReceipts':[old_binding]})
-        routing.assert_current_delivery(self.db,self.version['id'],{'traceReceipts':[binding]})
+        bound={'traceReceipts':[binding],'records':[{'fields':{'kind':'PATH_SEGMENT',
+                'traceComparisons':[result['comparison']]}}]}
+        routing.assert_current_delivery(self.db,self.version['id'],bound)
+        bound['records'][0]['fields']['traceComparisons']=[old_result['comparison']]
+        with self.assertRaisesRegex(EvidenceChanged,'climb_evidence_changed'):
+            routing.assert_current_delivery(self.db,self.version['id'],bound)
         self.assertEqual(self.db.execute('SELECT receipt FROM units WHERE id=%s',(legacy['id'],)).fetchone()['receipt'],old_receipt)
 
     def test_retired_work_fails_without_calling_the_owner(self):
