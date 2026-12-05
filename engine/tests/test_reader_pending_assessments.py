@@ -49,7 +49,7 @@ class PendingAssessments(unittest.TestCase):
         begin=b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
         end=b'</Document></kml>'
         point=b'<Placemark><name>Sector wall</name><Point><coordinates>-9,40</coordinates></Point></Placemark>'
-        links=[{'map':{'markers':[{'name':'Sector wall','kind':'place','point':[-9.0,40.0]}]}}]
+        links=[{'map':{'markers':[{'name':'Sector wall','kind':'sector','point':[-9.0,40.0]}]}}]
         self.assertTrue(subject.raw_map_geometry(begin+point+end,links,'sector wall'))
         self.assertFalse(subject.raw_map_geometry(begin+point+b'<Placemark><Point><coordinates>-9,40</coordinates></Point></Placemark>'+end,links,'sector wall'))
         self.assertFalse(subject.raw_map_geometry(begin+point+b'<Placemark><name>Cliff North</name><Point><coordinates>-8,40</coordinates></Point></Placemark>'+end,links,'sector wall'))

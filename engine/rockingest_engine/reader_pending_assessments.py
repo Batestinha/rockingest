@@ -117,7 +117,7 @@ def raw_map_geometry(raw,links,sector_name):
     from xml.etree.ElementTree import ParseError
     try:
         root=kml_root(raw)
-        markers=[]
+        markers=[];lines=[]
         for place in root.iter(KML+'Placemark'):
             name=(place.findtext(KML+'name') or '').strip()
             geometry=[part for part in place if part.tag in {KML+name for name in (
@@ -129,12 +129,19 @@ def raw_map_geometry(raw,links,sector_name):
                 return False
             if geometry[0].tag==KML+'Point':
                 markers.append(name)
+            else:
+                lines.append(name)
         found=parse_map(raw)
-        if len(markers)!=len(found['markers']) or sorted(markers)!=sorted(marker['name'] for marker in found['markers']):
+        if (len(markers)!=len(found['markers']) or sorted(markers)!=sorted(marker['name'] for marker in found['markers']) or
+                len(lines)!=len(found['lines']) or sorted(lines)!=sorted(line['name'] for line in found['lines'])):
             return False
         if any(marker['kind']!='parking' and normalized(marker['name'])!=sector_name for marker in found['markers']):
             return False
-        return bool(links) and all(link.get('map',{}).get('markers')==found['markers'] for link in links)
+        compact=[{'name':line['name'],'points':len(line['points']),'start':line['points'][0],'end':line['points'][-1]}
+                 for line in found['lines'] if line['points']]
+        return bool(links) and all(link.get('map',{}).get('markers')==found['markers'] and
+                                   (not lines or link.get('targetScope')=='sector' and link['map'].get('lines')==compact)
+                                   for link in links)
     except (AttributeError,KeyError,ValueError,TypeError,IndexError,ParseError):
         return False
 
@@ -151,7 +158,8 @@ def scope_locations(scope,root,cliff,sector_record,*,reopen=False):
         for link in page['links']:
             if link['kind']=='my_map':
                 markers=(link.get('map') or {}).get('markers')
-                if markers is None or any(marker['kind']!='parking' and normalized(marker['name'])!=sector_name for marker in markers):
+                if (markers is None or any(marker['kind']!='parking' and normalized(marker['name'])!=sector_name for marker in markers)
+                        or any(signals.attributable(line['name'],identity) for line in (link.get('map') or {}).get('lines',()))):
                     return False
             elif link['kind'] in signals.POSITION_KINDS and link.get('point') and link['kind']!='earth_view':
                 # A different direct position linked by the source needs attribution.
