@@ -1,0 +1,111 @@
+{
+  "measuredAt": "2026-12-05T12:52:00Z",
+  "scope": "Release qualification of the documentary-photo readers and separately staged Rockingest engine.",
+  "sdk": {
+    "tag": "v2.15.3",
+    "commit": "4d4c3ed0dc81a583aeed8b650afc87b3a893f0db",
+    "packageSha256": "9918d4918c2cfdb99a71cec08ca23b8cdaf3d8e798be5ec5c222b5436dcae7fd",
+    "releaseUrl": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.15.3"
+  },
+  "hosted": {
+    "run": 47520722328,
+    "artifactId": 15933034420,
+    "sha256": "963179db5a2de4cdb5f35c1a9521e18bf8c1daf4de7798e8b3fa04224c4eab20",
+    "bytes": 63196230,
+    "consumers": {
+      "rockexplorer": {
+        "commit": "4d4c3ed0dc81a583aeed8b650afc87b3a893f0db",
+        "tree": "0c9c04a9ecd54c4bb0b81528140dc47c135d3128"
+      },
+      "rockdb": {
+        "commit": "4566830fd1f33f1ce406d18f5c4786904c4ad953",
+        "tree": "70654ca54ceae48d69346856d49bc34b8fffaf2d"
+      },
+      "rockdev": {
+        "commit": "d3eea6d18773432016e27064207989654fa25829",
+        "tree": "e63b208b9a5046817d5aadb94b75849aee2bea44"
+      }
+    },
+    "roles": [
+      "rockdb-web",
+      "rockdev-web",
+      "rockdb-api",
+      "rockdb-operator",
+      "rockdev-api",
+      "rockdev-drawpile-revision"
+    ],
+    "reportHashes": {
+      "browser": "b7cf30068aa196b5e0106abf65d887ca207b9470a6c0d90d6b2f94836bd92bdd",
+      "pending-source-browser": "2b1364fbf0b2c6961a6cdf9d666e0835f750a337dc7dca6234d06b9c1130dcf9",
+      "marked-grade-browser": "86e21a5c9c090db8b358a9713085a161efd7c7cfea2e0b5b4ff689ef8dfa0936",
+      "documentary-photo-browser": "1d03051db8bb449544d4b2cf252fe8afa57e34587b14881efa49d09102667f3f"
+    },
+    "passingBrowserCases": 16
+  },
+  "realSourceReplay": {
+    "previousPrivateOwnerProofSha256": "d7e43232186553096f902b482486720159d4c11e73dffd266aef0eb7cbd9d535",
+    "inputResponses": 8,
+    "originalGuideClimbs": 4,
+    "distinctDeliveredJpegs": 7,
+    "actualPayloadBytes": 382379,
+    "cases": [
+      {
+        "browser": "chromium-rockdb-desktop",
+        "climbs": 4,
+        "photoBodiesDecoded": 7
+      },
+      {
+        "browser": "chromium-rockdev-desktop",
+        "climbs": 4,
+        "photoBodiesDecoded": 7
+      },
+      {
+        "browser": "chromium-rockdb-mobile",
+        "climbs": 4,
+        "photoBodiesDecoded": 7
+      },
+      {
+        "browser": "chromium-rockdev-mobile",
+        "climbs": 4,
+        "photoBodiesDecoded": 7
+      }
+    ],
+    "reportSha256": "f7ba940ab85673d227cfd9192df5e53de162c3592993d318cf1fdbde30cbe984",
+    "scope": "The optimized apps decoded seven captured HTTP photo bodies and presented their credits and documentary labels. Source drawing links were visible. Other topo images were outside this replay."
+  },
+  "backend": {
+    "candidateRun": 47520422189,
+    "priorCandidateRun": 47517853271,
+    "productionMainRun": 47507338818,
+    "status": "failed",
+    "matchingVitestFailuresPerRun": 113,
+    "candidateOnlyFailures": 0,
+    "comparisonSha256": "9941fd0d400a539a805fe3fe3c841b8f41fe0b121c01552afa9d9dc1532615ec"
+  },
+  "rockingestImage": {
+    "source": "88e7c2626162325cb54651e9f67ca7193c29cdd4",
+    "registryDigest": "sha256:9bf6e0fefd6f2d9121f252963e8a61e83a408e9968a954173c3fbe697a5d8495",
+    "runtimeSha256": "cda66893c64d3ebc457a286aae5a53fb6345a367577f9e4c0b6b13afc5e9cf94",
+    "assemblerSha256": "ed97c526a970c3d130004d4d55e69698ef9afcd727a5d33e2be768890cfc2afa",
+    "databaseSchemaVersion": 75,
+    "checks": {
+      "files": 837,
+      "metadataClean": true,
+      "nonroot": true,
+      "officialSchemas": 36,
+      "retiredModuleAbsent": true,
+      "runtimeImported": true,
+      "runtimeRulesVersion": 9,
+      "schema": 75,
+      "sdkVersion": "2.15.3",
+      "verifiedRuntimeBytes": true
+    },
+    "activatedAtMeasurement": false
+  },
+  "sourceQualification": {
+    "espinhacoWithReceipts": 98,
+    "espinhacoOwnerComplete": 53,
+    "espinhacoGuideClimbs": 102,
+    "frozen48HourWindowStarted": false
+  }
+}
