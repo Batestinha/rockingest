@@ -878,3 +878,13 @@ also provide exact observed chronological release dates establishing the
 newer model, independently repeated in candidate evidence. Otherwise a
 strict independent score improvement is required. No new accounts or
 provider fallbacks are authorized.
+
+Registry role lookup uses the installed private registry trust directory through
+the existing authenticated Registry client, not the BuildKit global trust
+store. Only an authenticated manifest HEAD 404 means an optionally absent tag.
+On a present tag the actual manifest is read by exact digest and its bytes,
+digest, content type and schema checked, then the tag is checked again. A
+changed tag, authorization/transport failure or repository outside the
+declared engine/automation role roster is a hold, not evidence of absence.
+The immutable digest is subsequently used by the normal guarded image pull
+and role verifier; registry readback alone is not qualification.

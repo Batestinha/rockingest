@@ -332,17 +332,17 @@ def verify_engine_config(base,new,x):
     old,newenv=(i.pop('Env') for i in (a,b))
     require([v for v in old if not v.startswith(envkey)]==[v for v in newenv if not v.startswith(envkey)] and newenv.count(envkey+x['source']['commit'])==1 and a==b,'engine_runtime_config_changed')
 def registry_lookup(tag,allow_absent=False):
-    result=sp.run(['docker','buildx','imagetools','inspect',tag,'--format','{{json .Manifest}}'],stdout=sp.PIPE,stderr=sp.PIPE,timeout=40)
-    if result.returncode:
-        # Registry transport, auth and arbitrary stderr are not absence.
-        # Docker/BuildKit's canonical registry not-found carries the exact
-        # requested repository/tag; all other failures remain a hold.
-        error=result.stderr.decode(errors='replace').strip()
-        require(allow_absent and result.returncode==1 and error in ('ERROR: '+tag+': not found','ERROR: '+tag+' not found','ERROR: failed to resolve '+tag+': '+tag+': not found'),'registry_tag_state_unconfirmed')
-        return None
-    value=json.loads(result.stdout);digest=value.get('digest') or value.get('Digest')
-    require(isinstance(digest,str) and DIGEST.fullmatch(digest),'registry_result_digest_unavailable')
-    return tag.rsplit(':',1)[0]+'@'+digest
+    # Use the installed registry's explicit CA/mTLS authority, not BuildKit's
+    # unrelated default trust store. Only HEAD 404 means absence.
+    def checked_module(name):
+        path=Path(__file__).resolve().with_name(name)
+        direct(path)
+        spec=importlib.util.spec_from_file_location(name[:-3],path)
+        module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+        return module
+    return checked_module('registry-lookup.py').lookup(
+        checked_module('registry-base.py'),tag,
+        allowed_repositories=(ENGINE_REPO,AUTOMATION_REPO),allow_absent=allow_absent)
 def registry_ref(tag):
     return registry_lookup(tag)
 def legacy_engine_build(args,x,src):
