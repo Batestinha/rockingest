@@ -1,0 +1,387 @@
+{
+  "schema": "rockingest.independent.reader-first-staging-and-native-engineering.v1",
+  "date": "2026-12-05",
+  "scope": "Private source evidence, hosted compiled-app checks, official package and inactive production release stages. The three-source qualification window has not started.",
+  "officialPackage": {
+    "release": "https://github.com/Batestinha/rockexplorer/releases/tag/v2.15.1",
+    "sha256": "7c6a93ed65999fccc8c37d07ee19ffbdb2a6572d8dd83e27624c5d3784c406cb",
+    "baselineSha256": "1052811febc497175c98a82bfe4cc59bd9f93023679c1a64c2d54af32dc21c38",
+    "identical": {
+      "states": 145,
+      "receipts": 868,
+      "bodies": 11,
+      "pitch": 25
+    },
+    "orderedPitchCounts": 8,
+    "unknownPitchCounts": 17,
+    "multipitchShownAsSingle": 0,
+    "sourceCommit": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+    "releaseWorkflow": "https://github.com/Batestinha/rockexplorer/actions/runs/47477444699"
+  },
+  "productionStaging": {
+    "activeOwner": "1d29d415abb9d2cf90ce6c7f3cc381012b40edba",
+    "activeEngine": "badfeae27bb2e3c559bb9273f8b6b7bc3d2b43cc",
+    "activeOwnerSchema": 26,
+    "activeEngineSchema": 74,
+    "retiredUnits": {
+      "topomare-rockingest-engine-parser": "inactive",
+      "topomare-rockingest-topo-repair": "inactive",
+      "topomare-rockingest-v4c-qualification": "inactive",
+      "topomare-rockingest-workers": "inactive"
+    },
+    "effectiveOwnerFlags": {
+      "CLIMBING_DOCUMENTARY_PHOTOS": {
+        "enabled": false,
+        "specified": false
+      },
+      "CLIMBING_MARKED_CLIFF_PLACEMENT": {
+        "enabled": false,
+        "specified": false
+      },
+      "CLIMBING_MARKED_PUBLIC_REVIEW": {
+        "enabled": false,
+        "specified": false
+      },
+      "CLIMBING_PENDING_SOURCE_ASSESSMENTS": {
+        "enabled": false,
+        "specified": false
+      },
+      "CLIMBING_PENDING_SOURCE_LINES": {
+        "enabled": false,
+        "specified": false
+      },
+      "CLIMBING_UNVERIFIED_READINGS": {
+        "enabled": true,
+        "specified": true
+      }
+    },
+    "beforeAndAfterStageSha256": "40d63eac0e65490337d6058a3843c4536cb51b559c4b16ab17c1f679377c0bf7",
+    "stagedOwner": {
+      "commit": "471bdada60d1541d9cc835d0d37a0cf5349e955d",
+      "registryDigest": "169.254.74.1:5055/topomare/rocksuite-review-owner@sha256:ee1cb44abf89dc3ea4aa098e4a25dc30d55733ccf35a202f40cd7adbc7a82294",
+      "stageSha256": "47d097884004bb67923b4d56cb93b98c5562b519884bf54035297f8553659c90",
+      "activated": false,
+      "explicitWriterOptIns": {
+        "CLIMBING_DOCUMENTARY_PHOTOS": "off",
+        "CLIMBING_MARKED_CLIFF_PLACEMENT": "off",
+        "CLIMBING_MARKED_PUBLIC_REVIEW": "off",
+        "CLIMBING_PENDING_SOURCE_ASSESSMENTS": "off",
+        "CLIMBING_PENDING_SOURCE_LINES": "off"
+      }
+    },
+    "stagedEngine": {
+      "commit": "3e759cd210a025bdc37ca041986669f173e2ed2f",
+      "imageId": "sha256:e4c048fc09cf719847e804931efa60feb82ae50c9fe604fc1a76e0f64abbae49",
+      "registryDigest": "169.254.74.1:5055/topomare/rockingest-engine-qualified@sha256:659e2fb98e677df8972c56c2c90f31b906fd12c57dc29a8da162c4d84a43c2ed",
+      "stageSha256": "ca31389b91d3d5b667a8be1023f1d6de83cc0184a02d77aa698a4237ee229f8e",
+      "activated": false,
+      "sharedMainBefore": "7eeb1707b0af598a79f7c18cc7ed05dca16830fd",
+      "sourceCheckoutDeltaSha256": "eced28e98b9863a09ea4bcfbafbf6d93246b0c9b8466c5f5b25423371cc4d2ad"
+    },
+    "restore": {
+      "receiptSha256": "7ea0a16ea885045c88ef2b154b0a2540b68f69480603d4b8dd73a8e0112c4237",
+      "backupBytes": 1331002,
+      "backupSha256": "dd3fdd25c2a77b59e522c6b7c43bc3ff027d384e9fd618e3494d7c9f6d735937",
+      "affectedTables": [
+        "public.climb_reconciliation",
+        "public.engine_schema"
+      ],
+      "before": {
+        "schema": 74,
+        "through74": 74,
+        "through74Sha256": "6e41fb23b3d1891ec805c256ac032813370716c74de19e17ddc9db5524ca79e8",
+        "rows": 38,
+        "contentSha256": "aa1bd00e57633e3291ccf10f74a65f9e37f19cc84f15bf430fa55a18fab922a9",
+        "columnExists": false
+      },
+      "after": {
+        "schema": 75,
+        "through74": 74,
+        "through74Sha256": "6e41fb23b3d1891ec805c256ac032813370716c74de19e17ddc9db5524ca79e8",
+        "rows": 38,
+        "contentSha256": "aa1bd00e57633e3291ccf10f74a65f9e37f19cc84f15bf430fa55a18fab922a9",
+        "columnExists": true
+      },
+      "productionAfter": 74
+    },
+    "terrainConfiguration": {
+      "receiptSha256": "2c57845c74f6051ecbc86e62517f111def22619fd50ffadd4a57993ff97e7ab4",
+      "effectiveDigest": "sha256:aef49a764a0158735c24e30ed6c9cd1d35b1400459a49fe9a3f533debfe3da64",
+      "healthy": {
+        "rockdev-api-1": "healthy",
+        "rockdb-api-1": "healthy"
+      },
+      "timerActive": true
+    }
+  },
+  "compiledApplications": {
+    "run": "https://github.com/Batestinha/rockexplorer/actions/runs/47479815387",
+    "rockdb": "1aba4aa33261e19b2fbb255ab25f64e93c5bc76c",
+    "rockdev": "b6207490d100356a8221824fbe3d6f7369fb9097",
+    "archiveSha256": "f42658427ab2746a43c98fa9f7796a90a76dd50fce33776fbab22eb850cba32c",
+    "reports": {
+      "browser/report.json": {
+        "passed": [
+          "chromium-rockdev-desktop",
+          "chromium-rockdb-desktop",
+          "chromium-rockdev-mobile",
+          "chromium-rockdb-mobile"
+        ],
+        "failed": []
+      },
+      "pending-source-browser/report.json": {
+        "passed": [
+          "chromium-rockdev-desktop",
+          "chromium-rockdb-desktop"
+        ],
+        "failed": [
+          "chromium-rockdev-mobile",
+          "chromium-rockdb-mobile"
+        ]
+      }
+    },
+    "mobileMapState": {
+      "pending-source-browser/chromium-rockdb-mobile-map-state.json": {
+        "zoom": 17,
+        "centre": {
+          "lng": -9.092999999999961,
+          "lat": 38.43911342909365
+        },
+        "places": 0
+      },
+      "pending-source-browser/chromium-rockdev-mobile-map-state.json": {
+        "zoom": 17,
+        "centre": {
+          "lng": -9.092999999999961,
+          "lat": 38.439113429093624
+        },
+        "places": 0
+      }
+    },
+    "control": {
+      "independentRock": [
+        -9.09,
+        38.44
+      ],
+      "viewportWidthCssPx": 390,
+      "zoom": 17,
+      "longitudinalDistanceCssPx": 559.2,
+      "amendedCheck": "https://github.com/Batestinha/rockexplorer/commit/238c6dbc904d6eddf7d5b5d9d0f6e89cc7e41ad7",
+      "subsequentQualification": "https://github.com/Batestinha/rockexplorer/actions/runs/47481227424"
+    },
+    "successfulReadback": {
+      "run": "https://github.com/Batestinha/rockexplorer/actions/runs/47481227424",
+      "workflowCommit": "238c6dbc904d6eddf7d5b5d9d0f6e89cc7e41ad7",
+      "authenticatedArtifactId": 15916349281,
+      "archiveSha256": "sha256:9dca1e7bdd65321cef3862db078b6b27225c242a0cb6f880d4530c9e81457e59",
+      "bytes": 63182823,
+      "reports": {
+        "browser/report.json": {
+          "bytes": 1514,
+          "sha256": "b7cf30068aa196b5e0106abf65d887ca207b9470a6c0d90d6b2f94836bd92bdd"
+        },
+        "pending-source-browser/report.json": {
+          "bytes": 3820,
+          "sha256": "c6ae1ffe6f18a5e176e58e2a16ec56ea85c74b1204dbfa9c9c09b6b575c4b50c"
+        }
+      },
+      "cases": {
+        "browser/report.json": {
+          "chromium-rockdev-desktop": {
+            "passed": true
+          },
+          "chromium-rockdb-desktop": {
+            "passed": true
+          },
+          "chromium-rockdev-mobile": {
+            "passed": true
+          },
+          "chromium-rockdb-mobile": {
+            "passed": true
+          }
+        },
+        "pending-source-browser/report.json": {
+          "chromium-rockdev-desktop": {
+            "passed": true,
+            "mapControl": {
+              "initialPointInViewport": true,
+              "initialProjected": {
+                "x": 1075.5717250905138,
+                "y": 469.99999995671266
+              },
+              "centeredToIndependentPoint": false,
+              "finalPointInViewport": true,
+              "exactKnownPoint": true,
+              "viewport": {
+                "width": 1438,
+                "height": 940
+              },
+              "observations": 2
+            }
+          },
+          "chromium-rockdb-desktop": {
+            "passed": true,
+            "mapControl": {
+              "initialPointInViewport": true,
+              "initialProjected": {
+                "x": 1097.240533131754,
+                "y": 467.49999986400366
+              },
+              "centeredToIndependentPoint": false,
+              "finalPointInViewport": true,
+              "exactKnownPoint": true,
+              "viewport": {
+                "width": 1440,
+                "height": 935
+              },
+              "observations": 1
+            }
+          },
+          "chromium-rockdev-mobile": {
+            "passed": true,
+            "mapControl": {
+              "initialPointInViewport": false,
+              "initialProjected": {
+                "x": 749.7890246362671,
+                "y": 212.67954263792595
+              },
+              "centeredToIndependentPoint": true,
+              "finalPointInViewport": true,
+              "exactKnownPoint": true,
+              "viewport": {
+                "width": 390,
+                "height": 844
+              },
+              "observations": 2
+            }
+          },
+          "chromium-rockdb-mobile": {
+            "passed": true,
+            "mapControl": {
+              "initialPointInViewport": false,
+              "initialProjected": {
+                "x": 747.3775668995452,
+                "y": 213.5893790107956
+              },
+              "centeredToIndependentPoint": true,
+              "finalPointInViewport": true,
+              "exactKnownPoint": true,
+              "viewport": {
+                "width": 390,
+                "height": 844
+              },
+              "observations": 1
+            }
+          }
+        }
+      },
+      "intakeSha256": "bb58b479bee094b6532470c41bfa4cbc8aa633442d926c46298f64fb0b2c16b5",
+      "packageReceiptSha256": "44e39590867260a0d7f90d5b0769161f4ffb26bc0f4ca01160e369278bca24ad"
+    }
+  },
+  "privateRavinaEngineering": {
+    "sourceId": "5170d8b6-70e5-4ac8-ad21-b760c7caaa85",
+    "inventoryId": "90951fbf-c9ba-556d-9e0f-6c4d706c2306",
+    "base": "6ead49f49b5273f2c894266cfdf7fc605ce8acda",
+    "firstSeen": 1796443843,
+    "holdCode": [
+      "physical_rock_unresolved"
+    ],
+    "originalPlanSha256": "3826c7dedbe1a53bb33c14bf51455ddfa5c8227876dd25debcb21f25feb46d1e",
+    "sourcePhotoReferences": 4,
+    "workId": "075f31af078679145ec83e79855386d8055e5e8b3e8f13d94042a9cc30c1dd6f",
+    "requestKey": "5e861b4dfd5dff05d9f9ad81aa988064df91b39818114b1178e2f0505ed4c11f",
+    "nativeReceiptSha256": "a444964002bda9b65d467869ed299456904e1e914d1bde6f7a958a9d082155be",
+    "outcome": "no_code",
+    "reason": "native_reader_edit_invalid",
+    "calls": [
+      {
+        "kind": "engineering_canary",
+        "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c",
+        "model": "gpt-6.1-sol",
+        "provider": "openai",
+        "access": "subscription",
+        "nativeResponseSha256": "764664a2b901f7d97d91dc8febbe86c1df53c358b65706ba05b8b811b61cd6f9",
+        "elapsedSeconds": 6.957,
+        "attemptId": "ad9e55a0-d949-434b-b53b-883acac203e4"
+      },
+      {
+        "kind": "reader_engineering",
+        "route": "02698d884b38bfae0d8a1a382d7ccc2a9c1db0b664c1382f047bd4a41365cf1c",
+        "model": "gpt-6.1-sol",
+        "provider": "openai",
+        "access": "subscription",
+        "nativeResponseSha256": "e17b68d5a11db5f1d288688f5557ce2ad68556f2924e6999192321cbc27ff251",
+        "elapsedSeconds": 72.62,
+        "attemptId": "6618ed6e-e134-47e1-b232-c304bad6533d"
+      }
+    ],
+    "settlement": [
+      {
+        "count": 1,
+        "kind": "engineering_canary",
+        "unsettled": 0
+      },
+      {
+        "count": 1,
+        "kind": "reader_engineering",
+        "unsettled": 0
+      }
+    ],
+    "exactPrivatePeersRemoved": 3,
+    "ownerReceipts": 0,
+    "closureSha256": "7bdc14bfa74fe2b7ec08e27489abb967e0b6c85c1ca21c4e358b3b687cded62b",
+    "privateSourceDatabasePaused": true,
+    "codeBranches": 0,
+    "promotions": 0,
+    "responseContractRecheck": {
+      "contract": "rockingest.independent.native-selector-scope-check.v1",
+      "scope": "Protocol acceptance and refusal on real retained scope using controlled replies. No source interpretation or code submission.",
+      "originalReaderBase": "6ead49f49b5273f2c894266cfdf7fc605ce8acda",
+      "workerCommit": "68484eba01f9123936666238a62aaba82ee52a29",
+      "workId": "075f31af078679145ec83e79855386d8055e5e8b3e8f13d94042a9cc30c1dd6f",
+      "firstSeen": 1796443843,
+      "inputEvidenceIds": [
+        "0902425feb536a942e9fa80560d392ff02cf3781110553c3be7db63ca3ee0758",
+        "408d947528c36ebbceb1f14703ff10d43a343bfc965922f927139b5a7bfac5a9",
+        "0ab15ace551cf164c58d1dd1ca31429fe5586536f2bdba70c25741e9cc738133",
+        "616216e338f9b65dbbadc6616bc65bfdcc7608eb8af0524a6da670428a6f3b1d",
+        "68f7af4320592d4017d7db6e57b1dc0975588e8bd5c242ca94256f8ccda1e39b"
+      ],
+      "allowedReaders": {
+        "scripts/qualification/numbered_web_photo.py": "4cd3f802b90f59cf643aa24dbd9099ea3718211c8d0469c962a6cfd1836e80c1",
+        "scripts/qualification/website_composite_strokes.py": "24c104f7506b1c88a7b4ea1ae14519a7a2b2f1a80708ccece94754d1f58ad3ea",
+        "scripts/qualification/website_cross_view_wall.py": "3a3ad529ed6d97c551a3f538cc6c9b85e86e5317b4b4269e7779a3233c3a5fc0",
+        "scripts/qualification/website_embedded_legend.py": "6d1436c58a908f879ba2ec8d44ee6a56e6c3df13dfec762a0d3c5b5e48b4601d",
+        "scripts/qualification/website_printed_grades.py": "7444da39aafd302f559a85056cb785c9b905cd5b37786d31e7fff90512e180be",
+        "scripts/qualification/website_repeated_boulders.py": "e1c0565cfc69c7dc254233dc6ec6cf88520bbdac55b26a6555fe5a7cb4567d75",
+        "scripts/qualification/website_station_spans.py": "40dcfc637b0ff2014f77f6266aaa16875c4f3d71766312be6fae030b42f73438"
+      },
+      "readerBytes": 119921,
+      "schemaSha256": "054b1d0f37da268ac50bcd66b4655d472e9562bf80bf1675dabd5cac2511e633",
+      "checkedCandidate": true,
+      "checkedAbstention": true,
+      "refusals": {
+        "wrong_file": "edit_path",
+        "swapped_known_digests": "edit_base_digest",
+        "outside_evidence": "target_evidence_scope",
+        "wrong_work": "target_work",
+        "missing_anchor": "edit_anchor_missing",
+        "json_duplicate_key": "json_duplicate_key",
+        "json_syntax": "json_syntax"
+      },
+      "nativeCalls": 0,
+      "ownerWrites": 0,
+      "localRegressionTests": 56,
+      "allPassed": true,
+      "logSha256": "25e2cc309f0b2f3176c7a4828a06562446cdb49d29020ca2d2484d77894a78ca"
+    }
+  },
+  "reproduction": {
+    "ownerBuildSha256": "46799b370d083db6f6d37b01854ae55e1a2616d1b95037334cf4219acd08390d",
+    "engineBuildSha256": "7c31cc54bdda52073c6a935962f023a9202a4743f7ab6a43228f9f3b0186d8a5",
+    "privateBrokerReadbackSha256": "292f482481b622fbb1324e639f1fe1e787084869b6af14e93b7d9d889b293484",
+    "checkerUsesOriginalReaderBytes": true,
+    "independentChecksIncludeRetainedEspinhacoOwnerAndReceiptLedger": true
+  }
+}

@@ -1,0 +1,158 @@
+{
+  "schema": "rockingest.independent.private-espinhaco-fault-and-new-climb.v1",
+  "date": "2026-12-05",
+  "sourceEdition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "producer": "b681aebb7383a27f1ce606baa35af690e77d948a",
+  "scope": "Two controlled private deliveries from the existing 88-climb checkpoint, with an external fault injection and controlled recovery call. The whole-source unattended window was not started.",
+  "ordinaryWorker": {
+    "heldAssemblies": 9,
+    "identified": 102,
+    "reason": "source_requirements_outstanding",
+    "received": 89,
+    "refusals": [],
+    "retryOn": "source_or_reader_change"
+  },
+  "priorDistinctGuidebookClimbs": 88,
+  "mixed": {
+    "name": "Shanideom",
+    "sourceComparison": {
+      "changedGapComparisons": 8,
+      "newKey": "0e0970a1-374a-51fa-9455-b5393aa86201",
+      "newPayloadSha256": "4db66006fb3405ae60417dca5859200b9d32bd36406f4fa87b3f9a098ef36225",
+      "previousKey": "a7ccee99-4392-5818-b4fe-539252ce472c",
+      "previousPayloadSha256": "bffde557a086088439e49d124c9e71bc79c70c638ac0d5787e837720a1e4641d",
+      "sameGeometrySegments": 10
+    },
+    "normalSendHttpStatus": 200,
+    "fault": {
+      "reason": null,
+      "returnCode": -9,
+      "token": "m41-v4-reader-1f4ac0c0da08471790f1e75923291cc2"
+    },
+    "authenticatedReceipt": {
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "b84c21dd-8d6f-4edc-b77a-6d1842121b6f",
+      "idempotencyKey": "0e0970a1-374a-51fa-9455-b5393aa86201",
+      "operation": "UPSERT",
+      "payloadSha256": "4db66006fb3405ae60417dca5859200b9d32bd36406f4fa87b3f9a098ef36225",
+      "receivedAt": "2026-12-05T05:03:54.505Z",
+      "revision": 6,
+      "revisionId": "2f2a3302-5d82-58e5-9dfe-043a9a7bedcc",
+      "schemaVersion": 1,
+      "through": "1835"
+    },
+    "recovery": {
+      "newSenderPosts": 0,
+      "sameReceipt": true,
+      "mechanism": "A new process invoked the ordinary delivery recovery function on the exact pending head. It was forbidden to send a second POST during this check."
+    },
+    "publicProjection": {
+      "audience": "isolated_platform_fixture",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "complete": false,
+      "pendingProjectedFrames": [
+        "06709867ae7a8900495c5984a09d599d5596a4117062f363b8b74dab72fc9657",
+        "150e60798f934fc899d9b812b7cccfd18db833380b7101ac6c20f6efdbcca200"
+      ],
+      "publicBodySha256": "fd3f367007bbe5d14605e7943f53905e8e8cbfc0eee8379beb5a30f14259830c",
+      "revision": 6,
+      "state": "public_application_projection_read",
+      "verifiedFrames": [
+        "794363e574d8b7c3d60b48f4585f561e7bc7aafdbc6ef242d8aef3488a9b686f"
+      ]
+    }
+  },
+  "pendingOnly": {
+    "name": "Moedinhas 4.1",
+    "authenticatedReceipt": {
+      "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "13c69a59-620c-453f-a816-481078c109fc",
+      "idempotencyKey": "7e9b72a9-afce-520a-9a5a-da34e4662d2a",
+      "operation": "UPSERT",
+      "payloadSha256": "b32638b81528c05c21d7313e688e7d882c7a84dfa252045136e61ad5b7f358ae",
+      "receivedAt": "2026-12-05T05:08:55.891Z",
+      "revision": 1,
+      "revisionId": "d45eaf49-c225-592f-9943-106878c06eb5",
+      "schemaVersion": 1,
+      "through": "1836"
+    },
+    "publicProjection": {
+      "audience": "isolated_platform_fixture",
+      "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
+      "complete": false,
+      "pendingProjectedFrames": [
+        "06709867ae7a8900495c5984a09d599d5596a4117062f363b8b74dab72fc9657",
+        "794363e574d8b7c3d60b48f4585f561e7bc7aafdbc6ef242d8aef3488a9b686f"
+      ],
+      "publicBodySha256": "ed3ced87e3b8fa936e488c06b11a792d8d4e8b0066b6e7a7097cb2b2e71fd82a",
+      "revision": 1,
+      "state": "public_application_projection_read",
+      "verifiedFrames": []
+    }
+  },
+  "audienceControl": {
+    "reason": "private_catalog_audience_control_unavailable",
+    "state": "public_application_unverified"
+  },
+  "fullSectorRunStarted": false,
+  "independentHistory": {
+    "contract": "rockingest.independent.two-receipt-private-history-check.v1",
+    "priorEnvelopes": 862,
+    "currentEnvelopes": 864,
+    "identicalEarlierReceipts": 862,
+    "added": {
+      "0e0970a1-374a-51fa-9455-b5393aa86201": {
+        "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "b84c21dd-8d6f-4edc-b77a-6d1842121b6f",
+        "idempotencyKey": "0e0970a1-374a-51fa-9455-b5393aa86201",
+        "operation": "UPSERT",
+        "payloadSha256": "4db66006fb3405ae60417dca5859200b9d32bd36406f4fa87b3f9a098ef36225",
+        "receivedAt": "2026-12-05T05:03:54.505Z",
+        "revision": 6,
+        "revisionId": "2f2a3302-5d82-58e5-9dfe-043a9a7bedcc",
+        "schemaVersion": 1,
+        "through": "1835"
+      },
+      "7e9b72a9-afce-520a-9a5a-da34e4662d2a": {
+        "climbId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
+        "complete": false,
+        "contract": "rocksuite.climb-receipt.v1",
+        "id": "13c69a59-620c-453f-a816-481078c109fc",
+        "idempotencyKey": "7e9b72a9-afce-520a-9a5a-da34e4662d2a",
+        "operation": "UPSERT",
+        "payloadSha256": "b32638b81528c05c21d7313e688e7d882c7a84dfa252045136e61ad5b7f358ae",
+        "receivedAt": "2026-12-05T05:08:55.891Z",
+        "revision": 1,
+        "revisionId": "d45eaf49-c225-592f-9943-106878c06eb5",
+        "schemaVersion": 1,
+        "through": "1836"
+      }
+    },
+    "newGuidebookClimbIds": [
+      "e42b09e8-8c58-5faf-a350-46e9aa3b5a57"
+    ],
+    "mixedAlreadyHadReceipt": true,
+    "normalSenderReplayPosts": 0,
+    "publicReadbacks": {
+      "mixed": "public_application_projection_read",
+      "only": "public_application_projection_read"
+    },
+    "publicAudienceControl": "public_application_unverified",
+    "fileSha256": {
+      "owner-before.json": "2a9d25d93471438fae71b6229a9a1fa99938b969668cfe4dc385672259b60e4a",
+      "owner-after-cut.json": "13fc9afd363d69834af9b22b705113c3781f4c1cddd09f63e06f50a2903bf487",
+      "cut-verdict.json": "8d24f8cb6d43d20c1c2b289dbc1568957c69de4977d6385132d8effd2ad9d13f",
+      "recovery-1796447417351234602.json": "1d38c8916787e7adcd96839fe5bd1753f7847c0553fb495b8a5b0eb307cf8e0c"
+    }
+  },
+  "parkedRecovery": {
+    "path": "recovery-1796447417351234602.json",
+    "sha256": "1d38c8916787e7adcd96839fe5bd1753f7847c0553fb495b8a5b0eb307cf8e0c"
+  }
+}
