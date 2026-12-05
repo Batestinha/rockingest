@@ -1590,3 +1590,34 @@ input digest, never certifies a completed trace, and remains subject to the
 ordinary source and delivery gates. Optional bounded
 `ROCKINGEST_GALLERY_PROFILE=1` logs stage counts and monotonic elapsed
 times without publisher data, credentials or row-level diagnostics.
+### Website optical progress across interrupted reader refreshes
+
+A real private sector reader interruption replaced the current full optical
+inventory (102 catalogue subjects, 210 appearances) with the newer
+catalogue-only preview (102 subjects, 172 appearances). The independent
+observer then correctly refused unsupported work from that current preview:
+237 holds, but no original-bound optical reader task. This was not an
+observer authentication or pagination defect.
+
+For the ordinary website foreground, inventory units now carry a separate
+`sourceEvidenceBasis` for the immutable source capture selected by that
+read: exact archive and manifest, selected section and overview inventory
+and page bytes, gallery and linked-map companions, capture closure and
+scoped capture/attachment evidence. It is distinct from `basis`, which
+continues to include the actual reader generation. Stage-zero new reader
+previews remain immutable stored units, but a stage-zero refresh over
+exactly that proven source basis cannot replace the currently committed
+stage-one or later optical inventory. Newly staged optical facts and their
+stage-one inventory advance normally; subsequent processing and receipt
+stages also advance normally. No old reader result is relabeled as a new
+reader result. The running reader/job and its checkpoint are independent
+of the committed current source evidence.
+
+An unmatched archive, companion, section, missing or changed original page,
+unproven capture scope, or old inventory lacking the new evidence-basis
+field is not eligible. Such new/partial capture previews retain the existing
+honest stage-zero publication behavior. This does not retroactively restore
+a demoted pointer from immutable history, backfill old provenance, grant
+access to historical evidence, or change the numbered PDF inventory path.
+A fresh source also exposes its first preview as before. A real changed
+capture must be qualified on its own current evidence.

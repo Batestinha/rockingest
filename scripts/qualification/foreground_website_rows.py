@@ -697,10 +697,17 @@ def run(args):
     elif sector_overviews:
         basis.append(sector_overviews)
     inventory_basis=digest(basis)
+    from website_inventory_progress import evidence_basis,inventory as website_inventory
+    immutable_scope=evidence_basis(archive_sha=args.sha256,manifest_sha=hashlib.sha256(manifest_bytes).hexdigest(),
+        section=args.sector_url,gallery_sha=args.gallery_supplement_sha256,linked_map_sha=basis[2],
+        records=records,pages=docs,overview_records=overview_records,overview_pages=overviews,
+        capture_closed=version['capture_closed'],capture_scope=capture_scope,map_capture=map_capture,map_hold=map_hold,
+        sector_overviews=sector_overviews,sector_overview_holds=getattr(args,'sector_overview_holds',()))
     def save_inventory(db, stage):
         scoped = {"capture_scope":capture_scope,"sector_subject_id":sector_subject_id} if capture_scope else {}
-        source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
-                                     basis=inventory_basis,stage=stage,documentary_holds=documentary_holds,
+        website_inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
+                                     basis=inventory_basis,stage=stage,source_evidence_basis=immutable_scope,
+                                     documentary_holds=documentary_holds,
                                      map_attachments=map_attachments,**scoped)
     with connect() as db:
         save_inventory(db,0)
