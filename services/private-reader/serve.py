@@ -3,7 +3,8 @@ import os
 from pathlib import Path
 import socket
 from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
-from unified_review import application
+from intake import Intake
+from unified_review import application, SCHEMA
 
 
 class LocalServer(WSGIServer):
@@ -32,7 +33,9 @@ def serve(state, channel):
     if not db.is_file() or db.is_symlink():
         raise ValueError('Missing private snapshot')
     # There is deliberately no publisher or outbound network on this service.
-    app = application(db, (channel / 'token').read_text().strip())
+    seal = os.environ.get("READER_INTAKE_SHA256")
+    intake = Intake.load(db, state / "intake.sqlite", seal, SCHEMA) if seal is not None else None
+    app = application(db, (channel / 'token').read_text().strip(), intake=intake)
     path = channel / 'review.sock'
     if path.is_socket():
         path.unlink()

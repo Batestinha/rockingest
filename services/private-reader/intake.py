@@ -1,0 +1,65 @@
+"""Commission a separate evidence snapshot alongside the original draft archive.
+
+Only the offline operator supplies these files. The seal covers immutable inputs,
+leaving the two independent reviewer histories writable across restarts.
+"""
+import hashlib
+import json
+from pathlib import Path
+from dataclasses import dataclass
+
+from staging import connect, dumps, require
+
+
+def digest(value):
+    return hashlib.sha256(dumps(value).encode()).hexdigest()
+
+
+def binding(summary, original):
+    return digest([json.loads(summary), json.loads(original)])
+
+
+@dataclass
+class Intake:
+    base: Path
+    path: Path
+    keys: set
+    notes: dict
+
+    @classmethod
+    def load(cls, base, path, expected, review_schema):
+        require(path.is_file() and not path.is_symlink() and path.resolve() != base.resolve(),
+                "Missing intake snapshot")
+        with connect(base, "ro") as existing, connect(path, "ro") as extra:
+            extra.execute("BEGIN")
+            original_keys = {k for k, in existing.execute("SELECT key FROM evidence")}
+            rows = {}
+            for key, summary, original in extra.execute("SELECT * FROM evidence"):
+                require(key not in original_keys and json.loads(summary)["key"] == key,
+                        "Duplicate or mismatched draft")
+                rows[key] = binding(summary, original)
+            notes = {}
+            for key, bound, summary, facts in extra.execute(
+                    "SELECT key, binding, summary, facts FROM annotations"):
+                db = extra if key in rows else existing
+                record = db.execute("SELECT summary, original FROM evidence WHERE key=?", (key,)).fetchone()
+                require(record and binding(*record) == bound and json.loads(summary)["key"] == key,
+                        "Intake evidence mismatch")
+                notes[key] = [bound, json.loads(summary), json.loads(facts)]
+            require(digest([rows, notes]) == expected, "Intake seal mismatch")
+        with connect(path, "rw") as extra:
+            extra.executescript(review_schema)
+        return cls(base, path, set(rows), notes)
+
+    def index(self, c, *, secondary=False):
+        # The attached file is always read-only. Only the owning database handles edits.
+        other = self.base if secondary else self.path
+        c.execute("ATTACH DATABASE ? AS peer", (other.resolve().as_uri() + "?mode=ro",))
+        annotation = "main" if secondary else "peer"
+        c.execute(f"""CREATE TEMP VIEW inventory AS
+            SELECT e.key, coalesce(a.summary, e.summary) AS summary
+            FROM (SELECT key, summary FROM main.evidence UNION ALL
+                  SELECT key, summary FROM peer.evidence) e
+            LEFT JOIN {annotation}.annotations a ON a.key=e.key""")
+        c.execute("""CREATE TEMP VIEW reviewed AS
+            SELECT key FROM main.changes UNION ALL SELECT key FROM peer.changes""")

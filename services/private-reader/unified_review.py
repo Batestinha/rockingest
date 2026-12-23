@@ -84,12 +84,15 @@ def correct(c, actor, p):
     c.execute("INSERT INTO review_actors VALUES(?,?,?)", (key, v, actor))
 
 
-def detail(c, key, stage):
+def detail(c, key, stage, intake=None):
     row, original, changes = current(c, key)
     reading = original["reading"]
     facts = [{"label": label, "value": ", ".join(row[field])}
              for label, field in (("Sector", "sectors"), ("Rock", "rocks"), ("Grades", "grades"),
                                   ("Open questions", "issues")) if row[field]]
+    if intake and key in intake.notes:
+        _, row, annotations = intake.notes[key]
+        facts.extend(annotations)
     if stage == "sources":
         if row.get("label"):
             facts.append(dict(label="Printed label", value=str(row["label"])))
@@ -119,7 +122,8 @@ def detail(c, key, stage):
     if stage == "reconciliation" and row["name"]:
         # Reuse the private reader's normalization, uncertainty and comparison rules.
         # Neither a name match nor a trial identity establishes a physical relationship.
-        rows = [json.loads(s) for s, in c.execute("SELECT summary FROM evidence ORDER BY key")]
+        table = "inventory" if intake else "evidence"
+        rows = [json.loads(s) for s, in c.execute(f"SELECT summary FROM {table} ORDER BY key")]
         by_key = {candidate["key"]:candidate for candidate in rows}
         candidates = shortlist([row], rows, between_sources=True).get(key, [])
         facts.append(dict(label="Cross-source name suggestions", value=str(len(candidates))))
@@ -196,29 +200,36 @@ def decide(c, actor, op, p, seal, grant, publisher):
         seal["receipt"] = receipt["id"]
 
 
-def review(path, actor, op, p, grant=None, publisher=None):
+def review(path, actor, op, p, grant=None, publisher=None, intake=None):
     require(str(uuid.UUID(actor)) == actor and isinstance(p, dict), "Invalid request")
     require(op in ("items","item","correct","prepare","approve","publish"), "Unknown operation")
     stage = p.get("stage", "drafts" if op == "correct" else "publication")
     require(stage in STAGES, "Unknown stage")
     write = op in ("correct","approve","publish")
+    secondary = bool(intake and op != "items" and text(p["id"], 1000) in intake.keys)
+    if secondary:
+        path = intake.path
     with connect(path, "rw" if write else "ro") as c:
+        if intake and (op == "items" or stage == "reconciliation"):
+            intake.index(c, secondary=secondary)
         c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         if op == "items":
             q = text(p.get("q", ""), 240)
             offset, limit = int(p.get("offset", 0)), int(p.get("limit", 30))
             require(0 <= offset <= 1000000 and 1 <= limit <= 100, "Invalid page")
+            table = "inventory" if intake else "evidence"
+            history = "reviewed" if intake else "changes"
             where = " WHERE instr(lower(summary), lower(?)) > 0"
             if stage == "history":
-                where += " AND EXISTS (SELECT 1 FROM changes WHERE changes.key=evidence.key)"
-            total = c.execute("SELECT count(*) FROM evidence" + where, (q,)).fetchone()[0]
-            rows = c.execute("SELECT summary FROM evidence" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
+                where += f" AND key IN (SELECT key FROM {history})"
+            total = c.execute(f"SELECT count(*) FROM {table}" + where, (q,)).fetchone()[0]
+            rows = c.execute(f"SELECT summary FROM {table}" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
             return dict(total=total, items=[summary(json.loads(s)) for s, in rows])
         if op != "item":
             require(type(p["revision"]) is int and p["revision"] >= 0, "Invalid revision")
         if op == "correct":
             correct(c, actor, p)
-        item = detail(c, text(p["id"], 1000), stage)
+        item = detail(c, text(p["id"], 1000), stage, intake)
         if stage == "publication":
             item["seal"] = publication(c, item, publisher)
         if stage == "history":
@@ -241,8 +252,9 @@ def review(path, actor, op, p, grant=None, publisher=None):
         return item
 
 
-def application(path, token, publisher=None):
+def application(path, token, publisher=None, intake=None):
     """Mount only on an isolated HTTPS listener, with the Platform service token."""
+    require(not intake or (publisher is None and path == intake.base), "Intake is review only")
     require(re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token), "Invalid service credential")
     with connect(path, "rw") as c:
         c.executescript(SCHEMA)
@@ -256,7 +268,7 @@ def application(path, token, publisher=None):
                 require(0 < size <= 32768, "Invalid size")
                 message = json.loads(env["wsgi.input"].read(size))
                 body = review(path, message["userId"], message["op"], message["params"],
-                              message.get("authorization"), publisher)
+                              message.get("authorization"), publisher, intake)
                 status = 200
         except Conflict:
             status = 409
