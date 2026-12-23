@@ -820,6 +820,19 @@ def commit(db, unit, result):
         if applied is not None and structural_errors(data['outlineInput'], applied):
             applied = None
         verified = not findings and not errors
+        if verified or applied:
+            from .book_region_review import correction as reviewed_book_region, words
+            confirmed_region = reviewed_book_region(db, version)
+            if confirmed_region is not None and (confirmed_region.get('held') or
+                    {words(n['name']) for n in (applied or data['proposal'])['nodes'] if n['kind']=='REGION'}
+                    != {words(confirmed_region['name'])}):
+                # No automatic reparent to a differing book region, and no
+                # repeat paid requests while this part lacks authentic evidence.
+                requirements.finish(db, requirement(db, version)['id'], 'blocked', reason=UNVERIFIED)
+                audit(db,None,'guide_outline.book_region_conflict',unit['id'],
+                      {'bookRegionProof':confirmed_region.get('reviewedRegionProof'),'inputSha256':data['inputSha256']})
+                request(db, unit['version_id'], unit_id=unit['id'])
+                return
         audit(db, None, 'guide_outline.verified' if verified or applied else 'guide_outline.rejected', unit['id'],
               {'round': data['round'], 'findings': findings[:100], 'advisory': advisory[:100],
                'appliedUnresolved': bool(applied), 'structuralErrors': errors[:50]})

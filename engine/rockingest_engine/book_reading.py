@@ -344,6 +344,19 @@ def _withdraw_regions(db, version, keys, note=REGION_REPLACED):
 
 def book_region(db, version):
     """The source's book region as the book reading states it: its source_regions row and its region entity, if stated."""
+    from .book_region_review import correction
+    reviewed = correction(db, version)
+    if reviewed is not None:
+        if reviewed.get('held'):
+            return reviewed, None
+        # A book decision is not a new source fact. The matching entity must
+        # already come from an independently verified outline of this part.
+        entity = db.execute("""SELECT e.* FROM guide_outline_nodes n JOIN entities e ON e.key=n.entity_key
+            JOIN facts f ON f.subject_key=e.key AND f.version_id=e.version_id
+            WHERE n.version_id=%s AND e.kind='region' AND f.field='name' AND f.recipe='guide-outline-v1'
+            AND NOT f.removed AND NOT f.superseded AND lower(e.name)=lower(%s)
+            ORDER BY e.key LIMIT 1""", (version['id'],reviewed['name'])).fetchone()
+        return reviewed, entity
     row = db.execute('SELECT name,kind,stated FROM source_regions WHERE source_id=%s', (version['source_id'],)).fetchone()
     if not row or not (row['name'] or '').strip():
         return None, None
@@ -356,7 +369,7 @@ def book_region(db, version):
 def yielding_outline_regions(db, version):
     """The outline's REGION places that yield to the book's region: named otherwise, still stated by the outline."""
     row, _entity = book_region(db, version)
-    if not row:
+    if not row or row.get('held') or row.get('reviewedRegionProof'):
         return []
     return [dict(r) for r in db.execute("""SELECT DISTINCT e.* FROM entities e
         JOIN guide_outline_nodes n ON n.entity_key=e.key AND n.version_id=e.version_id
@@ -403,7 +416,9 @@ def deliver_governed(db, version):
         WHERE f.version_id=%s AND f.removed AND f.verification_note=%s AND r.previous_revision_id IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
         (version['id'], OUTLINE_REGION_YIELDS)).fetchall()
-    _row, region = book_region(db, version)
+    row, region = book_region(db, version)
+    if row and (row.get('held') or row.get('reviewedRegionProof')):
+        return 0  # No remaining delivery of a superseded legacy parenting decision.
     added = []
     if region:
         target = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (region['key'],)).fetchone()
@@ -546,9 +561,11 @@ def publish(db):
     """Regions of finished sources, delivered once a person or automation has approved something inside them."""
     import time
     from .place_positions import deliver, version_tokens
+    from .book_region_review import VERIFIED
     versions = db.execute("""SELECT v.*,r.name AS region_name,r.kind AS region_kind FROM versions v JOIN sources s ON s.id=v.source_id
             JOIN source_regions r ON r.source_id=s.id JOIN interpretation_runs i ON i.version_id=v.id AND i.state='complete'
-            WHERE v.current AND s.retired_at IS NULL""").fetchall()
+            WHERE v.current AND s.retired_at IS NULL AND NOT EXISTS (
+                SELECT 1 FROM audit a WHERE a.resource_id=v.id AND a.action=%s)""",(VERIFIED,)).fetchall()
     # Read moments ago by the positions step of this same catalogue pass.
     tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)
     for version in versions:
