@@ -27,3 +27,10 @@ The attention filter keeps unresolved findings visible until a reviewer checks
 that exact draft. Other entries remain provisional. RockExplorer name searches
 run inside the authenticated RockDB browser and cannot establish identity or
 authorize a delivery. Disabling the extension preserves the history on disk.
+
+With READER_REVIEWS=1, mount the private intake's derived directory at /reviews
+read-only. A new review version must name the exact original feed digest and
+existing row keys. The reader keeps the latest sector decisions in book_views.
+Original evidence and per-row reviewer edits stay separate. Search for
+"Guide references" to inspect overview mentions excluded from Whole guides.
+No section decision approves an entry or enables publication.

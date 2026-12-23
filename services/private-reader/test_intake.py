@@ -113,3 +113,43 @@ class BookProjection(unittest.TestCase):
             (d/("0"*64+".json")).write_bytes(raw)
             with self.assertRaises(ValueError):
                 request("items")
+
+
+class TestDerived(unittest.TestCase):
+    def test_review_is_additive_bound_and_versioned(self):
+        from books import Books
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            rev=root/"reviews"
+            rev.mkdir()
+            entry=dict(id="1/P1.1",name="A",grade="5",sector="",parent="",label="1",
+                       type="route",reason="",basis="printed",status="",issues=["location"],peers=[])
+            batch=dict(version=1, book="a", source="f"*64,manifest="e"*64, rows=[entry])
+            data=staging.dumps(batch).encode()
+            base=hashlib.sha256(data).hexdigest()
+            (root/(base+".json")).write_bytes(data)
+            file=rev/(batch["source"]+".json")
+            state=dict(base=base,version=1,edition=None,patches={"1/P1.1":dict(reference="P2.1")})
+            def put():
+                path=rev/"next"
+                path.write_text(json.dumps(state))
+                path.replace(file)
+            put()
+            b=Books(root/"books.sqlite",root,reviews=rev).initialize(SCHEMA)
+            with staging.connect(b.path,"ro") as db:
+                def get(table):
+                    return json.loads(db.execute("SELECT summary FROM "+table).fetchone()[0])
+                self.assertEqual(get("book_inventory")["queue"],"Guide references")
+                self.assertIn("location",get("evidence")["issues"])
+                state.update(version=2,patches={"1/P1.1":dict(sector="East",parent="",issues=[])})
+                put()
+                b.refresh()
+                self.assertEqual(get("book_inventory")["sectors"],["East"])
+                self.assertEqual(get("evidence")["sectors"],[])
+                for version,digest in ((1,base),(3,"a"*64)):
+                    state.update(version=version,base=digest)
+                    put()
+                    b.stamp=None
+                    with self.assertRaises(ValueError):
+                        b.refresh()

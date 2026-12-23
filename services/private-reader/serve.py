@@ -39,7 +39,9 @@ def serve(state, channel):
         from books import Books
         if intake is None:
             raise ValueError("Missing sealed predecessor")
-        intake.books = Books(state / "books.sqlite", Path("/books")).initialize(SCHEMA)
+        intake.books = Books(state / "books.sqlite", Path("/books"),
+                             reviews=Path("/reviews") if os.getenv("READER_REVIEWS") == "1"
+                             else None).initialize(SCHEMA)
     app = application(db, (channel / 'token').read_text().strip(), intake=intake)
     path = channel / 'review.sock'
     if path.is_socket():

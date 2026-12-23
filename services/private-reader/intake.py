@@ -64,7 +64,9 @@ class Intake:
         annotation = "main" if secondary else "extra"
         def union(columns, table):
             return " UNION ALL ".join(
-                f"SELECT {columns} FROM {'main' if name == current else name}.{table}" for name in sources)
+                f"SELECT {columns} FROM {'main' if name == current else name}."
+                + ("book_inventory" if name == "books" and table == "evidence" else table)
+                for name in sources)
         c.execute(f"""CREATE TEMP VIEW inventory AS
             SELECT e.key, coalesce(a.summary, e.summary) AS summary
             FROM ({union("key, summary","evidence")}) e

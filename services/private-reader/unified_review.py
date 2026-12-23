@@ -53,7 +53,9 @@ def summary(row):
 
 
 def current(c, key):
-    row = c.execute("SELECT summary, original FROM evidence WHERE key=?", (key,)).fetchone()
+    table = "book_inventory" if key.startswith("book-") and c.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='view' AND name='book_inventory'").fetchone() else "evidence"
+    row = c.execute(f"SELECT summary, original FROM {table} WHERE key=?", (key,)).fetchone()
     if not row:
         raise KeyError(key)
     changes = [dict(**json.loads(p), revision=v, at=stamp, actor=actor or "Private reader")
@@ -233,6 +235,8 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
             table = "inventory" if intake else "evidence"
             history = "reviewed" if intake else "changes"
             where = " WHERE instr(lower(summary), lower(?)) > 0"
+            if q == "Whole guide" and intake and intake.books:
+                where = " WHERE json_extract(summary,'$.queue')=?"
             if q == "@attention" and intake and intake.books:
                 q = "Needs review"
                 where += """ AND key LIKE 'book-%' AND NOT EXISTS (
