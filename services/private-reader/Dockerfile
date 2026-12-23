@@ -3,6 +3,6 @@ ARG SOURCE_COMMIT
 ARG SOURCE_TREE
 LABEL org.opencontainers.image.revision=$SOURCE_COMMIT de.topomare.source.tree=$SOURCE_TREE
 WORKDIR /app
-COPY --chown=0:0 --chmod=0444 staging.py intake.py matches.py unified_review.py serve.py ./
+COPY --chown=0:0 --chmod=0444 books.py staging.py intake.py matches.py unified_review.py serve.py ./
 USER 62005:10001
 CMD ["python","-B","serve.py"]

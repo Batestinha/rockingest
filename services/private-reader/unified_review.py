@@ -6,6 +6,7 @@ a draft to RockExplorer. Import the app behind the internal HTTPS listener.
 """
 from __future__ import annotations
 
+import os
 import hashlib
 import hmac
 import json
@@ -119,6 +120,12 @@ def detail(c, key, stage, intake=None):
         citations.append(dict(source=row["source"], location=str(observation.get("page") or ref),
                               text=" · ".join(filter(None, parts))[:4000]))
     links = [dict(id=key, stage=s, title=s.capitalize()) for s in STAGES if s != stage]
+    if original.get("book") and key.startswith("book-"):
+        facts.extend([dict(label="Guide", value=original["book"]),
+                      dict(label="Printed number", value=row.get("label") or "Unknown"),
+                      dict(label="Source SHA-256", value=original["sha256"])])
+        for peer in original["peers"]:
+            links.append(dict(id=peer, stage="drafts", title="Compare source row " + peer.split("/")[-1]))
     if stage == "reconciliation" and row["name"]:
         # Reuse the private reader's normalization, uncertainty and comparison rules.
         # Neither a name match nor a trial identity establishes a physical relationship.
@@ -207,11 +214,17 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
     require(stage in STAGES, "Unknown stage")
     write = op in ("correct","approve","publish")
     secondary = bool(intake and op != "items" and text(p["id"], 1000) in intake.keys)
-    if secondary:
+    book = False
+    if intake and intake.books:
+        intake.books.refresh()
+        book = op != "items" and p["id"].startswith("book-")
+    if book:
+        path = intake.books.path
+    elif secondary:
         path = intake.path
     with connect(path, "rw" if write else "ro") as c:
         if intake and (op == "items" or stage == "reconciliation"):
-            intake.index(c, secondary=secondary)
+            intake.index(c, secondary=secondary, book=book)
         c.execute("BEGIN IMMEDIATE" if write else "BEGIN")
         if op == "items":
             q = text(p.get("q", ""), 240)
@@ -220,16 +233,34 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
             table = "inventory" if intake else "evidence"
             history = "reviewed" if intake else "changes"
             where = " WHERE instr(lower(summary), lower(?)) > 0"
+            if q == "@attention" and intake and intake.books:
+                q = "Needs review"
+                where += """ AND key LIKE 'book-%' AND NOT EXISTS (
+                     SELECT 1 FROM books.changes b WHERE b.key=inventory.key AND
+                     b.version=(SELECT max(version) FROM books.changes WHERE key=b.key)
+                     AND json_extract(b.proposal,'$.state')='checked')"""
             if stage == "history":
                 where += f" AND key IN (SELECT key FROM {history})"
             total = c.execute(f"SELECT count(*) FROM {table}" + where, (q,)).fetchone()[0]
             rows = c.execute(f"SELECT summary FROM {table}" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
-            return dict(total=total, items=[summary(json.loads(s)) for s, in rows])
+            page = dict(total=total, items=[summary(json.loads(s)) for s, in rows])
+            if intake and intake.books and os.getenv("READER_OPERATOR_URL"):
+                page["intakeUrl"] = os.environ["READER_OPERATOR_URL"]+"/intake"
+            return page
         if op != "item":
             require(type(p["revision"]) is int and p["revision"] >= 0, "Invalid revision")
         if op == "correct":
             correct(c, actor, p)
         item = detail(c, text(p["id"], 1000), stage, intake)
+        if book and os.getenv("READER_OPERATOR_URL"):
+            ref = item["id"].split("/")[-1].split(".")[0][1:]
+            item["sourceImage"] = (os.environ["READER_OPERATOR_URL"]+"/inbox/"+
+                                   item["_original"]["book"]+"/"+ref)
+        if stage == "reconciliation":
+            summary_row = current(c,item["id"])[0]
+            item["lookup"] = dict(name=item["edit"]["name"] or summary_row["name"],
+                                  kind=summary_row["kind"], sectors=summary_row["sectors"],
+                                  grades=[item["edit"]["grade"]] if item["edit"]["grade"] else summary_row["grades"])
         if stage == "publication":
             item["seal"] = publication(c, item, publisher)
         if stage == "history":

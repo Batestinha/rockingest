@@ -25,6 +25,7 @@ class Intake:
     path: Path
     keys: set
     notes: dict
+    books: object = None
 
     @classmethod
     def load(cls, base, path, expected, review_schema):
@@ -51,15 +52,21 @@ class Intake:
             extra.executescript(review_schema)
         return cls(base, path, set(rows), notes)
 
-    def index(self, c, *, secondary=False):
+    def index(self, c, *, secondary=False, book=False):
         # The attached file is always read-only. Only the owning database handles edits.
-        other = self.base if secondary else self.path
-        c.execute("ATTACH DATABASE ? AS peer", (other.resolve().as_uri() + "?mode=ro",))
-        annotation = "main" if secondary else "peer"
+        sources = {"base":self.base, "extra":self.path}
+        if self.books:
+            sources["books"] = self.books.path
+        current = "books" if book else "extra" if secondary else "base"
+        for name, path in sources.items():
+            if name != current:
+                c.execute(f"ATTACH DATABASE ? AS {name}", (path.resolve().as_uri() + "?mode=ro",))
+        annotation = "main" if secondary else "extra"
+        def union(columns, table):
+            return " UNION ALL ".join(
+                f"SELECT {columns} FROM {'main' if name == current else name}.{table}" for name in sources)
         c.execute(f"""CREATE TEMP VIEW inventory AS
             SELECT e.key, coalesce(a.summary, e.summary) AS summary
-            FROM (SELECT key, summary FROM main.evidence UNION ALL
-                  SELECT key, summary FROM peer.evidence) e
+            FROM ({union("key, summary","evidence")}) e
             LEFT JOIN {annotation}.annotations a ON a.key=e.key""")
-        c.execute("""CREATE TEMP VIEW reviewed AS
-            SELECT key FROM main.changes UNION ALL SELECT key FROM peer.changes""")
+        c.execute("CREATE TEMP VIEW reviewed AS " + union("key","changes"))

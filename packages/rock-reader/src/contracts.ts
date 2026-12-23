@@ -7,7 +7,7 @@ export interface Item {
   subtitle: string
   status: string
 }
-export interface Page { items: Item[]; total: number }
+export interface Page { items: Item[]; total: number; intakeUrl?: string }
 
 export interface Correction {
   name: string
@@ -28,6 +28,8 @@ export interface Seal {
 
 // GET /ingest/v1/item?stage=...&id=...
 export interface Detail extends Item {
+  lookup?: {name:string; kind:string; sectors:string[]; grades:string[]}
+  sourceImage?: string
   facts: {label: string; value: string}[]
   citations: {source: string; location: string; text: string}[]
   links: {stage: Stage; id: string; title: string}[]

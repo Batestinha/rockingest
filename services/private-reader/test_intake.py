@@ -76,3 +76,40 @@ class TestIntake(unittest.TestCase):
         self.seal = "1"*64
         with self.assertRaisesRegex(ValueError, "seal mismatch"):
             self.load()
+
+class BookProjection(unittest.TestCase):
+    def test_append_and_history(self):
+        from books import Books
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            for name in ["base","extra"]:
+                with staging.connect(d/name, "rwc") as db:
+                    db.executescript(staging.SCHEMA + SCHEMA)
+                    db.execute("CREATE TABLE annotations(key TEXT PRIMARY KEY, binding TEXT, summary TEXT, facts TEXT)")
+            intake = Intake.load(d/"base", d/"extra", digest([{},{}]), SCHEMA)
+            intake.books = Books(d/"books.sqlite",d).initialize(SCHEMA)
+            request = lambda op, **p: review(d/"base",ACTOR,op,p,intake=intake)
+            self.assertEqual(request("items")["total"],0)
+            row = dict(id="1/P1.1",name="A",grade="5",sector="Hill",parent="",label="1",
+                       type="route",reason="",basis="printed",status="",issues=["conflict"],peers=["2/P12.1"])
+            batch = dict(version=1, book="a", source="f"*64,manifest="e"*64,
+                         rows=[row,dict(row,id="2/P12.1",issues=[],peers=[])])
+            raw = staging.dumps(batch).encode()
+            (d/(hashlib.sha256(raw).hexdigest()+".json")).write_bytes(raw)
+            self.assertEqual(request("items")["total"],2)
+            result = request("items",q="@attention")
+            self.assertEqual(result["total"],1)
+            key = result["items"][0]["id"]
+            self.assertIn("Compare source row P12.1",
+                          [x["title"] for x in request("item",stage="drafts",id=key)["links"]])
+            request("correct",id=key,revision=0,name="B",grade="",note="OK",state="checked")
+            self.assertEqual(request("items",q="@attention")["total"],0)
+            self.assertEqual(request("items",stage="history")["total"],1)
+            self.assertEqual(request("item",stage="reconciliation",id=key)["lookup"]["name"],"B")
+            self.assertFalse(request("item",stage="publication",id=key)["seal"]["live"])
+            intake.books.initialize(SCHEMA)
+            self.assertEqual(request("item",stage="drafts",id=key)["edit"]["revision"],1)
+            (d/("0"*64+".json")).write_bytes(raw)
+            with self.assertRaises(ValueError):
+                request("items")

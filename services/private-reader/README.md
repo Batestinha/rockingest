@@ -11,3 +11,19 @@ Use python3 -B -m unittest test_unified_review for isolated protocol, authorizat
 The operator may install a separate `/state/intake.sqlite` and set `READER_INTAKE_SHA256` to its logical seal. The offline producer uses the staging schema for new rows and an `annotations(key TEXT PRIMARY KEY, binding TEXT, summary TEXT, facts TEXT)` table for review findings. Each binding covers the exact summary and original evidence in the owning database. The review summary and array of label/value pairs are JSON. Keys for new evidence must be disjoint from the original snapshot. The seal is the digest of the new key-to-binding map and the annotation map (binding, summary, facts per key), using the canonical serialization in intake.py. Keep these files private and outside the build context.
 
 Startup verifies the full set before serving. Search, history, comparison and paging cover both databases. Corrections and their actors stay in the database owning the original entry. Corrections do not change the evidence seal. No publisher is permitted in this mode. Preserve both databases for rollback and never replace a commissioned file with a fresh export. Removing the setting and reverting the reader image restores the original inventory without discarding the new history. Run both test modules in an isolated reader container.
+
+## Completed guides
+
+With the sealed predecessor mounted, READER_BOOKS=1 imports completed private
+projections from the operator-only /books directory mounted read-only. Each
+JSON file is named after its SHA-256. A distinct PDF fingerprint owns one
+immutable projection and source references include both the part and PDF page.
+The /state/books.sqlite history is independent of the two commissioned files.
+The worker sends no credentials, provider replies or PDFs through this interface.
+READER_OPERATOR_URL can point authorized users to their private network for
+uploads and verified page images. The separate operator login still applies.
+
+The attention filter keeps unresolved findings visible until a reviewer checks
+that exact draft. Other entries remain provisional. RockExplorer name searches
+run inside the authenticated RockDB browser and cannot establish identity or
+authorize a delivery. Disabling the extension preserves the history on disk.

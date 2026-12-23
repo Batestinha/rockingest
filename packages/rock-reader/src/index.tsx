@@ -4,7 +4,13 @@ import {ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, File
 import type {Context} from '@rock/contract'
 import type {Correction, Detail, Page, Save, Seal, Stage, Version} from './contracts.js'
 import {decision, fields, preview, unchanged, verifyPayload} from './review.js'
+import {Catalog} from './catalog.js'
 import './reader.css'
+
+function PrivateLink({href, label}:{href?:string; label:string}) {
+  if (!href || !/^https:\/\/[a-z0-9.-]+\.ts\.net:9443\/(?:intake|inbox\/[a-z0-9_-]+\/[0-9]+)$/.test(href)) return null
+  return <a href={href} target="_blank" rel="noopener noreferrer">{label} ↗</a>
+}
 
 const stages = [
   ['sources', 'Sources', 'Fontes', Files],
@@ -57,6 +63,14 @@ function Index({ctx, stage}: {ctx: Context; stage: Stage}) {
   const change = (start: number, text = filter) => navigate('ingest', {stage, item:null, offset:String(start), filter:text || null})
   const search = t('Search', 'Pesquisar')
   return <>
+    <div className="rr-actions">
+      <Button variant={filter === '@attention' ? 'tonal':'text'} onClick={()=>change(0,'@attention')}>
+        {t('Needs review','A rever')}</Button>
+      <Button variant={filter === 'Whole guide' ? 'tonal':'text'} onClick={()=>change(0,'Whole guide')}>
+        {t('Whole guides','Guias completos')}</Button>
+      <Button variant="text" onClick={()=>change(0,'')}>{t('All entries','Todos os registos')}</Button>
+      <PrivateLink href={value?.intakeUrl} label={t('Add guide on tailnet','Adicionar guia na rede privada')}/>
+    </div>
     <form className="rr-bar" role="search" onSubmit={e => {e.preventDefault(); change(0, q.trim())}}>
       <Input type="search" aria-label={search} placeholder={search} value={q} maxLength={240}
         onChange={e => setQ(e.target.value)}/>
@@ -235,6 +249,8 @@ function RecordView({ctx, stage, id}: {ctx: Context; stage: Stage; id: string}) 
     })}>{t('Back to list','Voltar à lista')}</Button></div>
     {!data ? <Waiting t={t} failed={failed} retry={retry}/> : <>
       <header><h2>{data.title}</h2><small>{[data.subtitle, data.status].filter(Boolean).join(' · ')}</small></header>
+      <PrivateLink href={data.sourceImage} label={t('View original page on tailnet','Ver página original na rede privada')}/>
+      {stage === 'reconciliation' && data.lookup && <Catalog ctx={ctx} lookup={data.lookup}/>}
       {!!data.facts.length && <Group>{data.facts.map(({label,value}, i) =>
         <div className="rr-pad" key={i}><small>{label}</small><span className="rr-text">{value}</span></div>)}</Group>}
       {!!data.citations.length && <Group title={t('Source evidence','Provas da fonte')}>

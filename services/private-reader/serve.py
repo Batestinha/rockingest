@@ -35,6 +35,11 @@ def serve(state, channel):
     # There is deliberately no publisher or outbound network on this service.
     seal = os.environ.get("READER_INTAKE_SHA256")
     intake = Intake.load(db, state / "intake.sqlite", seal, SCHEMA) if seal is not None else None
+    if os.environ.get("READER_BOOKS") == "1":
+        from books import Books
+        if intake is None:
+            raise ValueError("Missing sealed predecessor")
+        intake.books = Books(state / "books.sqlite", Path("/books")).initialize(SCHEMA)
     app = application(db, (channel / 'token').read_text().strip(), intake=intake)
     path = channel / 'review.sock'
     if path.is_socket():
