@@ -42,7 +42,9 @@ test('a view that drops finished units counts them without listing them: every c
     const source = randomUUID(), version = randomUUID(), now = Date.now();
     const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
     await admin.query('INSERT INTO sources VALUES($1,$2,NULL)', [source, 'Guide']);
-    await admin.query('INSERT INTO versions VALUES($1,$2,$3,$3,true)', [version, source, at(600)]);
+    // The version predates the window, so a unit completed only through its workflow is counted by the workflow's time
+    // (f2's mutation check, 2026-11-21: at 600 min the version's own time counted it either way).
+    await admin.query('INSERT INTO versions VALUES($1,$2,$3,$3,true)', [version, source, at(2 * 24 * 60)]);
     const unit = async (receipt: boolean, completed: string | null, workflow?: [string, number]) => {
       const id = randomUUID(), workflowId = workflow ? `unit:${id}:1` : null;
       if (workflow) await admin.query('INSERT INTO dbos.workflow_status VALUES($1,$2,$3,$3)', [workflowId, workflow[0], workflow[1]]);
