@@ -1,0 +1,46 @@
+"""Serve the private reader only on its dedicated local Unix socket."""
+import os
+from pathlib import Path
+import socket
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer
+from unified_review import application
+
+
+class LocalServer(WSGIServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        self.socket.bind(self.server_address)
+        self.server_name = 'rockingest-reader'
+        self.server_port = 0
+        self.setup_environ()
+
+    def get_request(self):
+        connection, _ = self.socket.accept()
+        connection.settimeout(8)
+        return connection, ('localhost', 0)
+
+
+class PrivateHandler(WSGIRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def serve(state, channel):
+    os.umask(0o077)
+    db = state / 'state.sqlite'
+    if not db.is_file() or db.is_symlink():
+        raise ValueError('Missing private snapshot')
+    # There is deliberately no publisher or outbound network on this service.
+    app = application(db, (channel / 'token').read_text().strip())
+    path = channel / 'review.sock'
+    if path.is_socket():
+        path.unlink()
+    with LocalServer(str(path), PrivateHandler) as server:
+        server.set_app(app)
+        path.chmod(0o660)
+        server.serve_forever()
+
+
+if __name__ == '__main__':
+    serve(Path('/state'), Path('/channel'))
