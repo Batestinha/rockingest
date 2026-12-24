@@ -52,3 +52,8 @@ The private items operation accepts the reserved search `@guide-map-v1`
 in the sources stage and returns reference metadata with row counts.
 Search for `@pin/<id>` to page through those rows. This read-only index
 confers no publication authority and does not change catalog geometry.
+
+When splitting one existing marker into sublocations, use child identifiers
+of the form `<old-id>--<suffix>` and remove the parent from the snapshot.
+A query for the parent will return all descendant rows. The sources stage
+also includes the recorded grades for previews of matching entries.

@@ -270,8 +270,14 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
                 pins = [dict({k: v for k, v in pin.items() if k != "keys"}, count=len(pin["keys"]))
                         for pin in guide_pins()]
                 return {"total": 0, "items": [], "guideMap": {"version": 1, "pins": pins}}
+            guide_preview = intake and stage == "sources" and q.startswith("@pin/")
             if intake and q.startswith("@pin/"):
-                keys = next((pin["keys"] for pin in guide_pins() if pin["id"] == q[5:]), [])
+                # A chapter link remains usable when its map reference splits into rocks.
+                pins = guide_pins()
+                tag = q[5:]
+                keys = next((pin["keys"] for pin in pins if pin["id"] == tag), None)
+                if keys is None:
+                    keys = [k for pin in pins if pin["id"].startswith(tag + "--") for k in pin["keys"]]
                 where = " WHERE key IN (SELECT value FROM json_each(?))"
                 q = dumps(keys)
             if q == "Whole guide" and intake and intake.books:
@@ -286,7 +292,14 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
                 where += f" AND key IN (SELECT key FROM {history})"
             total = c.execute(f"SELECT count(*) FROM {table}" + where, (q,)).fetchone()[0]
             rows = c.execute(f"SELECT summary FROM {table}" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
-            page = dict(total=total, items=[summary(json.loads(s)) for s, in rows])
+            items = []
+            for raw, in rows:
+                row = json.loads(raw)
+                item = summary(row)
+                if guide_preview:
+                    item["grades"] = row.get("grades", [])
+                items.append(item)
+            page = dict(total=total, items=items)
             if intake and intake.books and os.getenv("READER_OPERATOR_URL"):
                 page["intakeUrl"] = os.environ["READER_OPERATOR_URL"]+"/intake"
             return page

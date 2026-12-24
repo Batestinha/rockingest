@@ -51,7 +51,7 @@ class TestIntake(unittest.TestCase):
         import hashlib
         from unittest.mock import patch
         path = self.base.parent / "map.json"
-        pin = dict(id="porto-1", title="A", source="Guide", kind="rock",
+        pin = dict(id="porto--1", title="A", source="Guide", kind="rock",
                    cite="p. 10", lat=41, lon=-8, keys=["new/1"])
         path.write_text(json.dumps(dict(version=1, pins=[pin])))
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -61,8 +61,12 @@ class TestIntake(unittest.TestCase):
             marker, = result["guideMap"]["pins"]
             self.assertNotIn("keys", marker)
             self.assertEqual(marker["count"], 1)
-            page = self.request("items", stage="drafts", q="@pin/porto-1")
+            page = self.request("items", stage="drafts", q="@pin/porto--1")
             self.assertEqual([row["id"] for row in page["items"]], ["new/1"])
+            self.assertNotIn("grades", page["items"][0])
+            preview = self.request("items", stage="sources", q="@pin/porto--1")
+            self.assertEqual(self.request("items", stage="sources", q="@pin/porto"), preview)
+            self.assertEqual(preview["items"][0]["grades"], ["6a"])
             self.assertEqual(self.request("items", q="@pin/missing")["total"], 0)
             path.write_text("{}")
             with self.assertRaises(ValueError):
