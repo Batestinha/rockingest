@@ -20,6 +20,7 @@ export interface Seal {
   payload: string // exact UTF-8 string to review, never reserialized
   sha256: string
   revision: number
+  queued?: boolean
   approved: boolean
   live: boolean
   blockers: string[]

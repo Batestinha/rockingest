@@ -57,3 +57,27 @@ When splitting one existing marker into sublocations, use child identifiers
 of the form `<old-id>--<suffix>` and remove the parent from the snapshot.
 A query for the parent will return all descendant rows. The sources stage
 also includes the recorded grades for previews of matching entries.
+
+## Reviewed guide index
+
+The publication tab can request one append-only import into the native
+Explorer catalog. This is separate from unattended publishing. Only a
+reviewer with an active Platform session can approve and queue the index.
+The reader has no owner credentials. Without an owner receipt the queue
+represents a request, never evidence of a published import.
+
+Commission an immutable manifest at /reviews/native-guide-index.json and
+pin its SHA-256 in READER_INDEX_SHA256. Pin the matching location inventory
+in READER_GUIDE_MAP_SHA256. The review shows named climbs, parent references,
+grades, positions, provenance and a hash of the exact expanded records.
+The assembler in guide_records.py runs offline before review. Evidence,
+edition-specific selection and duplicate decisions remain in private storage.
+Preserve the UTF-8 bytes throughout the Platform approval exchange. A revision
+needs a new manifest digest and request UUID. The outbox at
+/state/guide-outbox.sqlite holds only the grant and queue state per digest.
+Keep that database with the review history.
+
+Use the RockExplorer climbing operator for delivery. It checks Platform
+authorization again before accepting the exact manifest and before commit.
+No unreviewed batch, correction, replacement, independent verification,
+physical line or verified omission is inferred by this operation.

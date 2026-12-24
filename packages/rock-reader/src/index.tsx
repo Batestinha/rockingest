@@ -1,3 +1,4 @@
+import {GuideIndex} from './GuideIndex.js'
 import {useEffect, useMemo, useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaBanner, AdwaitaStatusPage, Button, Input, TextArea} from '@topomare/ui'
 import {ArrowLeft, BookOpen, Check, ChevronLeft, ChevronRight, CircleAlert, Files, GitCompare, History, Lock, NotebookPen, Search, Send, ShieldCheck} from 'lucide-react'
@@ -273,8 +274,9 @@ function RecordView({ctx, stage, id}: {ctx: Context; stage: Stage; id: string}) 
         <div className="rr-pad"><code>{data.seal.sha256}</code><pre>{data.seal.receipt}</pre></div>
       </Group>}
       {stage === 'drafts' && data.edit && <Proposal {...{ctx, data, saved, url}} edit={data.edit}/>}
-      {stage === 'publication' && data.seal && <Publication {...{ctx,data,saved}} seal={data.seal}
-        key={[data.seal.sha256, data.seal.revision, data.seal.approved, data.seal.receipt].join('/')}/>}
+      {stage === 'publication' && data.seal && (id==='native-guide-index' ?
+        <GuideIndex ctx={ctx} item={data} saved={saved} seal={data.seal} key={data.seal.sha256}/> : <Publication {...{ctx,data,saved}} seal={data.seal}
+        key={[data.seal.sha256, data.seal.revision, data.seal.approved, data.seal.receipt].join('/')}/>)}
       {!!data.links.length && <Group title={t('Related entries','Registos relacionados')}>
         {data.links.map((link, i) => <button key={i} className="rr-row" onClick={() => navigate('ingest',
           {stage:link.stage,item:link.id, filter:null,offset:null})}>
@@ -299,6 +301,9 @@ export default function Reader(ctx: Context) {
     <section className="rr-body">
       <small className="rr-actions"><Lock size={15}/>{t('Private workspace','Área privada')}
         {access.ingest.review && <><Check size={15}/>{t('Reviewer','Revisor')}</>}</small>
+      {stage==='publication' && !item && <Button variant="tonal" icon={<BookOpen/>}
+        onClick={()=>ctx.navigate('ingest',{stage,item:'native-guide-index'})}>
+        {t('Review Explorer import','Rever importação para o Explorer')}</Button>}
       {item ? <RecordView key={JSON.stringify([stage,item])} {...{ctx,stage,id:item}}/> :
         <Index key={JSON.stringify([stage,params.get('filter'),params.get('offset')])} {...{ctx,stage}}/>}
     </section>

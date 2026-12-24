@@ -245,6 +245,10 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
     require(op in ("items","item","correct","prepare","approve","publish"), "Unknown operation")
     stage = p.get("stage", "drafts" if op == "correct" else "publication")
     require(stage in STAGES, "Unknown stage")
+    if intake and p.get("id") == "native-guide-index":
+        require(stage == "publication", "Unexpected stage")
+        from guide_review import batch
+        return batch(path, actor, op, p, grant)
     write = op in ("correct","approve","publish")
     secondary = bool(intake and op != "items" and text(p["id"], 1000) in intake.keys)
     book = False
