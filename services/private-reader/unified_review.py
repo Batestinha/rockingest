@@ -209,6 +209,37 @@ def decide(c, actor, op, p, seal, grant, publisher):
         seal["receipt"] = receipt["id"]
 
 
+
+GUIDE_MAP = "/reviews/guide-map-v1.json"
+
+
+def guide_pins():
+    """Only serve the commissioned snapshot to the existing reader audience."""
+    seal = os.getenv("READER_GUIDE_MAP_SHA256", "")
+    if not seal:
+        return []
+    with os.fdopen(os.open(GUIDE_MAP, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        raw = stream.read(4_000_001)
+    require(len(raw) <= 4_000_000 and hashlib.sha256(raw).hexdigest() == seal,
+            "Invalid guide snapshot")
+    data = json.loads(raw)
+    require(data["version"] == 1 and 0 < len(data["pins"]) <= 2000, "Invalid map")
+    seen = set()
+    for pin in data["pins"]:
+        require(set(pin) == {"id", "title", "source", "kind", "lat", "lon", "cite", "keys"}
+                and re.fullmatch(r"[a-z0-9-]{1,60}", pin["id"]) and pin["id"] not in seen
+                and all(isinstance(pin[k], str) and 0 < len(pin[k]) <= 240
+                        for k in ("title", "source", "cite"))
+                and pin["kind"] in ("rock", "crag", "parking", "overview", "sector")
+                and all(type(pin[k]) in (float, int) for k in ("lat", "lon"))
+                and -85 <= pin["lat"] <= 85 and -180 <= pin["lon"] <= 180
+                and isinstance(pin["keys"], list) and pin["keys"]
+                and all(isinstance(k, str) and 0 < len(k) <= 1000 for k in pin["keys"])
+                and len(set(pin["keys"])) == len(pin["keys"]), "Invalid guide pin")
+        seen.add(pin["id"])
+    return data["pins"]
+
+
 def review(path, actor, op, p, grant=None, publisher=None, intake=None):
     require(str(uuid.UUID(actor)) == actor and isinstance(p, dict), "Invalid request")
     require(op in ("items","item","correct","prepare","approve","publish"), "Unknown operation")
@@ -235,6 +266,14 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
             table = "inventory" if intake else "evidence"
             history = "reviewed" if intake else "changes"
             where = " WHERE instr(lower(summary), lower(?)) > 0"
+            if intake and stage == "sources" and q == "@guide-map-v1":
+                pins = [dict({k: v for k, v in pin.items() if k != "keys"}, count=len(pin["keys"]))
+                        for pin in guide_pins()]
+                return {"total": 0, "items": [], "guideMap": {"version": 1, "pins": pins}}
+            if intake and q.startswith("@pin/"):
+                keys = next((pin["keys"] for pin in guide_pins() if pin["id"] == q[5:]), [])
+                where = " WHERE key IN (SELECT value FROM json_each(?))"
+                q = dumps(keys)
             if q == "Whole guide" and intake and intake.books:
                 where = " WHERE json_extract(summary,'$.queue')=?"
             if q == "@attention" and intake and intake.books:

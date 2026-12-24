@@ -47,6 +47,27 @@ class TestIntake(unittest.TestCase):
     def request(self, op, **params):
         return review(self.base, ACTOR, op, params, intake=self.data)
 
+    def test_guide_map_is_bound_and_drills_into_exact_reader_rows(self):
+        import hashlib
+        from unittest.mock import patch
+        path = self.base.parent / "map.json"
+        pin = dict(id="porto-1", title="A", source="Guide", kind="rock",
+                   cite="p. 10", lat=41, lon=-8, keys=["new/1"])
+        path.write_text(json.dumps(dict(version=1, pins=[pin])))
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        with patch("unified_review.GUIDE_MAP", path), patch.dict(
+                "os.environ", READER_GUIDE_MAP_SHA256=sha):
+            result = self.request("items", stage="sources", q="@guide-map-v1")
+            marker, = result["guideMap"]["pins"]
+            self.assertNotIn("keys", marker)
+            self.assertEqual(marker["count"], 1)
+            page = self.request("items", stage="drafts", q="@pin/porto-1")
+            self.assertEqual([row["id"] for row in page["items"]], ["new/1"])
+            self.assertEqual(self.request("items", q="@pin/missing")["total"], 0)
+            path.write_text("{}")
+            with self.assertRaises(ValueError):
+                self.request("items", stage="sources", q="@guide-map-v1")
+
     def test_paging_history_and_search_both_ways(self):
         for i, key in enumerate(["base/1", "new/1"]):
             page = self.request("items", stage="drafts", q="Map evidence", limit=1, offset=i)

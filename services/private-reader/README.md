@@ -34,3 +34,21 @@ existing row keys. The reader keeps the latest sector decisions in book_views.
 Original evidence and per-row reviewer edits stay separate. Search for
 "Guide references" to inspect overview mentions excluded from Whole guides.
 No section decision approves an entry or enables publication.
+
+## Private guide map
+
+An operator can commission a version 1 snapshot at
+`/reviews/guide-map-v1.json` and set `READER_GUIDE_MAP_SHA256` to the
+SHA-256 of those exact bytes. Keep the file in the reader's read-only
+review mount. Changes to the library need a new validated snapshot and
+digest. With no digest the service returns an empty layer.
+
+The file contains `version` and `pins`. Each pin carries a stable `id`,
+`title`, `source`, `cite`, decimal `lat` and `lon`, `kind` (rock, crag,
+sector, parking or overview) and an array of existing inventory `keys`.
+Validate coverage and references against the intended inventory before
+commissioning. Use overview for approximate or regional context.
+The private items operation accepts the reserved search `@guide-map-v1`
+in the sources stage and returns reference metadata with row counts.
+Search for `@pin/<id>` to page through those rows. This read-only index
+confers no publication authority and does not change catalog geometry.
