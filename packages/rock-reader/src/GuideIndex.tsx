@@ -40,7 +40,7 @@ export function GuideIndex({ctx,item,seal,saved}:{ctx:Context;item:Detail;seal:S
   const {batch,rows,books}=data
   const shown=rows.filter(c=>[c.book,c.path,c.name,c.printed].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
   async function submit(){
-    if(!verified || status==='busy'||seal.queued||!access.ingest?.review||!ctx.development)return
+    if(seal.receipt||!seal.live||!verified || status==='busy'||seal.queued||!access.ingest?.review||!ctx.development)return
     set('busy')
     try{
       for(const op of seal.approved?['publish']:['approve','publish']){
@@ -55,20 +55,24 @@ export function GuideIndex({ctx,item,seal,saved}:{ctx:Context;item:Detail;seal:S
       set('ready')
     }catch{set('failed')}
   }
-  return <Group title={t('Review the guide index','Rever o índice dos guias')}>
+  return <Group title={seal.receipt?t('Published guide index','Índice de guias publicado'):t('Review the guide index','Rever o índice dos guias')}>
     <div className="rr-pad">
       <strong>{rows.length} {t('climbs from','vias de')} {books.size} {t('sources','fontes')}</strong>
       <p>{batch.held} {t('entries stay in the reader. Existing catalog records are preserved.',
         'entradas ficam no leitor. Os registos do catálogo são preservados.')}</p>
-      <p>{t('These names, grades and places will be visible to everyone with catalog access. Photos, lines, access and individual climb positions still need assessment.',
+      <p>{seal.receipt?t('Names, grades and places are available in Explorer. Photos, lines, access and individual climb positions still need assessment.',
+        'Nomes, graus e locais estão disponíveis no Explorer. Fotografias, traçados, acessos e posições individuais continuam por avaliar.'):t('These names, grades and places will be visible to everyone with catalog access. Photos, lines, access and individual climb positions still need assessment.',
         'Nomes, graus e locais ficarão visíveis a quem tem acesso ao catálogo. Fotografias, traçados, acessos e posições individuais continuam por avaliar.')}</p>
       <details><summary>{t('Sources and counts','Fontes e contagens')}</summary>
         {[...books].map(([book,count])=><div key={book}>{book} · {count}</div>)}</details>
       <details><summary>{t('Exact contribution manifest','Manifesto exato da contribuição')}</summary>
         <pre>{seal.sha256}</pre><pre>{seal.payload}</pre></details>
-      {seal.queued?<strong role="status">{t('Queued for Explorer. Awaiting the catalog receipt.',
+      {seal.receipt?<div role="status">
+        <strong>{t('Published by Rockingest','Publicado pelo Rockingest')}</strong>
+        <p>{t('Catalog receipt','Comprovativo do catálogo')} · <code>{seal.receipt}</code></p>
+      </div>:seal.queued?<strong role="status">{t('Queued for Explorer. Awaiting the catalog receipt.',
           'Na fila do Explorer. A aguardar o comprovativo do catálogo.')}</strong>:
-        access.ingest?.review&&<Button variant="primary" icon={<Send/>} busy={status==='busy'}
+        seal.live&&access.ingest?.review&&<Button variant="primary" icon={<Send/>} busy={status==='busy'}
           disabled={!verified} onClick={()=>void submit()}>
           {t('Approve and queue all','Aprovar e enviar todas')} ({rows.length})</Button>}
       {status==='failed'&&<p role="alert">{t('Could not confirm the request. Reload to check its status.',

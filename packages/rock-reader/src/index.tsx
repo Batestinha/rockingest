@@ -303,7 +303,7 @@ export default function Reader(ctx: Context) {
         {access.ingest.review && <><Check size={15}/>{t('Reviewer','Revisor')}</>}</small>
       {stage==='publication' && !item && <Button variant="tonal" icon={<BookOpen/>}
         onClick={()=>ctx.navigate('ingest',{stage,item:'native-guide-index'})}>
-        {t('Review Explorer import','Rever importação para o Explorer')}</Button>}
+        {t('Explorer import','Importação para o Explorer')}</Button>}
       {item ? <RecordView key={JSON.stringify([stage,item])} {...{ctx,stage,id:item}}/> :
         <Index key={JSON.stringify([stage,params.get('filter'),params.get('offset')])} {...{ctx,stage}}/>}
     </section>

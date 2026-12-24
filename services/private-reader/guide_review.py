@@ -32,6 +32,14 @@ def batch(state, actor, op, params, grant):
     if op != "item" and params != decision:
         raise Conflict("Changed index")
     payload = raw.decode("utf8")
+    if os.getenv("READER_PUBLISHED_INDEX_SHA256") == expected:
+        receipt = os.getenv("READER_INDEX_RECEIPT")
+        if receipt != key or op != "item":
+            raise Conflict("Guide index already delivered")
+        return dict(id=ITEM, title="Native Explorer import", subtitle="Guide index",
+                    status="Published", facts=[], citations=[], links=[],
+                    seal=dict(payload=payload, sha256=expected, revision=1, approved=False,
+                              live=False, blockers=[], queued=False, receipt=receipt))
     outbox = state.parent / OUTBOX
     prior = None
     if op in ("approve","publish"):

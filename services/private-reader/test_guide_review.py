@@ -42,6 +42,18 @@ class IndexTest(unittest.TestCase):
                     call("publish",dict(grant,id=str(uuid.uuid4())))
                 self.assertTrue(call("publish",grant)["seal"]["queued"])
                 self.assertTrue(call("publish",grant)["seal"]["queued"])
+                with patch.dict(os.environ,READER_PUBLISHED_INDEX_SHA256=seal,READER_INDEX_RECEIPT=key):
+                    item=call("item")
+                    self.assertEqual(item["status"],"Published")
+                    self.assertEqual(item["seal"]["receipt"],key)
+                    for flag in ("live","approved","queued"):
+                        self.assertFalse(item["seal"][flag])
+                    for op in ("prepare","approve","publish"):
+                        with self.assertRaises(Conflict):
+                            call(op,grant)
+                    with patch.dict(os.environ,READER_INDEX_RECEIPT=str(uuid.uuid4())):
+                        with self.assertRaises(Conflict):
+                            call("item")
                 path.write_bytes(raw+b" ")
                 with self.assertRaises(Conflict):
                     call("prepare")
