@@ -2,7 +2,7 @@
 
 The WSGI app accepts only the Platform bridge. No HTTP method can supply a
 contribution, grant itself access, read the experiment's filesystem, or send
-a draft to RockExplorer. Import the app behind the internal HTTPS listener.
+an unapproved draft to RockExplorer. Import the app behind the internal HTTPS listener.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from http import HTTPStatus
 from typing import Protocol
 
 from matches import shortlist
+from manual import Manual
 from staging import Conflict, EMPTY, connect, dumps, require
 
 STAGES = ("sources", "reconstruction", "drafts", "reconciliation", "publication", "history")
@@ -32,7 +33,7 @@ CREATE TABLE IF NOT EXISTS release_decisions(
 
 class Publisher(Protocol):
     """Owned by rehabilitation. Prepare must independently validate identity,
-    evidence, rights, completeness, service seals and every source binding.
+    evidence, completeness, service seals and every source binding.
     Send must revalidate them and return the verified owner receipt."""
     live: bool
 
@@ -151,6 +152,9 @@ def publication(c, item, publisher):
     key, edit = item["id"], item["edit"]
     revision = edit["revision"]
     seal = dict(payload="", sha256="", revision=revision, approved=False, live=False, blockers=[])
+    if isinstance(publisher, Manual):
+        row = current(c,key)[0]
+        return publisher.seal(c,item,row)
     if edit["state"] != "checked":
         seal["blockers"].append("Review the draft first.")
     if not publisher:
@@ -176,6 +180,8 @@ def publication(c, item, publisher):
 
 
 def decide(c, actor, op, p, seal, grant, publisher):
+    if seal.get("receipt") and isinstance(publisher,Manual):
+        raise Conflict("Already published")
     if seal["blockers"] or (p["revision"], p["sha256"]) != (seal["revision"], seal["sha256"]):
         raise Conflict("Stale decision")
     data = json.loads(seal["payload"])
@@ -270,6 +276,7 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
             table = "inventory" if intake else "evidence"
             history = "reviewed" if intake else "changes"
             where = " WHERE instr(lower(summary), lower(?)) > 0"
+            default_where = where
             if intake and stage == "sources" and q == "@guide-map-v1":
                 pins = [dict({k: v for k, v in pin.items() if k != "keys"}, count=len(pin["keys"]))
                         for pin in guide_pins()]
@@ -294,12 +301,26 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
                      AND json_extract(b.proposal,'$.state')='checked')"""
             if stage == "history":
                 where += f" AND key IN (SELECT key FROM {history})"
+            if isinstance(publisher, Manual):
+                custom = publisher.listing(c,table,q if where == default_where else "")
+                if custom and stage != "history":
+                    where,q = custom
+                column = "summary, in_catalog(key)"
+            else:
+                column = "summary, 0"
             total = c.execute(f"SELECT count(*) FROM {table}" + where, (q,)).fetchone()[0]
-            rows = c.execute(f"SELECT summary FROM {table}" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
+            rows = c.execute(f"SELECT {column} FROM {table}" + where + " ORDER BY key LIMIT ? OFFSET ?", (q,limit,offset))
             items = []
-            for raw, in rows:
+            for raw, published in rows:
                 row = json.loads(raw)
                 item = summary(row)
+                if published and isinstance(publisher, Manual) and item["id"] in publisher.index:
+                    imported = publisher.index[item["id"]]
+                    item["subtitle"] = imported["book"] + " · " + item["subtitle"]
+                    if stage == "publication":
+                        item["title"] = imported["name"]
+                if published:
+                    item["status"] = "Published · "+item["status"]
                 if guide_preview:
                     item["grades"] = row.get("grades", [])
                 items.append(item)
@@ -345,7 +366,7 @@ def review(path, actor, op, p, grant=None, publisher=None, intake=None):
 
 def application(path, token, publisher=None, intake=None):
     """Mount only on an isolated HTTPS listener, with the Platform service token."""
-    require(not intake or (publisher is None and path == intake.base), "Intake is review only")
+    require(not intake or ((publisher is None or isinstance(publisher,Manual)) and path == intake.base), "Unexpected publisher")
     require(re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token), "Invalid service credential")
     with connect(path, "rw") as c:
         c.executescript(SCHEMA)

@@ -4,13 +4,13 @@ This service reads an isolated reader staging snapshot. The application cannot i
 
 Run the service under UID 62005 and GID 10001, without an IP network, capabilities or a writable image. Mount the private state directory at /state and the credential and socket directory at /channel. Platform receives only the channel directory, read-only. Keep the two directories private. Never include a snapshot or credentials in image build inputs. Preserve the state and reviewer history across upgrades. Stop the service and retain state on rollback. The original source experiment remains independent.
 
-Use python3 -B -m unittest test_unified_review for isolated protocol, authorization, edit, comparison and receipt tests. The image has no publisher. The simulated publisher appears only in tests. No checked draft is delivered automatically.
+Use python3 -B -m unittest test_unified_review for isolated protocol, authorization, edit, comparison and receipt tests. Manual publication is off until the dedicated owner channel is mounted and enabled. No checked draft is delivered automatically.
 
 ## Supplemental intakes
 
 The operator may install a separate `/state/intake.sqlite` and set `READER_INTAKE_SHA256` to its logical seal. The offline producer uses the staging schema for new rows and an `annotations(key TEXT PRIMARY KEY, binding TEXT, summary TEXT, facts TEXT)` table for review findings. Each binding covers the exact summary and original evidence in the owning database. The review summary and array of label/value pairs are JSON. Keys for new evidence must be disjoint from the original snapshot. The seal is the digest of the new key-to-binding map and the annotation map (binding, summary, facts per key), using the canonical serialization in intake.py. Keep these files private and outside the build context.
 
-Startup verifies the full set before serving. Search, history, comparison and paging cover both databases. Corrections and their actors stay in the database owning the original entry. Corrections do not change the evidence seal. No publisher is permitted in this mode. Preserve both databases for rollback and never replace a commissioned file with a fresh export. Removing the setting and reverting the reader image restores the original inventory without discarding the new history. Run both test modules in an isolated reader container.
+Startup verifies the full set before serving. Search, history, comparison and paging cover both databases. Corrections and their actors stay in the database owning the original entry. Corrections do not change the evidence seal. Only the manual owner adapter is accepted with these supplemental records. Preserve both databases for rollback and never replace a commissioned file with a fresh export. Removing the setting and reverting the reader image restores the original inventory without discarding the new history. Run both test modules in an isolated reader container.
 
 ## Completed guides
 
@@ -81,3 +81,22 @@ Use the RockExplorer climbing operator for delivery. It checks Platform
 authorization again before accepting the exact manifest and before commit.
 No unreviewed batch, correction, replacement, independent verification,
 physical line or verified omission is inferred by this operation.
+
+## Manual entry publication
+
+Set READER_MANUAL_PUBLISH=1 with the published index receipt and the matching
+source manifest. Mount the dedicated RockExplorer socket directory read-only
+at /delivery. The reader needs permission to connect to publish.sock. The
+database and Platform verifier credentials stay in the owner service.
+
+A reviewer checks the cited page, saves the draft as Checked and approves
+the proposed name, grade and source. Publish publicly is a separate action.
+The reader compares the digest and same-actor approval again. Only a
+confirmed owner receipt closes the entry. If the connection drops, reopen
+the entry to check the receipt. Retrying the identical request reuses the
+owner mutation. A changed draft needs a fresh review.
+
+Search by guide title, @published or @unpublished. Published includes the
+original index and subsequent single-entry receipts. A catalog entry can
+still lack a position, media or a digitized line. The original source page
+is available separately where the guide is linked.

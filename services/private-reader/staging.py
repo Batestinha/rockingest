@@ -38,6 +38,7 @@ def connect(path, mode):
     c.row_factory = sqlite3.Row
     try:
         c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA temp_store=MEMORY")
         with c:
             yield c
     finally:

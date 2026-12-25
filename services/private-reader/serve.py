@@ -32,7 +32,7 @@ def serve(state, channel):
     db = state / 'state.sqlite'
     if not db.is_file() or db.is_symlink():
         raise ValueError('Missing private snapshot')
-    # There is deliberately no publisher or outbound network on this service.
+    # Keep IP networking disabled. Only the dedicated owner socket can accept a grant.
     seal = os.environ.get("READER_INTAKE_SHA256")
     intake = Intake.load(db, state / "intake.sqlite", seal, SCHEMA) if seal is not None else None
     if os.environ.get("READER_BOOKS") == "1":
@@ -42,7 +42,11 @@ def serve(state, channel):
         intake.books = Books(state / "books.sqlite", Path("/books"),
                              reviews=Path("/reviews") if os.getenv("READER_REVIEWS") == "1"
                              else None).initialize(SCHEMA)
-    app = application(db, (channel / 'token').read_text().strip(), intake=intake)
+    publisher = None
+    if os.getenv("READER_MANUAL_PUBLISH") == "1":
+        from manual import Manual
+        publisher = Manual()
+    app = application(db, (channel / 'token').read_text().strip(), publisher=publisher, intake=intake)
     path = channel / 'review.sock'
     if path.is_socket():
         path.unlink()
