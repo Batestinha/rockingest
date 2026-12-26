@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useEffect, useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, Button} from '@topomare/ui'
 import {ChevronRight} from 'lucide-react'
@@ -52,7 +53,7 @@ export function Catalog({ctx,lookup}:{ctx:Context;lookup:Lookup}) {
         lookup.sectors.some(s=>norm(s)===norm(sector)) ? t('Same sector name','Mesmo nome de setor') : t('Check location','Verificar local')
       const diff = grade && lookup.grades.length && !lookup.grades.includes(grade)
       return <button key={x.id} className="rr-row" onClick={()=>navigate('explore',{selected:x.id,view:'list'})}>
-        <span><strong>{x.name} · {grade || '?'}</strong><small>{x.path?.map(p=>p.name).filter(Boolean).join(' › ')}</small></span>
+        <span><strong><ObjectIcon kind={x.kind} context="type"/> {x.name} · {grade || '?'}</strong><small>{x.path?.map(p=>p.name).filter(Boolean).join(' › ')}</small></span>
         <small>{place}{diff ? t(' · grade differs',' · grau diferente') : ''}</small><ChevronRight size={16}/>
       </button>
     })}

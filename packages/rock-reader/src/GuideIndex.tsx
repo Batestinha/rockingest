@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useEffect, useMemo, useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, Button} from '@topomare/ui'
 import {Send} from 'lucide-react'
@@ -86,7 +87,7 @@ export function GuideIndex({ctx,item,seal,saved}:{ctx:Context;item:Detail;seal:S
       <Button variant="text" disabled={(page+1)*25>=shown.length} onClick={()=>go(page+1)}>{t('Next','Seguinte')}</Button>
     </div>
     {shown.slice(page*25,page*25+25).map(c=><div key={c.id} className="rr-pad">
-      <strong>{c.name} · {c.grade.join(' ')}</strong><div>{c.path} {c.point}</div>
+      <strong><ObjectIcon kind={c.kind} context="type"/> {c.name} · {c.grade.join(' ')}</strong><div>{c.path} {c.point}</div>
       <small>{c.book} · {c.key.split('/').pop()} · {c.label} · {c.printed}</small>
     </div>)}
   </Group>
