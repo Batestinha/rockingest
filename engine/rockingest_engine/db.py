@@ -235,64 +235,6 @@ def _migrate_schema():
         db.execute(Path(__file__).with_name('migration_075.sql').read_text())
 
 
-# Workflows not yet finished. DBOS's partial indexes cover ENQUEUED/PENDING and DELAYED separately; one IN over all
-# three implies neither, so each such read scanned every workflow ever run (dbos.workflow_status: 859k rows, ~218 MB;
-# ~10 scans and 1.9 GB a minute on 2026-11-20). Each branch here reads its own index.
-LIVE_WORKFLOWS = '''(SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING')
-    UNION ALL SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status='DELAYED')'''
-
-
-def live_workflow(db, name):
-    """Whether a workflow of this name is enqueued, running or delayed."""
-    return bool(db.execute(f'SELECT 1 FROM {LIVE_WORKFLOWS} w WHERE w.name=%s LIMIT 1', (name,)).fetchone())
-
-
-def reopen_version(db, version_id, *, version=True, only_inactive=False):
-    """Reopen a version's interpretation run (and, by default, the version's completion), in the engine's one lock order.
-
-    The version row is taken first, as every source pass takes it, then the run, then the version. ~21 sites wrote the
-    run and then the version, one wrote them the other way round, and passes holding the version lock reopened too:
-    opposite orders, deadlocked at 16:43:24 on 2026-11-20 (interpretation_runs (4,45) against a version row)."""
-    db.execute('SELECT 1 FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
-    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s"
-               + (" AND state<>'active'" if only_inactive else ''), (version_id,))
-    if version:
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
-
-
-class SchedulerRetired(RuntimeError):
-    """Processing callers cannot submit work to the retired scheduler."""
-
-
-def foreground_unit(db, version_id, kind, key, data):
-    """Retain an immutable request for a synchronous caller to execute."""
-    identifier = stable_id(version_id, kind, key)
-    inserted = db.execute("""INSERT INTO units(id,version_id,kind,input_key,input)
-        VALUES(%s,%s,%s,%s,%s) ON CONFLICT(version_id,kind,input_key) DO NOTHING RETURNING id""",
-        (identifier,version_id,kind,key,Jsonb(data))).fetchone()
-    if inserted:
-        return str(inserted['id'])
-    existing = db.execute('SELECT id FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
-                          (version_id,kind,key)).fetchone()
-    return str(existing['id'])
-
-
-def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
-    raise SchedulerRetired('ingestion_scheduler_retired')
-
-
-def add_unit(db, version_id, kind, key, data):
-    raise SchedulerRetired('ingestion_scheduler_retired')
-
-
-def dispatch_units(db, version_id, *, v2, ordering, climbs_only=False):
-    raise SchedulerRetired('ingestion_scheduler_retired')
-
-
-def schedule_next(db, version_id):
-    raise SchedulerRetired('ingestion_scheduler_retired')
-
-
 def audit(db, actor, action, resource, details):
     db.execute('INSERT INTO audit(actor_id,action,resource_id,details) VALUES(%s,%s,%s,%s)',
                (actor, action, resource, Jsonb(details)))

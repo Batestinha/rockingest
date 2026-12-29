@@ -1,39 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
-import {decision, fields, preview, unchanged, verifyPayload} from '../src/review.ts'
+import {read,upload} from '../src/files.ts'
 
-const payload = '{"climbs":[{"name":"Fenda","grade":"6a?"}], "note":"revisão"}\n'
-const sha256 = createHash('sha256').update(payload).digest('hex')
-const seal = {payload, sha256, revision:4, approved:false, live:false, blockers:[]}
-
-test('seal binds the exact UTF-8 bytes including trailing whitespace', async () => {
-  assert.equal(await verifyPayload(seal),true)
-  assert.equal(await verifyPayload({...seal,payload:payload.trim()}),false)
-  assert.deepEqual(preview(payload).at(1),{field:'climbs[0] › grade',value:'6a?'})
-  assert.equal(preview(JSON.stringify(Array(1000).fill(1))).length,500)
+test('original download validates the byte sequence',async()=>{
+ const signal=new AbortController().signal
+ const parts=['YWJj','ZGVm']
+ const request=async path=>{
+   const offset=Number(path.split('offset=')[1])
+   return {offset:offset+3,size:6,data:parts[offset/3]}
+ }
+ const blob=await read(request,'original?id=x',()=>{},signal)
+ assert.equal(await blob.text(),'abcdef')
+ await assert.rejects(read(async()=>({offset:3,data:'YQ==',size:3}),'original?id=x',()=>{},signal))
 })
 
-test('decisions bind ID, revision and hash, with no mutable payload', () => {
-  const subject = {id:'15/1',seal}
-  const action = {id:subject.id,revision:seal.revision,sha256}
-  assert.deepEqual(decision(subject,true,true,true),action)
-  for (const checks of [[false,true,true],[true,false,true],[true,true,false]]) {
-    assert.equal(decision(subject,...checks),null)
-  }
-  const check = changes => decision({...subject,seal:{...seal,...changes}},true,true,true)
-  assert.equal(check({approved:true}),null)
-  assert.equal(check({blockers:['missing citation']}),null)
-  assert.deepEqual(check({approved:true,live:true}),action)
-  assert.equal(check({approved:true,live:true,receipt:'accepted'}),null)
-})
-
-test('restoring prior fields cannot reset the current revision or actor', () => {
-  const prior = {name:'',grade:'6a?',note:'',state:'aside',actor:'a',revision:1}
-  const current = {...prior,grade:'6a',actor:'b',revision:2}
-  const restored = fields(prior)
-  assert.equal(unchanged(current,restored),false)
-  assert.equal(unchanged(prior,restored),true)
-  assert.equal('revision' in restored,false)
-  assert.equal('actor' in restored,false)
+test('interrupted uploads use the same ticket and recheck the byte offset',async()=>{
+ const map=new Map()
+ globalThis.sessionStorage={getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}
+ const file=new File([new Uint8Array(393218)],'source.pdf')
+ let id
+ await assert.rejects(upload(async(_,init)=>{id=JSON.parse(init.body).id;throw Error('offline')},file,()=>{}))
+ const progress=[]
+ await upload(async(path,init)=>{
+   assert.equal(path,'/ingest/v1/upload')
+   const body=JSON.parse(init.body)
+   assert.equal(body.id,id)
+   return body.offset===0?{offset:393216}:{id:'document',offset:file.size}
+ },file,n=>progress.push(n))
+ assert.deepEqual(progress,[393216,file.size])
+ assert.equal(map.size,0)
 })
