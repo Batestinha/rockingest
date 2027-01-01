@@ -9,6 +9,7 @@ services:
     mem_limit: 1536m
     pids_limit: 192
     cpu_shares: 96
+    cgroup_parent: topomare-work-light.slice
     tmpfs: ["/tmp:rw,nosuid,nodev,size=256m,mode=1777"]
     environment:
       ROCKSUITE_ADAPTER_REVISION: ${ROCKSUITE_ADAPTER_REVISION:?set the pinned adapter version}

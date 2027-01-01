@@ -203,7 +203,7 @@ def build_role(role, commit, source_dir, bundle, builder="default", *,
         if not profile.is_absolute() or not profile.is_file() or builder != 'topomare-guarded':
             raise RuntimeError('AI routing requires TOPOMARE_BUILD_PROFILE and the guarded builder')
         command = ['/usr/local/libexec/topomare-guarded-build', 'run', '--profile', str(profile),
-                   '--expected-growth-gib', '3', '--label', 'rocksuite-ai-'+commit[:12], '--',
+                   '--expected-growth-gib', '3', '--label', 'rocksuite-ai-'+commit[:12], '--wait', '300', '--',
                    *command[:9], '--label', f'org.opencontainers.image.revision={commit}']
     if runtime_base:
         image_id, revision = qualify_runtime_base(source_checkout, role, runtime_base)

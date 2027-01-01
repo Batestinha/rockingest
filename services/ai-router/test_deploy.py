@@ -22,6 +22,7 @@ class Guard(unittest.TestCase):
             command=run.call_args.args
             self.assertEqual(command[0],'/usr/local/libexec/topomare-guarded-build')
             self.assertEqual(command[command.index('--expected-growth-gib')+1],'3')
+            self.assertEqual(command[command.index('--wait')+1],'300')
             self.assertEqual(command[command.index('--builder')+1],'topomare-guarded')
             self.assertEqual(command[command.index('--tag')+1],'rockingest-direct/ai-router:'+'a'*40)
             self.assertNotIn('--build-context',command)
