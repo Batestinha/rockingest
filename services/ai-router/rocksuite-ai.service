@@ -1,0 +1,16 @@
+[Unit]
+Description=Private RockSuite AI routing
+After=docker.service rocksuite-ai-admission.service
+Requires=docker.service
+Wants=rocksuite-ai-admission.service rocksuite-ai-admission.timer
+[Service]
+Type=simple
+EnvironmentFile=/etc/topomare/rocksuite-ai/runtime.env
+WorkingDirectory=/etc/topomare/rocksuite-ai
+ExecStart=/usr/bin/docker compose -p rocksuite-ai -f compose.yaml up --no-build --pull never --abort-on-container-exit
+ExecStop=/usr/bin/docker compose -p rocksuite-ai -f compose.yaml stop -t 330
+TimeoutStopSec=infinity
+Restart=always
+RestartSec=60
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Read RockSuite benchmark admission
+[Service]
+Type=oneshot
+RuntimeDirectory=rocksuite-ai-health
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -IB /usr/local/libexec/rocksuite-ai-pressure.py
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

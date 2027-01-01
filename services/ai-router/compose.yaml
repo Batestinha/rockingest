@@ -5,12 +5,13 @@ services:
     init: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    restart: unless-stopped
+    restart: "no"
     mem_limit: 1536m
     pids_limit: 192
     cpu_shares: 96
-    tmpfs: [/tmp:rw,nosuid,nodev,size=256m,mode=1777]
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=256m,mode=1777"]
     environment:
+      ROCKSUITE_ADAPTER_REVISION: ${ROCKSUITE_ADAPTER_REVISION:?set the pinned adapter version}
       PACK: ${ROCKSUITE_PACK:-}
       PACK_SHA256: ${ROCKSUITE_PACK_SHA256:-}
       HOME: /tmp
@@ -19,7 +20,7 @@ services:
       - ${ROCKSUITE_STATE:?}/channel:/channel
       - ${ROCKSUITE_CONFIG:?}:/config:ro
       - ${ROCKSUITE_SECRETS:?}:/run/secrets:ro
-      - /run/topomare:/health:ro
+      - /run/rocksuite-ai-health:/health:ro
     networks: [providers]
 networks:
   providers:

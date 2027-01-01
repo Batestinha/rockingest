@@ -1,0 +1,24 @@
+[
+  {
+    "id": "local-ollama",
+    "provider": "ollama",
+    "protocol": "ollama",
+    "kind": "local",
+    "url": "http://ollama:11434"
+  },
+  {
+    "id": "approved-api",
+    "provider": "compatible",
+    "protocol": "chat",
+    "kind": "api",
+    "url": "https://gateway.example.invalid/v1"
+  },
+  {
+    "id": "approved-subscription",
+    "provider": "partner",
+    "protocol": "bridge",
+    "kind": "subscription",
+    "url": "https://bridge.example.invalid",
+    "tokenFile": "/run/secrets/partner"
+  }
+]

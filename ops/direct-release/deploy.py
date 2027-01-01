@@ -40,6 +40,7 @@ STOP_GUARD = Path("/usr/local/libexec/topomare-host-portability/engine-stop-guar
 LOCK = Path("/run/lock/rockingest-direct-release.lock")
 
 ROLES = {
+    "ai-router": ("ROCKSUITE_ROUTER_IMAGE", "services/ai-router/Dockerfile"),
     "database": ("ROCKINGEST_DATABASE_IMAGE", "ops/images/Dockerfile.database"),
     "archive": ("ROCKINGEST_ARCHIVE_API_IMAGE", "apps/api/Dockerfile"),
     "api": ("ROCKINGEST_API_IMAGE", "apps/api/Dockerfile"),
@@ -197,6 +198,13 @@ def build_role(role, commit, source_dir, bundle, builder="default", *,
         "--label", f"org.opencontainers.image.revision={commit}",
         "--build-context", f"rockingest-inputs={INPUTS}",
         "--build-context", f"rockingest-source={bundle.parent}"]
+    if role == 'ai-router':
+        profile = Path(os.environ.get('TOPOMARE_BUILD_PROFILE', ''))
+        if not profile.is_absolute() or not profile.is_file() or builder != 'topomare-guarded':
+            raise RuntimeError('AI routing requires TOPOMARE_BUILD_PROFILE and the guarded builder')
+        command = ['/usr/local/libexec/topomare-guarded-build', 'run', '--profile', str(profile),
+                   '--expected-growth-gib', '3', '--label', 'rocksuite-ai-'+commit[:12], '--',
+                   *command[:9], '--label', f'org.opencontainers.image.revision={commit}']
     if runtime_base:
         image_id, revision = qualify_runtime_base(source_checkout, role, runtime_base)
         if scratch_root is None or not scratch_root.is_absolute():
@@ -707,6 +715,10 @@ def main():
         if not separator or role not in ("automation", "database", "ingestion") or role not in args.role or not reference:
             parser.error("--runtime-base must name automation, database or ingestion for a selected build role")
         runtime_bases[role] = reference
+    if 'ai-router' in args.role or 'ai-router' in reused:
+        if args.action not in ('plan','build') or args.role!=['ai-router'] or reused or args.migrate:
+            parser.error('Build the private router separately. Never activate the retired engine stack for it.')
+        args.builder='topomare-guarded'
     if 'engine' in args.role:
         parser.error("engine updates require a qualified code image via --reuse engine=IMAGE")
     if "archive" in args.role:

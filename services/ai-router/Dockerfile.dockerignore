@@ -1,0 +1,9 @@
+**
+!services/
+!services/ai-router/
+!services/ai-router/*.mjs
+services/ai-router/*.test.mjs
+!packages/
+!packages/core/
+!packages/core/src/
+!packages/core/src/providerRegistry.json
