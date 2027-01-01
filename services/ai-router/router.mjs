@@ -1,0 +1,245 @@
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID, randomBytes, createCipheriv, createDecipheriv } from 'node:crypto'
+
+export const tiers = ['fast', 'balanced', 'frontier']
+export const efforts = ['low', 'medium', 'high']
+export const kinds = ['subscription', 'local', 'api']
+export const tasks = ['resident', 'consult', 'inventory', 'draw', 'investigate', 'verify', 'recover']
+export const baseline = 'resident-codex'
+export const version = 'suite-1'
+export const pick = (array, value) => {
+  if (!array.includes(value)) throw new Error('invalid option')
+  return value
+}
+export function check(value) { if (!value) throw new Error('invalid input') }
+export function number(value, max = 1000000000) {
+  check(Number.isSafeInteger(value) && value >= 0 && value <= max)
+  return value
+}
+export function identifier(value) {
+  check(typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,149}$/.test(value) && !value.includes('..'))
+  return value
+}
+const seed = () => ({
+  mode:'shadow', limit:0, benchLimit:0, benchCalls:0,
+  accounts:[{id:baseline,label:'Resident Codex',provider:'openai',kind:'subscription',endpoint:'native',
+    enabled:true,limit:0,slots:5,models:[{model:'gpt-6.2-sol',effort:'high',context:128000,revision:'existing',
+      image:true,agent:true,input:0,output:0,enabled:true}]}],
+  policies:Object.fromEntries(tasks.map(task=>{
+    const standard=['inventory','investigate'].includes(task)
+    return [task,{tier:standard?'balanced':'frontier',effort:task==='inventory'?'medium':'high',
+      minimum:standard?'medium':'high',limit:0,allow:[],prefer:''}]
+  }))
+})
+export function keyFor(a,m,task) {
+  return JSON.stringify([version,a.id,a.provider,a.endpoint,a.kind,m.model,m.revision,m.effort,task])
+}
+export function required(task) {return ['resident','consult'].includes(task)?'agent':'image'}
+export function rank(items, policy) {
+  return items.sort((x,y)=>Number(!!x.reason)-Number(!!y.reason) ||
+    kinds.indexOf(x.kind)-kinds.indexOf(y.kind) || tiers.indexOf(x.tier)-tiers.indexOf(y.tier) ||
+    Math.abs(efforts.indexOf(x.effort)-efforts.indexOf(policy.effort))-Math.abs(efforts.indexOf(y.effort)-efforts.indexOf(policy.effort)) ||
+    Number(y.account===policy.prefer)-Number(x.account===policy.prefer) ||
+    x.cost-y.cost || (x.ms??Infinity)-(y.ms??Infinity) || x.order-y.order)
+}
+export class Router {
+  constructor(file, key, now = Date.now) {
+    check(key.length===32)
+    this.key=key
+    this.now=now
+    this.db=new DatabaseSync(file)
+    this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000;
+      CREATE TABLE IF NOT EXISTS revisions(id INTEGER PRIMARY KEY, at INTEGER, actor TEXT, action TEXT, config TEXT);
+      CREATE TABLE IF NOT EXISTS vault(id TEXT PRIMARY KEY, secret BLOB);
+      CREATE TABLE IF NOT EXISTS grades(id TEXT PRIMARY KEY, at INTEGER, tier TEXT, evidence TEXT);
+      CREATE TABLE IF NOT EXISTS attempts(id TEXT PRIMARY KEY, at INTEGER, rev INTEGER, task TEXT, account TEXT,
+        model TEXT, effort TEXT, bench INTEGER, cost INTEGER, tokens INTEGER, status TEXT, ms INTEGER, detail TEXT);
+      CREATE INDEX IF NOT EXISTS recent ON attempts(at);
+      CREATE INDEX IF NOT EXISTS model ON attempts(account,model,at);
+      CREATE TABLE IF NOT EXISTS pauses(id TEXT PRIMARY KEY, until INTEGER, reason TEXT);
+      CREATE TABLE IF NOT EXISTS audit(at INTEGER, actor TEXT, action TEXT, ref TEXT);`)
+    if(!this.current()) this.save(seed(),'system','initial')
+  }
+  get(sql,...args){ return this.db.prepare(sql).get(...args) }
+  rows(sql,...args){ return this.db.prepare(sql).all(...args) }
+  run(sql,...args){ return this.db.prepare(sql).run(...args) }
+  atomic(fn){
+    this.db.exec('BEGIN IMMEDIATE')
+    try {const result=fn();this.db.exec('COMMIT');return result}
+    catch(e){this.db.exec('ROLLBACK');throw e}
+  }
+  current(id){
+    const row=id===undefined?this.get('SELECT * FROM revisions ORDER BY id DESC LIMIT 1'):this.get('SELECT * FROM revisions WHERE id=?',number(id))
+    if(row)return {rev:row.id,config:JSON.parse(row.config)}
+  }
+  save(config,actor,action){
+    return this.run('INSERT INTO revisions(at,actor,action,config) VALUES(?,?,?,?)',this.now(),actor,action,JSON.stringify(config)).lastInsertRowid
+  }
+  seal(id,secret){
+    const iv=randomBytes(12), cipher=createCipheriv('aes-256-gcm',this.key,iv)
+    cipher.setAAD(Buffer.from(id))
+    const data=Buffer.concat([iv,cipher.update(secret,'utf8'),cipher.final(),cipher.getAuthTag()])
+    this.run('INSERT OR REPLACE INTO vault VALUES(?,?)',id,data)
+  }
+  secret(id){
+    const row=this.get('SELECT secret FROM vault WHERE id=?',id)
+    if(!row)return ''
+    const data=Buffer.from(row.secret),cipher=createDecipheriv('aes-256-gcm',this.key,data.subarray(0,12))
+    cipher.setAAD(Buffer.from(id));cipher.setAuthTag(data.subarray(-16))
+    return Buffer.concat([cipher.update(data.subarray(12,-16)),cipher.final()]).toString()
+  }
+  change(actor,cmd,targets){
+    return this.atomic(()=>{
+      let {config:c,rev}=this.current()
+      if(cmd.rev!==rev)throw Error('conflict')
+      const a=c.accounts.find(x=>x.id===cmd.account)
+      switch(cmd.action){
+        case 'rollback': c=this.current(cmd.to).config;break
+        case 'settings':
+          c.mode=pick(['shadow','vision','live'],cmd.mode)
+          for(const k of ['limit','benchLimit','benchCalls'])c[k]=number(cmd[k])
+          break
+        case 'connect': {
+          const t=targets.get(cmd.endpoint)
+          check(t && typeof cmd.label==='string' && cmd.label.trim() && cmd.label.length<=70 && c.accounts.length<64)
+          check(t.kind==='api'||!c.accounts.some(x=>x.endpoint===cmd.endpoint))
+          const id=randomUUID()
+          if(t.kind==='api'||cmd.secret){
+            check(typeof cmd.secret==='string' && /^[!-~]{4,4096}$/.test(cmd.secret))
+            this.seal(id,cmd.secret)
+          }
+          c.accounts.push({id,label:cmd.label.trim(),provider:t.provider,endpoint:cmd.endpoint,kind:t.kind,
+            limit:0,enabled:true,slots:1,models:[]})
+          break
+        }
+        case 'account':
+          check(a && typeof cmd.enabled==='boolean' && cmd.slots>0)
+          Object.assign(a,{limit:number(cmd.limit),enabled:cmd.enabled,slots:number(cmd.slots,16)})
+          c.accounts.splice(c.accounts.indexOf(a),1)
+          c.accounts.splice(number(cmd.order,c.accounts.length),0,a)
+          break
+        case 'models':
+          check(a && a.id!==baseline && Array.isArray(cmd.models) && cmd.models.length<=128)
+          a.models=cmd.models.map(m=>{
+            check(typeof m.image==='boolean' && typeof m.agent==='boolean' && typeof m.enabled==='boolean' && m.context>0)
+            return {model:identifier(m.model),revision:identifier(m.revision),effort:pick(efforts,m.effort),
+              image:m.image,agent:m.agent,enabled:m.enabled,context:number(m.context,10000000),
+              input:number(m.input),output:number(m.output)}
+          })
+          check(new Set(a.models.map(m=>m.model+' '+m.effort)).size===a.models.length)
+          break
+        case 'policy': {
+          const p=cmd.policy,ids=c.accounts.map(a=>a.id)
+          check(Array.isArray(p.allow) && p.allow.length<=ids.length)
+          c.policies[pick(tasks,cmd.task)]={tier:pick(tiers,p.tier),effort:pick(efforts,p.effort),
+            minimum:pick(efforts,p.minimum),limit:number(p.limit),prefer:pick(['',...ids],p.prefer),
+            allow:p.allow.map(id=>pick(ids,id))}
+          check(efforts.indexOf(p.minimum)<=efforts.indexOf(p.effort))
+          break
+        }
+        default:throw Error('invalid action')
+      }
+      return {rev:this.save(c,actor,cmd.action)}
+    })
+  }
+  month(){
+    const d=new Date(this.now())
+    return Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)
+  }
+  totals(){
+    return this.rows(`SELECT account,task,bench,sum(cost) cost,count(*) calls,sum(tokens) tokens,
+      sum(status!='ok' AND status!='running') failures,avg(ms) ms,sum(status='running') active
+      FROM attempts WHERE at>=? OR status='running' GROUP BY account,task,bench`,this.month())
+  }
+  grade(a,m,task){
+    if(a.id===baseline)return {tier:'frontier',source:'baseline'}
+    const row=this.get('SELECT * FROM grades WHERE id=?',keyFor(a,m,task))
+    return row?{tier:row.tier,at:row.at,evidence:JSON.parse(row.evidence)}:null
+  }
+  plan({task,input=4096,output=4096,bench=false,exclude=[],only,deadline=0}){
+    pick(tasks,task);number(input);number(output);number(deadline)
+    check(Array.isArray(exclude)&&exclude.length<=64)
+    const {config:c,rev}=this.current(),p=c.policies[task],usage=this.totals()
+    const costFor=filter=>usage.filter(filter).reduce((sum,r)=>sum+r.cost,0)
+    const result=[]
+    c.accounts.forEach((a,order)=>{
+      const active=usage.filter(r=>r.account===a.id).reduce((s,r)=>s+r.active,0)
+      for(const m of a.models){
+        const id=keyFor(a,m,task)
+        if(only&&only!==id)continue
+        const tier=this.grade(a,m,task)?.tier
+        const pause=this.get('SELECT reason,until FROM pauses WHERE id IN (?,?) AND until>? ORDER BY until DESC LIMIT 1',a.id,a.id+'/'+m.model,this.now())
+        const ms=this.get('SELECT round(avg(ms)) ms FROM (SELECT ms FROM attempts WHERE account=? AND model=? AND status=\'ok\' ORDER BY at DESC LIMIT 20)',a.id,m.model).ms
+        // Rates are micro-USD per thousand tokens. Round reservations up.
+        const cost=a.kind==='api'?Math.ceil((input*m.input+output*m.output)/1000):0
+        let reason=''
+        if(!a.enabled||!m.enabled)reason='disabled'
+        else if(p.allow.length&&!p.allow.includes(a.id))reason='restricted'
+        else if(!m.image||!m[required(task)])reason='capability'
+        else if(input+output>m.context)reason='context'
+        else if(pause)reason=pause.reason
+        else if(exclude.includes(a.id))reason='previous failure'
+        else if(active>=a.slots)reason='busy'
+        else if(!bench&&!tier)reason='unqualified'
+        else if(!bench&&tiers.indexOf(tier)<tiers.indexOf(p.tier))reason='tier'
+        else if(efforts.indexOf(m.effort)<efforts.indexOf(p.minimum))reason='effort'
+        else if(deadline && ms>deadline)reason='deadline'
+        else if(bench && usage.filter(r=>r.bench).reduce((s,r)=>s+r.calls,0)>=c.benchCalls)reason='benchmark allowance'
+        else if(a.kind==='api'&&(!m.input||!m.output))reason='unpriced'
+        else if(a.kind==='api'&&(cost+costFor(()=>true)>c.limit || cost+costFor(r=>r.account===a.id)>a.limit ||
+          cost+costFor(r=>r.task===task)>p.limit || (bench&&cost+costFor(r=>r.bench)>c.benchLimit)))reason='budget'
+        result.push({account:a.id,label:a.label,kind:a.kind,provider:a.provider,model:m.model,effort:m.effort,
+          tier,order,cost,ms,reason,until:pause?.until,id})
+      }
+    })
+    return {rev,mode:c.mode,candidates:rank(result,p)}
+  }
+  reserve(req){
+    return this.atomic(()=>{
+      const plan=this.plan(req)
+      const route=plan.candidates.find(r=>!r.reason)
+      if(!req.bench&&(plan.mode==='shadow'||(plan.mode==='vision'&&required(req.task)==='agent'))){
+        this.run('INSERT INTO audit VALUES(?,?,?,?)',this.now(),'worker','shadow',route?.id??'blocked')
+        return {shadow:true}
+      }
+      if(!route)return {wait:true,reasons:[...new Set(plan.candidates.map(c=>c.reason))]}
+      const id=randomUUID()
+      this.run('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,this.now(),plan.rev,req.task,
+        route.account,route.model,route.effort,Number(!!req.bench),route.cost,null,'running',null,route.id)
+      return {...route,lease:id,native:route.account===baseline}
+    })
+  }
+  lookup(lease){
+    const row=this.get('SELECT * FROM attempts WHERE id=? AND status=?',identifier(lease),'running')
+    check(row)
+    const a=this.current(row.rev).config.accounts.find(x=>x.id===row.account)
+    const m=a.models.find(x=>x.model===row.model&&x.effort===row.effort)
+    return {row,a,m}
+  }
+  finish(lease,status,usage={},retry=0){
+    return this.atomic(()=>{
+      pick(['ok','limit','auth','transient','invalid','interrupted'],status)
+      const {row,a,m}=this.lookup(lease)
+      const measured=Number.isSafeInteger(usage.input)&&Number.isSafeInteger(usage.output)
+      const tokens=measured?number(usage.input)+number(usage.output):null
+      const cost=measured&&a.kind==='api'?Math.ceil((usage.input*m.input+usage.output*m.output)/1000):row.cost
+      this.run('UPDATE attempts SET status=?,ms=?,tokens=?,cost=? WHERE id=?',status,this.now()-row.at,tokens,cost,lease)
+      const prior=this.get('SELECT status FROM attempts WHERE account=? AND model=? AND id!=? AND task=? AND bench=? ORDER BY rowid DESC LIMIT 1',a.id,m.model,lease,row.task,row.bench)
+      const twice=status==='transient'&&prior?.status==='transient'
+      if(status==='auth'||status==='limit'||twice||status==='invalid'){
+        const delay=status==='auth'?Number.MAX_SAFE_INTEGER: this.now()+(status==='limit'?(number(retry,691200)||900):300)*1000
+        this.run('INSERT OR REPLACE INTO pauses VALUES(?,?,?)',status==='auth'||status==='limit'?a.id:a.id+'/'+m.model,delay,status)
+      }
+      return {handoff:['limit','auth'].includes(status)||twice}
+    })
+  }
+  state(){
+    const state=this.current()
+    return {...state,tasks,usage:this.totals(),now:this.now(),
+      grades:state.config.accounts.flatMap(a=>a.models.flatMap(m=>tasks.map(task=>({account:a.id,model:m.model,effort:m.effort,task,...this.grade(a,m,task)})))),
+      history:this.rows('SELECT id,at,actor,action FROM revisions ORDER BY id DESC LIMIT 40'),
+      pauses:this.rows('SELECT * FROM pauses WHERE until>?',this.now()),
+      audit:this.rows('SELECT * FROM audit ORDER BY rowid DESC LIMIT 40'),
+      attempts:this.rows('SELECT id,at,task,account,model,effort,bench,cost,tokens,status,ms FROM attempts ORDER BY rowid DESC LIMIT 80')}
+  }
+}
