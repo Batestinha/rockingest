@@ -1,0 +1,27 @@
+services:
+  ai-router:
+    image: ${ROCKSUITE_ROUTER_IMAGE:?use an immutable image digest}
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    mem_limit: 1536m
+    pids_limit: 192
+    cpu_shares: 96
+    tmpfs: [/tmp:rw,nosuid,nodev,size=256m,mode=1777]
+    environment:
+      PACK: ${ROCKSUITE_PACK:-}
+      PACK_SHA256: ${ROCKSUITE_PACK_SHA256:-}
+      HOME: /tmp
+    volumes:
+      - ${ROCKSUITE_STATE:?}/data:/data
+      - ${ROCKSUITE_STATE:?}/channel:/channel
+      - ${ROCKSUITE_CONFIG:?}:/config:ro
+      - ${ROCKSUITE_SECRETS:?}:/run/secrets:ro
+      - /run/topomare:/health:ro
+    networks: [providers]
+networks:
+  providers:
+    external: true
+    name: ${ROCKSUITE_EGRESS:?}
