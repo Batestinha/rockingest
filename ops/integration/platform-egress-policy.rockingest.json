@@ -66,6 +66,22 @@
       "arbitraryInternet": "deny"
     },
     {
+      "name": "topomare-rocksuite-ai-egress-v1",
+      "class": "ai-router",
+      "exclusiveServices": [
+        "ai-router"
+      ],
+      "allowedTlsDestinations": [
+        "auth.openai.com:443",
+        "chatgpt.com:443",
+        "platform.claude.com:443",
+        "api.anthropic.com:443"
+      ],
+      "telemetry": "deny",
+      "updates": "deny",
+      "arbitraryInternet": "deny"
+    },
+    {
       "name": "topomare-rockingest-recovery-egress-v1",
       "class": "recovery",
       "exclusiveServices": [
@@ -83,6 +99,11 @@
   "codexSubscriptionRequiredLabels": {
     "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com",
     "topomare.denied-tls-hosts": "api.openai.com",
+    "topomare.telemetry": "deny",
+    "topomare.updates": "deny"
+  },
+  "aiRouterRequiredLabels": {
+    "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com,platform.claude.com,api.anthropic.com",
     "topomare.telemetry": "deny",
     "topomare.updates": "deny"
   },
