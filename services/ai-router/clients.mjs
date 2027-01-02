@@ -1,7 +1,7 @@
 // CLI homes and raw output exist only on the private tmpfs. Never run model tools here.
 import { spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs'
-import { check, efforts } from './router.mjs'
+import { check, efforts, number, reference } from './router.mjs'
 import { Failure } from './providers.mjs'
 const claudeHosts = ['claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com']
 
@@ -21,7 +21,7 @@ export function loginPrompt(output, codex) {
 }
 // Image input needs stream-json, and the CLI accepts stream-json input only together with
 // stream-json output, which print mode allows only with --verbose.
-export function claudeArguments(model, effort) {
+export function claudeArguments(model, effort, input = 'stream-json') {
   return [
     'claude',
     '-p',
@@ -34,7 +34,7 @@ export function claudeArguments(model, effort) {
     '--effort',
     effort,
     '--input-format',
-    'stream-json',
+    input,
     '--output-format',
     'stream-json',
     '--verbose',
@@ -43,17 +43,20 @@ export function claudeArguments(model, effort) {
 // One JSON event per line. The last result event carries the answer or the refusal.
 // Other events list commands and tools by name, so they never decide the failure kind.
 export function claudeReply(code, stdout, stderr) {
-  let result
+  let result,
+    reset = 0
   for (const line of stdout.split('\n')) {
     if (!line.startsWith('{')) continue
     try {
       const event = JSON.parse(line)
       if (event?.type === 'result') result = event
+      const limit = event?.type === 'rate_limit_event' && event.rate_limit_info
+      if (limit?.status === 'rejected' && Number.isSafeInteger(limit.resetsAt)) reset = limit.resetsAt
     } catch {}
   }
   if (!result) throw failure(stderr)
   if (result.is_error || code !== 0 || typeof result.result !== 'string')
-    throw failure(String(result.result) + ' ' + (result.api_error_status ?? ''))
+    throw failure(String(result.result) + ' ' + (result.api_error_status ?? ''), reset)
   const u = result.usage ?? {}
   const input = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens]
   return {
@@ -93,18 +96,22 @@ function valid(s) {
       return JSON.stringify(value)
   } catch {}
 }
-function failure(message) {
-  return new Failure(
-    /rate.?limit|usage.?limit|quota|429/i.test(message)
-      ? 'limit'
-      : /sign in|login|401|403/i.test(message)
-        ? 'auth'
-        : 'transient',
-  )
+function failure(message, reset = 0) {
+  const status = /rate.?limit|usage.?limit|quota|429|(hit|reached) your/i.test(message)
+    ? 'limit'
+    : /sign in|login|401|403/i.test(message)
+      ? 'auth'
+      : 'transient'
+  const seconds = Math.ceil(reset - Date.now() / 1000)
+  return new Failure(status, status === 'limit' && seconds > 0 ? Math.min(seconds, 691200) : 0)
 }
-// The part of a Codex sign-in a job may hold: it works until it expires and cannot renew itself.
+// The part of a sign-in a job may hold: it works until it expires and cannot renew itself.
 export function passFor(secret, now) {
   const value = JSON.parse(secret)
+  if (value.claudeAiOauth) {
+    const { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } = value.claudeAiOauth
+    return { claudeAiOauth: { accessToken, expiresAt, scopes, subscriptionType, rateLimitTier } }
+  }
   return {
     auth_mode: 'chatgpt',
     OPENAI_API_KEY: null,
@@ -112,17 +119,24 @@ export function passFor(secret, now) {
     last_refresh: new Date(now).toISOString(),
   }
 }
+const token = (secret) => {
+  const value = JSON.parse(secret)
+  return value.claudeAiOauth?.accessToken ?? value.tokens.access_token
+}
 export function expiry(secret) {
   try {
-    const token = JSON.parse(secret).tokens.access_token
+    const value = JSON.parse(secret)
+    if (value.claudeAiOauth) return number(value.claudeAiOauth.expiresAt, Number.MAX_SAFE_INTEGER)
+    const token = value.tokens.access_token
     return JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).exp * 1000
   } catch {
     return 0
   }
 }
+// Codex passes last days, Claude passes about eight hours. Renew before a long turn would outlast one.
+const margin = { openai: 86400000, anthropic: 3 * 3600000 }
 export function clients(router, run = spawn) {
-  const busy = new Set(),
-    logins = new Map(),
+  const logins = new Map(),
     renewals = new Map(),
     renewed = new Map()
   // Only this process renews a sign-in. The vendor's own client does it when the login looks old.
@@ -132,14 +146,15 @@ export function clients(router, run = spawn) {
       const s = prepare(a.provider)
       const before = router.secret(a.id)
       try {
-        const old = { ...JSON.parse(before), last_refresh: '2020-01-01T00:00:00Z' }
+        const old = JSON.parse(before)
+        if (s.codex) old.last_refresh = '2020-01-01T00:00:00Z'
+        else old.claudeAiOauth.expiresAt = 1
         writeFileSync(s.file, JSON.stringify(old), { mode: 0o600 })
+        const args = s.codex
+          ? ['codex', 'exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-']
+          : claudeArguments('claude-haiku-5-5', 'low', 'text')
         const text = await new Promise((resolve) => {
-          const child = run(
-            'codex',
-            ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-'],
-            { env: s.env, cwd: s.home, timeout: 120000 },
-          )
+          const child = run(args[0], args.slice(1), { env: s.env, cwd: s.home, timeout: 120000 })
           let out = ''
           const add = (x) => (out = (out + x).slice(-4096))
           child.stdout.on('data', add)
@@ -151,7 +166,7 @@ export function clients(router, run = spawn) {
         })
         // A job limit does not matter here. Only a new token proves the renewal.
         const changed = valid(s)
-        if (!changed || JSON.parse(changed).tokens.access_token === JSON.parse(before).tokens.access_token)
+        if (!changed || token(changed) === token(before))
           throw /sign in|log in|login|401|403|refresh token/i.test(text) ? new Failure('auth') : new Failure('transient')
         // A sign-in completed meanwhile is newer than this renewal.
         if (router.secret(a.id) === before) router.seal(a.id, changed)
@@ -163,12 +178,14 @@ export function clients(router, run = spawn) {
     renewals.set(a.id, work)
     return work
   }
+  async function pass(a) {
+    if (expiry(router.secret(a.id)) < router.now() + margin[a.provider]) await renew(a)
+    return passFor(router.secret(a.id), router.now())
+  }
   function start(a) {
     const previous = logins.get(a.id)
     if (previous?.status.state === 'pending') return previous.status
-    check(!busy.has(a.id))
     const s = prepare(a.provider)
-    busy.add(a.id)
     const child = spawn(
       'script',
       ['-qfec', s.codex ? 'codex login --device-auth' : 'claude auth login', '/dev/null'],
@@ -199,7 +216,6 @@ export function clients(router, run = spawn) {
       }
       login.status = { state: content ? 'connected' : 'failed' }
       child.kill()
-      busy.delete(a.id)
       s.clean()
     }
     const poll = setInterval(() => {
@@ -228,7 +244,7 @@ export function clients(router, run = spawn) {
       const models =
         a.provider === 'openai'
           ? ['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-luna']
-          : ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']
+          : ['claude-opus-5-6', 'claude-fable-5-2', 'claude-sonnet-5-6', 'claude-haiku-5-5']
       return {
         models: models.map((model) => ({
           model,
@@ -236,25 +252,24 @@ export function clients(router, run = spawn) {
           levels: efforts,
           image: true,
           agent: true,
-          context: a.provider === 'openai' ? 400000 : 128000,
+          context: model === reference(a).model ? reference(a).context : a.provider === 'openai' ? 400000 : 200000,
           input: 0,
           output: 0,
         })),
       }
     }
     if (op === 'pass') {
-      if (expiry(router.secret(a.id)) < router.now() + 86400000) await renew(a)
-      return passFor(router.secret(a.id), router.now())
+      return pass(a)
     }
     if (op === 'renew') {
       if ((renewed.get(a.id) ?? 0) < body.since) await renew(a)
       return { ok: true }
     }
-    check(op === 'complete' && !busy.has(a.id))
+    check(op === 'complete')
+    const login = await pass(a)
     const s = prepare(a.provider)
-    busy.add(a.id)
     try {
-      writeFileSync(s.file, router.secret(a.id), { mode: 0o600 })
+      writeFileSync(s.file, JSON.stringify(login), { mode: 0o600 })
       const { model, effort } = body.model
       const args = s.codex
         ? [
@@ -307,7 +322,7 @@ export function clients(router, run = spawn) {
             },
           }) + '\n'
       const done = await new Promise((resolve, reject) => {
-        const child = spawn(args[0], args.slice(1), { env: s.env, cwd: s.home, timeout: 240000 })
+        const child = run(args[0], args.slice(1), { env: s.env, cwd: s.home, timeout: 240000 })
         let stdout = '',
           err = ''
         child.stdout.on('data', (x) => {
@@ -328,10 +343,7 @@ export function clients(router, run = spawn) {
       if (existsSync(s.home + '/reply')) return { text: readFileSync(s.home + '/reply', 'utf8') }
       throw new Failure('invalid')
     } finally {
-      const changed = valid(s)
-      if (changed && changed !== router.secret(a.id)) router.seal(a.id, changed)
       s.clean()
-      busy.delete(a.id)
     }
   }
 }

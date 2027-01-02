@@ -25,7 +25,7 @@ export function service(db, targets, call, pack) {
     if (route.wait) return route
     const { a, m } = db.lookup(route.lease)
     if (route.native) {
-      // The job runs its own Codex session on a pass that cannot renew itself.
+      // The job runs its own session on a pass that cannot renew itself.
       try {
         return { ...route, login: await call(a, 'pass') }
       } catch (err) {
@@ -71,7 +71,7 @@ export function service(db, targets, call, pack) {
     }
     if (op === 'finish') {
       const { row, a } = db.lookup(p.lease)
-      check(lent(a))
+      check(lent(a, row.task))
       // A refused pass is not a lost sign-in. Renew once, and let the renewal decide.
       let status = p.status
       if (status === 'auth')

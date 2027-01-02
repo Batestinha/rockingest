@@ -10,20 +10,27 @@ export function endpointPin(t) {
     .update(JSON.stringify([t.provider, t.kind, t.protocol, t.url ?? null]))
     .digest('hex')
 }
-// The model every task ran on before routing. Its rating belongs to the model, never to an account.
-export const reference = () => ({
-  model: 'gpt-6.2-sol',
-  effort: 'high',
-  context: 400000,
-  revision: 'gpt-6.2-sol',
-  image: true,
-  agent: true,
-  input: 0,
-  output: 0,
-  enabled: true,
-})
-// A Codex sign-in is lent to the job as a short-lived pass, so several jobs can share it.
-export const lent = (a) => a.endpoint === 'openai-login'
+// The leading model of each vendor's subscription. They count as equals. The rating belongs to the
+// model, never to an account.
+const leading = {
+  'openai-login': { model: 'gpt-6.2-sol', context: 400000 },
+  'anthropic-login': { model: 'claude-opus-5-6', context: 1000000 },
+}
+export const reference = (a) =>
+  leading[a.endpoint] && {
+    ...leading[a.endpoint],
+    effort: 'high',
+    revision: leading[a.endpoint].model,
+    image: true,
+    agent: true,
+    input: 0,
+    output: 0,
+    enabled: true,
+  }
+// A job that runs its own session gets the sign-in as a short-lived pass. The engineering workers run
+// Codex and Claude sessions, every other job only Codex. The router completes the rest itself.
+export const lent = (a, task) =>
+  a.endpoint === 'openai-login' || (a.endpoint === 'anthropic-login' && task === 'engineer')
 export const version = 'suite-1'
 export const pick = (array, value) => {
   if (!array.includes(value)) throw new Error('invalid option')
@@ -146,9 +153,8 @@ export class Router {
             if (p.prefer === a.id) p.prefer = id
           }
           Object.assign(a, { id, endpoint: 'openai-login', pin: endpointPin(targets.get('openai-login')) })
-          a.models = [reference()]
         }
-        if (lent(a) && !a.models.length) Object.assign(a, { models: [reference()], slots: 5 })
+        if (reference(a) && !a.models.length) Object.assign(a, { models: [reference(a)], slots: 5 })
       }
       c.policies.engineer ??= { tier: 'frontier', effort: 'high', minimum: 'high', limit: 0, allow: [], prefer: '' }
       c.mode = 'live'
@@ -234,13 +240,13 @@ export class Router {
             pin: endpointPin(t),
             limit: 0,
             enabled: true,
-            slots: cmd.endpoint === 'openai-login' ? 5 : 1,
-            models: cmd.endpoint === 'openai-login' ? [reference()] : [],
+            slots: reference(cmd) ? 5 : 1,
+            models: reference(cmd) ? [reference(cmd)] : [],
           })
           break
         }
         case 'account':
-          check(a?.kind !== 'subscription' || lent(a) || cmd.slots === 1)
+          check(a?.kind !== 'subscription' || !!reference(a) || cmd.slots === 1)
           check(a && typeof cmd.enabled === 'boolean' && cmd.slots > 0)
           Object.assign(a, { limit: number(cmd.limit), enabled: cmd.enabled, slots: number(cmd.slots, 16) })
           c.accounts.splice(c.accounts.indexOf(a), 1)
@@ -310,11 +316,16 @@ export class Router {
     )
   }
   grade(a, m, task) {
-    const known = reference()
-    if (lent(a) && m.model === known.model && m.effort === known.effort)
+    const known = reference(a)
+    if (m.model === known?.model && m.effort === known.effort)
       return { tier: 'frontier', source: 'baseline' }
     const row = this.get('SELECT * FROM grades WHERE id=?', keyFor(a, m, task))
     return row ? { tier: row.tier, at: row.at, evidence: JSON.parse(row.evidence) } : null
+  }
+  // Without a commissioned pack no model can earn a grade, so the owner's choice of models decides.
+  tested() {
+    const digest = this.get('SELECT digest FROM pack WHERE id=1')?.digest
+    return !!digest && !digest.endsWith(':uncommissioned')
   }
   plan({ task, input = 4096, output = 4096, bench = false, exclude = [], only, deadline = 0 }) {
     pick(tasks, task)
@@ -324,7 +335,8 @@ export class Router {
     check(Array.isArray(exclude) && exclude.length <= 64)
     const { config: c, rev } = this.current(),
       p = c.policies[task],
-      usage = this.totals()
+      usage = this.totals(),
+      tested = this.tested()
     const costFor = (filter) => usage.filter(filter).reduce((sum, r) => sum + r.cost, 0)
     const result = []
     c.accounts.forEach((a, order) => {
@@ -332,7 +344,7 @@ export class Router {
       for (const m of a.models) {
         const id = keyFor(a, m, task)
         if (only && only !== id) continue
-        const tier = this.grade(a, m, task)?.tier
+        const tier = this.grade(a, m, task)?.tier ?? (tested ? undefined : p.tier)
         const pause = this.get(
           'SELECT reason,until FROM pauses WHERE id IN (?,?) AND until>? ORDER BY until DESC LIMIT 1',
           a.id,
@@ -354,7 +366,8 @@ export class Router {
         )
           reason = 'endpoint'
         else if (p.allow.length && !p.allow.includes(a.id)) reason = 'restricted'
-        else if (!m.image || !m[required(task)]) reason = 'capability'
+        else if (!m.image || !m[required(task)] || (task === 'engineer' && !lent(a, task)))
+          reason = 'capability'
         else if (input + output > m.context) reason = 'context'
         else if (pause) reason = pause.reason
         else if (exclude.includes(a.id)) reason = 'previous failure'
@@ -376,7 +389,7 @@ export class Router {
           reason = 'budget'
         result.push({
           account: a.id,
-          lent: lent(a),
+          lent: !bench && lent(a, task),
           label: a.label,
           kind: a.kind,
           provider: a.provider,

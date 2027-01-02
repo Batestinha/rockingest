@@ -13,6 +13,7 @@ const req = { task: 'draw', prompt: 'sample', images: [], output: 500 }
 function setup() {
   let now = Date.now()
   const db = new Router(':memory:', randomBytes(32), () => now)
+  db.pinPack('suite')
   const change = (action, params) => db.change('user', { rev: db.current().rev, action, ...params }, targets)
   const settings = { mode: 'live', limit: 500000, benchLimit: 500000, benchCalls: 10 }
   change('settings', settings)
@@ -186,6 +187,86 @@ test('resident choice is pinned to one reservation and records verified handoffs
   await api.worker('handoff', { account: other })
   assert.equal((await api.worker('attempt', { ...request, only: next.id })).answer.answer, 'done')
   assert.equal(db.state().audit[0].action, 'handoff')
+})
+test('without a commissioned pack the owner decides, and the leading models count as equals', async () => {
+  const { db, baseline, add, change } = setup()
+  db.pinPack('1:uncommissioned')
+  change('connect', { label: 'Second sign-in', endpoint: 'anthropic-login' })
+  const claude = db.current().config.accounts.at(-1)
+  assert.deepEqual([claude.slots, claude.models[0].model], [5, 'claude-opus-5-6'])
+  const other = add('private', null)
+  const paid = add('openai', null)
+  const plan = (task) => Object.fromEntries(db.plan({ task }).candidates.map((x) => [x.account, x]))
+  for (const task of tasks) {
+    const row = plan(task)
+    assert.equal(row[claude.id].reason, '')
+    assert.equal(row[claude.id].tier, row[baseline].tier)
+    assert.equal(row[claude.id].lent, task === 'engineer')
+    assert.equal(row[baseline].lent, true)
+    // Only a job that runs its own session can do engineering.
+    assert.equal(row[other].reason, task === 'engineer' ? 'capability' : '')
+  }
+  // Money still needs an allowance, and a failed test still excludes a model.
+  change('settings', { mode: 'live', limit: 0, benchLimit: 0, benchCalls: 0 })
+  assert.equal(plan('draw')[paid].reason, 'budget')
+  db.pinPack('reviewed')
+  assert.equal(plan('draw')[other].reason, 'unqualified')
+  assert.equal(plan('draw')[claude.id].reason, '')
+})
+test('a Claude sign-in serves several jobs at once, and only the router renews it', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { readFileSync, writeFileSync } = await import('node:fs')
+  const { db, baseline, change, advance } = setup()
+  change('connect', { label: 'Claude', endpoint: 'anthropic-login' })
+  const { id } = db.current().config.accounts.at(-1)
+  db.finish(db.reserve({ task: 'draw' }).lease, 'auth')
+  assert.equal(db.state().pauses[0].id, baseline)
+  const hour = 3600000
+  const signIn = (name, at) =>
+    JSON.stringify({
+      claudeAiOauth: { accessToken: 'pass-' + name, refreshToken: 'private-' + name, expiresAt: at, scopes: ['x'] },
+    })
+  const seen = []
+  const run = (cmd, args, { env }) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: Object.assign(new EventEmitter(), { end() {} }),
+    })
+    const file = env.HOME + '/.claude/.credentials.json'
+    const held = JSON.parse(readFileSync(file)).claudeAiOauth
+    seen.push([cmd, held.expiresAt, held.refreshToken])
+    setImmediate(() => {
+      if (held.refreshToken) writeFileSync(file, signIn('two', db.now() + 8 * hour))
+      else
+        child.stdout.emit('data', JSON.stringify({ type: 'result', is_error: false, result: '{"n":1}' }) + '\n')
+      child.emit('close', 0)
+    })
+    return child
+  }
+  db.seal(id, signIn('one', db.now() + 8 * hour))
+  const api = service(db, targets, clients(db, run))
+  const draw = { task: 'draw', prompt: 'look', images: [], output: 100 }
+  const turn = await api.worker('attempt', { ...draw, task: 'engineer', holder: 'engineer-1' })
+  assert.deepEqual([turn.provider, turn.model, turn.effort], ['anthropic', 'claude-opus-5-6', 'high'])
+  assert.equal(turn.login.claudeAiOauth.accessToken, 'pass-one')
+  assert.ok(!JSON.stringify(turn).includes('private-'))
+  const answers = await Promise.all([api.worker('attempt', draw), api.worker('attempt', draw)])
+  assert.deepEqual(
+    answers.map((x) => x.answer),
+    [{ n: 1 }, { n: 1 }],
+  )
+  assert.ok(seen.every(([cmd, , refresh]) => cmd === 'claude' && refresh === undefined))
+  // Too little time left for a long turn: one renewal serves every waiting job.
+  seen.length = 0
+  advance(6 * hour)
+  await Promise.all([api.worker('attempt', draw), api.worker('attempt', draw)])
+  assert.deepEqual(
+    seen.filter((x) => x[2]),
+    [['claude', 1, 'private-one']],
+  )
+  assert.ok(db.secret(id).includes('private-two'))
+  assert.equal((await api.worker('finish', { lease: turn.lease, status: 'limit', retry: 60 })).handoff, true)
 })
 test('a change of suite resets previous qualification and requires fresh, per-service admission', () => {
   const { db, add } = setup()
@@ -545,6 +626,13 @@ test('Claude completions pair stream input with stream output and read the resul
   assert.equal(status(1, refused('Not logged in \u00b7 Please run /login')), 'auth')
   assert.equal(status(1, refused('API Error', 401)), 'auth')
   assert.equal(status(1, refused('Claude usage limit reached. Your limit will reset at 3am.')), 'limit')
+  assert.equal(status(1, refused("You've hit your limit")), 'limit')
+  const reset = Math.floor(Date.now() / 1000) + 3600
+  const event = line({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: reset } })
+  assert.throws(
+    () => claudeReply(1, event + refused("You've hit your limit"), ''),
+    (error) => error.status === 'limit' && error.retry > 3590 && error.retry <= 3600,
+  )
   assert.equal(status(1, refused('API Error: Overloaded', 529)), 'transient')
   assert.equal(status(1, init), 'transient')
   assert.equal(
