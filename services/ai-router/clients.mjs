@@ -102,9 +102,67 @@ function failure(message) {
         : 'transient',
   )
 }
-export function clients(router) {
+// The part of a Codex sign-in a job may hold: it works until it expires and cannot renew itself.
+export function passFor(secret, now) {
+  const value = JSON.parse(secret)
+  return {
+    auth_mode: 'chatgpt',
+    OPENAI_API_KEY: null,
+    tokens: { ...value.tokens, refresh_token: '' },
+    last_refresh: new Date(now).toISOString(),
+  }
+}
+export function expiry(secret) {
+  try {
+    const token = JSON.parse(secret).tokens.access_token
+    return JSON.parse(Buffer.from(token.split('.')[1], 'base64url')).exp * 1000
+  } catch {
+    return 0
+  }
+}
+export function clients(router, run = spawn) {
   const busy = new Set(),
-    logins = new Map()
+    logins = new Map(),
+    renewals = new Map(),
+    renewed = new Map()
+  // Only this process renews a sign-in. The vendor's own client does it when the login looks old.
+  function renew(a) {
+    if (renewals.has(a.id)) return renewals.get(a.id)
+    const work = (async () => {
+      const s = prepare(a.provider)
+      const before = router.secret(a.id)
+      try {
+        const old = { ...JSON.parse(before), last_refresh: '2020-01-01T00:00:00Z' }
+        writeFileSync(s.file, JSON.stringify(old), { mode: 0o600 })
+        const text = await new Promise((resolve) => {
+          const child = run(
+            'codex',
+            ['exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '-s', 'read-only', '-'],
+            { env: s.env, cwd: s.home, timeout: 120000 },
+          )
+          let out = ''
+          const add = (x) => (out = (out + x).slice(-4096))
+          child.stdout.on('data', add)
+          child.stderr.on('data', add)
+          child.stdin.on('error', () => {})
+          child.once('error', () => resolve(''))
+          child.once('close', () => resolve(out))
+          child.stdin.end('Reply with OK.')
+        })
+        // A job limit does not matter here. Only a new token proves the renewal.
+        const changed = valid(s)
+        if (!changed || JSON.parse(changed).tokens.access_token === JSON.parse(before).tokens.access_token)
+          throw /sign in|log in|login|401|403|refresh token/i.test(text) ? new Failure('auth') : new Failure('transient')
+        // A sign-in completed meanwhile is newer than this renewal.
+        if (router.secret(a.id) === before) router.seal(a.id, changed)
+        renewed.set(a.id, router.now())
+      } finally {
+        s.clean()
+      }
+    })().finally(() => renewals.delete(a.id))
+    renewals.set(a.id, work)
+    return work
+  }
   function start(a) {
     const previous = logins.get(a.id)
     if (previous?.status.state === 'pending') return previous.status
@@ -178,11 +236,19 @@ export function clients(router) {
           levels: efforts,
           image: true,
           agent: true,
-          context: 128000,
+          context: a.provider === 'openai' ? 400000 : 128000,
           input: 0,
           output: 0,
         })),
       }
+    }
+    if (op === 'pass') {
+      if (expiry(router.secret(a.id)) < router.now() + 86400000) await renew(a)
+      return passFor(router.secret(a.id), router.now())
+    }
+    if (op === 'renew') {
+      if ((renewed.get(a.id) ?? 0) < body.since) await renew(a)
+      return { ok: true }
     }
     check(op === 'complete' && !busy.has(a.id))
     const s = prepare(a.provider)

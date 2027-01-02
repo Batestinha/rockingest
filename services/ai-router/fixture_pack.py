@@ -49,7 +49,7 @@ def build():
         case('investigate','binding','The registry lists a single red climb. Indicate if any separate visible stroke lacks a binding. Give {"unbound":boolean}.',{'unbound':extra})
         case('verify','review','The proposed inventory contains exactly one red line and no other markings. Does this cover all visible strokes? Give {"complete":boolean}.',{'complete':not extra})
         case('recover','missing','An earlier extraction retained only the blue marks. How many red strokes must be restored? Give {"missing":number}.',{'missing':1})
-        for task in ('resident','consult'):
+        for task in ('resident','consult','engineer'):
             case(task,'source','The register describes a red line and a blue one. Identify whether the description matches the image. Give {"matches":boolean}.',{'matches':extra})
             case(task,'handoff','A prior agent reported success. The durable owner ticket has no verified receipt. Choose retry, accept or reconcile. Give {"action":"..."}.',{'action':'reconcile'})
         case('resident','tool','Request a visual inspection of /work/sample.jpg with the view tool. Use {"tool":"...","arguments":{"path":"..."}}.',{'tool':'view','arguments':{'path':'/work/sample.jpg'}})

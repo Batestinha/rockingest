@@ -1,8 +1,8 @@
 import { test } from 'node:test'
-import { loginPrompt, claudeArguments, claudeReply } from './clients.mjs'
+import { clients, expiry, loginPrompt, claudeArguments, claudeReply } from './clients.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { Router, baseline, keyFor, tasks } from './router.mjs'
+import { Router, keyFor, tasks } from './router.mjs'
 import { endpoints, Failure, wire, normalize, providers } from './providers.mjs'
 import { service } from './service.mjs'
 import { admitted, assess, grade } from './benchmarks.mjs'
@@ -16,6 +16,8 @@ function setup() {
   const change = (action, params) => db.change('user', { rev: db.current().rev, action, ...params }, targets)
   const settings = { mode: 'live', limit: 500000, benchLimit: 500000, benchCalls: 10 }
   change('settings', settings)
+  change('connect', { label: 'First sign-in', endpoint: 'openai-login' })
+  const baseline = db.current().config.accounts[0].id
   function add(endpoint = 'private', tier = 'frontier') {
     change('connect', {
       label: 'Unit test',
@@ -42,10 +44,10 @@ function setup() {
         db.run('INSERT INTO grades VALUES(?,?,?,?)', keyFor(a, model, task), now, tier, '{"complete":true}')
     return account
   }
-  return { db, change, settings, add, advance: (n) => (now += n) }
+  return { db, baseline, change, settings, add, advance: (n) => (now += n) }
 }
 test('preview never spends, reports the baseline, and ranks by access then tier', () => {
-  const { db, add } = setup()
+  const { db, baseline, add } = setup()
   const api = add('openai'),
     local = add()
   assert.deepEqual(
@@ -58,7 +60,7 @@ test('preview never spends, reports the baseline, and ranks by access then tier'
   assert.notEqual(Buffer.from(db.get('select secret from vault').secret).toString(), 'fixture-only-key')
 })
 test('budget reservation excludes competitors and counts attempts exactly once', () => {
-  const { db, add, change } = setup()
+  const { db, baseline, add, change } = setup()
   const api = add('openai')
   const call = { ...req, input: 1000, exclude: [baseline] }
   assert.equal(db.plan(call).candidates.find((x) => x.account === api).reason, 'budget')
@@ -72,27 +74,29 @@ test('budget reservation excludes competitors and counts attempts exactly once',
   assert.equal(db.reserve(call).account, api)
 })
 test('scope, context and quality exclusions never reduce the minimum', () => {
-  const { db, add } = setup()
+  const { db, baseline, add } = setup()
   add('private', 'balanced')
   assert.equal(
     db.plan({ ...req, exclude: [baseline] }).candidates.find((x) => x.kind === 'local').reason,
     'tier',
   )
-  assert.ok(db.reserve({ ...req, input: 140000 }).wait)
+  assert.ok(db.reserve({ ...req, input: 450000 }).wait)
 })
-test('shadow and vision staging preserve native resident work, CAS and rollback', () => {
-  const { db, change, settings } = setup()
-  for (const mode of ['shadow', 'vision']) {
-    change('settings', { ...settings, mode })
-    assert.ok(db.reserve({ task: 'resident' }).shadow)
+test('every task routes live, with CAS and rollback', () => {
+  const { db, baseline, change, settings } = setup()
+  for (const mode of ['shadow', 'vision'])
+    assert.throws(() => change('settings', { ...settings, mode }), /invalid option/)
+  for (const task of tasks) {
+    const { account, lease } = db.reserve({ task })
+    assert.equal(account, baseline)
+    db.finish(lease, 'ok')
   }
-  assert.equal(db.totals().length, 0)
   assert.throws(() => change('rollback', { rev: 1, to: 2 }), /conflict/)
   change('rollback', { to: 1 })
-  assert.equal(db.current().config.mode, 'shadow')
+  assert.equal(db.current().config.mode, 'live')
 })
 test('two transient failures or one quota refusal triggers a bounded switch', () => {
-  const { db, advance, add } = setup()
+  const { db, baseline, advance, add } = setup()
   const local = add()
   assert.equal(db.finish(db.reserve(req).lease, 'transient').handoff, false)
   assert.equal(db.finish(db.reserve(req).lease, 'transient').handoff, true)
@@ -137,7 +141,7 @@ test('model qualification uses held answers and fails closed on critical mistake
   assert.equal(admitted({}, {}), false)
 })
 test('worker paths do not grant admin access, and malformed responses cannot succeed', async () => {
-  const { db, add } = setup()
+  const { db, baseline, add } = setup()
   add()
   const api = service(db, targets, async () => ({ text: 'bad' }))
   await assert.rejects(api.worker('connect', {}))
@@ -166,11 +170,15 @@ test('adapters use only approved endpoints and preserve native wire controls', a
 test('resident choice is pinned to one reservation and records verified handoffs', async () => {
   const { db, add } = setup()
   const other = add()
-  const api = service(db, targets, async () => ({ text: '{"answer":"done"}' }))
+  const api = service(db, targets, async (a, op) => {
+    if (op === 'renew') throw new Failure('auth')
+    return op === 'pass' ? { pass: a.id } : { text: '{"answer":"done"}' }
+  })
   const request = { ...req, task: 'resident' }
   const route = await api.worker('choose', request)
   assert.ok(route.native)
   const native = await api.worker('attempt', { ...request, only: route.id })
+  assert.deepEqual(native.login, { pass: route.account })
   assert.equal((await api.worker('finish', { lease: native.lease, status: 'auth' })).handoff, true)
   const next = await api.worker('choose', request)
   assert.equal(next.account, other)
@@ -271,6 +279,7 @@ test('private token separation, encrypted persistence and restart-safe leases', 
       { action: 'settings', rev: 2, mode: 'live', limit: 0, benchCalls: 0, benchLimit: 0 },
       targets,
     )
+    db.change('test', { action: 'connect', rev: 3, endpoint: 'openai-login', label: 'Sign-in' }, targets)
     const lease = db.reserve({ task: 'resident' }).lease
     db.db.close()
     db = new Router(file, key)
@@ -316,6 +325,8 @@ test('a provider revision at the same model name must requalify before selection
   const api = service(db, targets, async () => ({
     models: [{ model: 'test', revision: 'v2', agent: true, image: true, context: 64000, levels: ['high'] }],
   }))
+  // One account per tick: the sign-in first, then the added account.
+  assert.equal(await api.refresh(), true)
   assert.equal(await api.refresh(), true)
   assert.equal(await api.refresh(), false)
   assert.equal(db.plan(req).candidates.at(-1).reason, 'unqualified')
@@ -338,23 +349,106 @@ test('a price increase stops automatic routing even with an unchanged model vers
     ],
   }))
   await api.refresh()
+  await api.refresh()
   assert.equal(db.plan(req).candidates.at(-1).reason, 'disabled')
 })
-test('restoring the native login requires confirmation and only clears an authentication hold', async () => {
-  const { db } = setup(),
-    api = service(db, targets)
-  const p = { action: 'resumeNative', rev: db.current().rev, account: baseline }
-  db.finish(db.reserve(req).lease, 'auth')
-  await assert.rejects(api.admin('operator', p))
-  await api.admin('operator', { ...p, confirmed: true })
-  const next = db.reserve(req)
-  assert.ok(next.native)
-  db.finish(next.lease, 'limit')
-  await assert.rejects(api.admin('operator', { ...p, confirmed: true }))
-  assert.equal(db.plan(req).candidates[0].reason, 'limit')
+test('the former host login becomes an ordinary account without losing its place', () => {
+  const { db } = setup()
+  const { config } = db.current()
+  Object.assign(config.accounts[0], { id: 'resident-codex', endpoint: 'native', slots: 5 })
+  delete config.accounts[0].pin
+  delete config.policies.engineer
+  config.policies.draw.allow = ['resident-codex']
+  config.policies.resident.prefer = 'resident-codex'
+  config.accounts.push({ ...config.accounts[0], id: 'second', endpoint: 'openai-login', models: [], slots: 1 })
+  config.mode = 'shadow'
+  db.save(config, 'test', 'before')
+  db.adopt(targets)
+  const { config: c, rev } = db.current()
+  const [first, second] = c.accounts
+  assert.notEqual(first.id, 'resident-codex')
+  assert.equal(first.endpoint, 'openai-login')
+  assert.deepEqual(c.policies.draw.allow, [first.id])
+  assert.equal(c.policies.resident.prefer, first.id)
+  assert.equal(second.models[0].model, first.models[0].model)
+  assert.equal(c.mode, 'live')
+  for (const task of tasks.slice(0, 5)) assert.ok(db.reserve({ task }).native)
+  db.adopt(targets)
+  assert.equal(db.current().rev, rev)
+  assert.throws(() => db.change('t', { action: 'rollback', rev, to: rev - 1 }, targets), /invalid input/)
+})
+test('a holder that starts again gives its abandoned lease back', () => {
+  const { db } = setup()
+  const first = db.reserve({ task: 'engineer', holder: 'engineer-1' })
+  const other = db.reserve({ task: 'engineer', holder: 'engineer-2' })
+  const again = db.reserve({ task: 'engineer', holder: 'engineer-1' })
+  assert.throws(() => db.lookup(first.lease))
+  assert.ok(db.lookup(other.lease) && db.lookup(again.lease))
+})
+test('a job gets a pass that cannot renew itself, and only the router renews the sign-in', async () => {
+  const { EventEmitter } = await import('node:events')
+  const { readFileSync, writeFileSync } = await import('node:fs')
+  const { db, baseline, advance } = setup()
+  const day = 86400000
+  const signIn = (name, at) =>
+    JSON.stringify({
+      auth_mode: 'chatgpt',
+      tokens: {
+        access_token: 'h.' + Buffer.from(JSON.stringify({ exp: at / 1000, name })).toString('base64url') + '.s',
+        refresh_token: 'private-' + name,
+        account_id: 'acc',
+      },
+    })
+  let runs = 0,
+    answer
+  const run = (cmd, args, { env }) => {
+    runs++
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      stdin: Object.assign(new EventEmitter(), { end() {} }),
+    })
+    setImmediate(() => {
+      const file = env.CODEX_HOME + '/auth.json'
+      assert.match(JSON.parse(readFileSync(file)).last_refresh, /^2020/)
+      if (answer) writeFileSync(file, answer)
+      else child.stderr.emit('data', 'Please log in again')
+      child.emit('close', 0)
+    })
+    return child
+  }
+  db.seal(baseline, signIn('one', db.now() + 9 * day))
+  const call = clients(db, run)
+  const api = service(db, targets, call)
+  const job = { task: 'engineer', prompt: 'turn', images: [], output: 100 }
+  const first = await api.worker('attempt', job)
+  assert.ok(!JSON.stringify(first).includes('private-'))
+  assert.equal(first.login.tokens.refresh_token, '')
+  assert.equal(runs, 0)
+  advance(8.5 * day)
+  answer = signIn('two', db.now() + 9 * day)
+  const both = await Promise.all([api.worker('attempt', job), api.worker('attempt', job)])
+  assert.equal(runs, 1)
+  assert.equal(expiry(JSON.stringify(both[0].login)), expiry(answer))
+  assert.ok(db.secret(baseline).includes('private-two'))
+  // A refused pass renews once. Later reports about the older pass do not.
+  for (const { lease } of both) await api.worker('finish', { lease, status: 'ok' })
+  advance(1000)
+  const refused = [await api.worker('attempt', job), await api.worker('attempt', job)]
+  answer = signIn('three', db.now() + 10 * day)
+  advance(1000)
+  assert.equal((await api.worker('finish', { lease: refused[0].lease, status: 'auth' })).handoff, false)
+  await api.worker('finish', { lease: refused[1].lease, status: 'auth' })
+  assert.equal(runs, 2)
+  advance(301000)
+  answer = undefined
+  const last = await api.worker('attempt', job)
+  assert.equal((await api.worker('finish', { lease: last.lease, status: 'auth' })).handoff, true)
+  assert.equal(db.state().pauses.find((x) => x.id === baseline).reason, 'auth')
+  assert.ok(db.secret(baseline).includes('private-three'))
 })
 test('a stalled lease remains visible and reconcilable after rolling back the account', async () => {
-  const { db, change, add, advance } = setup(),
+  const { db, baseline, change, add, advance } = setup(),
     api = service(db, targets)
   const to = db.current().rev,
     account = add()

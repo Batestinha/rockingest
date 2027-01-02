@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { chmodSync, readFileSync, rmSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
-import { Router, baseline, check, identifier, number, pick, tasks, keyFor } from './router.mjs'
+import { Router, lent, check, identifier, number, pick, tasks, keyFor } from './router.mjs'
 import { Failure, endpoints, providers } from './providers.mjs'
 import { clients } from './clients.mjs'
 import { benchmark, admitted, readPack } from './benchmarks.mjs'
@@ -22,8 +22,17 @@ export function service(db, targets, call, pack) {
     // Upper-bound text bytes, framing and the adapter's visual token allowance.
     const input = Buffer.byteLength(prompt) + 1024 + images.length * 8192
     const route = db.reserve({ ...req, input })
-    if (route.wait || route.shadow || route.native) return route
+    if (route.wait) return route
     const { a, m } = db.lookup(route.lease)
+    if (route.native) {
+      // The job runs its own Codex session on a pass that cannot renew itself.
+      try {
+        return { ...route, login: await call(a, 'pass') }
+      } catch (err) {
+        const error = err instanceof Failure ? err.status : 'transient'
+        return { account: a.id, error, ...db.finish(route.lease, error) }
+      }
+    }
     let usage
     try {
       const data = await call(a, 'complete', { model: m, prompt, images, output })
@@ -52,22 +61,25 @@ export function service(db, targets, call, pack) {
       const task = pick(['resident', 'consult'], p.task)
       const plan = db.plan({ task, input: p.input, output: p.output })
       const route = plan.candidates.find((x) => !x.reason)
-      if (plan.mode !== 'live') {
-        db.run('INSERT INTO audit VALUES(?,?,?,?)', db.now(), 'resident', 'shadow', route?.id ?? 'blocked')
-        return { shadow: true }
-      }
       return route
-        ? { id: route.id, account: route.account, native: route.account === baseline }
+        ? { id: route.id, account: route.account, native: route.lent }
         : { wait: true }
     }
     if (op === 'attempt') {
-      const { task, prompt, images, output, exclude, only } = p
-      return execute({ task, prompt, images, output, exclude, only })
+      const { task, prompt, images, output, exclude, only, holder } = p
+      return execute({ task, prompt, images, output, exclude, only, holder })
     }
     if (op === 'finish') {
-      const { row } = db.lookup(p.lease)
-      check(row.account === baseline)
-      return db.finish(p.lease, p.status, p.usage, p.retry)
+      const { row, a } = db.lookup(p.lease)
+      check(lent(a))
+      // A refused pass is not a lost sign-in. Renew once, and let the renewal decide.
+      let status = p.status
+      if (status === 'auth')
+        status = await call(a, 'renew', { since: row.at }).then(
+          () => 'transient',
+          (err) => (err instanceof Failure ? err.status : 'transient'),
+        )
+      return db.finish(p.lease, status, p.usage, p.retry)
     }
     if (op === 'handoff') {
       const account = identifier(p.account)
@@ -86,7 +98,7 @@ export function service(db, targets, call, pack) {
       }
     if (p.action === 'preview')
       return db.plan({ task: p.task, input: p.input, output: p.output, deadline: p.deadline })
-    if (['discover', 'login', 'status', 'code', 'retest', 'release', 'resumeNative'].includes(p.action)) {
+    if (['discover', 'login', 'status', 'code', 'retest', 'release'].includes(p.action)) {
       const { config, rev } = db.current()
       if (rev !== p.rev) throw Error('conflict')
       const a = config.accounts.find((a) => a.id === p.account)
@@ -99,16 +111,7 @@ export function service(db, targets, call, pack) {
         return result
       }
       check(a)
-      if (p.action === 'resumeNative') {
-        check(a.id === baseline && p.confirmed === true)
-        return db.atomic(() => {
-          check(db.run("DELETE FROM pauses WHERE id=? AND reason='auth'", baseline).changes === 1)
-          db.run('INSERT INTO audit VALUES(?,?,?,?)', db.now(), actor, p.action, baseline)
-          return { ok: true }
-        })
-      }
       if (p.action !== 'status') db.run('INSERT INTO audit VALUES(?,?,?,?)', db.now(), actor, p.action, a.id)
-      check(a.id !== baseline)
       if (p.action === 'retest') {
         const m = a.models.find((x) => x.model === p.model && x.effort === p.effort)
         check(m)
@@ -149,7 +152,6 @@ export function service(db, targets, call, pack) {
     const a = config.accounts.find(
       (a) =>
         a.enabled &&
-        a.id !== baseline &&
         a.models.length &&
         !db.get('SELECT 1 FROM inventory WHERE id=? AND at>?', a.id, db.now() - 86400000) &&
         !db.get('SELECT 1 FROM pauses WHERE id=? AND until>?', a.id, db.now()) &&
@@ -225,6 +227,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const pack = readPack(process.env.PACK, process.env.PACK_SHA256)
   const adapterRevision = process.env.ROCKSUITE_ADAPTER_REVISION
   check(adapterRevision && /^[a-zA-Z0-9._-]{1,128}$/.test(adapterRevision))
+  db.adopt(targets)
   db.pinPack(adapterRevision + ':' + (pack ? process.env.PACK_SHA256 : 'uncommissioned'))
   const api = service(db, targets, providers(db, targets, clients(db)), pack)
   const servers = []

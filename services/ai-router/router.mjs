@@ -4,13 +4,26 @@ import { randomUUID, randomBytes, createCipheriv, createDecipheriv, createHash }
 export const tiers = ['fast', 'balanced', 'frontier']
 export const efforts = ['low', 'medium', 'high']
 export const kinds = ['subscription', 'local', 'api']
-export const tasks = ['resident', 'consult', 'inventory', 'draw', 'investigate', 'verify', 'recover']
+export const tasks = ['resident', 'consult', 'engineer', 'inventory', 'draw', 'investigate', 'verify', 'recover']
 export function endpointPin(t) {
   return createHash('sha256')
     .update(JSON.stringify([t.provider, t.kind, t.protocol, t.url ?? null]))
     .digest('hex')
 }
-export const baseline = 'resident-codex'
+// The model every task ran on before routing. Its rating belongs to the model, never to an account.
+export const reference = () => ({
+  model: 'gpt-6.2-sol',
+  effort: 'high',
+  context: 400000,
+  revision: 'gpt-6.2-sol',
+  image: true,
+  agent: true,
+  input: 0,
+  output: 0,
+  enabled: true,
+})
+// A Codex sign-in is lent to the job as a short-lived pass, so several jobs can share it.
+export const lent = (a) => a.endpoint === 'openai-login'
 export const version = 'suite-1'
 export const pick = (array, value) => {
   if (!array.includes(value)) throw new Error('invalid option')
@@ -30,35 +43,11 @@ export function identifier(value) {
   return value
 }
 const seed = () => ({
-  mode: 'shadow',
+  mode: 'live',
   limit: 0,
   benchLimit: 0,
   benchCalls: 0,
-  accounts: [
-    {
-      id: baseline,
-      label: 'Resident Codex',
-      provider: 'openai',
-      kind: 'subscription',
-      endpoint: 'native',
-      enabled: true,
-      limit: 0,
-      slots: 5,
-      models: [
-        {
-          model: 'gpt-6.2-sol',
-          effort: 'high',
-          context: 128000,
-          revision: 'existing',
-          image: true,
-          agent: true,
-          input: 0,
-          output: 0,
-          enabled: true,
-        },
-      ],
-    },
-  ],
+  accounts: [],
   policies: Object.fromEntries(
     tasks.map((task) => {
       const standard = ['inventory', 'investigate'].includes(task)
@@ -80,7 +69,7 @@ export function keyFor(a, m, task) {
   return JSON.stringify([version, a.id, a.provider, a.endpoint, a.kind, m.model, m.revision, m.effort, task])
 }
 export function required(task) {
-  return ['resident', 'consult'].includes(task) ? 'agent' : 'image'
+  return ['resident', 'consult', 'engineer'].includes(task) ? 'agent' : 'image'
 }
 export function rank(items, policy) {
   return items.sort(
@@ -113,6 +102,7 @@ export class Router {
       CREATE TABLE IF NOT EXISTS pauses(id TEXT PRIMARY KEY, until INTEGER, reason TEXT);
       CREATE TABLE IF NOT EXISTS inventory(id TEXT PRIMARY KEY, at INTEGER);
       CREATE TABLE IF NOT EXISTS availability(task TEXT PRIMARY KEY, state TEXT, at INTEGER);
+      CREATE TABLE IF NOT EXISTS holders(id TEXT PRIMARY KEY, lease TEXT);
       CREATE TABLE IF NOT EXISTS pack(id INTEGER PRIMARY KEY, digest TEXT);
       CREATE TABLE IF NOT EXISTS audit(at INTEGER, actor TEXT, action TEXT, ref TEXT);`)
     for (const table of ['audit', 'revisions']) {
@@ -142,6 +132,28 @@ export class Router {
       this.db.exec('ROLLBACK')
       throw e
     }
+  }
+  // The former host login becomes an ordinary account, and every task routes live.
+  adopt(targets) {
+    return this.atomic(() => {
+      const { config: c } = this.current()
+      const before = JSON.stringify(c)
+      for (const a of c.accounts) {
+        if (a.endpoint === 'native') {
+          const id = randomUUID()
+          for (const p of Object.values(c.policies)) {
+            p.allow = p.allow.map((x) => (x === a.id ? id : x))
+            if (p.prefer === a.id) p.prefer = id
+          }
+          Object.assign(a, { id, endpoint: 'openai-login', pin: endpointPin(targets.get('openai-login')) })
+          a.models = [reference()]
+        }
+        if (lent(a) && !a.models.length) Object.assign(a, { models: [reference()], slots: 5 })
+      }
+      c.policies.engineer ??= { tier: 'frontier', effort: 'high', minimum: 'high', limit: 0, allow: [], prefer: '' }
+      c.mode = 'live'
+      if (JSON.stringify(c) !== before) this.save(c, 'system', 'one sign-in')
+    })
   }
   pinPack(digest) {
     this.atomic(() => {
@@ -191,9 +203,11 @@ export class Router {
       switch (cmd.action) {
         case 'rollback':
           c = this.current(cmd.to).config
+          // Revisions from before the single sign-in name a login that no longer exists.
+          check(c.policies.engineer && !c.accounts.some((x) => x.endpoint === 'native'))
           break
         case 'settings':
-          c.mode = pick(['shadow', 'vision', 'live'], cmd.mode)
+          c.mode = pick(['live'], cmd.mode)
           for (const k of ['limit', 'benchLimit', 'benchCalls']) c[k] = number(cmd[k])
           break
         case 'connect': {
@@ -220,13 +234,13 @@ export class Router {
             pin: endpointPin(t),
             limit: 0,
             enabled: true,
-            slots: 1,
-            models: [],
+            slots: cmd.endpoint === 'openai-login' ? 5 : 1,
+            models: cmd.endpoint === 'openai-login' ? [reference()] : [],
           })
           break
         }
         case 'account':
-          check(a?.kind !== 'subscription' || a.id === baseline || cmd.slots === 1)
+          check(a?.kind !== 'subscription' || lent(a) || cmd.slots === 1)
           check(a && typeof cmd.enabled === 'boolean' && cmd.slots > 0)
           Object.assign(a, { limit: number(cmd.limit), enabled: cmd.enabled, slots: number(cmd.slots, 16) })
           c.accounts.splice(c.accounts.indexOf(a), 1)
@@ -240,7 +254,7 @@ export class Router {
           this.run("DELETE FROM grades WHERE json_extract(id,'$[1]')=?", a.id)
           break
         case 'models':
-          check(a && a.id !== baseline && Array.isArray(cmd.models) && cmd.models.length <= 128)
+          check(a && Array.isArray(cmd.models) && cmd.models.length <= 128)
           a.models = cmd.models.map((m) => {
             check(
               typeof m.image === 'boolean' &&
@@ -296,7 +310,9 @@ export class Router {
     )
   }
   grade(a, m, task) {
-    if (a.id === baseline) return { tier: 'frontier', source: 'baseline' }
+    const known = reference()
+    if (lent(a) && m.model === known.model && m.effort === known.effort)
+      return { tier: 'frontier', source: 'baseline' }
     const row = this.get('SELECT * FROM grades WHERE id=?', keyFor(a, m, task))
     return row ? { tier: row.tier, at: row.at, evidence: JSON.parse(row.evidence) } : null
   }
@@ -333,7 +349,6 @@ export class Router {
         let reason = ''
         if (!a.enabled || !m.enabled) reason = 'disabled'
         else if (
-          a.id !== baseline &&
           this.targets &&
           (!this.targets.has(a.endpoint) || endpointPin(this.targets.get(a.endpoint)) !== a.pin)
         )
@@ -361,6 +376,7 @@ export class Router {
           reason = 'budget'
         result.push({
           account: a.id,
+          lent: lent(a),
           label: a.label,
           kind: a.kind,
           provider: a.provider,
@@ -389,15 +405,18 @@ export class Router {
           route ? 'ready' : 'waiting',
           this.now(),
         )
-      if (
-        !req.bench &&
-        (plan.mode === 'shadow' || (plan.mode === 'vision' && required(req.task) === 'agent'))
-      ) {
-        this.run('INSERT INTO audit VALUES(?,?,?,?)', this.now(), 'worker', 'shadow', route?.id ?? 'blocked')
-        return { shadow: true }
-      }
       if (!route) return { wait: true, reasons: [...new Set(plan.candidates.map((c) => c.reason))] }
       const id = randomUUID()
+      if (req.holder) {
+        // One job per holder. A lease its holder never returned ends here.
+        const holder = identifier(req.holder)
+        this.run(
+          "UPDATE attempts SET status='interrupted',ms=?-at WHERE status='running' AND id=(SELECT lease FROM holders WHERE id=?)",
+          this.now(),
+          holder,
+        )
+        this.run('INSERT OR REPLACE INTO holders VALUES(?,?)', holder, id)
+      }
       this.run(
         'INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id,
@@ -414,7 +433,7 @@ export class Router {
         null,
         route.id,
       )
-      return { ...route, lease: id, native: route.account === baseline }
+      return { ...route, lease: id, native: route.lent }
     })
   }
   lookup(lease) {
@@ -483,7 +502,6 @@ export class Router {
         .filter(
           (a) =>
             a.kind === 'subscription' &&
-            a.id !== baseline &&
             this.get('SELECT 1 FROM vault WHERE id=?', a.id) &&
             !this.get("SELECT 1 FROM pauses WHERE id=? AND reason='auth'", a.id),
         )

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { tiers, tasks, keyFor, version, check, baseline } from './router.mjs'
+import { tiers, tasks, keyFor, version, check } from './router.mjs'
 
 // A reviewed pack is data. Its answers and tolerances never enter the prompt.
 export function readPack(file, expected) {
@@ -88,14 +88,14 @@ export async function benchmark(router, pack, execute) {
     return
   const { config, rev: revision } = router.current()
   for (const a of config.accounts) {
-    if (!a.enabled || a.id === baseline) continue
+    if (!a.enabled) continue
     const active = router.get("SELECT count(*) n FROM attempts WHERE account=? AND status='running'", a.id).n
     if (active) continue
     for (const m of a.models)
       for (const task of tasks) {
         const id = keyFor(a, m, task)
         const current = router.grade(a, m, task)
-        if (current?.evidence?.complete) continue
+        if (current?.source === 'baseline' || current?.evidence?.complete) continue
         const results = current?.evidence?.results ?? []
         const c = pack[task][results.length]
         if (!c) continue
