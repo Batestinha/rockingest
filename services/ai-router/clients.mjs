@@ -3,7 +3,22 @@ import { spawn } from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from 'node:fs'
 import { check, efforts } from './router.mjs'
 import { Failure } from './providers.mjs'
-const hosts = ['auth.openai.com', 'claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com']
+const claudeHosts = ['claude.com', 'claude.ai', 'console.anthropic.com', 'platform.claude.com']
+
+export function loginPrompt(output, codex) {
+  // OSC 8 prints the target, a BEL or ST terminator, then the visible label.
+  // Never join the target to the label or include terminal escapes in a URL.
+  const text = output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+  const code = codex ? text.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/)?.[0] : undefined
+  for (const match of text.matchAll(/https:\/\/[^\s<>"\x00-\x1f\x7f]+(?=[\s<>"\x00-\x1f\x7f])/g)) {
+    try {
+      const url = new URL(match[0])
+      const allowed = codex ? url.hostname === 'auth.openai.com' : claudeHosts.includes(url.hostname)
+      if (allowed && !url.username && !url.password && !url.port)
+        return { url: url.href, code, needsCode: !codex }
+    } catch {}
+  }
+}
 function prepare(provider) {
   const home = mkdtempSync('/tmp/rs-')
   const codex = provider === 'openai'
@@ -44,6 +59,8 @@ export function clients(router) {
   const busy = new Set(),
     logins = new Map()
   function start(a) {
+    const previous = logins.get(a.id)
+    if (previous?.status.state === 'pending') return previous.status
     check(!busy.has(a.id))
     const s = prepare(a.provider)
     busy.add(a.id)
@@ -58,15 +75,9 @@ export function clients(router) {
       ended = false
     const read = (data) => {
       if (ended) return
-      buffer = (buffer + data).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').slice(-16384)
-      for (const match of buffer.matchAll(/https:\/\/[^\s<>"]+/g)) {
-        try {
-          const url = new URL(match[0])
-          if (hosts.includes(url.hostname) && !url.username && !url.password) login.status.url = url.href
-        } catch {}
-      }
-      login.status.code = s.codex ? buffer.match(/\b[A-Z0-9]{4}-[A-Z0-9]{4,6}\b/)?.[0] : undefined
-      login.status.needsCode = !s.codex
+      buffer = (buffer + data).slice(-16384)
+      const prompt = loginPrompt(buffer, s.codex)
+      if (prompt && (!s.codex || prompt.code)) Object.assign(login.status, prompt)
     }
     const finish = () => {
       if (ended) return

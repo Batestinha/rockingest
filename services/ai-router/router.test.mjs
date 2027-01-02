@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { loginPrompt } from './clients.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { Router, baseline, keyFor, tasks } from './router.mjs'
@@ -392,4 +393,24 @@ test('audit and configuration history are append-only even during rollback', () 
   change('rollback', { to: 1 })
   assert.equal(db.current().rev, before + 1)
   assert.equal(db.current(before).config.mode, 'live')
+})
+
+test('Claude login extracts one target from OSC 8 and ignores the display label', () => {
+  const url =
+    'https://claude.com/cai/oauth/authorize?client_id=fixture&state=state&redirect_uri=https%3A%2F%2Fclaude.ai'
+  for (const end of ['\x07', '\x1b\\']) {
+    const raw = '\x1b]8;;' + url + end + url + '\x1b]8;;' + end
+    assert.deepEqual(loginPrompt(raw, false), { url, code: undefined, needsCode: true })
+  }
+  assert.equal(loginPrompt(url.slice(0, -6), false), undefined)
+  assert.equal(loginPrompt('https://claude.com.invalid/\nhttps://user@claude.com/path\n', false), undefined)
+  assert.equal(loginPrompt(url + '\n', true), undefined)
+})
+test('Codex device sign in recognizes ANSI output and a separate device code', () => {
+  const url = 'https://auth.openai.com/codex/device'
+  assert.deepEqual(loginPrompt('\x1b[34m' + url + '\x1b[0m\r\n\x1b[1mABCD-12345\x1b[0m', true), {
+    url,
+    code: 'ABCD-12345',
+    needsCode: false,
+  })
 })
