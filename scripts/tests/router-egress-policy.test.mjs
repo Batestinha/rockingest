@@ -71,6 +71,12 @@ test("the router unit applies the guard before every start", async () => {
   assert.doesNotMatch(guard, /topomare-rockingest-egress-firewall/u);
 });
 
+test("the check refuses a router container that is attached to another network", () => {
+  assert.match(guard, /readonly router_container=rocksuite-ai-ai-router-1\n/u);
+  assert.match(guard, /\[\[ \$attached == "\$network " \]\] \|\|\n    die "the router container is attached to/u);
+  assert.match(guard, /validate\(\) \{[^}]+validate_network\n  validate_attachment\n/u);
+});
+
 test("the rendered policy accepts only port 443 to the two provider sets", { skip }, async () => {
   const result = await run("--render", answers);
   assert.equal(result.status, 0, result.stderr);

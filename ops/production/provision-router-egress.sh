@@ -27,6 +27,7 @@ readonly firewall_table=topomare_rocksuite_ai_egress
 readonly runtime_receipt=/run/topomare-rocksuite-ai-egress-firewall.sha256
 readonly installed_path=/usr/local/libexec/topomare-rocksuite-ai-egress
 readonly router_unit=rocksuite-ai.service
+readonly router_container=rocksuite-ai-ai-router-1
 readonly -a openai_hosts=(auth.openai.com chatgpt.com)
 readonly -a anthropic_hosts=(platform.claude.com api.anthropic.com)
 # Anthropic's published inbound ranges. A DNS answer that moves inside them
@@ -237,6 +238,16 @@ install_guard() {
     die 'installed router-egress guard differs from source'
 }
 
+validate_attachment() {
+  # Compose keeps an existing container when only the external network name
+  # changes. A router left on another network is then restricted by that
+  # network's rules and not by this guard.
+  local attached
+  attached=$("$docker" inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$router_container" 2>/dev/null) || return 0
+  [[ $attached == "$network " ]] ||
+    die "the router container is attached to '${attached% }': stop the unit, remove that container and start the unit"
+}
+
 validate_start_boundary() {
   [[ -f $installed_path && ! -L $installed_path \
      && $(stat -c %u:%g:%a -- "$installed_path") == 0:0:555 \
@@ -265,6 +276,7 @@ validate() {
   validate_start_boundary
   validate_firewall
   validate_network
+  validate_attachment
   printf 'RockSuite AI router egress is limited to %s.\n' "$allowed_hosts_label"
 }
 
