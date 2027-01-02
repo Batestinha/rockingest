@@ -414,3 +414,15 @@ test('Codex device sign in recognizes ANSI output and a separate device code', (
     needsCode: false,
   })
 })
+
+test('account summary exposes saved subscription IDs only and respects authentication holds', () => {
+  const { db, change } = setup()
+  change('connect', { endpoint: 'openai-login', label: 'Login test' })
+  const id = db.current().config.accounts.at(-1).id
+  assert.deepEqual(db.state().savedLogins, [])
+  db.seal(id, 'fixture-token')
+  assert.deepEqual(db.state().savedLogins, [id])
+  assert.ok(!JSON.stringify(db.state()).includes('fixture-token'))
+  db.run("INSERT INTO pauses VALUES(?,?,'auth')", id, Number.MAX_SAFE_INTEGER)
+  assert.deepEqual(db.state().savedLogins, [])
+})

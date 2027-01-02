@@ -479,6 +479,15 @@ export class Router {
     return {
       ...state,
       tasks,
+      savedLogins: state.config.accounts
+        .filter(
+          (a) =>
+            a.kind === 'subscription' &&
+            a.id !== baseline &&
+            this.get('SELECT 1 FROM vault WHERE id=?', a.id) &&
+            !this.get("SELECT 1 FROM pauses WHERE id=? AND reason='auth'", a.id),
+        )
+        .map((a) => a.id),
       usage: this.totals(),
       now: this.now(),
       availability: this.rows('SELECT * FROM availability'),
