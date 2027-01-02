@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { loginPrompt } from './clients.mjs'
+import { loginPrompt, claudeArguments, claudeReply } from './clients.mjs'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { Router, baseline, keyFor, tasks } from './router.mjs'
@@ -405,6 +405,61 @@ test('Claude login extracts one target from OSC 8 and ignores the display label'
   assert.equal(loginPrompt(url.slice(0, -6), false), undefined)
   assert.equal(loginPrompt('https://claude.com.invalid/\nhttps://user@claude.com/path\n', false), undefined)
   assert.equal(loginPrompt(url + '\n', true), undefined)
+})
+test('Claude completions pair stream input with stream output and read the result event', () => {
+  const args = claudeArguments('claude-opus-5-5', 'high')
+  const value = (flag) => args[args.indexOf(flag) + 1]
+  // CLI 2.1.286: "--input-format=stream-json requires output-format=stream-json", and print mode
+  // refuses stream-json output without --verbose.
+  assert.equal(value('--input-format'), 'stream-json')
+  assert.equal(value('--output-format'), 'stream-json')
+  assert.ok(args.includes('--verbose'))
+  assert.deepEqual([value('--tools'), value('--model'), value('--effort')], ['', 'claude-opus-5-5', 'high'])
+  const line = (event) => JSON.stringify(event) + '\n'
+  // The init event names the login command and a 429 tool. Neither is a failure.
+  const init = line({
+    type: 'system',
+    subtype: 'init',
+    slash_commands: ['login', 'usage-limit'],
+    tools: ['429'],
+  })
+  const usage = {
+    input_tokens: 2,
+    cache_read_input_tokens: 649,
+    cache_creation_input_tokens: 4291,
+    output_tokens: 11,
+  }
+  const ok = line({ type: 'result', subtype: 'success', is_error: false, result: '{"colour":"red"}', usage })
+  assert.deepEqual(claudeReply(0, init + line({ type: 'assistant' }) + ok, ''), {
+    text: '{"colour":"red"}',
+    usage: { input: 4942, output: 11 },
+  })
+  assert.deepEqual(claudeReply(0, line({ type: 'result', is_error: false, result: '{}' }), '').usage, {
+    input: undefined,
+    output: undefined,
+  })
+  const status = (code, stdout, stderr = '') => {
+    try {
+      claudeReply(code, stdout, stderr)
+    } catch (e) {
+      assert.ok(e instanceof Failure)
+      return e.status
+    }
+  }
+  const refused = (result, api_error_status = null) =>
+    init + line({ type: 'result', subtype: 'success', is_error: true, result, api_error_status })
+  assert.equal(status(1, refused('Not logged in \u00b7 Please run /login')), 'auth')
+  assert.equal(status(1, refused('API Error', 401)), 'auth')
+  assert.equal(status(1, refused('Claude usage limit reached. Your limit will reset at 3am.')), 'limit')
+  assert.equal(status(1, refused('API Error: Overloaded', 529)), 'transient')
+  assert.equal(status(1, init), 'transient')
+  assert.equal(
+    status(1, init, 'Error: --input-format=stream-json requires output-format=stream-json.'),
+    'transient',
+  )
+  assert.equal(status(0, 'not json\n'), 'transient')
+  assert.equal(status(1, line({ type: 'result', is_error: false, result: '{}' })), 'transient')
+  assert.equal(status(0, line({ type: 'result', is_error: false })), 'transient')
 })
 test('Codex device sign in recognizes ANSI output and a separate device code', () => {
   const url = 'https://auth.openai.com/codex/device'

@@ -75,7 +75,19 @@
         "auth.openai.com:443",
         "chatgpt.com:443",
         "platform.claude.com:443",
-        "api.anthropic.com:443"
+        "api.anthropic.com:443",
+        "api.openai.com:443",
+        "generativelanguage.googleapis.com:443",
+        "api.x.ai:443",
+        "api.deepseek.com:443",
+        "dashscope-intl.aliyuncs.com:443",
+        "api.mistral.ai:443",
+        "api.meta.ai:443",
+        "api.moonshot.ai:443",
+        "api.cohere.com:443",
+        "api.z.ai:443",
+        "api.minimax.io:443",
+        "openrouter.ai:443"
       ],
       "telemetry": "deny",
       "updates": "deny",
@@ -103,7 +115,7 @@
     "topomare.updates": "deny"
   },
   "aiRouterRequiredLabels": {
-    "topomare.allowed-tls-hosts": "auth.openai.com,chatgpt.com,platform.claude.com,api.anthropic.com",
+    "topomare.allowed-tls-hosts": "ai-provider-endpoints",
     "topomare.telemetry": "deny",
     "topomare.updates": "deny"
   },

@@ -7,9 +7,10 @@ Wants=rocksuite-ai-admission.service rocksuite-ai-admission.timer
 Type=simple
 EnvironmentFile=/etc/topomare/rocksuite-ai/runtime.env
 WorkingDirectory=/etc/topomare/rocksuite-ai
-# Applies the router's egress allow-list. A failure keeps the router down.
+# Applies the router's egress allow-list and writes the address pins that the
+# second Compose file holds. A failure keeps the router down.
 ExecStartPre=/usr/local/libexec/topomare-rocksuite-ai-egress --apply
-ExecStart=/usr/bin/docker compose -p rocksuite-ai -f compose.yaml up --no-build --pull never --abort-on-container-exit
+ExecStart=/usr/bin/docker compose -p rocksuite-ai -f compose.yaml -f /run/topomare-rocksuite-ai-egress.compose.yaml up --no-build --pull never --abort-on-container-exit
 ExecStop=/usr/bin/docker compose -p rocksuite-ai -f compose.yaml stop -t 330
 TimeoutStopSec=infinity
 Restart=always

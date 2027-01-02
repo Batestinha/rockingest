@@ -4,12 +4,18 @@
 # The router signs in to provider subscriptions and calls them. It must not sit
 # on the Codex subscription network: that boundary belongs to the Codex workers
 # and reaches OpenAI sign-in only, so a Claude sign-in can never exchange its
-# code there. This network allows HTTPS to the OpenAI subscription hosts and to
-# Anthropic, and nothing else.
+# code there. This network allows HTTPS to the OpenAI subscription hosts, to
+# Anthropic and to the API endpoints of the router's built-in providers, and
+# nothing else.
 #
 # The table is applied by rocksuite-ai.service before the router starts. It is
 # not part of the firewall unit that Docker requires, so a DNS failure here
 # keeps the router down and leaves Docker and every other service alone.
+#
+# The firewall allows addresses, and provider names move between addresses.
+# Each start therefore also writes a Compose file that pins every allowed name
+# to the addresses just allowed, so the router never resolves a name to an
+# address its firewall drops. A restart of the unit refreshes both.
 set -Eeuo pipefail
 umask 077
 
@@ -28,15 +34,29 @@ readonly runtime_receipt=/run/topomare-rocksuite-ai-egress-firewall.sha256
 readonly installed_path=/usr/local/libexec/topomare-rocksuite-ai-egress
 readonly router_unit=rocksuite-ai.service
 readonly router_container=rocksuite-ai-ai-router-1
+readonly pins_file=/run/topomare-rocksuite-ai-egress.compose.yaml
 readonly -a openai_hosts=(auth.openai.com chatgpt.com)
 readonly -a anthropic_hosts=(platform.claude.com api.anthropic.com)
 # Anthropic's published inbound ranges. A DNS answer that moves inside them
 # keeps working without a restart.
 readonly -a anthropic_ranges=(160.79.104.0/23 153.61.224.0/22)
-readonly allowed_hosts_label=auth.openai.com,chatgpt.com,platform.claude.com,api.anthropic.com
+# The API endpoint of every built-in provider: each endpoint host in
+# packages/core/src/providerRegistry.json, and OpenRouter. api.anthropic.com is
+# in the Anthropic list. A test keeps this list equal to the registry. An
+# endpoint added in targets.json needs its host added here first.
+readonly -a api_hosts=(
+  api.openai.com generativelanguage.googleapis.com api.x.ai api.deepseek.com
+  dashscope-intl.aliyuncs.com api.mistral.ai api.meta.ai api.moonshot.ai
+  api.cohere.com api.z.ai api.minimax.io openrouter.ai
+)
+# Docker cannot change a network label, so the label names the class and
+# --hosts prints the names.
+readonly hosts_label=ai-provider-endpoints
 
 openai_ipv4_elements=
 anthropic_ipv4_elements=
+api_ipv4_elements=
+pin_entries=
 
 die() {
   printf 'error: %s\n' "$*" >&2
@@ -81,10 +101,13 @@ in_anthropic_range() {
 
 load_dns_sets() {
   local hostname output address
-  local -a openai=() anthropic=("${anthropic_ranges[@]}")
+  local -a openai=() anthropic=("${anthropic_ranges[@]}") api=() pins=()
   for hostname in "${openai_hosts[@]}"; do
     output=$(resolve_public_ipv4 "$hostname") || return
-    while IFS= read -r address; do openai+=("$address"); done <<<"$output"
+    while IFS= read -r address; do
+      openai+=("$address")
+      pins+=("$hostname:$address")
+    done <<<"$output"
   done
   for hostname in "${anthropic_hosts[@]}"; do
     output=$(resolve_public_ipv4 "$hostname") || return
@@ -93,14 +116,44 @@ load_dns_sets() {
       in_anthropic_range "$address" || anthropic+=("$address")
     done <<<"$output"
   done
+  for hostname in "${api_hosts[@]}"; do
+    # One provider's DNS must not keep the router down. A name without a usable
+    # answer stays blocked until the next start.
+    if ! output=$(resolve_public_ipv4 "$hostname" 2>/dev/null); then
+      printf 'warning: %s has no usable public IPv4 answer and stays blocked until the next start\n' "$hostname" >&2
+      continue
+    fi
+    while IFS= read -r address; do
+      api+=("$address")
+      pins+=("$hostname:$address")
+    done <<<"$output"
+  done
   openai_ipv4_elements=$(printf '%s\n' "${openai[@]}" | sort -Vu | paste -sd, -)
   anthropic_ipv4_elements=$(printf '%s\n' "${anthropic[@]}" | sort -Vu | paste -sd, -)
+  api_ipv4_elements=$(printf '%s\n' "${api[@]}" | sort -Vu | paste -sd, -)
+  # Anthropic names are not pinned: their published ranges are allowed whole.
+  pin_entries=$(printf '%s\n' "${pins[@]}")
   [[ -n $openai_ipv4_elements && -n $anthropic_ipv4_elements ]] ||
     die 'router-egress DNS sets are incomplete'
 }
 
+render_pins() {
+  [[ -n $pin_entries ]] || load_dns_sets
+  local entry
+  printf '%s\n' \
+    '# Written by topomare-rocksuite-ai-egress --apply on every start. Do not edit.' \
+    '# The router resolves these names to exactly the addresses its firewall allows.' \
+    'services:' '  ai-router:' '    extra_hosts:'
+  while IFS= read -r entry; do
+    printf '      - "%s"\n' "$entry"
+  done <<<"$pin_entries"
+}
+
 render_policy() {
   [[ -n $openai_ipv4_elements && -n $anthropic_ipv4_elements ]] || load_dns_sets
+  local api_elements=
+  # nft rejects an empty element list.
+  [[ -z $api_ipv4_elements ]] || api_elements="elements = { ${api_ipv4_elements} }"
   cat <<EOF
 add table ${firewall_family} ${firewall_table}
 delete table ${firewall_family} ${firewall_table}
@@ -117,10 +170,16 @@ table ${firewall_family} ${firewall_table} {
     elements = { ${anthropic_ipv4_elements} }
   }
 
+  set provider_api_ipv4 {
+    type ipv4_addr
+    ${api_elements}
+  }
+
   chain constrain_forward {
     type filter hook forward priority -5; policy accept;
     iifname "${bridge}" ip saddr ${subnet} ip daddr @openai_subscription_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "${bridge}" ip saddr ${subnet} ip daddr @anthropic_ipv4 tcp dport 443 ct state new,established counter accept
+    iifname "${bridge}" ip saddr ${subnet} ip daddr @provider_api_ipv4 tcp dport 443 ct state new,established counter accept
     iifname "${bridge}" counter drop
   }
 
@@ -141,10 +200,11 @@ canonical_firewall_hash() {
 }
 
 write_runtime_receipt() {
-  local digest staging
+  local digest pins_digest staging
   digest=$(canonical_firewall_hash)
+  pins_digest=$(sha256sum -- "$pins_file" | awk '{print $1}')
   staging=$(mktemp /run/topomare-rocksuite-ai-egress-firewall.XXXXXX)
-  printf '%s\n' "$digest" >"$staging"
+  printf '%s\n%s\n' "$digest" "$pins_digest" >"$staging"
   chown 0:0 "$staging"
   chmod 0600 "$staging"
   mv -f -- "$staging" "$runtime_receipt"
@@ -152,13 +212,18 @@ write_runtime_receipt() {
 
 apply_firewall() {
   require_root
-  local policy status=0
+  local policy pins status=0
   load_dns_sets
   policy=$(mktemp /run/topomare-rocksuite-ai-egress.XXXXXX.nft)
+  pins=$(mktemp /run/topomare-rocksuite-ai-egress.XXXXXX.yaml)
   render_policy >"$policy" || status=$?
+  render_pins >"$pins" || status=$?
   if [[ $status == 0 ]]; then "$nft" --check --file "$policy" || status=$?; fi
   if [[ $status == 0 ]]; then "$nft" --file "$policy" || status=$?; fi
-  rm -f -- "$policy"
+  if [[ $status == 0 ]]; then
+    chown 0:0 "$pins" && chmod 0600 "$pins" && mv -f -- "$pins" "$pins_file" || status=$?
+  fi
+  rm -f -- "$policy" "$pins"
   [[ $status == 0 ]] || return "$status"
   write_runtime_receipt
 }
@@ -168,17 +233,22 @@ validate_firewall() {
   [[ -f $runtime_receipt && ! -L $runtime_receipt \
      && $(stat -c %u:%g:%a -- "$runtime_receipt") == 0:0:600 ]] ||
     die 'router-egress runtime receipt is missing or unsafe'
-  local expected actual
-  expected=$(<"$runtime_receipt")
+  local expected expected_pins actual
+  { IFS= read -r expected && IFS= read -r expected_pins; } <"$runtime_receipt" ||
+    die 'router-egress runtime receipt is incomplete: restart the router unit'
   actual=$(canonical_firewall_hash)
   [[ $expected =~ ^[a-f0-9]{64}$ && $actual == "$expected" ]] ||
     die 'live router-egress firewall differs from the applied policy'
+  [[ -f $pins_file && ! -L $pins_file \
+     && $(stat -c %u:%g:%a -- "$pins_file") == 0:0:600 \
+     && $(sha256sum -- "$pins_file" | awk '{print $1}') == "$expected_pins" ]] ||
+    die 'the router address pins differ from the applied policy'
 }
 
 validate_network() {
   "$docker" network inspect "$network" | "$jq" -e \
     --arg name "$network" --arg subnet "$subnet" --arg gateway "$gateway" \
-    --arg bridge "$bridge" --arg hosts "$allowed_hosts_label" '
+    --arg bridge "$bridge" --arg hosts "$hosts_label" '
       length == 1 and .[0].Name == $name and .[0].Driver == "bridge"
       and .[0].Scope == "local" and .[0].Internal == false
       and .[0].EnableIPv6 == false and .[0].Attachable == false
@@ -213,7 +283,7 @@ ensure_network() {
       --label topomare.owner=rockingest \
       --label topomare.network-policy=restricted-egress-v1 \
       --label topomare.egress-class=ai-router \
-      --label "topomare.allowed-tls-hosts=$allowed_hosts_label" \
+      --label "topomare.allowed-tls-hosts=$hosts_label" \
       --label topomare.default-action=deny \
       --label topomare.telemetry=deny \
       --label topomare.updates=deny \
@@ -246,6 +316,14 @@ validate_attachment() {
   attached=$("$docker" inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$router_container" 2>/dev/null) || return 0
   [[ $attached == "$network " ]] ||
     die "the router container is attached to '${attached% }': stop the unit, remove that container and start the unit"
+  # Applying the guard again while the router runs can allow other addresses
+  # than the ones the running container pins.
+  local pinned expected
+  pinned=$("$docker" inspect --format '{{range .HostConfig.ExtraHosts}}{{println .}}{{end}}' "$router_container" |
+    tr '=' ':' | sed '/^$/d' | sort)
+  expected=$(sed -n 's/^      - "\(.*\)"$/\1/p' "$pins_file" | sort)
+  [[ -n $expected && $pinned == "$expected" ]] ||
+    die 'the router container pins other addresses than its firewall allows: restart the router unit'
 }
 
 validate_start_boundary() {
@@ -257,6 +335,17 @@ validate_start_boundary() {
   # Without this the bridge would be unrestricted after a reboot.
   [[ $("$systemctl" show --property ExecStartPre --value "$router_unit") == *"path=$installed_path ; argv[]=$installed_path --apply "* ]] ||
     die 'the router unit does not apply its egress guard before starting'
+  [[ $("$systemctl" show --property ExecStart --value "$router_unit") == *" -f $pins_file "* ]] ||
+    die 'the router unit does not load the address pins'
+}
+
+print_hosts() {
+  printf '%s\n' "${openai_hosts[@]}" "${anthropic_hosts[@]}" "${api_hosts[@]}"
+}
+
+summary() {
+  printf 'RockSuite AI router egress is limited to the %s provider hosts that --hosts lists.\n' \
+    "$(print_hosts | wc -l)"
 }
 
 prepare() {
@@ -268,7 +357,7 @@ prepare() {
   ensure_network
   validate_firewall
   validate_network
-  printf 'RockSuite AI router egress is limited to %s.\n' "$allowed_hosts_label"
+  summary
 }
 
 validate() {
@@ -277,7 +366,7 @@ validate() {
   validate_firewall
   validate_network
   validate_attachment
-  printf 'RockSuite AI router egress is limited to %s.\n' "$allowed_hosts_label"
+  summary
 }
 
 case "$mode" in
@@ -303,5 +392,14 @@ case "$mode" in
     load_dns_sets
     render_policy
     ;;
-  *) die 'usage: provision-router-egress.sh --apply|--prepare|--check|--review-dns|--render' ;;
+  --render-pins)
+    [[ $# == 1 ]] || die 'usage: --render-pins'
+    load_dns_sets
+    render_pins
+    ;;
+  --hosts)
+    [[ $# == 1 ]] || die 'usage: --hosts'
+    print_hosts
+    ;;
+  *) die 'usage: provision-router-egress.sh --apply|--prepare|--check|--review-dns|--render|--render-pins|--hosts' ;;
 esac

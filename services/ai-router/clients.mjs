@@ -19,6 +19,53 @@ export function loginPrompt(output, codex) {
     } catch {}
   }
 }
+// Image input needs stream-json, and the CLI accepts stream-json input only together with
+// stream-json output, which print mode allows only with --verbose.
+export function claudeArguments(model, effort) {
+  return [
+    'claude',
+    '-p',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--no-session-persistence',
+    '--model',
+    model,
+    '--effort',
+    effort,
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+  ]
+}
+// One JSON event per line. The last result event carries the answer or the refusal.
+// Other events list commands and tools by name, so they never decide the failure kind.
+export function claudeReply(code, stdout, stderr) {
+  let result
+  for (const line of stdout.split('\n')) {
+    if (!line.startsWith('{')) continue
+    try {
+      const event = JSON.parse(line)
+      if (event?.type === 'result') result = event
+    } catch {}
+  }
+  if (!result) throw failure(stderr)
+  if (result.is_error || code !== 0 || typeof result.result !== 'string')
+    throw failure(String(result.result) + ' ' + (result.api_error_status ?? ''))
+  const u = result.usage ?? {}
+  const input = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens]
+  return {
+    text: result.result,
+    usage: {
+      input: Number.isSafeInteger(u.input_tokens)
+        ? input.reduce((sum, n) => sum + (Number.isSafeInteger(n) ? n : 0), 0)
+        : undefined,
+      output: u.output_tokens,
+    },
+  }
+}
 function prepare(provider) {
   const home = mkdtempSync('/tmp/rs-')
   const codex = provider === 'openai'
@@ -163,22 +210,7 @@ export function clients(router) {
             '--output-last-message',
             s.home + '/reply',
           ]
-        : [
-            'claude',
-            '-p',
-            '--tools',
-            '',
-            '--strict-mcp-config',
-            '--no-session-persistence',
-            '--model',
-            model,
-            '--effort',
-            effort,
-            '--input-format',
-            'stream-json',
-            '--output-format',
-            'json',
-          ]
+        : claudeArguments(model, effort)
       if (s.codex)
         body.images.forEach((image, i) => {
           const file = s.home + '/image-' + i + (image.startsWith('iVBOR') ? '.png' : '.jpg')
@@ -208,7 +240,7 @@ export function clients(router) {
               ],
             },
           }) + '\n'
-      const text = await new Promise((resolve, reject) => {
+      const done = await new Promise((resolve, reject) => {
         const child = spawn(args[0], args.slice(1), { env: s.env, cwd: s.home, timeout: 240000 })
         let stdout = '',
           err = ''
@@ -222,15 +254,13 @@ export function clients(router) {
         child.once('error', () => reject(new Failure('transient')))
         child.stdin.on('error', () => {})
         child.stdin.end(input)
-        child.once('close', (code) => (code === 0 ? resolve(stdout) : reject(failure(err + stdout))))
+        child.once('close', (code) =>
+          code === 0 || !s.codex ? resolve({ code, stdout, err }) : reject(failure(err + stdout)),
+        )
       })
-      if (s.codex && existsSync(s.home + '/reply')) return { text: readFileSync(s.home + '/reply', 'utf8') }
-      const parsed = JSON.parse(text)
-      if (parsed.is_error) throw failure(String(parsed.result))
-      return {
-        text: parsed.result,
-        usage: { input: parsed.usage?.input_tokens, output: parsed.usage?.output_tokens },
-      }
+      if (!s.codex) return claudeReply(done.code, done.stdout, done.err)
+      if (existsSync(s.home + '/reply')) return { text: readFileSync(s.home + '/reply', 'utf8') }
+      throw new Failure('invalid')
     } finally {
       const changed = valid(s)
       if (changed && changed !== router.secret(a.id)) router.seal(a.id, changed)
